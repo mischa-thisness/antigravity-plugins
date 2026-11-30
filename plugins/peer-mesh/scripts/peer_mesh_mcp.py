@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Antigravity Peer Mesh MCP Server v2.1.0 + SEP-1865 Mesh Monitor App (cross-platform).
+Antigravity Peer Mesh MCP Server v2.2.0 + SEP-1865 Mesh Monitor App (cross-platform).
 
 Exposes first-class MCP tools & interactive UI for coordinating and observing everything
-running across your Tailscale mesh (macOS <-> Windows <-> Linux).
+running across your Tailscale mesh (macOS <-> Windows <-> Linux <-> Android Mobile Edge Peers).
 Pure Python 3 stdlib — zero external dependencies.
 """
 from __future__ import annotations
@@ -13,15 +13,20 @@ import concurrent.futures
 import getpass
 import json
 import os
+import platform
 import re
+import shlex
+import shutil
 import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -29,14 +34,23 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stdin, "reconfigure"):
     sys.stdin.reconfigure(encoding="utf-8")
 
-SERVER_VERSION = "2.1.0"
+SERVER_VERSION = "2.2.0"
 APP_URI = "ui://peer-mesh/monitor.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
+IS_WINDOWS = os.name == "nt"
+IS_MACOS = sys.platform == "darwin"
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
 TOKEN_FILE = CONFIG_DIR / "token"
 PEERS_FILE = CONFIG_DIR / "peers.json"
+PIXEL_CFG_FILE = Path.home() / ".config" / "pixel-bridge" / "config.json"
+PIXEL_SECRETS_FILE = Path.home() / ".config" / "pixel-bridge" / "secrets.json"
 LOCAL_PLUGINS_DIR = Path.home() / ".gemini" / "config" / "plugins"
 UI_HTML_PATH = Path(__file__).resolve().parent / "monitor_ui.html"
+
+_MOBILE_CACHE_LOCK = threading.Lock()
+_TS_STATUS_CACHE: dict = {"ts": 0.0, "by_ip": {}}
+_MOBILE_EP_CACHE: dict[str, dict] = {}
+_MOBILE_TEL_CACHE: dict[str, dict] = {}
 
 
 def _load_config() -> tuple[dict, str]:
@@ -342,6 +356,662 @@ def _daemon_peers(cfg: dict) -> list[tuple[str, dict]]:
     return out
 
 
+def _mobile_peers(cfg: dict) -> list[tuple[str, dict]]:
+    out = []
+    for pname, meta in (cfg.get("peers") or {}).items():
+        if not isinstance(meta, dict):
+            continue
+        if (meta.get("os") or "").lower() == "android":
+            out.append((pname, meta))
+    return out
+
+
+def _no_window_kwargs() -> dict:
+    if IS_WINDOWS and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        return {"creationflags": subprocess.CREATE_NO_WINDOW}
+    return {}
+
+
+def _load_pixel_cfg() -> dict:
+    if PIXEL_CFG_FILE.exists():
+        try:
+            return json.loads(PIXEL_CFG_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _load_pixel_secrets() -> dict:
+    if PIXEL_SECRETS_FILE.exists():
+        try:
+            return json.loads(PIXEL_SECRETS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _resolve_pinned_adb() -> str | None:
+    if IS_WINDOWS:
+        local_app = os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
+        candidates = [
+            Path(local_app) / "Microsoft" / "WinGet" / "Links" / "adb.exe",
+            Path(local_app) / "Android" / "Sdk" / "platform-tools" / "adb.exe",
+        ]
+        wg_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if wg_pkgs.is_dir():
+            for hit in wg_pkgs.glob("Google.PlatformTools*/platform-tools/adb.exe"):
+                if hit.is_file():
+                    candidates.insert(1, hit)
+                    break
+        for c in candidates:
+            if c.is_file():
+                return str(c)
+        return shutil.which("adb.exe") or shutil.which("adb")
+    if IS_MACOS and Path("/opt/homebrew/bin/adb").is_file():
+        return "/opt/homebrew/bin/adb"
+    return shutil.which("adb")
+
+
+def _resolve_scrcpy() -> str | None:
+    if IS_WINDOWS:
+        local_app = os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
+        cands = [Path(local_app) / "Microsoft" / "WinGet" / "Links" / "scrcpy.exe"]
+        wg_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if wg_pkgs.is_dir():
+            for hit in wg_pkgs.glob("Genymobile.scrcpy*/scrcpy*/scrcpy.exe"):
+                if hit.is_file():
+                    cands.append(hit)
+                    break
+        for c in cands:
+            if c.is_file():
+                return str(c)
+        return shutil.which("scrcpy.exe") or shutil.which("scrcpy")
+    if IS_MACOS and Path("/opt/homebrew/bin/scrcpy").is_file():
+        return "/opt/homebrew/bin/scrcpy"
+    return shutil.which("scrcpy")
+
+
+def _resolve_tailscale_bin() -> str | None:
+    if IS_WINDOWS:
+        cand = Path(r"C:\Program Files\Tailscale\tailscale.exe")
+        if cand.is_file():
+            return str(cand)
+        return shutil.which("tailscale.exe") or shutil.which("tailscale")
+    if IS_MACOS:
+        for p in ("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale"):
+            if Path(p).is_file():
+                return p
+    return shutil.which("tailscale")
+
+
+def _get_tailscale_by_ip(force: bool = False) -> dict[str, dict]:
+    now = time.time()
+    with _MOBILE_CACHE_LOCK:
+        if not force and (now - _TS_STATUS_CACHE["ts"]) < 30.0:
+            return dict(_TS_STATUS_CACHE["by_ip"])
+    ts_bin = _resolve_tailscale_bin()
+    by_ip: dict[str, dict] = {}
+    if ts_bin:
+        try:
+            proc = subprocess.run(
+                [ts_bin, "status", "--json"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                encoding="utf-8",
+                errors="replace",
+                **_no_window_kwargs(),
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                data = json.loads(proc.stdout)
+                for peer_obj in (data.get("Peer") or {}).values():
+                    if not isinstance(peer_obj, dict):
+                        continue
+                    cur_addr = (peer_obj.get("CurAddr") or "").strip()
+                    relay = (peer_obj.get("Relay") or "").strip()
+                    info = {
+                        "online": bool(peer_obj.get("Online", False)),
+                        "cur_addr": cur_addr,
+                        "direct": bool(cur_addr),
+                        "relay": relay,
+                        "last_seen": peer_obj.get("LastSeen") or "",
+                        "dns_name": (peer_obj.get("DNSName") or "").rstrip("."),
+                        "os": peer_obj.get("OS") or "",
+                    }
+                    for ip in peer_obj.get("TailscaleIPs") or []:
+                        if ip:
+                            by_ip[str(ip)] = info
+        except Exception:
+            pass
+    with _MOBILE_CACHE_LOCK:
+        _TS_STATUS_CACHE["ts"] = now
+        _TS_STATUS_CACHE["by_ip"] = dict(by_ip)
+    return by_ip
+
+
+def _mobile_host_and_ports(meta: dict) -> tuple[str, int, int, int]:
+    px_cfg = _load_pixel_cfg()
+    host = (meta.get("tailscale_ip") or px_cfg.get("tailscale_ip") or meta.get("lan_ip") or px_cfg.get("lan_ip") or "").strip()
+    ssh_port = int(meta.get("ssh_port") or px_cfg.get("termux_ssh_port") or 8022)
+    status_port = int(meta.get("status_port") or meta.get("tasker_port") or px_cfg.get("tasker_port") or 1821)
+    url_raw = (meta.get("url") or "").strip()
+    if url_raw:
+        try:
+            parsed = urllib.parse.urlparse(url_raw)
+            if parsed.port:
+                status_port = int(parsed.port)
+        except Exception:
+            pass
+    portal_port = int(meta.get("portal_http_port") or px_cfg.get("portal_http_port") or 8080)
+    return host, ssh_port, status_port, portal_port
+
+
+def _mobile_http_headers(mesh_token: str) -> dict[str, str]:
+    sec = _load_pixel_secrets()
+    tok = (sec.get("tasker_token") or "").strip() or mesh_token
+    hdrs = {"Accept": "application/json", "X-Mesh-Client": "mesh-monitor"}
+    if tok:
+        hdrs["Authorization"] = f"Bearer {tok}"
+        hdrs["X-Token"] = tok
+    if mesh_token and mesh_token != tok:
+        hdrs["X-Mesh-Token"] = mesh_token
+    return hdrs
+
+
+def _normalize_status_http_telemetry(pay: dict) -> dict:
+    tel: dict = {}
+    bat = pay.get("battery")
+    if isinstance(bat, dict):
+        lvl = bat.get("percentage") if bat.get("percentage") is not None else bat.get("level")
+        if lvl is not None:
+            tel["battery_level"] = int(lvl)
+        plugged = str(bat.get("plugged") or "").upper()
+        tel["plugged"] = plugged or None
+        tel["charging"] = (
+            str(bat.get("status") or "").upper() in ("CHARGING", "FULL")
+            or ("PLUGGED" in plugged and "UNPLUGGED" not in plugged)
+        )
+        if bat.get("temperature") is not None:
+            tel["temp_c"] = round(float(bat["temperature"]), 1)
+    wifi = pay.get("wifi")
+    if isinstance(wifi, dict):
+        if wifi.get("ssid"):
+            tel["wifi_ssid"] = str(wifi["ssid"]).strip('"')
+        if wifi.get("ip"):
+            tel["lan_ip"] = str(wifi["ip"])
+        if wifi.get("rssi") is not None:
+            tel["wifi_rssi"] = wifi["rssi"]
+    if pay.get("ssh_sessions") is not None:
+        tel["ssh_sessions"] = int(pay["ssh_sessions"])
+    if pay.get("model"):
+        tel["model"] = str(pay["model"])
+    if pay.get("android_version"):
+        tel["android_version"] = str(pay["android_version"])
+    if pay.get("uptime_seconds") is not None:
+        tel["uptime_seconds"] = float(pay["uptime_seconds"])
+    return tel
+
+
+def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool = False) -> dict:
+    now = time.time()
+    with _MOBILE_CACHE_LOCK:
+        cached = _MOBILE_EP_CACHE.get(pname)
+        if not force and cached and (now - cached["ts"]) < 60.0:
+            return dict(cached["data"])
+
+    host, ssh_port, status_port, portal_port = _mobile_host_and_ports(meta)
+    result = {
+        "host": host,
+        "ssh_port": ssh_port,
+        "status_port": status_port,
+        "portal_port": portal_port,
+        "ssh_ok": False,
+        "ssh_rtt_ms": None,
+        "status_http_ok": False,
+        "status_rtt_ms": None,
+        "status_service": None,
+        "status_payload": None,
+        "portal_ok": False,
+        "probed_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if not host:
+        return result
+
+    def _check_tcp_ssh() -> tuple[bool, int | None]:
+        t0 = time.time()
+        try:
+            with socket.create_connection((host, ssh_port), timeout=1.1):
+                return True, int((time.time() - t0) * 1000)
+        except Exception:
+            return False, None
+
+    def _check_status_http() -> tuple[bool, int | None, str | None, dict | None]:
+        hdrs = _mobile_http_headers(mesh_token)
+        for path in ("/status", "/ping"):
+            t0 = time.time()
+            try:
+                req = urllib.request.Request(f"http://{host}:{status_port}{path}", headers=hdrs, method="GET")
+                with urllib.request.urlopen(req, timeout=2.8) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    rtt = int((time.time() - t0) * 1000)
+                    parsed = None
+                    try:
+                        parsed = json.loads(raw)
+                    except Exception:
+                        parsed = {"raw": raw[:200]}
+                    svc = parsed.get("service") if isinstance(parsed, dict) else None
+                    return True, rtt, svc or ("status-http" if path == "/status" else "http-ping"), parsed if (path == "/status" and isinstance(parsed, dict)) else None
+            except urllib.error.HTTPError as he:
+                if he.code == 404 and path == "/status":
+                    continue
+                if he.code in (401, 403):
+                    if mesh_token and hdrs.get("Authorization") != f"Bearer {mesh_token}":
+                        try:
+                            req2 = urllib.request.Request(
+                                f"http://{host}:{status_port}{path}",
+                                headers={"Authorization": f"Bearer {mesh_token}", "Accept": "application/json"},
+                                method="GET",
+                            )
+                            with urllib.request.urlopen(req2, timeout=2.8) as resp2:
+                                raw2 = resp2.read().decode("utf-8", errors="replace")
+                                rtt2 = int((time.time() - t0) * 1000)
+                                p2 = json.loads(raw2)
+                                return True, rtt2, p2.get("service") or "mobile-status", p2 if path == "/status" else None
+                        except Exception:
+                            pass
+                    return True, int((time.time() - t0) * 1000), f"auth-required ({he.code})", None
+            except Exception:
+                return False, None, None, None
+        return False, None, None, None
+
+    def _check_portal_http() -> bool:
+        try:
+            req = urllib.request.Request(f"http://{host}:{portal_port}/ping", headers={"Accept": "application/json"}, method="GET")
+            with urllib.request.urlopen(req, timeout=0.9) as resp:
+                return 200 <= resp.status < 500
+        except urllib.error.HTTPError as he:
+            return he.code in (401, 403, 404)
+        except Exception:
+            return False
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_ssh = pool.submit(_check_tcp_ssh)
+        f_st = pool.submit(_check_status_http)
+        f_pt = pool.submit(_check_portal_http)
+        result["ssh_ok"], result["ssh_rtt_ms"] = f_ssh.result()
+        result["status_http_ok"], result["status_rtt_ms"], result["status_service"], result["status_payload"] = f_st.result()
+        result["portal_ok"] = f_pt.result()
+
+    st_pay = result.get("status_payload")
+    if isinstance(st_pay, dict) and (st_pay.get("battery") or st_pay.get("wifi")):
+        with _MOBILE_CACHE_LOCK:
+            prev = dict((_MOBILE_TEL_CACHE.get(pname) or {}).get("data") or {})
+            prev.update(_normalize_status_http_telemetry(st_pay))
+            prev["probed_at"] = result["probed_at"]
+            prev["source"] = st_pay.get("service") or "status_http"
+            _MOBILE_TEL_CACHE[pname] = {"ts": now, "data": prev}
+
+    with _MOBILE_CACHE_LOCK:
+        _MOBILE_EP_CACHE[pname] = {"ts": now, "data": dict(result)}
+    return result
+
+
+def _resolve_local_adb_serial_for_peer(meta: dict) -> tuple[str | None, bool]:
+    adb_bin = _resolve_pinned_adb()
+    if not adb_bin:
+        return None, False
+    try:
+        proc = subprocess.run(
+            [adb_bin, "devices"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            encoding="utf-8",
+            errors="replace",
+            **_no_window_kwargs(),
+        )
+        if proc.returncode != 0:
+            return None, False
+        online = []
+        for ln in (proc.stdout or "").splitlines()[1:]:
+            parts = ln.strip().split()
+            if len(parts) >= 2 and parts[1] == "device":
+                online.append(parts[0])
+    except Exception:
+        return None, False
+
+    usb_ser = (meta.get("usb_serial") or "").strip()
+    ts_ip = (meta.get("tailscale_ip") or "").strip()
+    lan_ip = (meta.get("lan_ip") or "").strip()
+    if usb_ser and usb_ser in online:
+        return usb_ser, True
+    if ts_ip:
+        for ser in online:
+            if ser.startswith(f"{ts_ip}:"):
+                return ser, False
+    if lan_ip:
+        for ser in online:
+            if ser.startswith(f"{lan_ip}:"):
+                return ser, False
+    if online:
+        return online[0], (":" not in online[0])
+    return None, False
+
+
+def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force: bool = True) -> dict:
+    now = time.time()
+    with _MOBILE_CACHE_LOCK:
+        cached = _MOBILE_TEL_CACHE.get(pname)
+        if not force and cached and (now - cached["ts"]) < 180.0:
+            return dict(cached["data"])
+
+    ep = _probe_mobile_endpoints(pname, meta, mesh_token, force=force)
+    tel: dict = {}
+    if isinstance(ep.get("status_payload"), dict):
+        tel.update(_normalize_status_http_telemetry(ep["status_payload"]))
+        tel["source"] = ep.get("status_service") or "status_http"
+
+    adb_bin = _resolve_pinned_adb()
+    serial, is_usb = _resolve_local_adb_serial_for_peer(meta)
+    if adb_bin and serial:
+        shell_script = (
+            "echo '===MODEL==='; echo \"$(getprop ro.product.model)|Android $(getprop ro.build.version.release)|SDK $(getprop ro.build.version.sdk)\"; "
+            "echo '===BAT==='; dumpsys battery | grep -E 'level:|status:|temperature:|powered:'; "
+            "echo '===PWR==='; dumpsys power | grep -m1 'mWakefulness='; "
+            "echo '===FG==='; dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' || true"
+        )
+        try:
+            proc = subprocess.run(
+                [adb_bin, "-s", serial, "shell", shell_script],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5.5,
+                encoding="utf-8",
+                errors="replace",
+                **_no_window_kwargs(),
+            )
+            if proc.returncode == 0 and proc.stdout:
+                secs: dict[str, str] = {}
+                cur_k = ""
+                for ln in proc.stdout.splitlines():
+                    if ln.startswith("===") and ln.endswith("==="):
+                        cur_k = ln.strip("=")
+                        secs[cur_k] = ""
+                    elif cur_k:
+                        secs[cur_k] += ln + "\n"
+                m_line = secs.get("MODEL", "").strip()
+                if m_line and "|" in m_line:
+                    parts = [x.strip() for x in m_line.split("|")]
+                    if parts[0]:
+                        tel["model"] = parts[0]
+                    if len(parts) > 1 and parts[1]:
+                        tel["android_version"] = " ".join(parts[1:])
+                bat_txt = secs.get("BAT", "")
+                if bat_txt:
+                    m_lvl = re.search(r"level:\s*(\d+)", bat_txt)
+                    if m_lvl:
+                        tel["battery_level"] = int(m_lvl.group(1))
+                    m_tmp = re.search(r"temperature:\s*(\d+)", bat_txt)
+                    if m_tmp:
+                        tel["temp_c"] = round(int(m_tmp.group(1)) / 10.0, 1)
+                    if "Wireless powered: true" in bat_txt:
+                        tel["plugged"], tel["charging"] = "WIRELESS", True
+                    elif "USB powered: true" in bat_txt:
+                        tel["plugged"], tel["charging"] = "USB", True
+                    elif "AC powered: true" in bat_txt:
+                        tel["plugged"], tel["charging"] = "AC", True
+                    else:
+                        tel.setdefault("charging", False)
+                m_wk = re.search(r"mWakefulness=(\w+)", secs.get("PWR", ""))
+                if m_wk:
+                    tel["wakefulness"] = m_wk.group(1)
+                m_fg = re.search(r"([a-zA-Z0-9_.]+\/[a-zA-Z0-9_.$-]+)", secs.get("FG", ""))
+                if m_fg:
+                    tel["foreground"] = m_fg.group(1)
+                tel["adb_serial"] = serial
+                tel["adb_transport"] = "usb" if is_usb else "wireless"
+                tel["source"] = (tel.get("source") + "+adb") if tel.get("source") else "adb"
+        except Exception:
+            pass
+
+    if tel.get("battery_level") is None and ep.get("ssh_ok"):
+        host, ssh_port, _, _ = _mobile_host_and_ports(meta)
+        px_cfg = _load_pixel_cfg()
+        user = (meta.get("termux_user") or px_cfg.get("termux_user") or "").strip()
+        ssh_target = f"{user}@{host}" if user else (meta.get("ssh") or host)
+        ssh_cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-p", str(ssh_port)]
+        mesh_key = Path.home() / ".ssh" / "id_ed25519_mesh"
+        if mesh_key.exists():
+            ssh_cmd.extend(["-i", str(mesh_key)])
+        ssh_cmd.extend([ssh_target, "termux-battery-status 2>/dev/null; echo '---WIFI---'; termux-wifi-connectioninfo 2>/dev/null"])
+        try:
+            proc = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+            if proc.returncode == 0 and proc.stdout:
+                parts = proc.stdout.split("---WIFI---")
+                pay: dict = {}
+                try:
+                    pay["battery"] = json.loads(parts[0].strip())
+                except Exception:
+                    pass
+                if len(parts) > 1:
+                    try:
+                        pay["wifi"] = json.loads(parts[1].strip())
+                    except Exception:
+                        pass
+                tel.update(_normalize_status_http_telemetry(pay))
+                tel["source"] = "termux_ssh"
+        except Exception:
+            pass
+
+    tel["probed_at"] = datetime.now(timezone.utc).isoformat()
+    with _MOBILE_CACHE_LOCK:
+        _MOBILE_TEL_CACHE[pname] = {"ts": time.time(), "data": dict(tel)}
+    return tel
+
+
+def _build_mobile_peer_snapshot(
+    cfg: dict,
+    mesh_token: str,
+    pname: str,
+    meta: dict,
+    desktop_peers: dict[str, dict],
+    ts_by_ip: dict[str, dict],
+    force_endpoints: bool = False,
+) -> dict:
+    host, ssh_port, status_port, portal_port = _mobile_host_and_ports(meta)
+    ts_ip = (meta.get("tailscale_ip") or host or "").strip()
+    ts_info = ts_by_ip.get(ts_ip) or {}
+    ep = _probe_mobile_endpoints(pname, meta, mesh_token, force=force_endpoints)
+
+    usb_hosts: list[str] = []
+    wireless_adb_hosts: list[str] = []
+    scrcpy_hosts: list[str] = []
+    for dname, dp in desktop_peers.items():
+        mlinks = (dp.get("mobile_links") or {}).get(pname)
+        if not isinstance(mlinks, dict):
+            continue
+        if mlinks.get("usb_attached"):
+            usb_hosts.append(dname)
+        if mlinks.get("wireless_adb"):
+            wireless_adb_hosts.append(dname)
+        if mlinks.get("scrcpy_active"):
+            scrcpy_hosts.append(dname)
+
+    with _MOBILE_CACHE_LOCK:
+        tel = dict((_MOBILE_TEL_CACHE.get(pname) or {}).get("data") or {})
+
+    cut_1h = datetime.fromtimestamp(time.time() - 3600, tz=timezone.utc).isoformat()
+    cut_24h = datetime.fromtimestamp(time.time() - 86400, tz=timezone.utc).isoformat()
+    inbound_24h = outbound_24h = last_hour = errors_24h = 0
+    for dp in desktop_peers.values():
+        for ev in dp.get("recent") or []:
+            src = (ev.get("source_peer") or "").lower()
+            dst = (ev.get("target_peer") or "").lower()
+            if src != pname.lower() and dst != pname.lower():
+                continue
+            ts_str = str(ev.get("started_at") or "")
+            if ts_str >= cut_1h:
+                last_hour += 1
+            if ts_str >= cut_24h:
+                if src == pname.lower():
+                    inbound_24h += 1
+                if dst == pname.lower():
+                    outbound_24h += 1
+                if ev.get("status") in ("error", "timeout", "killed"):
+                    errors_24h += 1
+
+    online = bool(usb_hosts or wireless_adb_hosts or ts_info.get("online") or ep.get("ssh_ok") or ep.get("status_http_ok") or ep.get("portal_ok"))
+    rtt_ms = ep.get("status_rtt_ms") if ep.get("status_rtt_ms") is not None else ep.get("ssh_rtt_ms")
+
+    return {
+        "peer": pname,
+        "peer_type": "mobile",
+        "is_self": False,
+        "online": online,
+        "legacy": False,
+        "rtt_ms": rtt_ms,
+        "os": "android",
+        "model": tel.get("model") or meta.get("model") or "Android",
+        "android_version": tel.get("android_version") or "",
+        "tailscale_ip": ts_ip,
+        "tailscale_dns": meta.get("tailscale_dns") or ts_info.get("dns_name") or "",
+        "ssh_alias": meta.get("ssh") or pname,
+        "daemon_version": ep.get("status_service") or "mobile-edge",
+        "uptime_seconds": tel.get("uptime_seconds"),
+        "tailscale": ts_info,
+        "transports": {
+            "usb_hosts": sorted(usb_hosts),
+            "wireless_adb_hosts": sorted(wireless_adb_hosts),
+            "scrcpy_hosts": sorted(scrcpy_hosts),
+            "ssh": bool(ep.get("ssh_ok")),
+            "ssh_port": ssh_port,
+            "status_http": bool(ep.get("status_http_ok")),
+            "status_port": status_port,
+            "status_service": ep.get("status_service"),
+            "portal": bool(ep.get("portal_ok")),
+            "portal_port": portal_port,
+        },
+        "telemetry": tel,
+        "settings": {},
+        "active": [],
+        "recent": [],
+        "stats": {
+            "last_hour": last_hour,
+            "inbound_24h": inbound_24h,
+            "outbound_24h": outbound_24h,
+            "errors_24h": errors_24h,
+        },
+        "ssh": {
+            "active_sessions": [],
+            "connections": [],
+            "recent_logins": [],
+            "termux_sessions": tel.get("ssh_sessions"),
+        },
+        "inbox": [],
+    }
+
+
+def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, meta: dict, args: dict) -> dict:
+    action = (args.get("action") or "").strip().lower()
+    host, ssh_port, status_port, _ = _mobile_host_and_ports(meta)
+    px_cfg = _load_pixel_cfg()
+
+    if action in ("flex_display", "full_mirror"):
+        scrcpy_bin = _resolve_scrcpy()
+        adb_bin = _resolve_pinned_adb()
+        if not scrcpy_bin:
+            return {"ok": False, "error": "scrcpy not found on this workstation"}
+        serial, _ = _resolve_local_adb_serial_for_peer(meta)
+        cmd = [scrcpy_bin]
+        if serial:
+            cmd.extend(["-s", serial])
+        if IS_MACOS:
+            cmd.extend(["--video-codec=h264", "--hwdec=disabled", "--render-driver=opengl"])
+        elif IS_WINDOWS:
+            cmd.extend(["--video-codec=av1"])
+        else:
+            cmd.extend(["--video-codec=h264"])
+        if action == "flex_display":
+            cmd.extend(["--new-display=1920x1080/320", "--no-audio"])
+            pkg = (args.get("app_package") or "").strip()
+            if pkg:
+                cmd.append(f"--start-app={pkg}")
+        else:
+            if args.get("screen_off", True):
+                cmd.append("--turn-screen-off")
+            cmd.append("--stay-awake")
+        env = os.environ.copy()
+        if adb_bin:
+            env["ADB"] = adb_bin
+        popen_kw: dict = {"env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if IS_WINDOWS:
+            popen_kw["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        else:
+            popen_kw["start_new_session"] = True
+        proc = subprocess.Popen(cmd, **popen_kw)
+        return {"ok": True, "action": action, "peer": pname, "pid": proc.pid, "serial": serial or "auto", "host": self_name}
+
+    if action == "ping_notify":
+        title = (args.get("title") or "Peer Mesh Ping").strip()[:80]
+        body = (args.get("body") or f"Ping from {self_name} Mesh Monitor ({datetime.now().strftime('%H:%M:%S')})").strip()[:240]
+        if host:
+            hdrs = _mobile_http_headers(mesh_token)
+            hdrs["Content-Type"] = "application/json; charset=utf-8"
+            payload = json.dumps({"title": title, "body": body, "tag": "mesh-monitor"}).encode("utf-8")
+            for tok_try in (hdrs.get("Authorization"), f"Bearer {mesh_token}"):
+                if not tok_try:
+                    continue
+                try:
+                    h2 = dict(hdrs)
+                    h2["Authorization"] = tok_try
+                    req = urllib.request.Request(f"http://{host}:{status_port}/notify", data=payload, headers=h2, method="POST")
+                    with urllib.request.urlopen(req, timeout=2.5) as resp:
+                        return {"ok": True, "action": action, "transport": "status_http", "status": resp.status, "title": title, "body": body}
+                except Exception:
+                    continue
+        adb_bin = _resolve_pinned_adb()
+        serial, _ = _resolve_local_adb_serial_for_peer(meta)
+        if adb_bin and serial:
+            shell_cmd = f"cmd notification post -S bigtext -t {shlex.quote(title)} mesh-monitor {shlex.quote(body)}"
+            proc = subprocess.run([adb_bin, "-s", serial, "shell", shell_cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+            if proc.returncode == 0:
+                return {"ok": True, "action": action, "transport": "adb", "serial": serial, "title": title, "body": body}
+        if host:
+            user = (meta.get("termux_user") or px_cfg.get("termux_user") or "").strip()
+            ssh_target = f"{user}@{host}" if user else (meta.get("ssh") or host)
+            ssh_cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-p", str(ssh_port)]
+            mesh_key = Path.home() / ".ssh" / "id_ed25519_mesh"
+            if mesh_key.exists():
+                ssh_cmd.extend(["-i", str(mesh_key)])
+            ssh_cmd.extend([ssh_target, f"termux-notification --id meshping --title {shlex.quote(title)} --content {shlex.quote(body)}"])
+            proc = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+            if proc.returncode == 0:
+                return {"ok": True, "action": action, "transport": "termux_ssh", "title": title, "body": body}
+        return {"ok": False, "action": action, "error": "Unable to deliver notification via HTTP status endpoint, ADB, or Termux SSH"}
+
+    if action == "adb_usb_lockdown":
+        adb_bin = _resolve_pinned_adb()
+        serial, _ = _resolve_local_adb_serial_for_peer(meta)
+        if not adb_bin or not serial:
+            return {"ok": False, "action": action, "error": "No local ADB connection to lock down"}
+        proc = subprocess.run([adb_bin, "-s", serial, "usb"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+        return {"ok": proc.returncode == 0, "action": action, "serial": serial, "output": (proc.stdout or proc.stderr or "").strip()}
+
+    if action in ("sleep_screen", "wake_screen"):
+        adb_bin = _resolve_pinned_adb()
+        serial, _ = _resolve_local_adb_serial_for_peer(meta)
+        if not adb_bin or not serial:
+            return {"ok": False, "action": action, "error": "No local ADB connection"}
+        kc = "223" if action == "sleep_screen" else "224"
+        proc = subprocess.run([adb_bin, "-s", serial, "shell", "input", "keyevent", kc], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+        return {"ok": proc.returncode == 0, "action": action, "serial": serial}
+
+    raise ValueError(f"Unsupported mobile action '{action}'")
+
+
 def _fetch_peer_snapshot(
     cfg: dict,
     token: str,
@@ -398,7 +1068,7 @@ def _fetch_peer_snapshot(
         recent = []
         for ev in act.get("recent") or []:
             ev_copy = dict(ev)
-            ev_copy["target_peer"] = pname
+            ev_copy["target_peer"] = ev_copy.get("target_peer") or pname
             if len(ev_copy.get("stdout_preview") or "") > 2500:
                 ev_copy["stdout_preview"] = ev_copy["stdout_preview"][:2500] + "\n...[truncated in preview]"
             if len(ev_copy.get("stderr_preview") or "") > 1500:
@@ -407,11 +1077,12 @@ def _fetch_peer_snapshot(
         active = []
         for job in act.get("active") or []:
             j_copy = dict(job)
-            j_copy["target_peer"] = pname
+            j_copy["target_peer"] = j_copy.get("target_peer") or pname
             active.append(j_copy)
 
         return {
             "peer": pname,
+            "peer_type": "desktop",
             "is_self": pname == self_name,
             "online": True,
             "legacy": False,
@@ -425,10 +1096,10 @@ def _fetch_peer_snapshot(
             "recent": recent,
             "stats": act.get("stats") or {},
             "ssh": act.get("ssh") or {"active_sessions": [], "connections": [], "recent_logins": []},
+            "mobile_links": act.get("mobile_links") or {},
             "inbox": inbox_msgs,
         }
     except Exception as exc:
-        # Check if legacy v1.0 daemon is running (/v1/status works, /v1/activity 404s)
         if "HTTP 404" in str(exc):
             try:
                 st = _http_call(
@@ -444,6 +1115,7 @@ def _fetch_peer_snapshot(
                 )
                 return {
                     "peer": pname,
+                    "peer_type": "desktop",
                     "is_self": pname == self_name,
                     "online": True,
                     "legacy": True,
@@ -457,12 +1129,14 @@ def _fetch_peer_snapshot(
                     "recent": [],
                     "stats": {},
                     "ssh": {"active_sessions": [], "connections": [], "recent_logins": []},
+                    "mobile_links": st.get("mobile_links") or {},
                     "inbox": [],
                 }
             except Exception:
                 pass
         return {
             "peer": pname,
+            "peer_type": "desktop",
             "is_self": pname == self_name,
             "online": False,
             "legacy": False,
@@ -472,6 +1146,7 @@ def _fetch_peer_snapshot(
             "recent": [],
             "stats": {},
             "ssh": {"active_sessions": [], "connections": [], "recent_logins": []},
+            "mobile_links": {},
             "inbox": [],
         }
 
@@ -484,16 +1159,26 @@ def build_monitor_snapshot(
     include_ssh: bool = True,
     category: str = "",
     hide_noise: bool = False,
+    force_mobile: bool = False,
 ) -> dict:
     self_name = cfg.get("self") or socket.gethostname()
-    peers_list = _daemon_peers(cfg)
-    selected = peers_list
+    desktop_list = _daemon_peers(cfg)
+    mobile_list = _mobile_peers(cfg)
+
+    selected_desktop = desktop_list
+    selected_mobile = mobile_list
     if target and target not in ("all", "both"):
         pname, meta = _resolve_peer(cfg, target)
-        selected = [(pname, meta)]
+        if (meta.get("os") or "").lower() == "android":
+            selected_desktop = desktop_list
+            selected_mobile = [(pname, meta)]
+        else:
+            selected_desktop = [(pname, meta)]
+            selected_mobile = []
 
-    peers_data = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(selected))) as pool:
+    desktop_data: dict[str, dict] = {}
+    ts_by_ip: dict[str, dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(selected_desktop) + 1)) as pool:
         futs = {
             pool.submit(
                 _fetch_peer_snapshot,
@@ -506,22 +1191,65 @@ def build_monitor_snapshot(
                 category,
                 hide_noise,
             ): pname
-            for pname, meta in selected
+            for pname, meta in selected_desktop
         }
+        ts_fut = pool.submit(_get_tailscale_by_ip, force_mobile) if selected_mobile else None
         for fut in concurrent.futures.as_completed(futs):
             pname = futs[fut]
             try:
-                peers_data[pname] = fut.result()
+                desktop_data[pname] = fut.result()
             except Exception as exc:
-                peers_data[pname] = {"peer": pname, "online": False, "error": str(exc), "active": [], "recent": []}
+                desktop_data[pname] = {"peer": pname, "peer_type": "desktop", "online": False, "error": str(exc), "active": [], "recent": [], "mobile_links": {}}
+        if ts_fut is not None:
+            try:
+                ts_by_ip = ts_fut.result()
+            except Exception:
+                ts_by_ip = {}
 
-    # Order self first, then alphabetical
-    ordered = {}
-    if self_name in peers_data:
-        ordered[self_name] = peers_data[self_name]
-    for k in sorted(peers_data.keys()):
+    mobile_data: dict[str, dict] = {}
+    if selected_mobile:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(selected_mobile))) as pool:
+            mfuts = {
+                pool.submit(
+                    _build_mobile_peer_snapshot,
+                    cfg,
+                    token,
+                    pname,
+                    meta,
+                    desktop_data,
+                    ts_by_ip,
+                    force_mobile,
+                ): pname
+                for pname, meta in selected_mobile
+            }
+            for fut in concurrent.futures.as_completed(mfuts):
+                pname = mfuts[fut]
+                try:
+                    mobile_data[pname] = fut.result()
+                except Exception as exc:
+                    mobile_data[pname] = {
+                        "peer": pname,
+                        "peer_type": "mobile",
+                        "os": "android",
+                        "online": False,
+                        "error": str(exc),
+                        "active": [],
+                        "recent": [],
+                        "transports": {},
+                        "telemetry": {},
+                        "stats": {},
+                        "ssh": {"active_sessions": [], "connections": [], "recent_logins": []},
+                        "inbox": [],
+                    }
+
+    ordered: dict[str, dict] = {}
+    if self_name in desktop_data:
+        ordered[self_name] = desktop_data[self_name]
+    for k in sorted(desktop_data.keys()):
         if k not in ordered:
-            ordered[k] = peers_data[k]
+            ordered[k] = desktop_data[k]
+    for k in sorted(mobile_data.keys()):
+        ordered[k] = mobile_data[k]
 
     total_active = sum(len(p.get("active") or []) for p in ordered.values())
     total_ssh = sum(len((p.get("ssh") or {}).get("active_sessions") or []) for p in ordered.values())
@@ -716,6 +1444,39 @@ TOOLS = [
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
+    {
+        "name": "peer_mobile_probe",
+        "description": "Run an on-demand battery-safe deep telemetry probe on an Android mobile edge peer configured in peers.json (checks Tailscale, USB/wireless ADB, SSH :8022, HTTP :1821 /status, Portal :8080, battery %, Wi-Fi SSID, wakefulness, and foreground app).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "peer": {"type": "string", "description": "Android peer name from peers.json (defaults to first configured Android peer)."},
+                "force": {"type": "boolean", "description": "Bypass cache and perform a live probe now (default true)."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "peer_mobile_action",
+        "description": "Execute a quick Mesh Monitor action for an Android mobile edge peer: flex_display, full_mirror, ping_notify, adb_usb_lockdown, sleep_screen, or wake_screen.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "peer": {"type": "string", "description": "Android peer name from peers.json (defaults to first configured Android peer)."},
+                "action": {
+                    "type": "string",
+                    "enum": ["flex_display", "full_mirror", "ping_notify", "adb_usb_lockdown", "sleep_screen", "wake_screen"],
+                    "description": "Quick mobile action to run.",
+                },
+                "title": {"type": "string", "description": "Optional notification title for ping_notify."},
+                "body": {"type": "string", "description": "Optional notification body for ping_notify."},
+                "app_package": {"type": "string", "description": "Optional Android package name for flex_display."},
+                "screen_off": {"type": "boolean", "description": "Keep phone screen off during full_mirror (default true)."},
+            },
+            "required": ["action"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
 ]
 
 
@@ -730,6 +1491,29 @@ def _load_ui_html() -> str:
 def _probe_peer_for_list(cfg: dict, token: str, self_name: str, pname: str, meta: dict) -> tuple[str, dict]:
     if not isinstance(meta, dict):
         return pname, {"online": False, "is_self": pname == self_name, "error": "invalid peer entry"}
+    if (meta.get("os") or "").lower() == "android":
+        ep = _probe_mobile_endpoints(pname, meta, token, force=False)
+        ts_map = _get_tailscale_by_ip(force=False)
+        ts_info = ts_map.get((meta.get("tailscale_ip") or "").strip()) or {}
+        adb_ser, is_usb = _resolve_local_adb_serial_for_peer(meta)
+        online = bool(adb_ser or ts_info.get("online") or ep.get("ssh_ok") or ep.get("status_http_ok") or ep.get("portal_ok"))
+        return pname, {
+            "online": online,
+            "peer_type": "mobile",
+            "is_self": False,
+            "os": "android",
+            "model": meta.get("model") or "Android",
+            "rtt_ms": ep.get("status_rtt_ms") if ep.get("status_rtt_ms") is not None else ep.get("ssh_rtt_ms"),
+            "transports": {
+                "usb": is_usb,
+                "adb_serial": adb_ser,
+                "tailscale_online": bool(ts_info.get("online")),
+                "tailscale_direct": bool(ts_info.get("direct")),
+                "ssh": bool(ep.get("ssh_ok")),
+                "status_http": bool(ep.get("status_http_ok")),
+                "portal": bool(ep.get("portal_ok")),
+            },
+        }
     if pname != self_name and not (meta.get("url") or "").strip():
         return pname, {
             "online": False,
@@ -773,10 +1557,27 @@ def handle_tool(name: str, args: dict) -> dict:
     if name == "open_mesh_monitor":
         target = (args.get("target") or "all").strip()
         limit = max(10, min(int(args.get("limit") or 60), 150))
-        snap = build_monitor_snapshot(cfg, token, target=target, limit=limit, include_ssh=True)
+        force_mobile = bool(args.get("force_mobile", False))
+        snap = build_monitor_snapshot(cfg, token, target=target, limit=limit, include_ssh=True, force_mobile=force_mobile)
         lines = []
         for pname, pinfo in snap["peers"].items():
-            if not pinfo.get("online"):
+            if pinfo.get("peer_type") == "mobile":
+                tr = pinfo.get("transports") or {}
+                tel = pinfo.get("telemetry") or {}
+                chips = []
+                if tr.get("usb_hosts"):
+                    chips.append("USB@" + ",".join(tr["usb_hosts"]))
+                if tr.get("ssh"):
+                    chips.append("SSH")
+                if tr.get("status_http"):
+                    chips.append(f":{tr.get('status_port', 1821)}")
+                if tr.get("portal"):
+                    chips.append("Portal")
+                bat = f", {tel['battery_level']}%" if tel.get("battery_level") is not None else ""
+                rtt_s = f", {pinfo['rtt_ms']}ms" if pinfo.get("rtt_ms") is not None else ""
+                state = "online" if pinfo.get("online") else "offline"
+                lines.append(f"{pname} (Android {state}{rtt_s}{bat}): {' · '.join(chips) or 'passive'}")
+            elif not pinfo.get("online"):
                 lines.append(f"{pname}: offline ({pinfo.get('error', 'unreachable')})")
             else:
                 lines.append(
@@ -789,6 +1590,29 @@ def handle_tool(name: str, args: dict) -> dict:
             "content": [{"type": "text", "text": "Mesh Monitor live snapshot:\n" + "\n".join(lines)}],
             "structuredContent": snap,
         }
+
+    if name == "peer_mobile_probe":
+        mobiles = _mobile_peers(cfg)
+        if not mobiles:
+            raise ValueError("No Android mobile peer configured in ~/.config/antigravity-mesh/peers.json")
+        req_peer = (args.get("peer") or "").strip()
+        pname, meta = _resolve_peer(cfg, req_peer) if req_peer else mobiles[0]
+        force = bool(args.get("force", True))
+        tel = _deep_probe_mobile(cfg, token, pname, meta, force=force)
+        snap = build_monitor_snapshot(cfg, token, target="all", limit=60, include_ssh=True, force_mobile=False)
+        return {
+            "content": [{"type": "text", "text": json.dumps({"ok": True, "peer": pname, "telemetry": tel}, indent=2, ensure_ascii=False)}],
+            "structuredContent": snap,
+        }
+
+    if name == "peer_mobile_action":
+        mobiles = _mobile_peers(cfg)
+        if not mobiles:
+            raise ValueError("No Android mobile peer configured in ~/.config/antigravity-mesh/peers.json")
+        req_peer = (args.get("peer") or "").strip()
+        pname, meta = _resolve_peer(cfg, req_peer) if req_peer else mobiles[0]
+        res = _run_mobile_action(cfg, token, self_name, pname, meta, args)
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
 
     if name == "peer_activity":
         target = (args.get("peer") or self_name).strip()

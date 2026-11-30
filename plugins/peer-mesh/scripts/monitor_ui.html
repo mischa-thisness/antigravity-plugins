@@ -73,7 +73,18 @@
   .p-warn { background: var(--warn-soft); color: #fcd34d; }
   .p-err { background: var(--err-soft); color: #fca5a5; }
   .p-purple { background: var(--purple-soft); color: #e9d5ff; }
+  .p-pixel { background: rgba(20,184,166,0.18); color: #5eead4; }
   .p-dim { background: rgba(148,163,184,0.12); color: #94a3b8; }
+
+  .chip-row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+  .chip { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: rgba(148,163,184,0.1); color: #64748b; border: 1px solid rgba(148,163,184,0.16); }
+  .chip.up { background: rgba(16,185,129,0.14); color: #6ee7b7; border-color: rgba(16,185,129,0.34); }
+  .chip.live { background: rgba(20,184,166,0.2); color: #5eead4; border-color: rgba(20,184,166,0.45); }
+
+  .mobile-panel { background: linear-gradient(180deg, rgba(20,184,166,0.09), var(--surface)); border: 1px solid rgba(20,184,166,0.38); border-radius: 10px; padding: 10px 12px; margin-bottom: 11px; }
+  .mobile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .tel-grid { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .mobile-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 
   .section-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 8px 0 6px; display: flex; align-items: center; justify-content: space-between; }
   .idle-bar { background: var(--surface); border: 1px dashed var(--border); border-radius: 9px; padding: 8px 12px; color: var(--muted); font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
@@ -113,11 +124,12 @@
         </select>
       </label>
       <button id="autoBtn" class="btn-ghost active" onclick="toggleAuto()">Live 2s/8s</button>
-      <button class="btn-ghost" onclick="refreshNow()">Refresh</button>
+      <button class="btn-ghost" onclick="refreshNow(true)">Refresh</button>
     </div>
   </div>
 
   <div id="peerGrid" class="peer-grid"></div>
+  <div id="mobilePanel" style="display:none;"></div>
 
   <div class="tabs">
     <button class="tab active" onclick="switchTab('activity', this)">Live &amp; Activity</button>
@@ -143,6 +155,7 @@
         <option value="">All Categories</option>
         <option value="agent-exec">agent-exec</option>
         <option value="agent-ask">agent-ask</option>
+        <option value="pixel-bridge">pixel-bridge</option>
         <option value="plugin-sync">plugin-sync</option>
         <option value="utility">utility</option>
         <option value="file-io">file-io</option>
@@ -298,6 +311,14 @@ document.addEventListener("click", (ev) => {
     if (peer && jid) cancelJob(peer, jid);
     return;
   }
+  const mobBtn = ev.target.closest("[data-mobile-action]");
+  if (mobBtn) {
+    ev.stopPropagation();
+    const peer = mobBtn.getAttribute("data-mobile-peer") || "";
+    const act = mobBtn.getAttribute("data-mobile-action") || "";
+    if (peer && act) runMobileAction(peer, act, mobBtn);
+    return;
+  }
   const peerCard = ev.target.closest("[data-select-peer]");
   if (peerCard) {
     selectPeer(peerCard.getAttribute("data-select-peer") || "all");
@@ -349,6 +370,7 @@ function fmtUptime(sec) {
 function hostPill(name) {
   const n = String(name || "");
   const low = n.toLowerCase();
+  if (low.includes("pixel") || low.includes("android") || low.includes("phone")) return `<span class="pill p-pixel">${esc(n)}</span>`;
   if (low.includes("mac") || low.includes("darwin") || low.includes("osx")) return `<span class="pill p-mac">${esc(n)}</span>`;
   if (low.includes("linux") || low.includes("server")) return `<span class="pill p-ok">${esc(n)}</span>`;
   if (low.includes("win")) return `<span class="pill p-win">${esc(n)}</span>`;
@@ -357,6 +379,7 @@ function hostPill(name) {
 
 function catPill(cat) {
   const c = String(cat || "other");
+  if (c === "pixel-bridge") return `<span class="pill p-pixel">${esc(c)}</span>`;
   if (c === "agent-exec") return `<span class="pill p-win">${esc(c)}</span>`;
   if (c === "agent-ask") return `<span class="pill p-purple">${esc(c)}</span>`;
   if (c === "plugin-sync" || c === "utility") return `<span class="pill p-warn">${esc(c)}</span>`;
@@ -370,10 +393,22 @@ function statusPill(status, rc) {
   return `<span class="pill p-err">${esc((status || "err").toUpperCase())}${rc != null ? " rc=" + rc : ""}</span>`;
 }
 
+let mobileStatusNote = "";
+
+function isMobilePeer(p) {
+  return Boolean(p && (p.peer_type === "mobile" || String(p.os || "").toLowerCase() === "android"));
+}
+
+function desktopPeersList() {
+  return Object.values(snapData.peers || {}).filter(p => !isMobilePeer(p));
+}
+
 function activePeersList() {
   const peers = snapData.peers || {};
   if (selectedPeer === "all") return Object.values(peers);
-  return peers[selectedPeer] ? [peers[selectedPeer]] : Object.values(peers);
+  const chosen = peers[selectedPeer];
+  if (chosen && isMobilePeer(chosen)) return desktopPeersList();
+  return chosen ? [chosen] : Object.values(peers);
 }
 
 function selectPeer(name) {
@@ -442,7 +477,8 @@ function renderPeerGrid() {
       : `Idle · ${peers.filter(p => p.online).length}/${peers.length} Peers Online`;
 
   const selfPeer = (snapData.peers || {})[snapData.self];
-  const hudTarget = (selectedPeer !== "all" && snapData.peers[selectedPeer]) ? snapData.peers[selectedPeer] : selfPeer;
+  const selObj = selectedPeer !== "all" ? (snapData.peers || {})[selectedPeer] : null;
+  const hudTarget = (selObj && !isMobilePeer(selObj)) ? selObj : selfPeer;
   if (hudTarget && hudTarget.settings && hudTarget.settings.notify_mode) {
     document.getElementById("hudSelect").value = hudTarget.settings.notify_mode;
   }
@@ -461,6 +497,55 @@ function renderPeerGrid() {
   `;
 
   for (const p of peers) {
+    if (isMobilePeer(p)) {
+      const tr = p.transports || {};
+      const tel = p.telemetry || {};
+      const st = p.stats || {};
+      const ts = p.tailscale || {};
+      const dotCls = !p.online ? "dot off" : ((tr.scrcpy_hosts || []).length ? "dot busy" : "dot");
+      const batTxt = tel.battery_level != null ? `${tel.battery_level}%${tel.charging ? "⚡" : ""}` : "";
+      const rightBadge = !p.online
+        ? `<span class="pill p-err">OFFLINE</span>`
+        : (p.rtt_ms != null
+          ? `<span class="pill p-pixel">${batTxt ? esc(batTxt) + " · " : ""}${p.rtt_ms}ms</span>`
+          : `<span class="pill p-pixel">${batTxt ? esc(batTxt) : ((tr.usb_hosts || []).length ? "USB" : "ONLINE")}</span>`);
+
+      const chips = [];
+      if ((tr.usb_hosts || []).length) {
+        chips.push(`<span class="chip live">USB @${esc(tr.usb_hosts.join(","))}</span>`);
+      } else if ((tr.wireless_adb_hosts || []).length) {
+        chips.push(`<span class="chip up">ADB Wi-Fi</span>`);
+      }
+      if (ts.online) {
+        chips.push(`<span class="chip up">${ts.direct ? "TS Direct" : ("DERP" + (ts.relay ? ":" + esc(ts.relay) : ""))}</span>`);
+      }
+      chips.push(`<span class="chip ${tr.ssh ? "up" : ""}">SSH :${esc(tr.ssh_port || 8022)}</span>`);
+      chips.push(`<span class="chip ${tr.status_http ? "up" : ""}">Status :${esc(tr.status_port || 1821)}</span>`);
+      if (tr.portal) chips.push(`<span class="chip up">Portal</span>`);
+      if ((tr.scrcpy_hosts || []).length) chips.push(`<span class="chip live">scrcpy LIVE</span>`);
+
+      html += `
+        <div class="peer-card ${selectedPeer === p.peer ? "selected" : ""}" data-select-peer="${esc(p.peer)}">
+          <div class="peer-top">
+            <div class="peer-name">
+              <span class="${dotCls}"></span>
+              ${esc(p.peer)}
+              <span class="pill p-pixel">ANDROID</span>
+            </div>
+            ${rightBadge}
+          </div>
+          <div class="peer-meta">
+            <span>${esc(p.model || "Android")}</span>
+            ${tel.wifi_ssid ? `<span>Wi-Fi: ${esc(tel.wifi_ssid)}</span>` : ""}
+            <span>1h: ${st.last_hour || 0}</span>
+            <span>24h: ${st.inbound_24h || 0}↑ / ${st.outbound_24h || 0}↓</span>
+          </div>
+          <div class="chip-row">${chips.join("")}</div>
+        </div>
+      `;
+      continue;
+    }
+
     const actCnt = (p.active || []).length;
     const sshCnt = ((p.ssh && p.ssh.active_sessions) || []).length;
     const st = p.stats || {};
@@ -488,6 +573,61 @@ function renderPeerGrid() {
     `;
   }
   document.getElementById("peerGrid").innerHTML = html;
+}
+
+function renderMobilePanel() {
+  const el = document.getElementById("mobilePanel");
+  if (!el) return;
+  const chosen = selectedPeer !== "all" ? (snapData.peers || {})[selectedPeer] : null;
+  if (!chosen || !isMobilePeer(chosen)) {
+    el.style.display = "none";
+    el.innerHTML = "";
+    return;
+  }
+
+  const tel = chosen.telemetry || {};
+  const tr = chosen.transports || {};
+  const telItems = [];
+  if (tel.battery_level != null) {
+    const ch = tel.plugged ? ` (${tel.plugged})` : (tel.charging ? " (Charging)" : "");
+    const tmp = tel.temp_c != null ? ` · ${tel.temp_c}°C` : "";
+    telItems.push(`<span>Battery: <strong>${esc(tel.battery_level)}%${esc(ch)}${esc(tmp)}</strong></span>`);
+  }
+  if (tel.wakefulness) telItems.push(`<span>Power: <strong>${esc(tel.wakefulness)}</strong></span>`);
+  if (tel.wifi_ssid) telItems.push(`<span>Wi-Fi: <strong>${esc(tel.wifi_ssid)}</strong>${tel.wifi_rssi != null ? ` (${esc(tel.wifi_rssi)}dBm)` : ""}</span>`);
+  if (chosen.tailscale_ip) telItems.push(`<span>Tailscale: <code>${esc(chosen.tailscale_ip)}</code></span>`);
+  if (tel.foreground) telItems.push(`<span>App: <code>${esc(tel.foreground)}</code></span>`);
+  if (tel.probed_at) {
+    telItems.push(`<span>Probed ${fmtTime(tel.probed_at)}${tel.source ? " via " + esc(tel.source) : ""}</span>`);
+  } else {
+    telItems.push(`<span>Passive mode (click <strong>Deep Probe</strong> for battery, Wi-Fi &amp; foreground app telemetry)</span>`);
+  }
+
+  const sshAlias = chosen.ssh_alias || chosen.peer;
+  el.style.display = "block";
+  el.innerHTML = `
+    <div class="mobile-panel">
+      <div class="mobile-head">
+        <div class="job-badges">
+          <span class="pill p-pixel">MOBILE EDGE PEER</span>
+          <strong>${esc(chosen.model || chosen.peer)}</strong>
+          ${chosen.android_version ? `<span class="pill">${esc(chosen.android_version)}</span>` : ""}
+          ${(tr.usb_hosts || []).length ? `<span class="pill p-ok">USB @ ${esc(tr.usb_hosts.join(", "))}</span>` : ""}
+          ${tr.status_service ? `<span class="pill">${esc(tr.status_service)}</span>` : ""}
+        </div>
+        <span id="mobileActionStatus" class="pill ${mobileStatusNote ? "p-pixel" : "p-dim"}">${esc(mobileStatusNote || "Battery-safe 60s cache")}</span>
+      </div>
+      <div class="tel-grid">${telItems.join("")}</div>
+      <div class="mobile-actions">
+        <button class="btn" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="probe">⟳ Deep Probe</button>
+        <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="flex_display">▣ Flex Display</button>
+        <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="full_mirror">Full Mirror</button>
+        <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="ping_notify">Ping Shade</button>
+        <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="adb_usb_lockdown" title="Public Wi-Fi kill-switch (adb usb)">ADB USB Lockdown</button>
+        <button class="btn-ghost" data-copy="ssh ${esc(sshAlias)}">Copy ssh ${esc(sshAlias)}</button>
+      </div>
+    </div>
+  `;
 }
 
 function renderActivity() {
@@ -542,9 +682,22 @@ function renderActivity() {
   const catF = document.getElementById("catFilter").value;
   const srcF = document.getElementById("srcFilter").value;
 
+  const chosenObj = selectedPeer !== "all" ? (snapData.peers || {})[selectedPeer] : null;
+  const filterByMobile = Boolean(chosenObj && isMobilePeer(chosenObj));
+
   let events = [];
+  const seenIds = new Set();
   for (const p of plist) {
-    for (const ev of (p.recent || [])) events.push(ev);
+    for (const ev of (p.recent || [])) {
+      if (ev.id && seenIds.has(ev.id)) continue;
+      if (ev.id) seenIds.add(ev.id);
+      if (filterByMobile) {
+        const sp = String(ev.source_peer || "").toLowerCase();
+        const tp = String(ev.target_peer || "").toLowerCase();
+        if (sp !== selectedPeer.toLowerCase() && tp !== selectedPeer.toLowerCase()) continue;
+      }
+      events.push(ev);
+    }
   }
   events.sort((a, b) => String(b.started_at || "").localeCompare(String(a.started_at || "")));
 
@@ -678,6 +831,7 @@ function renderInbox() {
 function renderAll() {
   populateCallerFilter();
   renderPeerGrid();
+  renderMobilePanel();
   renderActivity();
   renderSsh();
   renderInbox();
@@ -692,18 +846,49 @@ function hydrate(data) {
   renderAll();
 }
 
-async function refreshNow() {
+async function refreshNow(forceMobile = false) {
   if (inFlightRefresh) return;
   inFlightRefresh = true;
   try {
     const res = await rpcSend("tools/call", {
       name: "open_mesh_monitor",
-      arguments: { target: "all", limit: 60 }
+      arguments: { target: "all", limit: 60, force_mobile: Boolean(forceMobile) }
     });
     if (res && res.structuredContent) hydrate(res.structuredContent);
   } catch (e) {
   } finally {
     inFlightRefresh = false;
+  }
+}
+
+async function runMobileAction(peer, action, btn) {
+  const orig = btn ? btn.textContent : "";
+  if (btn) btn.disabled = true;
+  mobileStatusNote = action === "probe" ? "Probing device…" : `Running ${action}…`;
+  renderMobilePanel();
+  try {
+    if (action === "probe") {
+      const res = await rpcSend("tools/call", { name: "peer_mobile_probe", arguments: { peer, force: true } });
+      mobileStatusNote = "Deep probe complete ✓";
+      if (res && res.structuredContent) hydrate(res.structuredContent);
+    } else {
+      const res = await rpcSend("tools/call", { name: "peer_mobile_action", arguments: { peer, action } });
+      let summary = `${action} sent ✓`;
+      try {
+        const txt = res && res.content && res.content[0] && res.content[0].text;
+        const parsed = txt ? JSON.parse(txt) : null;
+        if (parsed && parsed.ok === false) summary = `Error: ${parsed.error || "failed"}`;
+        else if (parsed && parsed.transport) summary = `${action} ✓ (${parsed.transport})`;
+        else if (parsed && parsed.pid) summary = `${action} launched (PID ${parsed.pid})`;
+      } catch (e) {}
+      mobileStatusNote = summary;
+      await refreshNow(false);
+    }
+  } catch (e) {
+    mobileStatusNote = `Failed: ${e && e.message ? e.message : "error"}`;
+    renderMobilePanel();
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
   }
 }
 
@@ -716,7 +901,8 @@ async function cancelJob(peer, jobId) {
 
 async function updateHudSetting() {
   const mode = document.getElementById("hudSelect").value;
-  const target = selectedPeer !== "all" ? selectedPeer : snapData.self;
+  const selObj = selectedPeer !== "all" ? (snapData.peers || {})[selectedPeer] : null;
+  const target = (selObj && !isMobilePeer(selObj)) ? selectedPeer : snapData.self;
   try {
     await rpcSend("tools/call", { name: "peer_monitor_settings", arguments: { peer: target, notify_mode: mode } });
     await refreshNow();
@@ -756,7 +942,7 @@ function reportSize() {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Peer Mesh Live Monitor", version: "2.1.0" },
+      appInfo: { name: "Peer Mesh Live Monitor", version: "2.2.0" },
       appCapabilities: {}
     });
     if (init && init.hostContext) applyStyles(init.hostContext);

@@ -64,6 +64,8 @@ BLUE = "\033[34m"
 def _c_host(name: str) -> str:
     n = str(name or "?")
     low = n.lower()
+    if "pixel" in low or "android" in low or "phone" in low:
+        return f"{GREEN}{BOLD}{n}{RESET}"
     if "mac" in low or "darwin" in low or "osx" in low:
         return f"{MAGENTA}{BOLD}{n}{RESET}"
     if "win" in low:
@@ -143,17 +145,18 @@ def _print_event_line(target: str, ev: dict, *, prefix: str = "", interactive: b
         return
     ts = _fmt_local_time(ev.get("started_at") or ev.get("finished_at"))
     src = ev.get("source_peer", "?")
+    dst = ev.get("target_peer") or target
     kind = (ev.get("kind") or "?").upper()
     client = ev.get("client") or ""
     dur = _fmt_dur(ev.get("duration_ms") if ev.get("duration_ms") is not None else ev.get("elapsed_ms"))
     summ = (ev.get("summary") or "").replace("\r", " ").replace("\n", " ↵ ")
     if len(summ) > 160:
         summ = summ[:157] + "..."
-    tag_col = DIM if cat in NOISE_CATS else BLUE
+    tag_col = DIM if cat in NOISE_CATS else (GREEN if cat == "pixel-bridge" else BLUE)
     with PRINT_LOCK:
         print(
             f"{DIM}{ts}{RESET} {prefix}"
-            f"{_c_host(src)} → {_c_host(target)} "
+            f"{_c_host(src)} → {_c_host(dst)} "
             f"{tag_col}[{kind}/{cat}]{RESET} "
             f"{_c_status(ev.get('status', ''), ev.get('returncode'))} "
             f"{DIM}{dur} ({client}){RESET}\n"

@@ -24,6 +24,7 @@ v2.1.0 Observability, Security & Cross-Platform Parity:
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -44,7 +45,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-DAEMON_VERSION = "2.1.0"
+DAEMON_VERSION = "2.2.0"
 IS_WINDOWS = os.name == "nt"
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
 TOKEN_FILE = CONFIG_DIR / "token"
@@ -52,6 +53,7 @@ PEERS_FILE = CONFIG_DIR / "peers.json"
 INBOX_FILE = CONFIG_DIR / "inbox.jsonl"
 ACTIVITY_DB = CONFIG_DIR / "activity.db"
 SETTINGS_FILE = CONFIG_DIR / "monitor_settings.json"
+PIXEL_AUDIT_FILE = Path.home() / ".local" / "state" / "pixel-bridge" / "audit.jsonl"
 PLUGINS_DIR = Path.home() / ".gemini" / "config" / "plugins"
 GEMINI_CONFIG = Path.home() / ".gemini" / "config" / "config.json"
 
@@ -81,6 +83,7 @@ HUD_LOCK = threading.Lock()
 SETTINGS_LOCK = threading.Lock()
 CONFIG_FILE_LOCK = threading.Lock()
 INBOX_LOCK = threading.Lock()
+MOBILE_CACHE_LOCK = threading.Lock()
 SHUTDOWN_EVENT = threading.Event()
 
 ACTIVE_JOBS: dict[str, dict] = {}
@@ -88,6 +91,8 @@ SSE_SUBSCRIBERS: set[queue.Queue] = set()
 SSH_CACHE: dict = {"ts": 0.0, "data": {"active_sessions": [], "connections": [], "recent_logins": [], "error": None}}
 MAC_SSH_LOG_CACHE: dict = {"ts": 0.0, "logins": []}
 LINUX_SSH_LOG_CACHE: dict = {"ts": 0.0, "logins": []}
+MOBILE_LINKS_CACHE: dict = {"ts": 0.0, "data": {}}
+PIXEL_AUDIT_CACHE: dict = {"mtime_ns": 0, "size": -1, "events": []}
 LAST_HUD_TS = 0.0
 DB_CONN: sqlite3.Connection | None = None
 _DB_INSERT_COUNT = 0
@@ -617,6 +622,8 @@ def _classify_event(kind: str, client: str, text_blob: str) -> str:
     util_keywords = ("betterdisplay", "displayplacer", *extra_util)
     if (extra_util and cl in extra_util) or any(k in low for k in util_keywords):
         return "utility"
+    if kind == "pixel" or cl == "pixel-bridge":
+        return "pixel-bridge"
     if cl == "beeper-bridge" or "beeper" in low:
         return "beeper"
     if cl == "media-arr" or any(k in low for k in ("radarr", "sonarr", "prowlarr", "jellyseerr", "jellyfin", "transmission")):
@@ -1410,6 +1417,211 @@ def _list_plugins() -> list[dict]:
     return items
 
 
+# ---------------------------------------------------------------------------
+# Mobile Edge Peer Attachment & Local Pixel-Bridge Audit Aggregator (v2.2.0)
+# ---------------------------------------------------------------------------
+
+def _android_peers_cfg() -> dict[str, dict]:
+    cfg = _load_peers_cfg()
+    out: dict[str, dict] = {}
+    for pname, meta in (cfg.get("peers") or {}).items():
+        if isinstance(meta, dict) and (meta.get("os") or "").lower() == "android":
+            out[pname] = meta
+    return out
+
+
+def _resolve_pinned_adb() -> str | None:
+    if IS_WINDOWS:
+        local_app = os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
+        candidates = [
+            Path(local_app) / "Microsoft" / "WinGet" / "Links" / "adb.exe",
+            Path(local_app) / "Android" / "Sdk" / "platform-tools" / "adb.exe",
+        ]
+        wg_pkgs = Path(local_app) / "Microsoft" / "WinGet" / "Packages"
+        if wg_pkgs.is_dir():
+            for hit in wg_pkgs.glob("Google.PlatformTools*/platform-tools/adb.exe"):
+                if hit.is_file():
+                    candidates.insert(1, hit)
+                    break
+        for c in candidates:
+            if c.is_file():
+                return str(c)
+        return shutil.which("adb.exe") or shutil.which("adb")
+    if platform.system() == "Darwin" and Path("/opt/homebrew/bin/adb").is_file():
+        return "/opt/homebrew/bin/adb"
+    return shutil.which("adb")
+
+
+def _is_scrcpy_running() -> bool:
+    try:
+        if IS_WINDOWS:
+            res = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq scrcpy.exe", "/NH"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                encoding="utf-8",
+                errors="replace",
+                **_no_window_kwargs(),
+            )
+            return "scrcpy.exe" in (res.stdout or "").lower()
+        res = subprocess.run(
+            ["pgrep", "-x", "scrcpy"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _inspect_mobile_links() -> dict[str, dict]:
+    android_peers = _android_peers_cfg()
+    if not android_peers:
+        return {}
+    now = time.time()
+    with MOBILE_CACHE_LOCK:
+        if now - MOBILE_LINKS_CACHE["ts"] < 15.0:
+            return dict(MOBILE_LINKS_CACHE["data"])
+
+    online_serials: list[str] = []
+    adb_bin = _resolve_pinned_adb()
+    if adb_bin:
+        try:
+            res = subprocess.run(
+                [adb_bin, "devices"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=2.5,
+                encoding="utf-8",
+                errors="replace",
+                **_no_window_kwargs(),
+            )
+            if res.returncode == 0:
+                for ln in (res.stdout or "").splitlines()[1:]:
+                    parts = ln.strip().split()
+                    if len(parts) >= 2 and parts[1] == "device":
+                        online_serials.append(parts[0])
+        except Exception:
+            pass
+
+    scrcpy_active = _is_scrcpy_running()
+    links: dict[str, dict] = {}
+    for pname, meta in android_peers.items():
+        usb_ser = (meta.get("usb_serial") or "").strip()
+        ts_ip = (meta.get("tailscale_ip") or "").strip()
+        lan_ip = (meta.get("lan_ip") or "").strip()
+        usb_attached = bool(usb_ser and usb_ser in online_serials)
+        wireless_adb = None
+        for ser in online_serials:
+            if ser == usb_ser:
+                continue
+            if (ts_ip and ser.startswith(f"{ts_ip}:")) or (lan_ip and ser.startswith(f"{lan_ip}:")):
+                wireless_adb = ser
+                break
+        if not wireless_adb and len(android_peers) == 1:
+            for ser in online_serials:
+                if ser != usb_ser and (":" in ser or "_adb-tls" in ser):
+                    wireless_adb = ser
+                    break
+        links[pname] = {
+            "usb_attached": usb_attached,
+            "usb_serial": usb_ser if usb_attached else None,
+            "wireless_adb": wireless_adb,
+            "scrcpy_active": scrcpy_active,
+        }
+
+    with MOBILE_CACHE_LOCK:
+        MOBILE_LINKS_CACHE["ts"] = now
+        MOBILE_LINKS_CACHE["data"] = dict(links)
+    return links
+
+
+def _read_pixel_audit_events(limit: int = 60) -> list[dict]:
+    if not PIXEL_AUDIT_FILE.exists():
+        return []
+    android_peers = _android_peers_cfg()
+    target_peer = next(iter(android_peers.keys()), "android-phone")
+    try:
+        st = PIXEL_AUDIT_FILE.stat()
+    except OSError:
+        return []
+
+    with MOBILE_CACHE_LOCK:
+        if PIXEL_AUDIT_CACHE["mtime_ns"] == st.st_mtime_ns and PIXEL_AUDIT_CACHE["size"] == st.st_size:
+            return list(PIXEL_AUDIT_CACHE["events"][:limit])
+
+    self_name = _self_peer_name()
+    parsed: list[dict] = []
+    try:
+        lines = PIXEL_AUDIT_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
+    except Exception:
+        return []
+
+    for raw_ln in reversed(lines[-200:]):
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        try:
+            row = json.loads(ln)
+        except Exception:
+            continue
+        ts = str(row.get("ts") or "")
+        tool = str(row.get("tool") or "pixel_tool")
+        raw_args = row.get("args") if isinstance(row.get("args"), dict) else {}
+        status_raw = str(row.get("status") or "ok").lower()
+        ok = status_raw == "ok"
+        detail_txt = _redact(str(row.get("detail") or ""))
+
+        arg_preview = ""
+        for k in ("command", "action", "target", "mode", "path", "package", "direction", "method", "title"):
+            val = raw_args.get(k)
+            if val is not None and str(val).strip():
+                arg_preview = f"{k}={val}"
+                break
+        if not arg_preview and raw_args:
+            kv = [f"{k}={v}" for k, v in list(raw_args.items())[:2] if k != "toolSummary"]
+            arg_preview = ", ".join(kv)
+        summary = _redact(f"{tool}: {arg_preview}" if arg_preview else tool)[:300]
+
+        ev_id = "pix-" + hashlib.sha1(ln.encode("utf-8", errors="replace")).hexdigest()[:10]
+        red_args = {str(k): _redact(str(v))[:400] for k, v in raw_args.items()}
+        parsed.append({
+            "id": ev_id,
+            "started_at": ts,
+            "finished_at": ts,
+            "duration_ms": None,
+            "kind": "pixel",
+            "category": "pixel-bridge",
+            "source_peer": self_name,
+            "target_peer": target_peer,
+            "source_ip": "127.0.0.1",
+            "client": "pixel-bridge",
+            "reason": "",
+            "summary": summary,
+            "detail": {
+                "tool": tool,
+                "args": red_args,
+                "command": _redact(str(raw_args.get("command") or summary))[:4000],
+                "target_peer": target_peer,
+            },
+            "status": "ok" if ok else "error",
+            "returncode": 0 if ok else 1,
+            "stdout_preview": detail_txt[:2000] if ok and detail_txt else "",
+            "stderr_preview": detail_txt[:2000] if (not ok) and detail_txt else "",
+        })
+
+    with MOBILE_CACHE_LOCK:
+        PIXEL_AUDIT_CACHE["mtime_ns"] = st.st_mtime_ns
+        PIXEL_AUDIT_CACHE["size"] = st.st_size
+        PIXEL_AUDIT_CACHE["events"] = parsed
+    return list(parsed[:limit])
+
+
 def handle_status() -> dict:
     env = _enriched_env()
     cfg = _load_peers_cfg()
@@ -1449,6 +1661,7 @@ def handle_status() -> dict:
         "plugins_dir": str(PLUGINS_DIR),
         "plugin_count": len(_list_plugins()),
         "projects": self_meta.get("projects", []),
+        "mobile_links": _inspect_mobile_links(),
         "timestamp": _utc_now(),
     }
 
@@ -1967,19 +2180,55 @@ def handle_activity(qs: dict) -> dict:
     source_peer = (qs.get("source_peer") or [""])[0].strip()
     hide_noise = (qs.get("hide_noise") or ["0"])[0].lower() in ("1", "true", "yes")
     include_ssh = (qs.get("include_ssh") or ["1"])[0].lower() in ("1", "true", "yes")
+    include_pixel = (qs.get("include_pixel") or ["1"])[0].lower() in ("1", "true", "yes")
+
+    self_name = _self_peer_name()
+    recent = _db_query_recent(limit=limit, category=category, kind=kind, source_peer=source_peer, hide_noise=hide_noise)
+    for ev in recent:
+        ev.setdefault("target_peer", self_name)
+
+    stats = _db_stats()
+    if include_pixel:
+        pixel_all = _read_pixel_audit_events(limit=max(limit, 80))
+        if pixel_all:
+            now_ts = time.time()
+            cut_1h = datetime.fromtimestamp(now_ts - 3600, tz=timezone.utc).isoformat()
+            cut_24h = datetime.fromtimestamp(now_ts - 86400, tz=timezone.utc).isoformat()
+            pix_1h = sum(1 for e in pixel_all if (e.get("started_at") or "") >= cut_1h)
+            pix_24h = sum(1 for e in pixel_all if (e.get("started_at") or "") >= cut_24h)
+            if pix_24h:
+                stats.setdefault("by_category", {})
+                stats["by_category"]["pixel-bridge"] = stats["by_category"].get("pixel-bridge", 0) + pix_24h
+            stats["pixel_1h"] = pix_1h
+            stats["pixel_24h"] = pix_24h
+
+            want_pixel = (
+                category in ("", "pixel-bridge")
+                and kind in ("", "pixel")
+                and (not source_peer or source_peer.lower() == self_name.lower())
+            )
+            if want_pixel:
+                seen_ids = {e.get("id") for e in recent}
+                for pe in pixel_all[:limit]:
+                    if pe["id"] not in seen_ids:
+                        recent.append(pe)
+                        seen_ids.add(pe["id"])
+                recent.sort(key=lambda x: str(x.get("started_at") or ""), reverse=True)
+                recent = recent[:limit]
 
     return {
         "ok": True,
         "daemon_version": DAEMON_VERSION,
-        "peer": _self_peer_name(),
+        "peer": self_name,
         "os": platform.system(),
         "pid": os.getpid(),
         "uptime_seconds": round(time.time() - START_TIME, 1),
         "settings": _load_settings(),
         "active": _snapshot_active_jobs(),
-        "recent": _db_query_recent(limit=limit, category=category, kind=kind, source_peer=source_peer, hide_noise=hide_noise),
-        "stats": _db_stats(),
+        "recent": recent,
+        "stats": stats,
         "ssh": inspect_ssh() if include_ssh else None,
+        "mobile_links": _inspect_mobile_links(),
         "timestamp": _utc_now(),
     }
 

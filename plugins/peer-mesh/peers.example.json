@@ -31,6 +31,16 @@
       "projects": [
         "~/projects"
       ]
+    },
+    "android-phone": {
+      "os": "android",
+      "model": "Pixel",
+      "url": "http://100.64.0.13:1821",
+      "tailscale_ip": "100.64.0.13",
+      "tailscale_dns": "android-phone.your-tailnet.ts.net",
+      "ssh": "android-phone",
+      "ssh_port": 8022,
+      "usb_serial": ""
     }
   }
 }
