@@ -67,7 +67,7 @@ SYNONYMS = {
     "phone": ["pixel", "pixel-bridge", "android", "adb", "scrcpy"],
     "privacy": ["privacy-counsel", "ccpa", "cpra", "fcra", "fdcpa", "broker", "legal", "deletion"],
     "math": ["physproof-lean", "lean", "lean4", "proof", "theorem", "physics"],
-    "shortcut": ["shortcut-coach", "hotkey", "keybinding", "productivity"],
+    "shortcut": ["hotkey", "keybinding", "productivity"],
 }
 
 CORE_MODES = [
@@ -187,7 +187,7 @@ def classify_domain(plugin_name: str, item_name: str = "", os_key: str = None) -
         return "Windows & Desktop"
     if any(x in key for x in ("macos-control", "macos-bridge", "macos", "peekaboo", "automator")):
         return "macOS & Desktop"
-    if any(x in key for x in ("shortcut-coach", "browse", "chrome-devtools", "onepassword")):
+    if any(x in key for x in ("browse", "chrome-devtools", "onepassword")):
         return _desktop_domain(os_key)
     if any(x in key for x in ("beeper", "fastmail")):
         return "Comms & Messaging"

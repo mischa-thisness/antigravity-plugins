@@ -215,8 +215,8 @@ jobs:
                       assert os.access(sh, os.X_OK), f"Missing +x bit on {sh}"
 
               subprocess.run(
-                  [sys.executable, "install.py", "uninstall", "--plugins", "shortcut-coach", "--target-dir", str(tdir)],
+                  [sys.executable, "install.py", "uninstall", "--plugins", "sonos-bridge", "--target-dir", str(tdir)],
                   check=True,
               )
-              assert not (tdir / "shortcut-coach").exists()
+              assert not (tdir / "sonos-bridge").exists()
           print("install.py smoke test OK")

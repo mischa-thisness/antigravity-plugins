@@ -39,7 +39,6 @@ PORTABLE_PLUGINS = [
     "pixel-bridge",
     "privacy-counsel",
     "pulse-intelligence",
-    "shortcut-coach",
     "sonos-bridge",
     "tailscale-admin",
 ]
