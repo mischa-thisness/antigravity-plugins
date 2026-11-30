@@ -1,3 +1,14 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Peer Mesh icon" /></td>
+  <td><strong>Peer Mesh</strong> &nbsp;·&nbsp; <code>Multi-Machine</code><br/><sub>Tailscale HTTPS :8443 desktop-session peer bridge & live monitor</sub></td>
+</tr></table>
+
+<p align="center">
+  <img src="assets/screenshot.png" alt="Peer Mesh Interactive MCP App Dashboard" width="100%" />
+</p>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Antigravity Peer Mesh & Live Monitor (`peer-mesh` v2.1.0)
 
 Symmetric Tailscale-only HTTPS + SSH agent-to-agent bridge and real-time observability suite across macOS, Windows, and Linux workstations.

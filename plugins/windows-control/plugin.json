@@ -12,5 +12,6 @@
   "author": {
     "name": "Mischa (mischa-thisness)",
     "url": "https://github.com/mischa-thisness/antigravity-plugins"
-  }
+  },
+  "logo": "assets/logo.svg"
 }

@@ -1,3 +1,14 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Colab Cloud Hub icon" /></td>
+  <td><strong>Colab Cloud Hub</strong> &nbsp;·&nbsp; <code>Cloud Compute</code><br/><sub>Live Colab GPU/TPU telemetry, credit treasury & run mission control</sub></td>
+</tr></table>
+
+<p align="center">
+  <img src="assets/screenshot.png" alt="Colab Cloud Hub Interactive MCP App Dashboard" width="100%" />
+</p>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Colab & GCloud Mission Control (`colab-cloud-hub` v1.1.0)
 
 Real-time Google Colab and Google Cloud (`gcloud`) live telemetry dashboard, project run progress parser, remote log tail viewer, and unified Colab Compute Units + GCloud credit treasury — pure Python 3.9+ stdlib MCP server & SEP-1865 interactive UI.

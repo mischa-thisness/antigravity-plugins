@@ -1,3 +1,14 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Privacy Counsel icon" /></td>
+  <td><strong>Privacy Counsel</strong> &nbsp;·&nbsp; <code>Privacy & Legal</code><br/><sub>6-pillar CCPA/CPRA broker erasure, spam hygiene & OSINT tracker</sub></td>
+</tr></table>
+
+<p align="center">
+  <img src="assets/screenshot.png" alt="Privacy Counsel Interactive MCP App Dashboard" width="100%" />
+</p>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Sovereign Privacy Suite & Statutory Counsel (`privacy-counsel` v3.0.0)
 
 A **portable, local-first, shareable Antigravity plugin & interactive MCP App** that turns Gemini's deep semantic reasoning into a full-spectrum personal privacy, OSINT, account-erasure, spam-hygiene, and consumer statutory-enforcement command center — with **zero cloud lock-in and zero hardcoded personal paths**.

@@ -1,3 +1,10 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Windows Bridge icon" /></td>
+  <td><strong>Windows Bridge</strong> &nbsp;·&nbsp; <code>Native OS</code><br/><sub>Native Win32 desktop state, multi-monitor snap, AudioGuard & HUD</sub></td>
+</tr></table>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Windows Native Bridge & Messaging Gateway (`windows-bridge`)
 
 Native Windows 11 OS MCP bridge for Antigravity (mirroring `macos-bridge` capabilities) built with pure Python 3.9+ stdlib + Win32 `ctypes` + CoreAudio COM (zero third-party `pip` dependencies).

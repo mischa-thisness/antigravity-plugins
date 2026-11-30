@@ -1,3 +1,10 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Sonos Bridge icon" /></td>
+  <td><strong>Sonos Bridge</strong> &nbsp;·&nbsp; <code>Hardware</code><br/><sub>Zero-cloud pure-stdlib local UPnP/SOAP Sonos speaker control</sub></td>
+</tr></table>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Sonos Sovereign Controller
 
 Zero-cloud local Sonos MCP bridge with 100% native Windows, macOS, and Linux parity using a pure Python 3 standard-library UPnP/SOAP client (`http://<ip>:1400`) — zero external CLI dependencies required for core control.

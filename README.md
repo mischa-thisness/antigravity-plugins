@@ -1,3 +1,9 @@
+<!-- sovereign-studio:hero:start -->
+<p align="center">
+  <img src="docs/assets/hero-banner.png" alt="Antigravity Plugins — 19 LOCAL-FIRST AI PLUGINS" width="100%" />
+</p>
+<!-- sovereign-studio:hero:end -->
+
 # Antigravity Plugins
 
 [![Release](https://img.shields.io/github/v/release/mischa-thisness/antigravity-plugins?style=flat-square)](https://github.com/mischa-thisness/antigravity-plugins/releases)
@@ -13,6 +19,30 @@ A collection of **19 local-first, cross-platform plugins** for [Google Antigravi
 [Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Documentation](#documentation)
 
 Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. Licensed under the [MIT License](LICENSE).
+
+---
+
+<!-- sovereign-studio:showcase:start -->
+## Interactive MCP App Dashboards
+
+> Rendered live from each plugin's native Antigravity MCP App UI with sanitized synthetic demo data.
+
+<p align="center">
+  <img src="docs/assets/showcase-mcp-apps-1.png" alt="Command Deck, Life OS, Cortex Memory & Colab Cloud Hub MCP Apps" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Peer Mesh, Grok Bot Bridge, Privacy Counsel & Pulse Intelligence MCP Apps" width="100%" />
+</p>
+
+<details>
+<summary><strong>View Shortcut Coach Interactive Cheat Sheet &amp; Drill Trainer</strong></summary>
+
+<p align="center">
+  <img src="docs/assets/showcase-mcp-apps-3.png" alt="Shortcut Coach MCP App" width="100%" />
+</p>
+</details>
+<!-- sovereign-studio:showcase:end -->
 
 ---
 
@@ -126,37 +156,47 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 ### Core Agency, Memory & Intelligence
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| [`agency-engine`](plugins/agency-engine/) | Portable | Reusable Routines engine (`/routine`), `/council` multi-agent deliberation, `/evolve` self-improvement, `/bootstrap-stack`, Chief-of-Staff & Red-Team Verifier agents, and `PreToolUse` safety guard. |
-| [`cortex-memory`](plugins/cortex-memory/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), temporal knowledge graph, Markdown report/audit index, transcript search, Standing Intents, and CRDT peer sync. |
-| [`command-deck`](plugins/command-deck/) | Portable | Interactive Command Deck & Capability Atlas MCP App to search and launch every installed plugin, skill, MCP tool, subagent, and workflow. |
-| [`pulse-intelligence`](plugins/pulse-intelligence/) | Portable | Live multi-source intelligence wire (Google News RSS, Hacker News velocity, ArXiv preprints), watchlist delta briefs, and autonomous `/deep-research` pipelines. |
-| [`shortcut-coach`](plugins/shortcut-coach/) | Portable | Interactive keyboard shortcut reference & active-recall drill trainer for Antigravity, IDE, Chrome, Gemini, Claude Desktop, macOS, and Windows 11. |
+| <img src="plugins/agency-engine/assets/icon.png" width="28" height="28" align="absmiddle" alt="agency-engine" /> &nbsp;[`agency-engine`](plugins/agency-engine/) | Portable | Reusable Routines engine (`/routine`), `/council` multi-agent deliberation, `/evolve` self-improvement, `/bootstrap-stack`, Chief-of-Staff & Red-Team Verifier agents, and `PreToolUse` safety guard. |
+| <img src="plugins/cortex-memory/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex-memory" /> &nbsp;[`cortex-memory`](plugins/cortex-memory/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), temporal knowledge graph, Markdown report/audit index, transcript search, Standing Intents, and CRDT peer sync. |
+| <img src="plugins/command-deck/assets/icon.png" width="28" height="28" align="absmiddle" alt="command-deck" /> &nbsp;[`command-deck`](plugins/command-deck/) | Portable | Interactive Command Deck & Capability Atlas MCP App to search and launch every installed plugin, skill, MCP tool, subagent, and workflow. |
+| <img src="plugins/pulse-intelligence/assets/icon.png" width="28" height="28" align="absmiddle" alt="pulse-intelligence" /> &nbsp;[`pulse-intelligence`](plugins/pulse-intelligence/) | Portable | Live multi-source intelligence wire (Google News RSS, Hacker News velocity, ArXiv preprints), watchlist delta briefs, and autonomous `/deep-research` pipelines. |
+| <img src="plugins/shortcut-coach/assets/icon.png" width="28" height="28" align="absmiddle" alt="shortcut-coach" /> &nbsp;[`shortcut-coach`](plugins/shortcut-coach/) | Portable | Interactive keyboard shortcut reference & active-recall drill trainer for Antigravity, IDE, Chrome, Gemini, Claude Desktop, macOS, and Windows 11. |
 
 ### Productivity, Life Ops, Privacy & Communications
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| [`life-os`](plugins/life-os/) | Portable | Real-life command center & interactive dashboard: SQLite FTS5 archive across Gmail/Fastmail/Drive/SMS/Calendar, deadline & obligation tracker, autonomous action runner, inbox cleaner, and bidirectional CRDT peer sync. |
-| [`privacy-counsel`](plugins/privacy-counsel/) | Portable | Privacy & CCPA/Delete Act operations hub: 145+ broker umbrella registry, compliance tracking, email spam triage, account deletion queues, OSINT diffs, and interactive Privacy Hub UI. |
-| [`beeper-bridge`](plugins/beeper-bridge/) | Portable | Unified Beeper Desktop MCP bridge (Matrix, RCS/SMS, WhatsApp, Signal, Telegram, iMessage) with offline FTS5 search, silent draft staging, and optional Tailscale Peer Mesh proxying. |
-| [`fastmail-bridge`](plugins/fastmail-bridge/) | Portable | RFC 8620/8621 Fastmail JMAP MCP server for instant mailbox search, thread reading, triage, and safe draft creation. |
+| <img src="plugins/life-os/assets/icon.png" width="28" height="28" align="absmiddle" alt="life-os" /> &nbsp;[`life-os`](plugins/life-os/) | Portable | Real-life command center & interactive dashboard: SQLite FTS5 archive across Gmail/Fastmail/Drive/SMS/Calendar, deadline & obligation tracker, autonomous action runner, inbox cleaner, and bidirectional CRDT peer sync. |
+| <img src="plugins/privacy-counsel/assets/icon.png" width="28" height="28" align="absmiddle" alt="privacy-counsel" /> &nbsp;[`privacy-counsel`](plugins/privacy-counsel/) | Portable | Privacy & CCPA/Delete Act operations hub: 145+ broker umbrella registry, compliance tracking, email spam triage, account deletion queues, OSINT diffs, and interactive Privacy Hub UI. |
+| <img src="plugins/beeper-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="beeper-bridge" /> &nbsp;[`beeper-bridge`](plugins/beeper-bridge/) | Portable | Unified Beeper Desktop MCP bridge (Matrix, RCS/SMS, WhatsApp, Signal, Telegram, iMessage) with offline FTS5 search, silent draft staging, and optional Tailscale Peer Mesh proxying. |
+| <img src="plugins/fastmail-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="fastmail-bridge" /> &nbsp;[`fastmail-bridge`](plugins/fastmail-bridge/) | Portable | RFC 8620/8621 Fastmail JMAP MCP server for instant mailbox search, thread reading, triage, and safe draft creation. |
 
 ### Cloud Compute, Bridges, Hardware & Mesh
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| [`colab-cloud-hub`](plugins/colab-cloud-hub/) | Portable | Live Google Colab & Google Cloud (`gcloud`) Mission Control dashboard: active GPU/CPU runtime tracking, combined Colab Compute Units + GCP credit treasury, remote log tailing, and zero-waste session teardown. |
-| [`grokbot-bridge`](plugins/grokbot-bridge/) | Portable | Bidirectional Grok Bot <-> Antigravity bridge with authenticated local MCP HTTP daemon (`:18791`), optional Cloudflare Worker failover proxy, webhook triggers, `grokbot://` chat handoff, and interactive Bridge Monitor UI. |
-| [`peer-mesh`](plugins/peer-mesh/) | Portable | Authenticated Tailscale HTTPS (`:8443`) + SSH peer bridge and interactive Mesh Monitor UI for coordinating Antigravity sessions across multiple workstations. |
-| [`pixel-bridge`](plugins/pixel-bridge/) | Portable | Android / Pixel remote control over USB, Wi-Fi, and Tailscale via ADB, Tasker, Termux, `scrcpy`, and `@mobilenext/mobile-mcp`. |
-| [`sonos-bridge`](plugins/sonos-bridge/) | Portable | Zero-cloud local Sonos control over UPnP/SOAP port `1400` (volume, EQ, Night Sound, Speech Enhancement, SPDIF optical routing, Favorites, grouping, and optional CLI enhancers). |
-| [`tailscale-admin`](plugins/tailscale-admin/) | Portable | Tailscale Control Plane API v2 + local CLI management (devices, MagicDNS, ACLs, auth keys, exit nodes). |
+| <img src="plugins/colab-cloud-hub/assets/icon.png" width="28" height="28" align="absmiddle" alt="colab-cloud-hub" /> &nbsp;[`colab-cloud-hub`](plugins/colab-cloud-hub/) | Portable | Live Google Colab & Google Cloud (`gcloud`) Mission Control dashboard: active GPU/CPU runtime tracking, combined Colab Compute Units + GCP credit treasury, remote log tailing, and zero-waste session teardown. |
+| <img src="plugins/grokbot-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="grokbot-bridge" /> &nbsp;[`grokbot-bridge`](plugins/grokbot-bridge/) | Portable | Bidirectional Grok Bot <-> Antigravity bridge with authenticated local MCP HTTP daemon (`:18791`), optional Cloudflare Worker failover proxy, webhook triggers, `grokbot://` chat handoff, and interactive Bridge Monitor UI. |
+| <img src="plugins/peer-mesh/assets/icon.png" width="28" height="28" align="absmiddle" alt="peer-mesh" /> &nbsp;[`peer-mesh`](plugins/peer-mesh/) | Portable | Authenticated Tailscale HTTPS (`:8443`) + SSH peer bridge and interactive Mesh Monitor UI for coordinating Antigravity sessions across multiple workstations. |
+| <img src="plugins/pixel-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="pixel-bridge" /> &nbsp;[`pixel-bridge`](plugins/pixel-bridge/) | Portable | Android / Pixel remote control over USB, Wi-Fi, and Tailscale via ADB, Tasker, Termux, `scrcpy`, and `@mobilenext/mobile-mcp`. |
+| <img src="plugins/sonos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="sonos-bridge" /> &nbsp;[`sonos-bridge`](plugins/sonos-bridge/) | Portable | Zero-cloud local Sonos control over UPnP/SOAP port `1400` (volume, EQ, Night Sound, Speech Enhancement, SPDIF optical routing, Favorites, grouping, and optional CLI enhancers). |
+| <img src="plugins/tailscale-admin/assets/icon.png" width="28" height="28" align="absmiddle" alt="tailscale-admin" /> &nbsp;[`tailscale-admin`](plugins/tailscale-admin/) | Portable | Tailscale Control Plane API v2 + local CLI management (devices, MagicDNS, ACLs, auth keys, exit nodes). |
 
 ### Native OS Bridges & Safety Guardrails
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| [`macos-bridge`](plugins/macos-bridge/) | macOS | Native macOS telemetry, window snapping/moving, notifications, clipboard, Spotlight/file search, screenshots, and Bluetooth A2DP `AudioGuard`. |
-| [`macos-control`](plugins/macos-control/) | macOS | Zero-hijack macOS computer-use doctrine, runbook (`/macos-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
-| [`windows-bridge`](plugins/windows-bridge/) | Windows 11 | Native Win32 desktop telemetry, multi-monitor window snapping, Toast & non-activating HUD banners, UTF-8 clipboard, file search, screenshots, and CoreAudio `AudioGuard`. |
-| [`windows-control`](plugins/windows-control/) | Windows 11 | Zero-hijack Windows 11 computer-use doctrine, runbook (`/windows-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
+| <img src="plugins/macos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-bridge" /> &nbsp;[`macos-bridge`](plugins/macos-bridge/) | macOS | Native macOS telemetry, window snapping/moving, notifications, clipboard, Spotlight/file search, screenshots, and Bluetooth A2DP `AudioGuard`. |
+| <img src="plugins/macos-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-control" /> &nbsp;[`macos-control`](plugins/macos-control/) | macOS | Zero-hijack macOS computer-use doctrine, runbook (`/macos-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
+| <img src="plugins/windows-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-bridge" /> &nbsp;[`windows-bridge`](plugins/windows-bridge/) | Windows 11 | Native Win32 desktop telemetry, multi-monitor window snapping, Toast & non-activating HUD banners, UTF-8 clipboard, file search, screenshots, and CoreAudio `AudioGuard`. |
+| <img src="plugins/windows-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-control" /> &nbsp;[`windows-control`](plugins/windows-control/) | Windows 11 | Zero-hijack Windows 11 computer-use doctrine, runbook (`/windows-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
+
+---
+
+<!-- sovereign-studio:arch:start -->
+## Architecture & Signal Flow
+
+<p align="center">
+  <img src="docs/assets/architecture.png" alt="Antigravity Plugins Architecture & Signal Flow" width="100%" />
+</p>
+<!-- sovereign-studio:arch:end -->
 
 ---
 

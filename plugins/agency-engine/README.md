@@ -1,3 +1,10 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Agency Engine icon" /></td>
+  <td><strong>Agency Engine</strong> &nbsp;·&nbsp; <code>Orchestration</code><br/><sub>Reusable Routines, /council deliberations & /evolve self-improvement</sub></td>
+</tr></table>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Autonomous Agency, Routines & Self-Evolution
 
 Equips Antigravity with Grok-Bot-style reusable **Routines** (`/routine`), Nous-Hermes-style trajectory mining & skill evolution (`/evolve`), a 3-agent **Adversarial Council** (`/council`), cross-platform `/bootstrap-stack` toolchain auditing (macOS, Windows, and Linux), `chief-of-staff` + `red-team-verifier` agents, and a cross-platform `PreToolUse` **Sovereign Safety Guard**.

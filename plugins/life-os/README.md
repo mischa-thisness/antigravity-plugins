@@ -1,3 +1,14 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Life OS icon" /></td>
+  <td><strong>Life OS</strong> &nbsp;·&nbsp; <code>Personal Ops</code><br/><sub>Cross-platform real-life command center, inbox cleaner & auto-runners</sub></td>
+</tr></table>
+
+<p align="center">
+  <img src="assets/screenshot.png" alt="Life OS Interactive MCP App Dashboard" width="100%" />
+</p>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Life OS — Real-Life Command Center (`life-os`)
 
 Cross-platform (macOS, Windows & Linux) Antigravity plugin & interactive 8-tab sidebar MCP App dashboard unifying personal real-life operations, autonomous task execution, and multi-channel Inbox Zero auto-cleaning.

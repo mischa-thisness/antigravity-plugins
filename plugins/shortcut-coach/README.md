@@ -1,3 +1,14 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Shortcut Coach icon" /></td>
+  <td><strong>Shortcut Coach</strong> &nbsp;·&nbsp; <code>Productivity</code><br/><sub>Interactive keyboard shortcut cheat sheet & active-recall trainer</sub></td>
+</tr></table>
+
+<p align="center">
+  <img src="assets/screenshot.png" alt="Shortcut Coach Interactive MCP App Dashboard" width="100%" />
+</p>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Shortcut Coach
 
 An always-accessible Antigravity sidebar and side-panel MCP App to help you learn and master Antigravity keyboard shortcuts.

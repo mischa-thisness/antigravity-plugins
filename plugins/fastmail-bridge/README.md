@@ -1,3 +1,10 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Fastmail Bridge icon" /></td>
+  <td><strong>Fastmail Bridge</strong> &nbsp;·&nbsp; <code>Messaging</code><br/><sub>RFC 8620/8621 JMAP email search, thread read & draft staging</sub></td>
+</tr></table>
+<!-- sovereign-studio:plugin-header:end -->
+
 # Fastmail JMAP Mail (`fastmail-bridge`)
 
 Cross-platform RFC 8620/8621 Fastmail JMAP MCP server (`fastmail-bridge_jmap`) across **macOS**, **Windows**, and **Linux**, supporting `FASTMAIL_API_TOKEN` environment auth or optional 1Password CLI (`op://${OP_VAULT}/Fastmail/jmap_token`, default `OP_VAULT="Bot"`) with in-memory token/session caching and automatic 401 refresh.

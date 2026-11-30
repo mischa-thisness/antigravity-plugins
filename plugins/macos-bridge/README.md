@@ -1,3 +1,10 @@
+<!-- sovereign-studio:plugin-header:start -->
+<table><tr>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="macOS Bridge icon" /></td>
+  <td><strong>macOS Bridge</strong> &nbsp;·&nbsp; <code>Native OS</code><br/><sub>Native macOS telemetry, window snapping, CoreAudio & HUD alerts</sub></td>
+</tr></table>
+<!-- sovereign-studio:plugin-header:end -->
+
 # macOS Native Bridge & Messaging Gateway (`macos-bridge`)
 
 Native macOS OS MCP bridge for Antigravity (mirroring `windows-bridge` capabilities) built with pure Python 3.9+ stdlib + parameterized JXA + Hammerspoon IPC.
