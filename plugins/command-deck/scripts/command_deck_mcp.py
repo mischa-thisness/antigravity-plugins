@@ -52,8 +52,8 @@ SYNONYMS = {
     "peer": ["peer-mesh", "mesh", "tailscale", "remote", "exec", "sync"],
     "tailscale": ["tailscale-admin", "peer-mesh", "vpn", "mesh", "tailnet", "acl", "dns"],
     "password": ["1password", "op-bot", "vault", "secret", "credential"],
-    "news": ["pulse", "pulse-intelligence", "briefing", "wire", "rss", "headlines", "watchlist", "hn", "arxiv"],
-    "research": ["deep-research", "tavily", "arxiv", "biorxiv", "pubmed", "europepmc", "clinical", "fda", "literature"],
+    "news": ["tavily", "briefing", "rss", "headlines", "hn", "arxiv"],
+    "research": ["tavily", "arxiv", "biorxiv", "pubmed", "europepmc", "clinical", "fda", "literature"],
     "memory": ["cortex", "cortex-memory", "remember", "recall", "intent", "soul", "knowledge", "transcript"],
     "agent": ["subagent", "swarm", "teamwork", "boost", "council", "workflow", "chief-of-staff", "agency-engine"],
     "deploy": ["vercel", "cloudflare", "wrangler", "ci", "cd", "domain", "production"],
@@ -135,12 +135,11 @@ def get_starter_cards(os_key: str = None) -> list:
             ],
         },
         {
-            "group": "3. Memory, News & Deep Research",
+            "group": "3. Memory, Routines & Self-Improvement",
             "items": [
                 {"label": "Manage permanent memory & Standing Intents", "cmd": "/memory", "prompt": "Open the Cortex Hub and show my active Standing Intents and pinned memories."},
-                {"label": "Live spin-stripped AI/Tech/Market briefing", "cmd": "/news-brief", "prompt": "/news-brief Give me today's breaking AI & tech delta briefing and builder sentiment."},
-                {"label": "Multi-agent cited Deep Research + Tavily", "cmd": "/deep-research", "prompt": "/deep-research Run a comprehensive primary-source investigation on this topic."},
                 {"label": "Save a workflow as a reusable Routine", "cmd": "/routine", "prompt": "/routine Turn the workflow we just completed into a reusable parameterized routine."},
+                {"label": "Distill lessons & upgrades from recent sessions", "cmd": "/evolve", "prompt": "/evolve Mine recent sessions for friction and distill durable memories and skills."},
             ],
         },
         os_group,
@@ -179,7 +178,7 @@ def classify_domain(plugin_name: str, item_name: str = "", os_key: str = None) -
     key = f"{plugin_name} {item_name}".lower()
     if plugin_name in {"builtin", "swarm"}:
         return "Core Modes"
-    if any(x in key for x in ("cortex", "pulse", "agency-engine", "command-deck", "tavily")):
+    if any(x in key for x in ("cortex", "agency-engine", "command-deck", "tavily")):
         return "Sovereign & Research"
     if any(x in key for x in ("peer-mesh", "tailscale")):
         return "Mesh & Networking"

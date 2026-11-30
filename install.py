@@ -38,7 +38,6 @@ PORTABLE_PLUGINS = [
     "peer-mesh",
     "pixel-bridge",
     "privacy-counsel",
-    "pulse-intelligence",
     "sonos-bridge",
     "tailscale-admin",
 ]

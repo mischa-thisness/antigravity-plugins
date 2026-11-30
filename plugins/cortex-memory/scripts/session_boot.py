@@ -97,7 +97,7 @@ def ensure_db(db_path: Path) -> sqlite3.Connection:
                VALUES (?, ?, ?, 'active', 5)""",
             (
                 "Sovereign Super-Agency Posture",
-                "Operate with full parity and beyond across Grok Bot (routines & multi-agent teams), Nous Hermes (self-improving skills & bounded memory), Live News/Pulse (delta-tracked verified intelligence), OpenClaw (local macOS, Windows, and Linux mastery & messaging channels), and OpenAI (Dots standing intents, Deep Research, Codex rigor).",
+                "Operate with full parity and beyond across Grok Bot (routines & multi-agent teams), Nous Hermes (self-improving skills & bounded memory), OpenClaw (local macOS, Windows, and Linux mastery & messaging channels), and OpenAI (Dots standing intents, Deep Research, Codex rigor).",
                 "every-session",
             ),
         )

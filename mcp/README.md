@@ -1,6 +1,6 @@
 # MCP & AI Agent Integration (`antigravity-plugins` v1.0.0)
 
-`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 18-plugin suite searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
+`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 17-plugin suite searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
 
 - **Stdio MCP (Default, Zero Dependencies):** `python3 mcp/antigravity_plugins_mcp.py`
 - **Streamable HTTP MCP (`--http`):** `POST http://127.0.0.1:18437/mcp`
@@ -84,7 +84,7 @@ python3 mcp/antigravity_plugins_mcp.py --print-config codex
 
 | Tool | Read-Only | Destructive | What It Controls |
 | :--- | :---: | :---: | :--- |
-| `plugins_list` | Yes | No | List all 18 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync status |
+| `plugins_list` | Yes | No | List all 17 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync status |
 | `plugins_search` | Yes | No | Ranked full-text search across plugin manifests, READMEs, skills, rules, subagents, MCP configs, and tool schemas |
 | `plugins_inspect` | Yes | No | Full manifest, install/sync state, MCP servers & tool lists, skills, agents, rules, hooks, env vars, and redacted configs |
 | `plugins_status` | Yes | No | SHA-256 sync check comparing repo plugins (post OS normalization) against `~/.gemini/config/plugins` & `config.json` |
@@ -95,7 +95,7 @@ python3 mcp/antigravity_plugins_mcp.py --print-config codex
 
 ### 3 Live Resources (`resources/read`)
 
-- `agy-plugins://catalog` — Complete 18-plugin catalog JSON (platforms, manifests, counts, install state)
+- `agy-plugins://catalog` — Complete 17-plugin catalog JSON (platforms, manifests, counts, install state)
 - `agy-plugins://status` — Live installed vs repository sync status and enabled state
 - `agy-plugins://health` — Host OS, resolved `python`/`node`/`npx` binaries, repo paths, and active security guardrails *(secrets redacted)*
 
@@ -116,7 +116,7 @@ When running with `--http` (default `http://127.0.0.1:18437`), every capability 
   - `GET /openapi.json` — OpenAPI 3.1.0 specification
   - `GET /api/v1/health` — Server & host binary health
   - `GET /api/v1/status` — Installed vs repo sync status
-  - `GET /api/v1/plugins` — Full 18-plugin catalog (`?platform=`, `?category=`, `?installed_only=true`)
+  - `GET /api/v1/plugins` — Full 17-plugin catalog (`?platform=`, `?category=`, `?installed_only=true`)
   - `GET /api/v1/plugins/{name}` — Detailed plugin inspection (`?include_readme=true`)
   - `GET /api/v1/search?q=<query>&scope=all&limit=15` — Full-text ranked search
   - `GET /api/v1/validate?plugins=a,b` — Schema, syntax, portability, and PII/secret audit

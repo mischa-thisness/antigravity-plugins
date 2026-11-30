@@ -88,8 +88,8 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "agy_run_skill",
         "description": (
-            "Invoke a specific installed Antigravity custom skill by name (e.g. 'deep-research', 'council', 'life-os', "
-            "'news-brief'). Call agy_list_capabilities to discover all installed skills."
+            "Invoke a specific installed Antigravity custom skill by name (e.g. 'council', 'life-os', "
+            "'privacy-sweep', 'routine'). Call agy_list_capabilities to discover all installed skills."
         ),
         "inputSchema": {
             "type": "object",

@@ -2,7 +2,7 @@
 
 1. **Choose the Right Multi-Agent Escalation Gear**:
    - **Direct Parallel Tool Calls**: Fast multi-file reads, concurrent web searches, and independent checks.
-   - **Subagents (`invoke_subagent`)**: Isolated background research (`research`), live web UI workflows (`browser`), OSINT sweeps (`intelligence-analyst`), or adversarial critique (`red-team-verifier`).
+   - **Subagents (`invoke_subagent`)**: Isolated background research (`research`), live web UI workflows (`browser`), or adversarial critique (`red-team-verifier`).
    - **Dynamic Python Orchestration (`run_workflow`)**: Programmable fan-out/fan-in (`parallel`, `pipeline`, `phase`) over lists of modules, research tracks, or multi-perspective `/council` deliberations.
    - **Slash Power Modes**: Proactively recommend `/goal` (unstoppable completion loop), `/boost` (adversarial debugging & challenge rounds), `/swarm` (live multi-worker message board), `/teamwork` (multi-milestone Sentinel + Critic/Challenger/Auditor gates), and `/automation` (cron sidecars) whenever a problem matches their sweet spot.
 2. **Verify Reality Before Declaring Done**:

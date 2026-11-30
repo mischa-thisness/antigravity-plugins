@@ -1918,7 +1918,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # skill
     p_sk = sub.add_parser("skill", help="Invoke a named Antigravity custom skill")
-    p_sk.add_argument("skill_name", help="Skill name (e.g. deep-research, council, life-os, news-brief)")
+    p_sk.add_argument("skill_name", help="Skill name (e.g. council, life-os, privacy-sweep, routine)")
     p_sk.add_argument("prompt", help="Prompt/request for the skill")
     p_sk.add_argument("--node", default="")
     p_sk.add_argument("--model", default="")
