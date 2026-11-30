@@ -1,11 +1,12 @@
 # Antigravity Plugins
 
-[![CI](https://img.shields.io/github/actions/workflow/status/mischa-thisness/antigravity-plugins/ci.yml?branch=main&style=flat-square)](https://github.com/mischa-thisness/antigravity-plugins/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/mischa-thisness/antigravity-plugins?style=flat-square)](https://github.com/mischa-thisness/antigravity-plugins/releases)
+[![CI](https://github.com/mischa-thisness/antigravity-plugins/actions/workflows/ci.yml/badge.svg)](https://github.com/mischa-thisness/antigravity-plugins/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Plugins](https://img.shields.io/badge/Plugins-19%20Cross--Platform-16A34A?style=flat-square)](#plugin-catalog)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%26%20Stdio-6E56CF?style=flat-square)](#ai-agent--mcp-plugin-manager)
-[![Local First](https://img.shields.io/badge/Architecture-Local--First%20Zero%20Secrets-0EA5E9?style=flat-square)](#security-model)
+[![Local First](https://img.shields.io/badge/Architecture-Local--First%20Zero%20Secrets-16A34A?style=flat-square)](#security-model)
+[![Plugins](https://img.shields.io/badge/Plugins-19%20Cross--Platform-0EA5E9?style=flat-square)](#plugin-catalog)
 
 A collection of **19 local-first, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**18 MCP servers**, **180+ MCP tools**, **30 skills**, **4 subagents**, and **6 deterministic safety/boot hooks**) — spanning persistent memory, real-life operations, multi-agent orchestration, cloud GPU/Colab mission control, privacy/CCPA automation, OS bridges with zero-hijack guardrails, messaging, hardware control, and multi-machine Tailscale peer coordination — plus a **zero-dependency AI-native MCP / REST / OpenAPI / SSE Plugin Manager**.
 
@@ -85,6 +86,14 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 - **3 Live Resources (`resources/read`):** `agy-plugins://catalog`, `agy-plugins://status`, `agy-plugins://health` *(secrets redacted)*.
 - **3 Built-In Prompts (`prompts/get`):** `recommend-plugins`, `install-workstation-suite`, `audit-plugin-hygiene`.
+
+### What Your AI Agent Can Do (Example Prompts)
+
+- **Discover capabilities across 19 plugins & 180+ tools (Read):** *"Which plugins handle Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
+- **Audit workstation drift & zero-PII hygiene (Read):** *"Compare my installed `~/.gemini/config/plugins/` against this repo using SHA-256 hashes and verify every Python/Node script passes syntax and zero-PII checks."* → calls `plugins_status` and `plugins_validate`.
+- **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `agency-engine`, `cortex-memory`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
+- **Scaffold & update non-secret configs safely (Write + Guardrail):** *"Scaffold `~/.config/peer-mesh/config.json` from its example template and set my peer port, without writing any raw tokens to disk."* → calls `plugins_configure(action="scaffold")` and `plugins_configure(action="set")` (raw secrets are rejected by default unless explicitly opted in, and all reads redact sensitive keys).
+- **Cleanly remove an unused plugin (Write):** *"Uninstall `shortcut-coach` and disable it in `~/.gemini/config/config.json`."* → calls `plugins_uninstall(plugins=["shortcut-coach"])`.
 
 ### Local REST API v1, OpenAPI 3.1 & Real-Time SSE
 
@@ -244,11 +253,12 @@ Every plugin works **local-first** with zero hardcoded accounts, IPs, device ser
 ## Documentation
 
 - [mcp/README.md](mcp/README.md) — MCP stdio & Streamable HTTP setup, 8 tools, 3 resources, 3 prompts, REST/SSE API, and guardrails.
-- [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md) — Drop-in portable AI agent skill.
 - [llms.txt](llms.txt) — Concise machine-readable discovery index for LLMs and autonomous coding agents.
 - [AGENTS.md](AGENTS.md) — Coding-agent orientation and workspace invariants.
+- [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md) — Drop-in portable AI agent skill.
 - [SECURITY.md](SECURITY.md) — Security architecture and private vulnerability reporting.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Plugin conventions and PR checklist.
+- [LICENSE](LICENSE) — MIT License.
 
 ---
 
