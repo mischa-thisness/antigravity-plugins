@@ -1,0 +1,17 @@
+{
+  "name": "pixel-bridge",
+  "displayName": "Android / Pixel Sovereign Bridge",
+  "version": "1.1.0",
+  "description": "Cross-platform (macOS, Windows, Linux) remote control of Android / Pixel devices over USB, Home Wi-Fi, and Tailscale WAN: notifications, SMS, clipboard, fast UI trees (Mobilerun Portal :8080 + android-cli), annotated Set-of-Mark vision & adb screencap fallback, scrcpy v5+ (H.264 flicker-free on macOS, AV1 D3D11/NVDEC on Windows), Tasker HTTP REST, Termux SSH, and Bluetooth audio handoff.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my Android/Pixel status, battery, active notifications, and foreground app",
+    "Launch a resizable Flex Display window for an Android app on my desktop",
+    "Read my latest texts/notifications or transfer a file to my phone"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  }
+}

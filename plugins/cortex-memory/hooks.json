@@ -1,0 +1,12 @@
+{
+  "cortex-session-boot": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/session_boot.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

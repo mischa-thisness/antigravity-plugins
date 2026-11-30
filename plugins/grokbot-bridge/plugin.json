@@ -1,0 +1,18 @@
+{
+  "name": "grokbot-bridge",
+  "displayName": "Grok Bot <-> Antigravity Bridge & Monitor",
+  "version": "2.0.0",
+  "description": "Bidirectional Grok Bot <-> Antigravity Sovereign Bridge with an interactive Live Monitor MCP App (side pane + sidebar): inspect live Grok Bot MCP calls, running/recent async Deep Research jobs, webhook pushes, and message Grok Bots directly across Windows and macOS.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Grok Bot Bridge Monitor to see what Antigravity is doing for Grok Bot right now",
+    "Check Grok Bot bridge health across remote ingress, local MCP, and configured webhooks",
+    "Send a summary to Grok Bot's Antigravity Inbox webhook",
+    "List recent async Deep Research jobs triggered by Grok Bot"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

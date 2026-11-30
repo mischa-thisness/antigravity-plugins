@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "jmap": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/fastmail_mcp.mjs"
+      ]
+    }
+  }
+}

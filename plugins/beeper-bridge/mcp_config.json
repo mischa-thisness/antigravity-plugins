@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "beeper": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/beeper_mcp.mjs"
+      ],
+      "env": {
+        "PATH": "${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    }
+  }
+}

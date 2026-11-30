@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Peer Mesh Live Monitor</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0d1017);
+    --surface: var(--color-background-secondary, #151924);
+    --surface2: var(--color-background-tertiary, #1e2433);
+    --fg: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --border: var(--color-border-primary, rgba(148,163,184,0.2));
+    --accent: #38bdf8;
+    --accent-soft: rgba(56,189,248,0.16);
+    --indigo: #818cf8;
+    --indigo-soft: rgba(129,140,248,0.18);
+    --ok: #10b981;
+    --ok-soft: rgba(16,185,129,0.16);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245,158,11,0.18);
+    --err: #ef4444;
+    --err-soft: rgba(239,68,68,0.18);
+    --purple: #c084fc;
+    --purple-soft: rgba(192,132,252,0.16);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, Menlo, monospace);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 12.5px; line-height: 1.45; }
+
+  .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 11px; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; }
+  .title { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; flex-shrink: 0; }
+  .dot.busy { background: var(--warn); box-shadow: 0 0 0 0 rgba(245,158,11,0.7); animation: pulse 1.4s infinite; }
+  .dot.off { background: var(--err); }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(245,158,11,0.65); }
+    70% { box-shadow: 0 0 0 8px rgba(245,158,11,0); }
+    100% { box-shadow: 0 0 0 0 rgba(245,158,11,0); }
+  }
+
+  .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .btn, .btn-ghost, .btn-danger, select, input {
+    font-family: inherit; font-size: 11.5px; border-radius: 7px; border: 1px solid var(--border);
+  }
+  .btn { background: var(--accent); color: #081018; border-color: var(--accent); font-weight: 700; padding: 5px 10px; cursor: pointer; }
+  .btn-ghost { background: var(--surface); color: var(--muted); padding: 5px 9px; cursor: pointer; font-weight: 600; }
+  .btn-ghost:hover { color: var(--fg); border-color: var(--accent); }
+  .btn-ghost.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .btn-danger { background: var(--err-soft); color: #fca5a5; border-color: rgba(239,68,68,0.45); padding: 3px 9px; cursor: pointer; font-weight: 700; font-size: 11px; }
+  .btn-danger:hover { background: var(--err); color: #fff; }
+  select, input { background: var(--surface2); color: var(--fg); padding: 5px 8px; }
+  input { flex: 1; min-width: 150px; }
+
+  .peer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .peer-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; transition: border-color 0.15s; }
+  .peer-card:hover { border-color: rgba(56,189,248,0.55); }
+  .peer-card.selected { border-color: var(--accent); background: linear-gradient(180deg, rgba(56,189,248,0.08), var(--surface)); }
+  .peer-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
+  .peer-name { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .peer-meta { font-size: 11px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .tabs { display: flex; gap: 6px; margin-bottom: 11px; flex-wrap: wrap; align-items: center; }
+  .tab { padding: 5px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; font-size: 11.5px; font-weight: 600; }
+  .tab.active { background: var(--accent); color: #081018; border-color: var(--accent); }
+
+  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: var(--surface2); color: var(--muted); white-space: nowrap; }
+  .p-mac { background: var(--indigo-soft); color: #a5b4fc; }
+  .p-win { background: var(--accent-soft); color: #7dd3fc; }
+  .p-ok { background: var(--ok-soft); color: #6ee7b7; }
+  .p-warn { background: var(--warn-soft); color: #fcd34d; }
+  .p-err { background: var(--err-soft); color: #fca5a5; }
+  .p-purple { background: var(--purple-soft); color: #e9d5ff; }
+  .p-dim { background: rgba(148,163,184,0.12); color: #94a3b8; }
+
+  .section-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 8px 0 6px; display: flex; align-items: center; justify-content: space-between; }
+  .idle-bar { background: var(--surface); border: 1px dashed var(--border); border-radius: 9px; padding: 8px 12px; color: var(--muted); font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+
+  .job-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .job-card.running { border-color: var(--warn); background: linear-gradient(180deg, rgba(245,158,11,0.09), var(--surface)); }
+  .job-card.expandable { cursor: pointer; }
+  .job-card.expandable:hover { border-color: rgba(56,189,248,0.45); }
+  .job-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .job-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .job-summary { font-family: var(--mono); font-size: 11.5px; color: var(--fg); margin-top: 6px; word-break: break-word; white-space: pre-wrap; max-height: 70px; overflow: hidden; }
+  .job-meta { font-size: 10.5px; color: var(--muted); margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; }
+
+  .term { background: #07090e; color: #dbeafe; border: 1px solid rgba(148,163,184,0.22); border-radius: 8px; padding: 9px 10px; font-family: var(--mono); font-size: 11px; line-height: 1.42; margin-top: 8px; white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto; }
+  .term-err { color: #fca5a5; border-color: rgba(239,68,68,0.3); }
+  .drawer { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+
+  .toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 9px; }
+  .count-note { font-size: 11px; color: var(--muted); margin-bottom: 7px; }
+  .code-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #07090e; border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-family: var(--mono); font-size: 11.5px; margin-bottom: 7px; }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="title">
+      <span id="liveDot" class="dot"></span>
+      <span>Peer Mesh Live Monitor</span>
+      <span id="summaryPill" class="pill p-win">Connecting...</span>
+    </div>
+    <div class="controls">
+      <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+        HUD Alerts:
+        <select id="hudSelect" onchange="updateHudSetting()" title="Non-activating desktop notification on incoming remote commands">
+          <option value="off">Off</option>
+          <option value="interactive">Interactive Only</option>
+          <option value="all">All Remote</option>
+        </select>
+      </label>
+      <button id="autoBtn" class="btn-ghost active" onclick="toggleAuto()">Live 2s/8s</button>
+      <button class="btn-ghost" onclick="refreshNow()">Refresh</button>
+    </div>
+  </div>
+
+  <div id="peerGrid" class="peer-grid"></div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('activity', this)">Live &amp; Activity</button>
+    <button class="tab" onclick="switchTab('ssh', this)">SSH Sessions</button>
+    <button class="tab" onclick="switchTab('inbox', this)">Handoff Inbox</button>
+    <button class="tab" onclick="switchTab('cli', this)">Terminal Watcher</button>
+    <span style="margin-left:auto;font-size:11px;color:var(--muted);" id="lastSyncLbl"></span>
+  </div>
+
+  <div id="pane-activity">
+    <div class="section-lbl">
+      <span>Running Right Now</span>
+      <span id="runningCountLbl"></span>
+    </div>
+    <div id="activeSection"></div>
+
+    <div class="section-lbl">
+      <span>Mesh Activity Audit Trail</span>
+    </div>
+    <div class="toolbar">
+      <input id="searchBox" placeholder="Filter commands, agy prompts, paths, stdout, stderr..." oninput="renderActivity()" />
+      <select id="catFilter" onchange="renderActivity()">
+        <option value="">All Categories</option>
+        <option value="agent-exec">agent-exec</option>
+        <option value="agent-ask">agent-ask</option>
+        <option value="plugin-sync">plugin-sync</option>
+        <option value="utility">utility</option>
+        <option value="file-io">file-io</option>
+        <option value="cortex-sync">cortex-sync</option>
+        <option value="cortex-artifacts">cortex-artifacts</option>
+        <option value="beeper">beeper</option>
+        <option value="handoff">handoff</option>
+        <option value="health">health</option>
+      </select>
+      <select id="srcFilter" onchange="renderActivity()">
+        <option value="">All Callers</option>
+      </select>
+      <button id="noiseBtn" class="btn-ghost" onclick="toggleNoise()">Hide Sync/Health</button>
+    </div>
+    <div id="feedCount" class="count-note"></div>
+    <div id="recentList"></div>
+  </div>
+
+  <div id="pane-ssh" style="display:none;">
+    <div class="section-lbl"><span>Live Incoming SSH Sessions &amp; Child Processes</span></div>
+    <div id="sshActiveList"></div>
+    <div class="section-lbl"><span>Recent OpenSSH Peer Logins</span></div>
+    <div id="sshLoginList"></div>
+  </div>
+
+  <div id="pane-inbox" style="display:none;">
+    <div id="inboxList"></div>
+  </div>
+
+  <div id="pane-cli" style="display:none;">
+    <div class="job-card">
+      <div style="font-weight:700;margin-bottom:6px;">Real-Time Headless Terminal Stream (SSE)</div>
+      <div style="color:var(--muted);margin-bottom:10px;">
+        Run <code>mesh-watch</code> in any Windows Terminal, Ghostty, or Linux terminal pane for live color-coded streaming of every command, <code>agy -p</code> prompt, live stdout/stderr, and file operation coming into this machine (or all peers simultaneously).
+      </div>
+      <div class="code-row">
+        <span>mesh-watch</span>
+        <button class="btn-ghost" data-copy="mesh-watch">Copy</button>
+      </div>
+      <div class="code-row">
+        <span>mesh-watch --interactive</span>
+        <button class="btn-ghost" data-copy="mesh-watch --interactive">Copy</button>
+      </div>
+      <div class="code-row">
+        <span>mesh-watch --all</span>
+        <button class="btn-ghost" data-copy="mesh-watch --all">Copy</button>
+      </div>
+      <div class="code-row">
+        <span>mesh-watch --peer mac-workstation</span>
+        <button class="btn-ghost" data-copy="mesh-watch --peer mac-workstation">Copy</button>
+      </div>
+      <div class="code-row">
+        <span>mesh-watch --once</span>
+        <button class="btn-ghost" data-copy="mesh-watch --once">Copy</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+let rpcId = 1;
+const pending = new Map();
+let snapData = { self: "", peers: {} };
+let selectedPeer = "all";
+let hideNoise = false;
+let autoRefresh = true;
+let pollTimer = null;
+let inFlightRefresh = false;
+const expandedIds = new Set();
+
+function rpcSend(method, params) {
+  const id = rpcId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, 18000);
+  });
+}
+
+function rpcNotify(method, params) {
+  window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+}
+
+function applyStyles(ctx) {
+  if (!ctx) return;
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      if (v) document.documentElement.style.setProperty(k, v);
+    }
+  }
+}
+
+window.addEventListener("message", (ev) => {
+  const msg = ev.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(msg.error); else resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result" && msg.params) {
+    if (msg.params.structuredContent) hydrate(msg.params.structuredContent);
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    applyStyles(msg.params);
+  }
+});
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+
+function copyText(txt, btn) {
+  const done = () => {
+    if (!btn) return;
+    const prev = btn.textContent;
+    btn.textContent = "Copied";
+    setTimeout(() => { btn.textContent = prev; }, 1100);
+  };
+  const fallback = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      done();
+    } catch (e) {}
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(fallback);
+  } else {
+    fallback();
+  }
+}
+
+document.addEventListener("click", (ev) => {
+  const copyBtn = ev.target.closest("[data-copy]");
+  if (copyBtn) {
+    ev.stopPropagation();
+    copyText(copyBtn.getAttribute("data-copy") || "", copyBtn);
+    return;
+  }
+  const cancelBtn = ev.target.closest("[data-cancel-id]");
+  if (cancelBtn) {
+    ev.stopPropagation();
+    const peer = cancelBtn.getAttribute("data-cancel-peer") || "";
+    const jid = cancelBtn.getAttribute("data-cancel-id") || "";
+    if (peer && jid) cancelJob(peer, jid);
+    return;
+  }
+  const peerCard = ev.target.closest("[data-select-peer]");
+  if (peerCard) {
+    selectPeer(peerCard.getAttribute("data-select-peer") || "all");
+    return;
+  }
+  if (ev.target.closest(".drawer")) {
+    return;
+  }
+  const expCard = ev.target.closest("[data-expand-id]");
+  if (expCard) {
+    const eid = expCard.getAttribute("data-expand-id") || "";
+    if (eid) toggleExpand(eid);
+  }
+});
+
+function fmtDur(ms) {
+  if (ms == null) return "";
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  const m = Math.floor(ms / 60000);
+  const s = Math.round((ms % 60000) / 1000);
+  return `${m}m ${s}s`;
+}
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    const diff = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    const clock = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (diff < 60) return `${clock} (${diff}s ago)`;
+    if (diff < 3600) return `${clock} (${Math.floor(diff / 60)}m ago)`;
+    return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${clock}`;
+  } catch (e) {
+    return String(iso).slice(0, 19);
+  }
+}
+
+function fmtUptime(sec) {
+  if (sec == null) return "—";
+  sec = Math.floor(sec);
+  if (sec < 60) return `${sec}s`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `${h}h ${m}m`;
+}
+
+function hostPill(name) {
+  const n = String(name || "");
+  const low = n.toLowerCase();
+  if (low.includes("mac") || low.includes("darwin") || low.includes("osx")) return `<span class="pill p-mac">${esc(n)}</span>`;
+  if (low.includes("linux") || low.includes("server")) return `<span class="pill p-ok">${esc(n)}</span>`;
+  if (low.includes("win")) return `<span class="pill p-win">${esc(n)}</span>`;
+  return `<span class="pill">${esc(n)}</span>`;
+}
+
+function catPill(cat) {
+  const c = String(cat || "other");
+  if (c === "agent-exec") return `<span class="pill p-win">${esc(c)}</span>`;
+  if (c === "agent-ask") return `<span class="pill p-purple">${esc(c)}</span>`;
+  if (c === "plugin-sync" || c === "utility") return `<span class="pill p-warn">${esc(c)}</span>`;
+  if (c === "cortex-sync" || c === "cortex-artifacts" || c === "health") return `<span class="pill p-dim">${esc(c)}</span>`;
+  return `<span class="pill">${esc(c)}</span>`;
+}
+
+function statusPill(status, rc) {
+  if (status === "running" || status === "queued") return `<span class="pill p-warn">${esc(status.toUpperCase())}</span>`;
+  if (status === "ok") return `<span class="pill p-ok">OK${rc != null ? " rc=" + rc : ""}</span>`;
+  return `<span class="pill p-err">${esc((status || "err").toUpperCase())}${rc != null ? " rc=" + rc : ""}</span>`;
+}
+
+function activePeersList() {
+  const peers = snapData.peers || {};
+  if (selectedPeer === "all") return Object.values(peers);
+  return peers[selectedPeer] ? [peers[selectedPeer]] : Object.values(peers);
+}
+
+function selectPeer(name) {
+  selectedPeer = name;
+  renderAll();
+}
+
+function toggleNoise() {
+  hideNoise = !hideNoise;
+  const btn = document.getElementById("noiseBtn");
+  btn.classList.toggle("active", hideNoise);
+  renderActivity();
+}
+
+function toggleAuto() {
+  autoRefresh = !autoRefresh;
+  const btn = document.getElementById("autoBtn");
+  btn.classList.toggle("active", autoRefresh);
+  btn.textContent = autoRefresh ? "Live 2s/8s" : "Paused";
+  schedulePoll();
+}
+
+function switchTab(name, btn) {
+  for (const id of ["activity", "ssh", "inbox", "cli"]) {
+    document.getElementById("pane-" + id).style.display = id === name ? "block" : "none";
+  }
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  btn.classList.add("active");
+  reportSize();
+}
+
+function toggleExpand(id) {
+  if (expandedIds.has(id)) expandedIds.delete(id); else expandedIds.add(id);
+  renderActivity();
+}
+
+function populateCallerFilter() {
+  const sel = document.getElementById("srcFilter");
+  if (!sel) return;
+  const prev = sel.value;
+  const callers = new Set(Object.keys(snapData.peers || {}));
+  for (const p of Object.values(snapData.peers || {})) {
+    for (const j of (p.active || [])) {
+      if (j.source_peer) callers.add(j.source_peer);
+    }
+    for (const ev of (p.recent || [])) {
+      if (ev.source_peer) callers.add(ev.source_peer);
+    }
+  }
+  const sorted = Array.from(callers).filter(Boolean).sort();
+  sel.innerHTML = '<option value="">All Callers</option>' +
+    sorted.map(c => `<option value="${esc(c)}">from ${esc(c)}</option>`).join("");
+  if (sorted.includes(prev)) sel.value = prev;
+}
+
+function renderPeerGrid() {
+  const peers = Object.values(snapData.peers || {});
+  const totalAct = peers.reduce((a, p) => a + (p.active || []).length, 0);
+  const totalSsh = peers.reduce((a, p) => a + ((p.ssh && p.ssh.active_sessions) || []).length, 0);
+
+  const dot = document.getElementById("liveDot");
+  dot.className = "dot" + (totalAct > 0 ? " busy" : "");
+  document.getElementById("summaryPill").textContent =
+    totalAct > 0
+      ? `${totalAct} Running · ${totalSsh} SSH`
+      : `Idle · ${peers.filter(p => p.online).length}/${peers.length} Peers Online`;
+
+  const selfPeer = (snapData.peers || {})[snapData.self];
+  const hudTarget = (selectedPeer !== "all" && snapData.peers[selectedPeer]) ? snapData.peers[selectedPeer] : selfPeer;
+  if (hudTarget && hudTarget.settings && hudTarget.settings.notify_mode) {
+    document.getElementById("hudSelect").value = hudTarget.settings.notify_mode;
+  }
+
+  let html = `
+    <div class="peer-card ${selectedPeer === "all" ? "selected" : ""}" data-select-peer="all">
+      <div class="peer-top">
+        <div class="peer-name"><span class="dot ${totalAct > 0 ? "busy" : ""}"></span> All Peers (Unified)</div>
+        <span class="pill ${totalAct > 0 ? "p-warn" : "p-ok"}">${totalAct} running</span>
+      </div>
+      <div class="peer-meta">
+        <span>This host: <strong>${esc(snapData.self)}</strong></span>
+        <span>Active SSH: ${totalSsh}</span>
+      </div>
+    </div>
+  `;
+
+  for (const p of peers) {
+    const actCnt = (p.active || []).length;
+    const sshCnt = ((p.ssh && p.ssh.active_sessions) || []).length;
+    const st = p.stats || {};
+    const dotCls = !p.online ? "dot off" : (actCnt > 0 ? "dot busy" : "dot");
+    html += `
+      <div class="peer-card ${selectedPeer === p.peer ? "selected" : ""}" data-select-peer="${esc(p.peer)}">
+        <div class="peer-top">
+          <div class="peer-name">
+            <span class="${dotCls}"></span>
+            ${esc(p.peer)}
+            ${p.is_self ? '<span class="pill">THIS HOST</span>' : ''}
+          </div>
+          ${p.online
+            ? `<span class="pill ${actCnt > 0 ? "p-warn" : "p-ok"}">${actCnt > 0 ? actCnt + " running" : p.rtt_ms + "ms"}</span>`
+            : `<span class="pill p-err">OFFLINE</span>`}
+        </div>
+        <div class="peer-meta">
+          <span>v${esc(p.daemon_version || "?")}</span>
+          <span>Up ${fmtUptime(p.uptime_seconds)}</span>
+          <span>1h: ${st.last_hour || 0}</span>
+          <span>SSH: ${sshCnt}</span>
+          ${st.errors_24h ? `<span style="color:#fca5a5;">Err 24h: ${st.errors_24h}</span>` : ""}
+        </div>
+      </div>
+    `;
+  }
+  document.getElementById("peerGrid").innerHTML = html;
+}
+
+function renderActivity() {
+  const plist = activePeersList();
+  const activeJobs = [];
+  let activeSsh = 0;
+  for (const p of plist) {
+    for (const j of (p.active || [])) activeJobs.push(j);
+    activeSsh += ((p.ssh && p.ssh.active_sessions) || []).length;
+  }
+
+  document.getElementById("runningCountLbl").textContent =
+    activeJobs.length ? `${activeJobs.length} active` : "Idle";
+
+  if (!activeJobs.length) {
+    document.getElementById("activeSection").innerHTML = `
+      <div class="idle-bar">
+        <span>No remote mesh commands running right now (${activeSsh} active SSH session${activeSsh === 1 ? "" : "s"}).</span>
+        <span style="font-size:10.5px;">Watching <code>:18789</code> &amp; <code>:8443</code></span>
+      </div>
+    `;
+  } else {
+    document.getElementById("activeSection").innerHTML = activeJobs.map(j => {
+      const liveOut = (j.live_stdout || "") + (j.live_stderr ? "\n[stderr]\n" + j.live_stderr : "");
+      return `
+        <div class="job-card running">
+          <div class="job-head">
+            <div class="job-badges">
+              ${statusPill(j.status, null)}
+              ${hostPill(j.source_peer)} <span style="color:var(--muted);">→</span> ${hostPill(j.target_peer)}
+              <span class="pill">${esc(j.kind.toUpperCase())}</span>
+              ${catPill(j.category)}
+              <span class="pill">${esc(j.client || "")}</span>
+              ${j.pid ? `<span class="pill">PID ${j.pid}</span>` : ""}
+              <span class="pill p-warn">${fmtDur(j.elapsed_ms)}</span>
+            </div>
+            <button class="btn-danger" data-cancel-peer="${esc(j.target_peer)}" data-cancel-id="${esc(j.id)}">Kill</button>
+          </div>
+          <div class="job-summary">${esc(j.summary)}</div>
+          <div class="job-meta">
+            <span>ID: ${esc(j.id)}</span>
+            ${j.detail && j.detail.cwd ? `<span>cwd: ${esc(j.detail.cwd)}</span>` : ""}
+            <span>Started ${fmtTime(j.started_at)}</span>
+          </div>
+          ${liveOut.trim() ? `<div class="term">${esc(liveOut.slice(-3000))}</div>` : `<div class="term" style="color:#64748b;">(awaiting output...)</div>`}
+        </div>
+      `;
+    }).join("");
+  }
+
+  const q = (document.getElementById("searchBox").value || "").toLowerCase().trim();
+  const catF = document.getElementById("catFilter").value;
+  const srcF = document.getElementById("srcFilter").value;
+
+  let events = [];
+  for (const p of plist) {
+    for (const ev of (p.recent || [])) events.push(ev);
+  }
+  events.sort((a, b) => String(b.started_at || "").localeCompare(String(a.started_at || "")));
+
+  const filtered = events.filter(ev => {
+    if (hideNoise && ["health", "cortex-sync", "cortex-artifacts"].includes(ev.category)) return false;
+    if (catF && ev.category !== catF) return false;
+    if (srcF && ev.source_peer !== srcF) return false;
+    if (q) {
+      const hay = `${ev.summary} ${ev.source_peer} ${ev.target_peer} ${ev.client} ${ev.category} ${ev.kind} ${ev.stdout_preview || ""} ${ev.stderr_preview || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  document.getElementById("feedCount").textContent =
+    `Showing ${filtered.length} of ${events.length} recorded mesh events${hideNoise ? " (sync & health hidden)" : ""}`;
+
+  document.getElementById("recentList").innerHTML = filtered.slice(0, 120).map(ev => {
+    const isExp = expandedIds.has(ev.id);
+    const det = ev.detail || {};
+    const fullCmd = det.command || det.prompt || det.path || ev.summary || "";
+    return `
+      <div class="job-card expandable" data-expand-id="${esc(ev.id)}">
+        <div class="job-head">
+          <div class="job-badges">
+            ${statusPill(ev.status, ev.returncode)}
+            ${hostPill(ev.source_peer)} <span style="color:var(--muted);">→</span> ${hostPill(ev.target_peer)}
+            <span class="pill">${esc((ev.kind || "").toUpperCase())}</span>
+            ${catPill(ev.category)}
+            ${ev.client ? `<span class="pill">${esc(ev.client)}</span>` : ""}
+          </div>
+          <div style="font-size:11px;color:var(--muted);display:flex;gap:8px;align-items:center;">
+            <span>${fmtDur(ev.duration_ms)}</span>
+            <span>${fmtTime(ev.started_at)}</span>
+          </div>
+        </div>
+        <div class="job-summary">${esc(ev.summary)}</div>
+        ${isExp ? `
+          <div class="drawer">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+              <div class="job-meta" style="margin:0;">
+                <span>ID: <code>${esc(ev.id)}</code></span>
+                ${det.cwd ? `<span>cwd: <code>${esc(det.cwd)}</code></span>` : ""}
+                ${det.shell ? `<span>shell: <code>${esc(det.shell)}</code></span>` : ""}
+                ${det.pid ? `<span>PID: ${det.pid}</span>` : ""}
+                ${ev.source_ip ? `<span>IP: ${esc(ev.source_ip)}</span>` : ""}
+                ${det.claimed_from ? `<span>claimed: <code>${esc(det.claimed_from)}</code></span>` : ""}
+              </div>
+              <button class="btn-ghost" data-copy="${esc(fullCmd)}">Copy Command</button>
+            </div>
+            ${fullCmd ? `<div class="term">${esc(fullCmd)}</div>` : ""}
+            ${ev.stdout_preview ? `<div style="font-size:10.5px;color:var(--muted);margin-top:6px;">STDOUT</div><div class="term">${esc(ev.stdout_preview)}</div>` : ""}
+            ${ev.stderr_preview ? `<div style="font-size:10.5px;color:#fca5a5;margin-top:6px;">STDERR</div><div class="term term-err">${esc(ev.stderr_preview)}</div>` : ""}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }).join("") || `<div class="idle-bar"><span>No matching mesh events yet. New commands across configured mesh peers appear here automatically.</span></div>`;
+}
+
+function renderSsh() {
+  const plist = activePeersList();
+  let actHtml = "";
+  let logHtml = "";
+
+  for (const p of plist) {
+    const ssh = p.ssh || {};
+    const sessions = ssh.active_sessions || [];
+    const conns = ssh.connections || [];
+    if (sessions.length || conns.length) {
+      actHtml += `<div class="job-card running">
+        <div class="job-head">
+          <div class="job-badges">${hostPill(p.peer)} <span class="pill p-warn">${sessions.length} sshd session(s) · ${conns.length} TCP :22</span></div>
+        </div>
+        ${conns.map(c => `<div class="job-meta">Established from ${hostPill(c.peer || c.remote_ip)} (${esc(c.remote_ip)}:${esc(c.remote_port || "")})</div>`).join("")}
+        ${sessions.map(s => `
+          <div class="drawer">
+            <div><strong>sshd-session PID ${s.session_pid}</strong> ${s.started ? `<span class="pill">${fmtTime(s.started)}</span>` : ""}</div>
+            ${(s.children || []).length
+              ? s.children.map(ch => `<div class="term">PID ${ch.pid} (${esc(ch.name)}): ${esc(ch.cmdline || ch.name)}</div>`).join("")
+              : `<div class="job-meta">Idle interactive / multiplexed channel (no active child command)</div>`}
+          </div>
+        `).join("")}
+      </div>`;
+    }
+
+    for (const lg of (ssh.recent_logins || [])) {
+      logHtml += `
+        <div class="job-card">
+          <div class="job-head">
+            <div class="job-badges">
+              <span class="pill ${lg.event === "accepted" ? "p-ok" : "p-dim"}">${esc((lg.event || "").toUpperCase())}</span>
+              ${hostPill(lg.peer || lg.remote_ip)} <span style="color:var(--muted);">→</span> ${hostPill(p.peer)}
+              ${lg.user ? `<span class="pill">user: ${esc(lg.user)}</span>` : ""}
+              ${lg.auth ? `<span class="pill">${esc(lg.auth)}</span>` : ""}
+              <span class="pill">${esc(lg.remote_ip)}:${esc(lg.port || "")}</span>
+            </div>
+            <span style="font-size:11px;color:var(--muted);">${fmtTime(lg.time)}</span>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  document.getElementById("sshActiveList").innerHTML = actHtml || `<div class="idle-bar"><span>No active incoming SSH sessions right now.</span></div>`;
+  document.getElementById("sshLoginList").innerHTML = logHtml || `<div class="idle-bar"><span>No recent OpenSSH login records available for selected peer.</span></div>`;
+}
+
+function renderInbox() {
+  const plist = activePeersList();
+  const rows = [];
+  for (const p of plist) {
+    for (const m of (p.inbox || [])) rows.push({ ...m, target_peer: p.peer });
+  }
+  rows.sort((a, b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+  document.getElementById("inboxList").innerHTML = rows.map(m => `
+    <div class="job-card">
+      <div class="job-head">
+        <div class="job-badges">
+          ${hostPill(m.from)} <span style="color:var(--muted);">→</span> ${hostPill(m.target_peer)}
+          <span class="pill p-purple">${esc(m.project)}</span>
+        </div>
+        <span style="font-size:11px;color:var(--muted);">${fmtTime(m.timestamp)}</span>
+      </div>
+      <div style="font-weight:700;margin-top:6px;">${esc(m.title)}</div>
+      <div class="term" style="max-height:180px;">${esc(m.body)}</div>
+    </div>
+  `).join("") || `<div class="idle-bar"><span>No async handoff messages found.</span></div>`;
+}
+
+function renderAll() {
+  populateCallerFilter();
+  renderPeerGrid();
+  renderActivity();
+  renderSsh();
+  renderInbox();
+  document.getElementById("lastSyncLbl").textContent =
+    snapData.fetched_at ? `Updated ${fmtTime(snapData.fetched_at)}` : "";
+  reportSize();
+}
+
+function hydrate(data) {
+  if (!data || !data.peers) return;
+  snapData = data;
+  renderAll();
+}
+
+async function refreshNow() {
+  if (inFlightRefresh) return;
+  inFlightRefresh = true;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "open_mesh_monitor",
+      arguments: { target: "all", limit: 60 }
+    });
+    if (res && res.structuredContent) hydrate(res.structuredContent);
+  } catch (e) {
+  } finally {
+    inFlightRefresh = false;
+  }
+}
+
+async function cancelJob(peer, jobId) {
+  try {
+    await rpcSend("tools/call", { name: "peer_cancel_job", arguments: { peer, job_id: jobId } });
+    await refreshNow();
+  } catch (e) {}
+}
+
+async function updateHudSetting() {
+  const mode = document.getElementById("hudSelect").value;
+  const target = selectedPeer !== "all" ? selectedPeer : snapData.self;
+  try {
+    await rpcSend("tools/call", { name: "peer_monitor_settings", arguments: { peer: target, notify_mode: mode } });
+    await refreshNow();
+  } catch (e) {}
+}
+
+function hasActiveJobs() {
+  if (!snapData || !snapData.peers) return false;
+  return Object.values(snapData.peers).some(p => p && Array.isArray(p.active) && p.active.length > 0);
+}
+
+function schedulePoll() {
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  if (!autoRefresh || document.hidden) return;
+  const intervalMs = hasActiveJobs() ? 2000 : 8000;
+  pollTimer = setTimeout(async () => {
+    pollTimer = null;
+    if (!autoRefresh || document.hidden) return;
+    await refreshNow();
+    schedulePoll();
+  }, intervalMs);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  } else if (autoRefresh) {
+    refreshNow().finally(() => schedulePoll());
+  }
+});
+
+function reportSize() {
+  rpcNotify("ui/notifications/size-changed", { height: Math.min(820, document.body.scrollHeight + 24) });
+}
+
+(async () => {
+  try {
+    const init = await rpcSend("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Peer Mesh Live Monitor", version: "2.1.0" },
+      appCapabilities: {}
+    });
+    if (init && init.hostContext) applyStyles(init.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+    await refreshNow();
+    schedulePoll();
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

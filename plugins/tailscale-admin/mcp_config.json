@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "control": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/tailscale_mcp.mjs"
+      ]
+    }
+  }
+}

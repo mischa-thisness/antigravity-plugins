@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "sonos": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/sonos_mcp.py"
+      ]
+    }
+  }
+}

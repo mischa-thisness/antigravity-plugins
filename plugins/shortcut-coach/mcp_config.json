@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "shortcuts": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/shortcuts_mcp.py",
+        "--data-dir=${PLUGIN_DATA}"
+      ],
+      "tools": {
+        "open_shortcuts": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

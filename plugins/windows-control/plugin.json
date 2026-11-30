@@ -1,0 +1,16 @@
+{
+  "name": "windows-control",
+  "displayName": "Windows Maximal Control",
+  "version": "1.1.0",
+  "license": "MIT",
+  "description": "Full-spectrum Windows 11 workstation control (Win32 displays & windows, CoreAudio & Bluetooth A2DP AudioGuard, clipboard, toast/HUD alerts, Everything/fd search, and optional 1Password CLI hygiene) with a deterministic PreToolUse catastrophic circuit breaker.",
+  "suggestedPrompts": [
+    "Inspect my active Windows desktop, monitors, and audio routing",
+    "Check Bluetooth headphones and pin a non-Bluetooth microphone via AudioGuard",
+    "Snap or move a window cleanly between primary and secondary displays"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  }
+}

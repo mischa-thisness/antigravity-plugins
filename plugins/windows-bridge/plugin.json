@@ -1,0 +1,18 @@
+{
+  "name": "windows-bridge",
+  "displayName": "Windows Native Bridge & Messaging Gateway",
+  "version": "2.0.0",
+  "license": "MIT",
+  "description": "Native Windows 11 OS MCP bridge (full parity with macos-bridge): desktop/battery/RAM/disk telemetry, Win32 multi-monitor window management, native Toast & floating Agent HUD banners, UTF-8 clipboard, instant Everything/fd/rg search, PrintWindow & monitor screenshots, Bluetooth A2DP AudioGuard, automation script discovery, Heartbeat playbooks, and Telegram-to-Antigravity gateway.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Get my live Windows desktop state, monitors, battery, focused window, and audio routing",
+    "List visible windows and snap or move a window cleanly between primary and secondary displays",
+    "Check AudioGuard status and ensure a non-Bluetooth microphone is pinned for Bluetooth headphones",
+    "Set up a proactive /heartbeat check or Telegram Messaging Gateway sidecar"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  }
+}

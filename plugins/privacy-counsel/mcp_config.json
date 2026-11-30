@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "ledger": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/privacy_mcp.py"
+      ]
+    }
+  }
+}

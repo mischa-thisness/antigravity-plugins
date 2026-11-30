@@ -1,0 +1,1530 @@
+#!/usr/bin/env python3
+"""
+Sovereign Privacy Sweep, Spam Hygiene, Account Erasure, OSINT Diff, Data-Sharing &
+Debt-Collector Statutory Enforcement MCP Ledger Server + Interactive MCP App (v3.0.0).
+
+100% Portable & Shareable (Python 3.9+ stdlib only, zero external dependencies):
+- Data directory defaults to $PRIVACY_COUNSEL_DATA_DIR or ~/.gemini/cortex.
+- Non-destructive migrations preserve all v1/v2 rows in privacy_cases.db.
+- Auto-seeds 140+ data broker & umbrella rows from datasets/broker_umbrellas.json.
+- Serves SEP-1865 interactive MCP App UI at ui://privacy-counsel/app.html via open_privacy_hub.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
+SERVER_VERSION = "3.0.0"
+APP_URI = "ui://privacy-counsel/app.html"
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+PLUGIN_ROOT = SCRIPT_DIR.parent
+DEFAULT_DATA_DIR = Path(
+    os.environ.get("PRIVACY_COUNSEL_DATA_DIR") or os.path.expanduser("~/.gemini/cortex")
+)
+
+
+def local_today() -> date:
+    return datetime.now().astimezone().date()
+
+
+def local_now_iso() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def parse_iso_date(value: Optional[str]) -> date:
+    if value:
+        try:
+            return datetime.strptime(value[:10], "%Y-%m-%d").date()
+        except Exception:
+            pass
+    return local_today()
+
+
+def add_calendar_days(start_iso: str, days: int) -> str:
+    return (parse_iso_date(start_iso) + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def add_business_days(start_iso: str, business_days: int) -> str:
+    cur = parse_iso_date(start_iso)
+    added = 0
+    while added < business_days:
+        cur += timedelta(days=1)
+        if cur.weekday() < 5:
+            added += 1
+    return cur.strftime("%Y-%m-%d")
+
+
+def _ensure_columns(conn: sqlite3.Connection, table: str, columns: Dict[str, str]) -> None:
+    existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for col, col_def in columns.items():
+        if col not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
+
+
+def _seed_broker_registry(conn: sqlite3.Connection) -> int:
+    dataset_path = PLUGIN_ROOT / "datasets" / "broker_umbrellas.json"
+    if not dataset_path.exists():
+        return 0
+    try:
+        payload = json.loads(dataset_path.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    brokers = payload.get("brokers") or []
+    now_ts = local_now_iso()
+    inserted = 0
+    for b in brokers:
+        name = (b.get("name") or "").strip()
+        if not name:
+            continue
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO broker_registry(
+                name, domain, parent_umbrella, category, priority, optout_url, dpo_email,
+                requires_captcha, requires_id, requires_phone, paid_barrier,
+                status, notes, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_checked', ?, ?)
+            """,
+            (
+                name,
+                (b.get("domain") or "").strip().lower(),
+                (b.get("parent_umbrella") or "Independent").strip(),
+                (b.get("category") or "people_search").strip(),
+                (b.get("priority") or "medium").strip(),
+                (b.get("optout_url") or "").strip(),
+                (b.get("dpo_email") or "").strip(),
+                1 if b.get("requires_captcha") else 0,
+                1 if b.get("requires_id") else 0,
+                1 if b.get("requires_phone") else 0,
+                1 if b.get("paid_barrier") else 0,
+                (b.get("notes") or "").strip(),
+                now_ts,
+            ),
+        )
+        if cur.rowcount > 0:
+            inserted += 1
+    return inserted
+
+
+def init_db(data_dir: Path) -> sqlite3.Connection:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(data_dir / "privacy_cases.db"), timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    conn.execute("PRAGMA foreign_keys = ON")
+
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ccpa_cases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            broker TEXT NOT NULL UNIQUE,
+            target_email TEXT NOT NULL DEFAULT '',
+            optout_url TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'sent',
+            ticket_ref TEXT NOT NULL DEFAULT '',
+            sent_date TEXT NOT NULL,
+            deadline_45d TEXT NOT NULL,
+            gmail_thread_id TEXT NOT NULL DEFAULT '',
+            next_action TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS case_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            case_broker TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT '',
+            detail TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_case_events_broker ON case_events(case_broker, created_at);
+
+        CREATE TABLE IF NOT EXISTS spam_senders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender_domain TEXT NOT NULL UNIQUE,
+            sender_address TEXT NOT NULL DEFAULT '',
+            inbox TEXT NOT NULL DEFAULT 'gmail',
+            classification TEXT NOT NULL DEFAULT 'marketing_bulk',
+            message_count INTEGER NOT NULL DEFAULT 1,
+            dkim_aligned INTEGER NOT NULL DEFAULT 0,
+            has_rfc8058 INTEGER NOT NULL DEFAULT 0,
+            list_unsubscribe_url TEXT NOT NULL DEFAULT '',
+            masked_email_alias TEXT NOT NULL DEFAULT '',
+            action_taken TEXT NOT NULL DEFAULT 'pending',
+            action_date TEXT NOT NULL DEFAULT '',
+            can_spam_deadline_10bd TEXT NOT NULL DEFAULT '',
+            post_unsub_violations INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS account_inventory (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            service_name TEXT NOT NULL UNIQUE,
+            domain TEXT NOT NULL DEFAULT '',
+            account_email TEXT NOT NULL DEFAULT '',
+            username TEXT NOT NULL DEFAULT '',
+            discovery_sources TEXT NOT NULL DEFAULT '',
+            oauth_provider TEXT NOT NULL DEFAULT 'none',
+            sso_dependents TEXT NOT NULL DEFAULT '',
+            has_financial_or_tax_data INTEGER NOT NULL DEFAULT 0,
+            jdm_difficulty TEXT NOT NULL DEFAULT 'unknown',
+            jdm_delete_url TEXT NOT NULL DEFAULT '',
+            jgmd_export_url TEXT NOT NULL DEFAULT '',
+            dpo_email TEXT NOT NULL DEFAULT '',
+            user_decision TEXT NOT NULL DEFAULT 'unreviewed',
+            deletion_status TEXT NOT NULL DEFAULT 'not_started',
+            grace_period_end TEXT NOT NULL DEFAULT '',
+            deadline_45d TEXT NOT NULL DEFAULT '',
+            alias_to_burn TEXT NOT NULL DEFAULT '',
+            thread_id TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS broker_registry (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            domain TEXT NOT NULL DEFAULT '',
+            parent_umbrella TEXT NOT NULL DEFAULT 'Independent',
+            category TEXT NOT NULL DEFAULT 'people_search',
+            priority TEXT NOT NULL DEFAULT 'medium',
+            optout_url TEXT NOT NULL DEFAULT '',
+            dpo_email TEXT NOT NULL DEFAULT '',
+            requires_captcha INTEGER NOT NULL DEFAULT 0,
+            requires_id INTEGER NOT NULL DEFAULT 0,
+            requires_phone INTEGER NOT NULL DEFAULT 0,
+            paid_barrier INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'not_checked',
+            last_checked TEXT NOT NULL DEFAULT '',
+            next_recheck TEXT NOT NULL DEFAULT '',
+            evidence_note TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_broker_umbrella ON broker_registry(parent_umbrella, status);
+
+        CREATE TABLE IF NOT EXISTS data_sharing_edges (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_service TEXT NOT NULL,
+            target_entity TEXT NOT NULL,
+            edge_type TEXT NOT NULL,
+            risk_level TEXT NOT NULL DEFAULT 'medium',
+            tosdr_grade TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            remediation_url TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            discovered_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(source_service, target_entity, edge_type)
+        );
+
+        CREATE TABLE IF NOT EXISTS osint_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_date TEXT NOT NULL,
+            source_tool TEXT NOT NULL,
+            query_target TEXT NOT NULL,
+            finding_key TEXT NOT NULL,
+            finding_url TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            severity TEXT NOT NULL DEFAULT 'medium',
+            details_json TEXT NOT NULL DEFAULT '{}',
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            UNIQUE(source_tool, finding_key)
+        );
+
+        CREATE TABLE IF NOT EXISTS debt_collector_cases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            collector_name TEXT NOT NULL UNIQUE,
+            original_creditor TEXT NOT NULL DEFAULT '',
+            account_last4 TEXT NOT NULL DEFAULT '',
+            claimed_balance TEXT NOT NULL DEFAULT '',
+            file_reference TEXT NOT NULL DEFAULT '',
+            first_contact_date TEXT NOT NULL DEFAULT '',
+            latest_contact_date TEXT NOT NULL DEFAULT '',
+            contact_count INTEGER NOT NULL DEFAULT 1,
+            is_time_barred INTEGER NOT NULL DEFAULT 0,
+            validation_notice_sent INTEGER NOT NULL DEFAULT 0,
+            cra_dispute_sent_date TEXT NOT NULL DEFAULT '',
+            cra_dispute_deadline_30d TEXT NOT NULL DEFAULT '',
+            fdcpa_sol_1yr_cutoff TEXT NOT NULL DEFAULT '',
+            suspected_violations TEXT NOT NULL DEFAULT '',
+            applicable_statutes TEXT NOT NULL DEFAULT '',
+            evidence_refs TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'evidence_gathering',
+            next_action TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+
+    _ensure_columns(
+        conn,
+        "ccpa_cases",
+        {
+            "category": "TEXT NOT NULL DEFAULT 'people_search'",
+            "jurisdiction": "TEXT NOT NULL DEFAULT 'CCPA_CPRA'",
+            "ack_deadline_10bd": "TEXT NOT NULL DEFAULT ''",
+            "deadline_90d": "TEXT NOT NULL DEFAULT ''",
+            "recheck_date": "TEXT NOT NULL DEFAULT ''",
+            "affiliate_network": "TEXT NOT NULL DEFAULT ''",
+            "fastmail_thread_id": "TEXT NOT NULL DEFAULT ''",
+            "evidence_path": "TEXT NOT NULL DEFAULT ''",
+            "masked_email_used": "TEXT NOT NULL DEFAULT ''",
+        },
+    )
+
+    _ensure_columns(
+        conn,
+        "account_inventory",
+        {
+            "tosdr_grade": "TEXT NOT NULL DEFAULT ''",
+            "last_verified_at": "TEXT NOT NULL DEFAULT ''",
+        },
+    )
+
+    legacy_rows = conn.execute(
+        "SELECT id, sent_date FROM ccpa_cases WHERE ack_deadline_10bd = '' AND sent_date != ''"
+    ).fetchall()
+    for row in legacy_rows:
+        ack_dl = add_business_days(row["sent_date"], 10)
+        conn.execute("UPDATE ccpa_cases SET ack_deadline_10bd = ? WHERE id = ?", (ack_dl, row["id"]))
+
+    if conn.execute("SELECT COUNT(*) FROM broker_registry").fetchone()[0] == 0:
+        _seed_broker_registry(conn)
+
+    conn.commit()
+    return conn
+
+
+CCPA_STATUSES = [
+    "sent", "acknowledged", "bounced", "portal_required", "blocked_captcha",
+    "needs_reply", "extended_90d", "drop_submitted", "completed",
+    "verified_removed", "relisted", "escalated_cppa", "action_required", "escalated",
+]
+
+CCPA_CATEGORIES = [
+    "people_search", "data_broker", "drop_registry", "credit_bureau",
+    "facial_rec", "search_engine", "company_dsar", "broker", "account",
+]
+
+SPAM_CLASSIFICATIONS = [
+    "newsletter", "marketing_bulk", "cold_b2b", "true_spam",
+    "phishing", "transactional", "leaked_alias",
+]
+
+SPAM_ACTIONS = [
+    "pending", "rfc8058_unsubscribed", "reported_spam", "filter_blocked",
+    "alias_burned", "kept_transactional", "can_spam_escalated",
+]
+
+ACCOUNT_DECISIONS = ["unreviewed", "keep", "delete_selected", "export_first", "deferred"]
+
+ACCOUNT_DELETION_STATUSES = [
+    "not_started", "export_pending", "export_done", "oauth_revoked",
+    "requested_email", "requested_portal", "awaiting_grace_period",
+    "deleted", "archived_in_1p", "blocked",
+]
+
+BROKER_STATUSES = [
+    "not_checked", "listed", "not_listed", "requested", "portal_required",
+    "blocked_captcha", "suppressed", "verified_removed", "relisted",
+    "defunct", "not_applicable",
+]
+
+# Only genuine corporate umbrellas with a single shared opt-out portal may bulk-cascade.
+# Category groupings (FCRA_CRA, FCRA_Specialty, Carrier_CPNI, Facial_Rec,
+# Financial_Aggregator, FastPeopleSearch_Network, etc.) require individual submissions.
+UNIFIED_CASCADE_UMBRELLAS = frozenset({
+    "PeopleConnect",
+    "LTVCO",
+    "CA_DROP",
+    "InfoPay",
+    "PeopleFinders_Enformion",
+    "Whitepages",
+    "Spokeo",
+    "Radaris_Centeda",
+    "Acxiom_LiveRamp",
+    "LexisNexis_RELX",
+})
+
+SHARING_EDGE_TYPES = [
+    "oauth_grant", "plaid_bank_link", "whois_leak", "tosdr_grade",
+    "handle_reuse", "breach_exposure", "broker_feed", "adtech_tracker",
+    "telematics", "cpni_carrier", "public_record", "other",
+]
+
+OSINT_STATUSES = ["active", "removed", "new", "reappeared", "false_positive", "resolved"]
+
+DEBT_STATUSES = [
+    "evidence_gathering", "validation_sent", "cra_disputed",
+    "cfpb_filed", "attorney_review", "resolved", "monitoring",
+]
+
+
+def load_hub_html() -> str:
+    ui_path = SCRIPT_DIR / "privacy_hub_ui.html"
+    if ui_path.exists():
+        return ui_path.read_text(encoding="utf-8")
+    return "<html><body><h2>Privacy Hub UI file missing.</h2></body></html>"
+
+
+def build_summary(conn: sqlite3.Connection, today: str) -> Dict[str, Any]:
+    def group_counts(sql: str) -> Dict[str, int]:
+        return {row[0]: row[1] for row in conn.execute(sql).fetchall()}
+
+    return {
+        "as_of_local": today,
+        "pillar_1_internet_erasure": {
+            "total_cases": conn.execute("SELECT COUNT(*) FROM ccpa_cases").fetchone()[0],
+            "by_status": group_counts("SELECT status, COUNT(*) FROM ccpa_cases GROUP BY status"),
+            "by_category": group_counts("SELECT category, COUNT(*) FROM ccpa_cases GROUP BY category"),
+            "overdue_10bd_ack": conn.execute(
+                "SELECT COUNT(*) FROM ccpa_cases WHERE status = 'sent' AND ack_deadline_10bd != '' AND ack_deadline_10bd <= ?",
+                (today,),
+            ).fetchone()[0],
+            "overdue_45d": conn.execute(
+                "SELECT COUNT(*) FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed','extended_90d') AND deadline_45d <= ?",
+                (today,),
+            ).fetchone()[0],
+            "rechecks_due": conn.execute(
+                "SELECT COUNT(*) FROM ccpa_cases WHERE status IN ('completed','verified_removed') AND recheck_date != '' AND recheck_date <= ?",
+                (today,),
+            ).fetchone()[0],
+        },
+        "pillar_2_email_spam_hygiene": {
+            "total_senders_tracked": conn.execute("SELECT COUNT(*) FROM spam_senders").fetchone()[0],
+            "by_action": group_counts("SELECT action_taken, COUNT(*) FROM spam_senders GROUP BY action_taken"),
+            "by_classification": group_counts("SELECT classification, COUNT(*) FROM spam_senders GROUP BY classification"),
+            "can_spam_violation_senders": conn.execute(
+                "SELECT COUNT(*) FROM spam_senders WHERE post_unsub_violations > 0"
+            ).fetchone()[0],
+        },
+        "pillar_3_selective_account_removal": {
+            "total_discovered": conn.execute("SELECT COUNT(*) FROM account_inventory").fetchone()[0],
+            "by_user_decision": group_counts("SELECT user_decision, COUNT(*) FROM account_inventory GROUP BY user_decision"),
+            "by_deletion_status": group_counts("SELECT deletion_status, COUNT(*) FROM account_inventory GROUP BY deletion_status"),
+            "selected_with_blast_radius_flags": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE user_decision IN ('delete_selected','export_first') AND (sso_dependents != '' OR has_financial_or_tax_data = 1)"
+            ).fetchone()[0],
+        },
+        "pillar_4_broker_umbrella_coverage": {
+            "total_brokers": conn.execute("SELECT COUNT(*) FROM broker_registry").fetchone()[0],
+            "umbrella_count": conn.execute(
+                "SELECT COUNT(DISTINCT parent_umbrella) FROM broker_registry WHERE parent_umbrella != 'Independent'"
+            ).fetchone()[0],
+            "by_status": group_counts("SELECT status, COUNT(*) FROM broker_registry GROUP BY status"),
+            "by_category": group_counts("SELECT category, COUNT(*) FROM broker_registry GROUP BY category"),
+            "suppressed_or_removed": conn.execute(
+                "SELECT COUNT(*) FROM broker_registry WHERE status IN ('suppressed','verified_removed','not_listed','defunct')"
+            ).fetchone()[0],
+            "rechecks_due": conn.execute(
+                "SELECT COUNT(*) FROM broker_registry WHERE next_recheck != '' AND next_recheck <= ?",
+                (today,),
+            ).fetchone()[0],
+        },
+        "pillar_5_data_sharing_and_osint": {
+            "active_sharing_edges": conn.execute(
+                "SELECT COUNT(*) FROM data_sharing_edges WHERE status = 'active'"
+            ).fetchone()[0],
+            "critical_or_high_risks": conn.execute(
+                "SELECT COUNT(*) FROM data_sharing_edges WHERE status = 'active' AND risk_level IN ('critical','high')"
+            ).fetchone()[0],
+            "osint_total_findings": conn.execute("SELECT COUNT(*) FROM osint_snapshots").fetchone()[0],
+            "osint_active_findings": conn.execute(
+                "SELECT COUNT(*) FROM osint_snapshots WHERE status IN ('active','new','reappeared')"
+            ).fetchone()[0],
+            "osint_reappeared_alerts": conn.execute(
+                "SELECT COUNT(*) FROM osint_snapshots WHERE status = 'reappeared'"
+            ).fetchone()[0],
+        },
+        "pillar_6_debt_collector_enforcement": {
+            "total_cases": conn.execute("SELECT COUNT(*) FROM debt_collector_cases").fetchone()[0],
+            "time_barred_cases": conn.execute(
+                "SELECT COUNT(*) FROM debt_collector_cases WHERE is_time_barred = 1"
+            ).fetchone()[0],
+            "by_status": group_counts("SELECT status, COUNT(*) FROM debt_collector_cases GROUP BY status"),
+        },
+    }
+
+
+TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "ccpa_upsert_case",
+        "description": (
+            "Create or update a CCPA/CPRA/DROP/FCRA/GDPR deletion or opt-out case in the SQLite ledger. "
+            "Auto-computes 10-business-day receipt confirmation deadline (11 CCR § 7021(a)), 45-day fulfillment "
+            "deadline (Cal. Civ. Code § 1798.130(a)(2)(A)), optional 90-day extension, and 90-day re-listing recheck "
+            "upon completion, and appends an immutable audit entry to case_events."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "broker": {"type": "string"},
+                "status": {"type": "string", "enum": CCPA_STATUSES},
+                "target_email": {"type": "string", "default": ""},
+                "optout_url": {"type": "string", "default": ""},
+                "ticket_ref": {"type": "string", "default": ""},
+                "sent_date": {"type": "string"},
+                "gmail_thread_id": {"type": "string", "default": ""},
+                "fastmail_thread_id": {"type": "string", "default": ""},
+                "next_action": {"type": "string", "default": ""},
+                "notes": {"type": "string", "default": ""},
+                "category": {"type": "string", "enum": CCPA_CATEGORIES, "default": "people_search"},
+                "jurisdiction": {"type": "string", "default": "CCPA_CPRA"},
+                "affiliate_network": {"type": "string", "default": ""},
+                "masked_email_used": {"type": "string", "default": ""},
+                "evidence_path": {"type": "string", "default": ""},
+                "recheck_date": {"type": "string", "default": ""},
+            },
+            "required": ["broker", "status"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "ccpa_list_cases",
+        "description": "List tracked privacy deletion/opt-out cases with optional filters by status, category, or jurisdiction.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string"},
+                "category": {"type": "string"},
+                "jurisdiction": {"type": "string"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "ccpa_action_queue",
+        "description": (
+            "Return prioritized action items using local timezone date: bounces/portals/CAPTCHAs, "
+            "replies needing 11 CCR § 7060 pushback, missed 10-business-day receipt confirmations, "
+            "overdue 45/90-day statutory windows, 90-day re-listing rechecks due, plus cross-pillar counts."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "privacy_case_history",
+        "description": "Return the immutable chronological audit trail (case_events) for a broker/company case.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "broker": {"type": "string"},
+                "limit": {"type": "integer", "default": 50},
+            },
+        },
+    },
+    {
+        "name": "spam_upsert_sender",
+        "description": "Track a spam, marketing, newsletter, or leaked-alias sender with RFC 8058 & CAN-SPAM 10bd deadline tracking.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sender_domain": {"type": "string"},
+                "sender_address": {"type": "string", "default": ""},
+                "inbox": {"type": "string", "enum": ["gmail", "fastmail", "both"], "default": "gmail"},
+                "classification": {"type": "string", "enum": SPAM_CLASSIFICATIONS, "default": "marketing_bulk"},
+                "message_count": {"type": "integer", "default": 1},
+                "dkim_aligned": {"type": "boolean", "default": False},
+                "has_rfc8058": {"type": "boolean", "default": False},
+                "list_unsubscribe_url": {"type": "string", "default": ""},
+                "masked_email_alias": {"type": "string", "default": ""},
+                "action_taken": {"type": "string", "enum": SPAM_ACTIONS, "default": "pending"},
+                "action_date": {"type": "string", "default": ""},
+                "post_unsub_violations": {"type": "integer", "default": 0},
+                "notes": {"type": "string", "default": ""},
+            },
+            "required": ["sender_domain"],
+        },
+    },
+    {
+        "name": "spam_list_senders",
+        "description": "List tracked spam/newsletter senders filtered by classification, action_taken, inbox, or CAN-SPAM violations.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "classification": {"type": "string"},
+                "action_taken": {"type": "string"},
+                "inbox": {"type": "string"},
+                "violations_only": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "account_upsert",
+        "description": "Add or update a discovered online account in account_inventory with JDM/JGMD/ToS;DR metadata and blast-radius flags.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "service_name": {"type": "string"},
+                "domain": {"type": "string", "default": ""},
+                "account_email": {"type": "string", "default": ""},
+                "username": {"type": "string", "default": ""},
+                "discovery_sources": {"type": "string", "default": ""},
+                "oauth_provider": {"type": "string", "enum": ["none", "google", "apple", "github", "microsoft", "other"], "default": "none"},
+                "sso_dependents": {"type": "string", "default": ""},
+                "has_financial_or_tax_data": {"type": "boolean", "default": False},
+                "jdm_difficulty": {"type": "string", "enum": ["easy", "medium", "hard", "limited", "impossible", "unknown"], "default": "unknown"},
+                "jdm_delete_url": {"type": "string", "default": ""},
+                "jgmd_export_url": {"type": "string", "default": ""},
+                "dpo_email": {"type": "string", "default": ""},
+                "tosdr_grade": {"type": "string", "default": ""},
+                "user_decision": {"type": "string", "enum": ACCOUNT_DECISIONS, "default": "unreviewed"},
+                "deletion_status": {"type": "string", "enum": ACCOUNT_DELETION_STATUSES, "default": "not_started"},
+                "grace_period_end": {"type": "string", "default": ""},
+                "deadline_45d": {"type": "string", "default": ""},
+                "alias_to_burn": {"type": "string", "default": ""},
+                "thread_id": {"type": "string", "default": ""},
+                "notes": {"type": "string", "default": ""},
+            },
+            "required": ["service_name"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "account_list",
+        "description": "List discovered accounts filtered by user_decision, deletion_status, or jdm_difficulty.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "user_decision": {"type": "string"},
+                "deletion_status": {"type": "string"},
+                "jdm_difficulty": {"type": "string"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "account_select_for_deletion",
+        "description": "Batch-apply explicit human selection ('delete_selected', 'keep', 'export_first', 'deferred') to named services with blast-radius warnings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "services": {"type": "array", "items": {"type": "string"}},
+                "decision": {"type": "string", "enum": ACCOUNT_DECISIONS},
+                "notes": {"type": "string", "default": ""},
+            },
+            "required": ["services", "decision"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "privacy_dashboard_summary",
+        "description": "Executive 6-pillar telemetry across CCPA/DROP, Spam/CAN-SPAM, Accounts, 140+ Broker Umbrellas, Data-Sharing/OSINT, and Debt Collectors.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "broker_registry_query",
+        "description": "Query the 140+ people-search, B2B, ad-tech, specialty CRA, facial-rec, telematics, and carrier CPNI broker umbrella registry.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "parent_umbrella": {"type": "string", "description": "e.g. PeopleConnect, LTVCO, InfoPay, Whitepages, Spokeo, PeopleFinders_Enformion, FastPeopleSearch_Network."},
+                "category": {"type": "string", "description": "e.g. people_search, b2b_broker, adtech_broker, credit_bureau, specialty_cra, facial_rec, telecom_cpni, connected_car."},
+                "priority": {"type": "string", "enum": ["crucial", "high", "medium", "low"]},
+                "status": {"type": "string", "enum": BROKER_STATUSES},
+                "query": {"type": "string", "description": "Substring search on name, domain, or notes."},
+                "limit": {"type": "integer", "default": 100},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "broker_registry_update",
+        "description": (
+            "Update a broker's opt-out status in the 140+ registry. Set cascade_umbrella=true to propagate "
+            "suppression across all sibling sites in the same corporate umbrella (e.g. PeopleConnect or LTVCO) in one step."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Broker name in broker_registry (or parent_umbrella name if cascade_umbrella=true)."},
+                "status": {"type": "string", "enum": BROKER_STATUSES},
+                "cascade_umbrella": {"type": "boolean", "default": False},
+                "evidence_note": {"type": "string", "default": ""},
+                "next_recheck": {"type": "string", "default": "", "description": "YYYY-MM-DD (defaults to +90d on suppressed/verified_removed)."},
+            },
+            "required": ["name", "status"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "data_sharing_upsert",
+        "description": "Record or update a data-sharing exposure edge (WHOIS leak, OAuth grant, Plaid bank link, ToS;DR grade, handle reuse, connected-car telematics, carrier CPNI, public record).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_service": {"type": "string"},
+                "target_entity": {"type": "string"},
+                "edge_type": {"type": "string", "enum": SHARING_EDGE_TYPES},
+                "risk_level": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"], "default": "medium"},
+                "tosdr_grade": {"type": "string", "default": ""},
+                "status": {"type": "string", "enum": ["active", "mitigated", "revoked", "accepted", "monitoring"], "default": "active"},
+                "remediation_url": {"type": "string", "default": ""},
+                "notes": {"type": "string", "default": ""},
+            },
+            "required": ["source_service", "target_entity", "edge_type"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "data_sharing_audit",
+        "description": "List mapped data-sharing risks and public-record exposures filtered by edge_type, risk_level, or status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "edge_type": {"type": "string"},
+                "risk_level": {"type": "string"},
+                "status": {"type": "string"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "osint_record_finding",
+        "description": "Record or update a finding from weekly OSINT sweeps (maigret, user_scanner, whois_rdap, serper_dork, hibp, leakcheck, profile_liveness). Automatically flags 'reappeared' if a previously removed finding returns.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_tool": {"type": "string"},
+                "query_target": {"type": "string"},
+                "finding_key": {"type": "string"},
+                "finding_url": {"type": "string", "default": ""},
+                "status": {"type": "string", "enum": OSINT_STATUSES, "default": "active"},
+                "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"], "default": "medium"},
+                "details": {"type": "object", "default": {}},
+            },
+            "required": ["source_tool", "query_target", "finding_key"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "osint_weekly_diff",
+        "description": "Summarize weekly OSINT changes: newly discovered exposures, reappeared listings, verified removals, and active critical/high findings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "default": 7},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "debt_case_upsert",
+        "description": (
+            "Create or update a credit debt collector evidence & statutory enforcement case (FDCPA 15 U.S.C. § 1692, "
+            "Reg F 12 CFR Part 1006, FCRA § 1681s-2(b)/§ 1681n, CA Rosenthal/CCRAA, and state UDAP/licensing laws). "
+            "Auto-computes 30-day FCRA CRA dispute deadline and 1-year FDCPA SOL cutoff."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "collector_name": {"type": "string"},
+                "original_creditor": {"type": "string", "default": ""},
+                "account_last4": {"type": "string", "default": ""},
+                "claimed_balance": {"type": "string", "default": ""},
+                "file_reference": {"type": "string", "default": ""},
+                "first_contact_date": {"type": "string", "default": ""},
+                "latest_contact_date": {"type": "string", "default": ""},
+                "contact_count": {"type": "integer", "default": 1},
+                "is_time_barred": {"type": "boolean", "default": False},
+                "validation_notice_sent": {"type": "boolean", "default": False},
+                "cra_dispute_sent_date": {"type": "string", "default": ""},
+                "suspected_violations": {"type": "string", "default": ""},
+                "applicable_statutes": {"type": "string", "default": ""},
+                "evidence_refs": {"type": "string", "default": ""},
+                "status": {"type": "string", "enum": DEBT_STATUSES, "default": "evidence_gathering"},
+                "next_action": {"type": "string", "default": ""},
+                "notes": {"type": "string", "default": ""},
+            },
+            "required": ["collector_name"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "debt_case_list",
+        "description": "List tracked debt collector enforcement cases with time-barred alerts, suspected violations, and FDCPA/FCRA statutory deadlines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string"},
+                "time_barred_only": {"type": "boolean", "default": False},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "open_privacy_hub",
+        "description": "Open the interactive Sovereign Privacy Command Center v3.0 MCP App (side panel or sidebar) showing live CCPA cases, 140+ broker umbrellas, account inventory, data-sharing risks, OSINT diffs, and debt-collector cases.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "_meta": {
+            "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
+            "com.google.antigravity/ui": {
+                "entrypoints": [
+                    {"type": "aux_pane", "title": "Privacy Command Center"},
+                    {"type": "global", "title": "Privacy Command Center"},
+                ]
+            },
+        },
+    },
+]
+
+
+def _text_result(payload: Any) -> Dict[str, Any]:
+    return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}]}
+
+
+def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Dict[str, Any]:
+    today = local_today().strftime("%Y-%m-%d")
+    now_ts = local_now_iso()
+
+    if name == "ccpa_upsert_case":
+        broker = args["broker"].strip()
+        status = args["status"]
+        existing = conn.execute("SELECT * FROM ccpa_cases WHERE broker = ?", (broker,)).fetchone()
+        explicit_sent = (args.get("sent_date") or "").strip()[:10]
+        sent = explicit_sent if explicit_sent else (existing["sent_date"] if existing else today)
+        ack_dl = add_business_days(sent, 10)
+        dl_45 = add_calendar_days(sent, 45)
+        dl_90 = add_calendar_days(sent, 90) if status == "extended_90d" else (existing["deadline_90d"] if existing else "")
+        recheck = (args.get("recheck_date") or "").strip()[:10]
+        if not recheck and status in ("completed", "verified_removed"):
+            recheck = add_calendar_days(today, 90)
+        elif not recheck and existing:
+            recheck = existing["recheck_date"]
+        category = args.get("category") or (existing["category"] if existing else "people_search")
+        jurisdiction = args.get("jurisdiction") or (existing["jurisdiction"] if existing else "CCPA_CPRA")
+
+        def pick(field: str) -> str:
+            val = (args.get(field) or "").strip()
+            return val if val else (existing[field] if existing else "")
+
+        conn.execute(
+            """
+            INSERT INTO ccpa_cases(
+                broker, target_email, optout_url, status, ticket_ref,
+                sent_date, deadline_45d, gmail_thread_id, next_action, notes,
+                updated_at, category, jurisdiction, ack_deadline_10bd, deadline_90d,
+                recheck_date, affiliate_network, fastmail_thread_id, evidence_path, masked_email_used
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(broker) DO UPDATE SET
+                target_email=excluded.target_email, optout_url=excluded.optout_url,
+                status=excluded.status, ticket_ref=excluded.ticket_ref,
+                sent_date=excluded.sent_date, deadline_45d=excluded.deadline_45d,
+                gmail_thread_id=excluded.gmail_thread_id, next_action=excluded.next_action,
+                notes=excluded.notes, updated_at=excluded.updated_at,
+                category=excluded.category, jurisdiction=excluded.jurisdiction,
+                ack_deadline_10bd=excluded.ack_deadline_10bd, deadline_90d=excluded.deadline_90d,
+                recheck_date=excluded.recheck_date, affiliate_network=excluded.affiliate_network,
+                fastmail_thread_id=excluded.fastmail_thread_id, evidence_path=excluded.evidence_path,
+                masked_email_used=excluded.masked_email_used
+            """,
+            (
+                broker, pick("target_email"), pick("optout_url"), status, pick("ticket_ref"),
+                sent, dl_45, pick("gmail_thread_id"), pick("next_action"), pick("notes"),
+                now_ts, category, jurisdiction, ack_dl, dl_90, recheck,
+                pick("affiliate_network"), pick("fastmail_thread_id"), pick("evidence_path"), pick("masked_email_used"),
+            ),
+        )
+        event_type = "updated" if existing else "created"
+        if existing and existing["status"] != status:
+            event_type = f"status:{existing['status']}->{status}"
+        detail = "; ".join(
+            p for p in [
+                f"ticket={args.get('ticket_ref')}" if args.get("ticket_ref") else "",
+                f"sent={sent}" if explicit_sent else "",
+                (args.get("notes") or "").strip(),
+            ] if p
+        )
+        conn.execute(
+            "INSERT INTO case_events(case_broker, event_type, status, detail, created_at) VALUES(?, ?, ?, ?, ?)",
+            (broker, event_type, status, detail, now_ts),
+        )
+        conn.commit()
+        return _text_result(dict(conn.execute("SELECT * FROM ccpa_cases WHERE broker = ?", (broker,)).fetchone()))
+
+    if name == "ccpa_list_cases":
+        clauses: List[str] = []
+        params: List[Any] = []
+        for col in ("status", "category", "jurisdiction"):
+            val = (args.get(col) or "").strip()
+            if val:
+                clauses.append(f"{col} = ?")
+                params.append(val)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM ccpa_cases {where} ORDER BY status ASC, deadline_45d ASC", params).fetchall()]
+        return _text_result(rows)
+
+    if name == "ccpa_action_queue":
+        bounced = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status IN ('bounced','portal_required','blocked_captcha','relisted','action_required') ORDER BY broker").fetchall()]
+        needs_reply = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status = 'needs_reply' ORDER BY broker").fetchall()]
+        missed_ack_10bd = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status = 'sent' AND ack_deadline_10bd != '' AND ack_deadline_10bd <= ? ORDER BY ack_deadline_10bd ASC", (today,)).fetchall()]
+        overdue = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed','extended_90d') AND deadline_45d <= ? ORDER BY deadline_45d ASC", (today,)).fetchall()]
+        overdue_90d = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status = 'extended_90d' AND deadline_90d != '' AND deadline_90d <= ? ORDER BY deadline_90d ASC", (today,)).fetchall()]
+        rechecks_due = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status IN ('completed','verified_removed') AND recheck_date != '' AND recheck_date <= ? ORDER BY recheck_date ASC", (today,)).fetchall()]
+        pending = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status IN ('sent','acknowledged','drop_submitted','extended_90d') ORDER BY deadline_45d ASC").fetchall()]
+        return _text_result(
+            {
+                "as_of_local": today,
+                "immediate_bounces_portals_or_relisted": bounced,
+                "broker_replies_needing_response": needs_reply,
+                "missed_10_business_day_ack_11_ccr_7021a": missed_ack_10bd,
+                "past_45_day_statutory_window": overdue,
+                "past_90_day_extended_window": overdue_90d,
+                "relisting_rechecks_due_90d": rechecks_due,
+                "awaiting_statutory_clock": pending,
+                "cross_pillar_alerts": {
+                    "spam_pending_triage": conn.execute("SELECT COUNT(*) FROM spam_senders WHERE action_taken = 'pending'").fetchone()[0],
+                    "can_spam_post_unsub_violations": conn.execute("SELECT COUNT(*) FROM spam_senders WHERE post_unsub_violations > 0").fetchone()[0],
+                    "accounts_unreviewed": conn.execute("SELECT COUNT(*) FROM account_inventory WHERE user_decision = 'unreviewed'").fetchone()[0],
+                    "accounts_selected_for_deletion_open": conn.execute("SELECT COUNT(*) FROM account_inventory WHERE user_decision IN ('delete_selected','export_first') AND deletion_status NOT IN ('deleted','archived_in_1p')").fetchone()[0],
+                    "brokers_not_checked_crucial": conn.execute("SELECT COUNT(*) FROM broker_registry WHERE priority = 'crucial' AND status = 'not_checked'").fetchone()[0],
+                    "critical_sharing_leaks": conn.execute("SELECT COUNT(*) FROM data_sharing_edges WHERE status = 'active' AND risk_level = 'critical'").fetchone()[0],
+                    "osint_reappeared_alerts": conn.execute("SELECT COUNT(*) FROM osint_snapshots WHERE status = 'reappeared'").fetchone()[0],
+                    "debt_cases_open": conn.execute("SELECT COUNT(*) FROM debt_collector_cases WHERE status != 'resolved'").fetchone()[0],
+                },
+            }
+        )
+
+    if name == "privacy_case_history":
+        broker = (args.get("broker") or "").strip()
+        limit = max(1, min(int(args.get("limit") or 50), 200))
+        if broker:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM case_events WHERE case_broker = ? ORDER BY id DESC LIMIT ?", (broker, limit)).fetchall()]
+        else:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM case_events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()]
+        return _text_result(rows)
+
+    if name == "spam_upsert_sender":
+        domain = args["sender_domain"].strip().lower()
+        existing = conn.execute("SELECT * FROM spam_senders WHERE sender_domain = ?", (domain,)).fetchone()
+        action = args.get("action_taken") or (existing["action_taken"] if existing else "pending")
+        explicit_ad = (args.get("action_date") or "").strip()[:10]
+        if explicit_ad:
+            action_date = explicit_ad
+        elif action != "pending":
+            action_date = existing["action_date"] if (existing and existing["action_date"]) else today
+        else:
+            action_date = ""
+        can_spam_dl = add_business_days(action_date, 10) if (action == "rfc8058_unsubscribed" and action_date) else (existing["can_spam_deadline_10bd"] if existing else "")
+
+        def pick_s(field: str, default: str = "") -> str:
+            val = (args.get(field) or "").strip()
+            return val if val else (existing[field] if existing else default)
+
+        conn.execute(
+            """
+            INSERT INTO spam_senders(
+                sender_domain, sender_address, inbox, classification, message_count,
+                dkim_aligned, has_rfc8058, list_unsubscribe_url, masked_email_alias,
+                action_taken, action_date, can_spam_deadline_10bd, post_unsub_violations,
+                notes, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sender_domain) DO UPDATE SET
+                sender_address=excluded.sender_address, inbox=excluded.inbox,
+                classification=excluded.classification, message_count=excluded.message_count,
+                dkim_aligned=excluded.dkim_aligned, has_rfc8058=excluded.has_rfc8058,
+                list_unsubscribe_url=excluded.list_unsubscribe_url, masked_email_alias=excluded.masked_email_alias,
+                action_taken=excluded.action_taken, action_date=excluded.action_date,
+                can_spam_deadline_10bd=excluded.can_spam_deadline_10bd, post_unsub_violations=excluded.post_unsub_violations,
+                notes=excluded.notes, updated_at=excluded.updated_at
+            """,
+            (
+                domain, pick_s("sender_address"), pick_s("inbox", "gmail"), pick_s("classification", "marketing_bulk"),
+                int(args["message_count"]) if "message_count" in args else (existing["message_count"] if existing else 1),
+                int(bool(args["dkim_aligned"])) if "dkim_aligned" in args else (existing["dkim_aligned"] if existing else 0),
+                int(bool(args["has_rfc8058"])) if "has_rfc8058" in args else (existing["has_rfc8058"] if existing else 0),
+                pick_s("list_unsubscribe_url"), pick_s("masked_email_alias"), action, action_date, can_spam_dl,
+                int(args["post_unsub_violations"]) if "post_unsub_violations" in args else (existing["post_unsub_violations"] if existing else 0),
+                pick_s("notes"), now_ts,
+            ),
+        )
+        conn.commit()
+        return _text_result(dict(conn.execute("SELECT * FROM spam_senders WHERE sender_domain = ?", (domain,)).fetchone()))
+
+    if name == "spam_list_senders":
+        clauses, params = [], []
+        for col in ("classification", "action_taken", "inbox"):
+            val = (args.get(col) or "").strip()
+            if val:
+                clauses.append(f"{col} = ?")
+                params.append(val)
+        if args.get("violations_only"):
+            clauses.append("post_unsub_violations > 0")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM spam_senders {where} ORDER BY post_unsub_violations DESC, message_count DESC, sender_domain ASC", params).fetchall()]
+        return _text_result(rows)
+
+    if name == "account_upsert":
+        service = args["service_name"].strip()
+        existing = conn.execute("SELECT * FROM account_inventory WHERE service_name = ?", (service,)).fetchone()
+
+        def pick_a(field: str, default: str = "") -> str:
+            val = (args.get(field) or "").strip()
+            return val if val else (existing[field] if existing else default)
+
+        old_src = [s.strip() for s in (existing["discovery_sources"] if existing else "").split(",") if s.strip()]
+        new_src = [s.strip() for s in (args.get("discovery_sources") or "").split(",") if s.strip()]
+        merged_sources = ",".join(sorted(set(old_src + new_src)))
+        fin_flag = int(bool(args["has_financial_or_tax_data"])) if "has_financial_or_tax_data" in args else (existing["has_financial_or_tax_data"] if existing else 0)
+        del_status = args.get("deletion_status") or (existing["deletion_status"] if existing else "not_started")
+        dl_45 = (args.get("deadline_45d") or "").strip()[:10]
+        if not dl_45 and del_status == "requested_email":
+            dl_45 = existing["deadline_45d"] if (existing and existing["deadline_45d"]) else add_calendar_days(today, 45)
+        elif not dl_45 and existing:
+            dl_45 = existing["deadline_45d"]
+
+        conn.execute(
+            """
+            INSERT INTO account_inventory(
+                service_name, domain, account_email, username, discovery_sources,
+                oauth_provider, sso_dependents, has_financial_or_tax_data,
+                jdm_difficulty, jdm_delete_url, jgmd_export_url, dpo_email,
+                user_decision, deletion_status, grace_period_end, deadline_45d,
+                alias_to_burn, thread_id, notes, updated_at, tosdr_grade
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(service_name) DO UPDATE SET
+                domain=excluded.domain, account_email=excluded.account_email,
+                username=excluded.username, discovery_sources=excluded.discovery_sources,
+                oauth_provider=excluded.oauth_provider, sso_dependents=excluded.sso_dependents,
+                has_financial_or_tax_data=excluded.has_financial_or_tax_data,
+                jdm_difficulty=excluded.jdm_difficulty, jdm_delete_url=excluded.jdm_delete_url,
+                jgmd_export_url=excluded.jgmd_export_url, dpo_email=excluded.dpo_email,
+                user_decision=excluded.user_decision, deletion_status=excluded.deletion_status,
+                grace_period_end=excluded.grace_period_end, deadline_45d=excluded.deadline_45d,
+                alias_to_burn=excluded.alias_to_burn, thread_id=excluded.thread_id,
+                notes=excluded.notes, updated_at=excluded.updated_at, tosdr_grade=excluded.tosdr_grade
+            """,
+            (
+                service, pick_a("domain").lower(), pick_a("account_email"), pick_a("username"),
+                merged_sources, pick_a("oauth_provider", "none"), pick_a("sso_dependents"), fin_flag,
+                pick_a("jdm_difficulty", "unknown"), pick_a("jdm_delete_url"), pick_a("jgmd_export_url"),
+                pick_a("dpo_email"), pick_a("user_decision", "unreviewed"), del_status,
+                pick_a("grace_period_end"), dl_45, pick_a("alias_to_burn"), pick_a("thread_id"),
+                pick_a("notes"), now_ts, pick_a("tosdr_grade"),
+            ),
+        )
+        conn.commit()
+        return _text_result(dict(conn.execute("SELECT * FROM account_inventory WHERE service_name = ?", (service,)).fetchone()))
+
+    if name == "account_list":
+        clauses, params = [], []
+        for col in ("user_decision", "deletion_status", "jdm_difficulty"):
+            val = (args.get(col) or "").strip()
+            if val:
+                clauses.append(f"{col} = ?")
+                params.append(val)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM account_inventory {where} ORDER BY user_decision ASC, jdm_difficulty ASC, service_name ASC", params).fetchall()]
+        return _text_result(rows)
+
+    if name == "account_select_for_deletion":
+        services = [str(s).strip() for s in (args.get("services") or []) if str(s).strip()]
+        decision = args["decision"]
+        extra_notes = (args.get("notes") or "").strip()
+        updated, not_found, warnings = [], [], []
+        for svc in services:
+            row = conn.execute("SELECT * FROM account_inventory WHERE service_name = ?", (svc,)).fetchone()
+            if not row:
+                not_found.append(svc)
+                continue
+            if decision == "delete_selected":
+                if row["sso_dependents"]:
+                    warnings.append({"service": svc, "warning": f"SSO dependents flagged: {row['sso_dependents']}"})
+                if row["has_financial_or_tax_data"]:
+                    warnings.append({"service": svc, "warning": "Has financial/tax/medical data — export before deletion!"})
+            new_notes = f"{row['notes']}; {extra_notes}".strip("; ") if extra_notes else row["notes"]
+            conn.execute("UPDATE account_inventory SET user_decision = ?, notes = ?, updated_at = ? WHERE service_name = ?", (decision, new_notes, now_ts, svc))
+            updated.append(svc)
+        conn.commit()
+        return _text_result({"decision_applied": decision, "updated_services": updated, "not_found": not_found, "blast_radius_warnings": warnings})
+
+    if name == "privacy_dashboard_summary":
+        return _text_result(build_summary(conn, today))
+
+    if name == "broker_registry_query":
+        clauses, params = [], []
+        for col in ("parent_umbrella", "category", "priority", "status"):
+            val = (args.get(col) or "").strip()
+            if val:
+                clauses.append(f"{col} = ?")
+                params.append(val)
+        q = (args.get("query") or "").strip()
+        if q:
+            like = f"%{q}%"
+            clauses.append("(name LIKE ? OR domain LIKE ? OR parent_umbrella LIKE ? OR notes LIKE ?)")
+            params.extend([like, like, like, like])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit = max(1, min(int(args.get("limit") or 100), 250))
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT * FROM broker_registry {where}
+                ORDER BY CASE priority WHEN 'crucial' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END,
+                         parent_umbrella ASC, name ASC
+                LIMIT ?
+                """,
+                params + [limit],
+            ).fetchall()
+        ]
+        by_umbrella = {r[0]: r[1] for r in conn.execute("SELECT parent_umbrella, COUNT(*) FROM broker_registry GROUP BY parent_umbrella ORDER BY COUNT(*) DESC").fetchall()}
+        return _text_result({"count": len(rows), "umbrellas": by_umbrella, "brokers": rows})
+
+    if name == "broker_registry_update":
+        target = args["name"].strip()
+        status = args["status"]
+        cascade = bool(args.get("cascade_umbrella", False))
+        ev_note = (args.get("evidence_note") or "").strip()
+        recheck = (args.get("next_recheck") or "").strip()[:10]
+        if not recheck and status in ("suppressed", "verified_removed"):
+            recheck = add_calendar_days(today, 90)
+
+        row = conn.execute(
+            "SELECT * FROM broker_registry WHERE name = ? OR lower(domain) = lower(?)",
+            (target, target),
+        ).fetchone()
+        if cascade:
+            umbrella = None
+            if target in UNIFIED_CASCADE_UMBRELLAS:
+                umbrella = target
+            elif row and row["parent_umbrella"] in UNIFIED_CASCADE_UMBRELLAS:
+                umbrella = row["parent_umbrella"]
+
+            if umbrella:
+                cur = conn.execute(
+                    """
+                    UPDATE broker_registry
+                    SET status = ?, last_checked = ?, next_recheck = CASE WHEN ? != '' THEN ? ELSE next_recheck END,
+                        evidence_note = CASE WHEN ? != '' THEN ? ELSE evidence_note END, updated_at = ?
+                    WHERE parent_umbrella = ?
+                    """,
+                    (status, today, recheck, recheck, ev_note, ev_note, now_ts, umbrella),
+                )
+                conn.commit()
+                return _text_result({
+                    "cascaded_umbrella": umbrella,
+                    "rows_updated": cur.rowcount,
+                    "status": status,
+                    "next_recheck": recheck,
+                })
+
+            if not row:
+                non_unified = conn.execute(
+                    "SELECT COUNT(*) FROM broker_registry WHERE parent_umbrella = ?",
+                    (target,),
+                ).fetchone()[0]
+                if non_unified > 0:
+                    raise ValueError(
+                        f"'{target}' is a category grouping (not a unified opt-out portal) and cannot be bulk-cascaded; update individual brokers instead."
+                    )
+                raise ValueError(f"Broker '{target}' not found in broker_registry")
+
+            # Independent or category-grouped broker with cascade_umbrella=True:
+            # update ONLY this individual broker instead of cascading or updating 0 rows.
+            conn.execute(
+                """
+                UPDATE broker_registry
+                SET status = ?, last_checked = ?, next_recheck = CASE WHEN ? != '' THEN ? ELSE next_recheck END,
+                    evidence_note = CASE WHEN ? != '' THEN ? ELSE evidence_note END, updated_at = ?
+                WHERE id = ?
+                """,
+                (status, today, recheck, recheck, ev_note, ev_note, now_ts, row["id"]),
+            )
+            conn.commit()
+            updated_row = dict(conn.execute("SELECT * FROM broker_registry WHERE id = ?", (row["id"],)).fetchone())
+            updated_row["cascaded_umbrella"] = None
+            updated_row["rows_updated"] = 1
+            updated_row["cascade_skipped_reason"] = (
+                f"'{row['parent_umbrella']}' does not have a single unified opt-out portal; updated only '{row['name']}'."
+            )
+            return _text_result(updated_row)
+
+        if not row:
+            raise ValueError(f"Broker '{target}' not found in broker_registry")
+        conn.execute(
+            """
+            UPDATE broker_registry
+            SET status = ?, last_checked = ?, next_recheck = CASE WHEN ? != '' THEN ? ELSE next_recheck END,
+                evidence_note = CASE WHEN ? != '' THEN ? ELSE evidence_note END, updated_at = ?
+            WHERE id = ?
+            """,
+            (status, today, recheck, recheck, ev_note, ev_note, now_ts, row["id"]),
+        )
+        conn.commit()
+        return _text_result(dict(conn.execute("SELECT * FROM broker_registry WHERE id = ?", (row["id"],)).fetchone()))
+
+    if name == "data_sharing_upsert":
+        src = args["source_service"].strip()
+        tgt = args["target_entity"].strip()
+        etype = args["edge_type"]
+        existing = conn.execute(
+            "SELECT * FROM data_sharing_edges WHERE source_service = ? AND target_entity = ? AND edge_type = ?",
+            (src, tgt, etype),
+        ).fetchone()
+
+        def pick_e(field: str, default: str = "") -> str:
+            val = (args.get(field) or "").strip()
+            return val if val else (existing[field] if existing else default)
+
+        conn.execute(
+            """
+            INSERT INTO data_sharing_edges(
+                source_service, target_entity, edge_type, risk_level, tosdr_grade,
+                status, remediation_url, notes, discovered_at, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_service, target_entity, edge_type) DO UPDATE SET
+                risk_level=excluded.risk_level, tosdr_grade=excluded.tosdr_grade,
+                status=excluded.status, remediation_url=excluded.remediation_url,
+                notes=excluded.notes, updated_at=excluded.updated_at
+            """,
+            (
+                src, tgt, etype, pick_e("risk_level", "medium"), pick_e("tosdr_grade"),
+                pick_e("status", "active"), pick_e("remediation_url"), pick_e("notes"),
+                existing["discovered_at"] if existing else today, now_ts,
+            ),
+        )
+        conn.commit()
+        return _text_result(
+            dict(
+                conn.execute(
+                    "SELECT * FROM data_sharing_edges WHERE source_service = ? AND target_entity = ? AND edge_type = ?",
+                    (src, tgt, etype),
+                ).fetchone()
+            )
+        )
+
+    if name == "data_sharing_audit":
+        clauses, params = [], []
+        for col in ("edge_type", "risk_level", "status"):
+            val = (args.get(col) or "").strip()
+            if val:
+                clauses.append(f"{col} = ?")
+                params.append(val)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT * FROM data_sharing_edges {where}
+                ORDER BY CASE risk_level WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
+                         updated_at DESC
+                """,
+                params,
+            ).fetchall()
+        ]
+        return _text_result(rows)
+
+    if name == "osint_record_finding":
+        tool = args["source_tool"].strip()
+        q_target = args["query_target"].strip()
+        fkey = args["finding_key"].strip()
+        furl = (args.get("finding_url") or "").strip()
+        req_status = args.get("status") or "active"
+        severity = args.get("severity") or "medium"
+        details_json = json.dumps(args.get("details") or {})
+        existing = conn.execute(
+            "SELECT * FROM osint_snapshots WHERE source_tool = ? AND finding_key = ?",
+            (tool, fkey),
+        ).fetchone()
+        final_status = req_status
+        if existing and existing["status"] in ("removed", "resolved") and req_status in ("active", "new"):
+            final_status = "reappeared"
+        elif not existing and req_status == "active":
+            final_status = "new"
+
+        conn.execute(
+            """
+            INSERT INTO osint_snapshots(
+                run_date, source_tool, query_target, finding_key, finding_url,
+                status, severity, details_json, first_seen, last_seen
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(source_tool, finding_key) DO UPDATE SET
+                run_date=excluded.run_date, query_target=excluded.query_target,
+                finding_url=CASE WHEN excluded.finding_url != '' THEN excluded.finding_url ELSE osint_snapshots.finding_url END,
+                status=excluded.status, severity=excluded.severity,
+                details_json=excluded.details_json, last_seen=excluded.last_seen
+            """,
+            (today, tool, q_target, fkey, furl, final_status, severity, details_json, existing["first_seen"] if existing else today, today),
+        )
+        conn.commit()
+        return _text_result(dict(conn.execute("SELECT * FROM osint_snapshots WHERE source_tool = ? AND finding_key = ?", (tool, fkey)).fetchone()))
+
+    if name == "osint_weekly_diff":
+        days = max(1, min(int(args.get("days") or 7), 90))
+        cutoff = add_calendar_days(today, -days)
+        return _text_result(
+            {
+                "as_of_local": today,
+                "window_since": cutoff,
+                "newly_discovered": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots WHERE first_seen >= ? AND status IN ('new','active') ORDER BY first_seen DESC", (cutoff,)).fetchall()],
+                "reappeared_alerts": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots WHERE status = 'reappeared' ORDER BY last_seen DESC").fetchall()],
+                "verified_removals": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots WHERE status IN ('removed','resolved') AND last_seen >= ? ORDER BY last_seen DESC", (cutoff,)).fetchall()],
+                "active_critical_or_high": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots WHERE status IN ('active','new','reappeared') AND severity IN ('critical','high') ORDER BY last_seen DESC").fetchall()],
+            }
+        )
+
+    if name == "debt_case_upsert":
+        collector = args["collector_name"].strip()
+        existing = conn.execute("SELECT * FROM debt_collector_cases WHERE collector_name = ?", (collector,)).fetchone()
+
+        def pick_d(field: str, default: str = "") -> str:
+            val = (args.get(field) or "").strip()
+            return val if val else (existing[field] if existing else default)
+
+        latest_contact = pick_d("latest_contact_date")
+        fdcpa_sol = add_calendar_days(latest_contact, 365) if latest_contact else (existing["fdcpa_sol_1yr_cutoff"] if existing else "")
+        cra_sent = pick_d("cra_dispute_sent_date")
+        cra_dl = add_calendar_days(cra_sent, 30) if cra_sent else (existing["cra_dispute_deadline_30d"] if existing else "")
+
+        conn.execute(
+            """
+            INSERT INTO debt_collector_cases(
+                collector_name, original_creditor, account_last4, claimed_balance, file_reference,
+                first_contact_date, latest_contact_date, contact_count, is_time_barred,
+                validation_notice_sent, cra_dispute_sent_date, cra_dispute_deadline_30d,
+                fdcpa_sol_1yr_cutoff, suspected_violations, applicable_statutes, evidence_refs,
+                status, next_action, notes, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(collector_name) DO UPDATE SET
+                original_creditor=excluded.original_creditor, account_last4=excluded.account_last4,
+                claimed_balance=excluded.claimed_balance, file_reference=excluded.file_reference,
+                first_contact_date=excluded.first_contact_date, latest_contact_date=excluded.latest_contact_date,
+                contact_count=excluded.contact_count, is_time_barred=excluded.is_time_barred,
+                validation_notice_sent=excluded.validation_notice_sent, cra_dispute_sent_date=excluded.cra_dispute_sent_date,
+                cra_dispute_deadline_30d=excluded.cra_dispute_deadline_30d, fdcpa_sol_1yr_cutoff=excluded.fdcpa_sol_1yr_cutoff,
+                suspected_violations=excluded.suspected_violations, applicable_statutes=excluded.applicable_statutes,
+                evidence_refs=excluded.evidence_refs, status=excluded.status,
+                next_action=excluded.next_action, notes=excluded.notes, updated_at=excluded.updated_at
+            """,
+            (
+                collector, pick_d("original_creditor"), pick_d("account_last4"), pick_d("claimed_balance"),
+                pick_d("file_reference"), pick_d("first_contact_date"), latest_contact,
+                int(args["contact_count"]) if "contact_count" in args else (existing["contact_count"] if existing else 1),
+                int(bool(args["is_time_barred"])) if "is_time_barred" in args else (existing["is_time_barred"] if existing else 0),
+                int(bool(args["validation_notice_sent"])) if "validation_notice_sent" in args else (existing["validation_notice_sent"] if existing else 0),
+                cra_sent, cra_dl, fdcpa_sol, pick_d("suspected_violations"), pick_d("applicable_statutes"),
+                pick_d("evidence_refs"), pick_d("status", "evidence_gathering"), pick_d("next_action"),
+                pick_d("notes"), now_ts,
+            ),
+        )
+        conn.commit()
+        return _text_result(dict(conn.execute("SELECT * FROM debt_collector_cases WHERE collector_name = ?", (collector,)).fetchone()))
+
+    if name == "debt_case_list":
+        clauses, params = [], []
+        st = (args.get("status") or "").strip()
+        if st:
+            clauses.append("status = ?")
+            params.append(st)
+        if args.get("time_barred_only"):
+            clauses.append("is_time_barred = 1")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = [dict(r) for r in conn.execute(f"SELECT * FROM debt_collector_cases {where} ORDER BY is_time_barred DESC, latest_contact_date DESC", params).fetchall()]
+        return _text_result(rows)
+
+    if name == "open_privacy_hub":
+        summary = build_summary(conn, today)
+        snap = {
+            "summary": summary,
+            "unified_cascade_umbrellas": sorted(UNIFIED_CASCADE_UMBRELLAS),
+            "urgent_cases": [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed') ORDER BY deadline_45d ASC LIMIT 40").fetchall()],
+            "brokers": [dict(r) for r in conn.execute("SELECT * FROM broker_registry ORDER BY CASE priority WHEN 'crucial' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, parent_umbrella ASC, name ASC").fetchall()],
+            "accounts": [dict(r) for r in conn.execute("SELECT * FROM account_inventory ORDER BY CASE user_decision WHEN 'delete_selected' THEN 1 WHEN 'export_first' THEN 2 WHEN 'unreviewed' THEN 3 ELSE 4 END, service_name ASC LIMIT 1000").fetchall()],
+            "sharing": [dict(r) for r in conn.execute("SELECT * FROM data_sharing_edges ORDER BY CASE risk_level WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, updated_at DESC LIMIT 100").fetchall()],
+            "osint": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots ORDER BY last_seen DESC LIMIT 100").fetchall()],
+            "debt_cases": [dict(r) for r in conn.execute("SELECT * FROM debt_collector_cases ORDER BY is_time_barred DESC, latest_contact_date DESC").fetchall()],
+        }
+        p4 = summary["pillar_4_broker_umbrella_coverage"]
+        p3 = summary["pillar_3_selective_account_removal"]
+        p6 = summary["pillar_6_debt_collector_enforcement"]
+        text = (
+            f"Privacy Command Center v3.0 opened: {summary['pillar_1_internet_erasure']['total_cases']} CCPA cases, "
+            f"{p4['total_brokers']} brokers ({p4['suppressed_or_removed']} cleared), "
+            f"{p3['total_discovered']} accounts, {len(snap['sharing'])} data-sharing edges, "
+            f"{len(snap['osint'])} OSINT findings, and {p6['total_cases']} debt-collector cases."
+        )
+        return {"content": [{"type": "text", "text": text}], "structuredContent": snap}
+
+    raise ValueError(f"Unknown tool: {name}")
+
+
+def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
+    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    if use_cl:
+        sys.stdout.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+    else:
+        sys.stdout.buffer.write(encoded + b"\n")
+    sys.stdout.buffer.flush()
+
+
+def _read_exact(stream: Any, length: int) -> bytes:
+    """Read exactly `length` bytes from a binary stream, looping over short pipe reads."""
+    buf = bytearray()
+    while len(buf) < length:
+        chunk = stream.read(length - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def serve_stdio(data_dir: Path) -> None:
+    conn = init_db(data_dir)
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            break
+        raw = line.strip()
+        if not raw:
+            continue
+        use_cl = False
+        try:
+            if raw.lower().startswith(b"content-length:") or (
+                not raw.startswith(b"{") and not raw.startswith(b"[") and b":" in raw
+            ):
+                use_cl = True
+                headers: Dict[str, str] = {}
+                cur = raw
+                while cur:
+                    if b":" in cur:
+                        k, v = cur.split(b":", 1)
+                        headers[k.decode("ascii", errors="replace").strip().lower()] = (
+                            v.decode("ascii", errors="replace").strip()
+                        )
+                    sep = sys.stdin.buffer.readline()
+                    if not sep or sep in (b"\r\n", b"\n"):
+                        break
+                    cur = sep.strip()
+                if "content-length" not in headers:
+                    _write_msg(
+                        {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Missing Content-Length header"}},
+                        use_cl,
+                    )
+                    continue
+                length = int(headers["content-length"])
+                if length < 0:
+                    raise ValueError("Negative Content-Length")
+                body = _read_exact(sys.stdin.buffer, length)
+                if len(body) < length:
+                    break
+                msg = json.loads(body.decode("utf-8"))
+            else:
+                msg = json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            _write_msg(
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}},
+                use_cl,
+            )
+            continue
+
+        if not isinstance(msg, dict):
+            _write_msg(
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected JSON object"}},
+                use_cl,
+            )
+            continue
+        method = msg.get("method")
+        req_id = msg.get("id")
+        if req_id is None:
+            continue
+        try:
+            if method == "initialize":
+                cp = (msg.get("params") or {}).get("protocolVersion", "2025-03-26")
+                proto = cp if cp in SUPPORTED_PROTOCOLS else "2025-03-26"
+                result: Dict[str, Any] = {
+                    "protocolVersion": proto,
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "resources": {"listChanged": False, "subscribe": False},
+                    },
+                    "serverInfo": {"name": "privacy-counsel-ledger", "version": SERVER_VERSION},
+                    "instructions": (
+                        "Sovereign Privacy Suite v3.0 SQLite ledger & Interactive Command Center covering "
+                        "(1) CCPA/CPRA/DROP/GDPR cases, (2) Spam/CAN-SPAM hygiene, (3) Account inventory, "
+                        "(4) 140+ Broker Umbrella Registry, (5) Data-Sharing & Weekly OSINT diffs, and "
+                        "(6) FDCPA/FCRA/CA-Rosenthal/State-UDAP Debt Collector evidence & deadlines."
+                    ),
+                }
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": TOOLS}
+            elif method == "tools/call":
+                params = msg.get("params") or {}
+                try:
+                    result = handle_tool(params.get("name", ""), params.get("arguments") or {}, conn)
+                except Exception as exc:
+                    result = {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True}
+            elif method == "resources/list":
+                result = {
+                    "resources": [
+                        {
+                            "uri": APP_URI,
+                            "name": "Sovereign Privacy Command Center",
+                            "description": "Interactive 6-pillar Privacy Sweep, 140+ Broker Umbrella, Account Inventory, OSINT Diff & Debt Collector Hub",
+                            "mimeType": "text/html;profile=mcp-app",
+                            "_meta": {"ui": {"prefersBorder": False}},
+                        }
+                    ]
+                }
+            elif method == "resources/read":
+                uri = (msg.get("params") or {}).get("uri", "")
+                if uri == APP_URI:
+                    result = {
+                        "contents": [
+                            {
+                                "uri": APP_URI,
+                                "mimeType": "text/html;profile=mcp-app",
+                                "text": load_hub_html(),
+                                "_meta": {"ui": {"prefersBorder": False}},
+                            }
+                        ]
+                    }
+                else:
+                    raise ValueError(f"Unknown resource URI: {uri}")
+            elif method == "prompts/list":
+                result = {"prompts": []}
+            else:
+                _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}, use_cl)
+                continue
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
+        except Exception as exc:
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
+
+
+def _expand_path(raw: str) -> Path:
+    expanded = os.path.expandvars(os.path.expanduser(raw))
+    if "${HOME}" in expanded or "$HOME" in expanded:
+        home = os.path.expanduser("~")
+        expanded = expanded.replace("${HOME}", home).replace("$HOME", home)
+    return Path(os.path.expanduser(expanded))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
+    ns = parser.parse_args()
+    serve_stdio(_expand_path(ns.data_dir))

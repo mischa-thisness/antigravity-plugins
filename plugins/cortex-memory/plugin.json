@@ -1,0 +1,18 @@
+{
+  "name": "cortex-memory",
+  "displayName": "Cortex Memory & Intents",
+  "version": "1.1.0",
+  "description": "Persistent bicameral memory (SOUL.md, USER.md, SQLite FTS5 vault), temporal knowledge graph, cross-peer Markdown Reports & Audits registry, transcript time-travel, and Standing Intents with an interactive sidebar hub.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Cortex Memory, Knowledge Graph & Reports Hub",
+    "Search indexed Markdown reports and audits across all synced machines",
+    "Store a standing intent and show my active persistent memories",
+    "Search past conversation transcripts and Cortex memory for recent decisions"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,11 @@
+name = "agy-mcp-proxy"
+main = "agy-mcp-proxy-worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+UPSTREAM_URL = "https://your-host.your-tailnet.ts.net"
+FALLBACK_UPSTREAM_URL = "https://your-backup-host.your-tailnet.ts.net"
+HEALTH_TIMEOUT_MS = "2500"
+
+# Optional: bind a custom domain on your Cloudflare zone
+# routes = [{ pattern = "agy-mcp.example.com", custom_domain = true }]

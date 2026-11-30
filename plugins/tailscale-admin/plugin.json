@@ -1,0 +1,17 @@
+{
+  "name": "tailscale-admin",
+  "displayName": "Tailscale Sovereign Control",
+  "version": "1.0.0",
+  "description": "Full agential control over a Tailscale tailnet (Control Plane REST API v2 via OAuth Client / API key env vars or optional 1Password CLI) and local node CLI on macOS, Windows, and Linux (devices, DNS, Split DNS, ACLs, routes, exit nodes/Mullvad, auth keys, Taildrop).",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my Tailscale tailnet devices, DNS, and local connection status",
+    "Audit my Tailscale DNS and Split DNS rules",
+    "Switch my local Tailscale exit node to a Mullvad endpoint"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  }
+}

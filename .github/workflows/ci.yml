@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: Validate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate Python, Node.js, JSON, and PII/Secret Hygiene
+        shell: python
+        run: |
+          import json
+          import py_compile
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          repo = Path(".").resolve()
+          errors = []
+
+          # 1. Python syntax across .py and .pyw
+          py_files = sorted(list(repo.rglob("*.py")) + list(repo.rglob("*.pyw")))
+          py_files = [f for f in py_files if ".git" not in f.parts]
+          for f in py_files:
+              try:
+                  py_compile.compile(str(f), doraise=True)
+              except Exception as exc:
+                  errors.append(f"PY_COMPILE {f}: {exc}")
+          for pc in repo.rglob("__pycache__"):
+              shutil.rmtree(pc, ignore_errors=True)
+          print(f"Python syntax OK: {len(py_files)} files")
+
+          # 2. Node.js syntax across .mjs and .js
+          js_files = sorted(list(repo.rglob("*.mjs")) + list(repo.rglob("*.js")))
+          js_files = [f for f in js_files if ".git" not in f.parts and "node_modules" not in f.parts]
+          for f in js_files:
+              r = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+              if r.returncode != 0:
+                  errors.append(f"NODE_CHECK {f}: {r.stderr.strip()}")
+          print(f"Node.js syntax OK: {len(js_files)} files")
+
+          # 3. JSON & manifest invariants
+          json_files = sorted(f for f in repo.rglob("*.json") if ".git" not in f.parts)
+          plugin_manifests = 0
+          for f in json_files:
+              try:
+                  data = json.loads(f.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  errors.append(f"JSON_PARSE {f}: {exc}")
+                  continue
+              if f.name == "plugin.json":
+                  plugin_manifests += 1
+                  if data.get("license") != "MIT":
+                      errors.append(f"LICENSE {f}: expected MIT, got {data.get('license')!r}")
+              if f.name in ("mcp_config.json", "hooks.json"):
+                  raw = f.read_text(encoding="utf-8")
+                  non_portable = re.search(
+                      r"(?:/opt/homebrew/|/usr/bin/python3|"
+                      r"/Users/(?!<user>|yourname|youruser|username|example|\.\.\.)[a-zA-Z0-9._-]+|"
+                      r"C:\\\\?Users\\\\?(?!<user>|yourname|youruser|username|example|\.\.\.)[a-zA-Z0-9._-]+)",
+                      raw,
+                      re.IGNORECASE,
+                  )
+                  if non_portable:
+                      errors.append(f"NON_PORTABLE_CFG {f}: contains {non_portable.group(0)}")
+          print(f"JSON validation OK: {len(json_files)} files ({plugin_manifests} plugins)")
+
+          # 4. Secret & PII scan (mirrors .githooks/pre-commit)
+          secret_re = re.compile(
+              r"(?:ops_eyJ[A-Za-z0-9_-]{20,}|gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+              r"fmu1-[A-Za-z0-9_-]{10,}|aas_et/[A-Za-z0-9_-]{10,}|tskey-[A-Za-z0-9_-]{10,}|"
+              r"BEGIN (?:OPENSSH|RSA|EC|DSA|PRIVATE) PRIVATE KEY|"
+              r"sk-(?:proj-|ant-[A-Za-z0-9_-]+-)?[A-Za-z0-9_-]{20,}|tvly-[A-Za-z0-9_-]{15,}|"
+              r"xox[baprs]-[A-Za-z0-9-]{15,}|AIza[0-9A-Za-z_-]{35}|"
+              r"crsr_[0-9a-fA-F]{32,}|whsec_[A-Za-z0-9+/=_-]{20,}|agy_mcp_[A-Za-z0-9_-]{24,})"
+          )
+          pii_re = re.compile(
+              r"(?:(?<![a-z0-9-])(?!your-tailnet\.|example\.|tailnet\.)[a-z0-9-]+\.ts\.net|"
+              r"RINCON_[0-9A-F]{12,}|"
+              r"/Users/(?!<user>|yourname|youruser|username|example|\.\.\.)[a-zA-Z0-9._-]+/|"
+              r"C:\\\\?Users\\\\?(?!<user>|yourname|youruser|username|example|\.\.\.)[a-zA-Z0-9._-]+\\\\?)",
+              re.IGNORECASE,
+          )
+          bin_exts = {".png", ".jpg", ".jpeg", ".ico", ".svg", ".woff", ".woff2"}
+          for f in sorted(repo.rglob("*")):
+              if not f.is_file() or ".git" in f.parts or f.suffix.lower() in bin_exts:
+                  continue
+              rel = f.relative_to(repo).as_posix()
+              if rel in (".githooks/pre-commit", ".github/workflows/ci.yml"):
+                  continue
+              txt = f.read_text(encoding="utf-8", errors="ignore")
+              m = secret_re.search(txt)
+              if m:
+                  errors.append(f"SECRET {rel}: {m.group(0)[:18]}...")
+              p = pii_re.search(txt)
+              if p:
+                  errors.append(f"PII {rel}: {p.group(0)[:40]}")
+
+          if errors:
+              print("FAILURES:")
+              for err in errors:
+                  print("  -", err)
+              sys.exit(1)
+          print("Secret & PII scan OK: 0 hits")
+
+      - name: Validate Shell Scripts (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n .githooks/pre-commit
+          while IFS= read -r -d '' script; do
+            bash -n "$script"
+          done < <(find plugins -type f -name '*.sh' -print0)
+          echo "Shell syntax OK"
+
+      - name: Validate PowerShell Scripts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scripts = Get-ChildItem -Path plugins -Recurse -Filter *.ps1
+          foreach ($s in $scripts) {
+            $tokens = $null
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($s.FullName, [ref]$tokens, [ref]$errs) | Out-Null
+            if ($errs.Count -gt 0) {
+              throw "PowerShell syntax error in $($s.FullName): $($errs[0].Message)"
+            }
+          }
+          Write-Host "PowerShell syntax OK ($($scripts.Count) files)"
+
+      - name: Run Plugin Unit Tests
+        shell: python
+        run: |
+          import subprocess, sys
+          r = subprocess.run(
+              [sys.executable, "-m", "unittest", "discover", "-s", "plugins/grokbot-bridge/tests", "-p", "test_*.py", "-v"],
+              check=False,
+          )
+          sys.exit(r.returncode)
+
+      - name: Run MCP Server Self-Test
+        shell: python
+        run: |
+          import subprocess, sys
+          r = subprocess.run(
+              [sys.executable, "mcp/antigravity_plugins_mcp.py", "--self-test"],
+              check=False,
+          )
+          sys.exit(r.returncode)
+
+      - name: Smoke Test install.py (list, dry-run, install, status, uninstall)
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          subprocess.run([sys.executable, "install.py", "list"], check=True)
+          subprocess.run([sys.executable, "install.py", "install", "--dry-run"], check=True)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              tdir = Path(tmp) / "plugins"
+              subprocess.run(
+                  [sys.executable, "install.py", "install", "--target-dir", str(tdir)],
+                  check=True,
+              )
+              st = subprocess.run(
+                  [sys.executable, "install.py", "status", "--target-dir", str(tdir)],
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              print(st.stdout)
+              assert "0 drifted/not installed" in st.stdout, st.stdout
+
+              for cfg in list(tdir.rglob("mcp_config.json")) + list(tdir.rglob("hooks.json")):
+                  txt = cfg.read_text(encoding="utf-8")
+                  json.loads(txt)
+                  assert "${HOME}" not in txt, "Unexpanded HOME placeholder in " + str(cfg)
+
+              if os.name != "nt":
+                  for sh in tdir.rglob("*.sh"):
+                      assert os.access(sh, os.X_OK), f"Missing +x bit on {sh}"
+
+              subprocess.run(
+                  [sys.executable, "install.py", "uninstall", "--plugins", "shortcut-coach", "--target-dir", str(tdir)],
+                  check=True,
+              )
+              assert not (tdir / "shortcut-coach").exists()
+          print("install.py smoke test OK")

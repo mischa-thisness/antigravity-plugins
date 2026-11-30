@@ -1,0 +1,18 @@
+{
+  "usb_serial": "",
+  "tailscale_ip": "",
+  "lan_ip": "",
+  "adb_port": 5555,
+  "tasker_port": 1821,
+  "portal_http_port": 8080,
+  "portal_ws_port": 8081,
+  "termux_ssh_port": 8022,
+  "termux_user": "",
+  "mac_peer": "",
+  "airpods_mac": "",
+  "airpods_name": "AirPods Pro",
+  "studio_mic_name": "MacBook Pro Microphone",
+  "mac_speakers_name": "MacBook Pro Speakers",
+  "default_scrcpy_codec": "h264",
+  "unredacted_notifications": true
+}

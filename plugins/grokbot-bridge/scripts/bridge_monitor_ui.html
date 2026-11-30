@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Grok Bot Bridge Monitor</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0d1017);
+    --surface: var(--color-background-secondary, #151924);
+    --surface2: var(--color-background-tertiary, #1e2433);
+    --fg: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --border: var(--color-border-primary, rgba(148,163,184,0.22));
+    --accent: #38bdf8;
+    --accent-soft: rgba(56,189,248,0.16);
+    --purple: #c084fc;
+    --purple-soft: rgba(192,132,252,0.17);
+    --ok: #10b981;
+    --ok-soft: rgba(16,185,129,0.16);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245,158,11,0.18);
+    --err: #ef4444;
+    --err-soft: rgba(239,68,68,0.18);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, Menlo, monospace);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 12.5px; line-height: 1.45; }
+
+  .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 11px; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; }
+  .title { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; flex-shrink: 0; }
+  .dot.busy { background: var(--warn); animation: pulse 1.4s infinite; }
+  .dot.off { background: var(--err); }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(245,158,11,0.7); }
+    70% { box-shadow: 0 0 0 8px rgba(245,158,11,0); }
+    100% { box-shadow: 0 0 0 0 rgba(245,158,11,0); }
+  }
+
+  .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .btn, .btn-ghost, .btn-purple, .btn-danger, select, input, textarea {
+    font-family: inherit; font-size: 11.5px; border-radius: 7px; border: 1px solid var(--border);
+  }
+  .btn { background: var(--accent); color: #081018; border-color: var(--accent); font-weight: 700; padding: 5px 11px; cursor: pointer; }
+  .btn:hover { filter: brightness(1.08); }
+  .btn-purple { background: var(--purple-soft); color: #e9d5ff; border-color: rgba(192,132,252,0.45); font-weight: 700; padding: 5px 10px; cursor: pointer; }
+  .btn-purple:hover { background: var(--purple); color: #0d0714; }
+  .btn-ghost { background: var(--surface); color: var(--muted); padding: 5px 9px; cursor: pointer; font-weight: 600; }
+  .btn-ghost:hover { color: var(--fg); border-color: var(--accent); }
+  .btn-ghost.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .btn-danger { background: var(--err-soft); color: #fca5a5; border-color: rgba(239,68,68,0.45); padding: 3px 9px; cursor: pointer; font-weight: 700; font-size: 11px; }
+  .btn-danger:hover { background: var(--err); color: #fff; }
+  select, input, textarea { background: var(--surface2); color: var(--fg); padding: 6px 9px; }
+  input, textarea { width: 100%; }
+  textarea { resize: vertical; min-height: 64px; font-family: inherit; }
+
+  .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .h-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; }
+  .h-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+  .h-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .h-sub { font-size: 11px; color: var(--muted); word-break: break-all; }
+
+  .stats-strip { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 11px; align-items: center; }
+  .stat-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .stat-chip strong { color: var(--fg); font-size: 12px; }
+
+  .tabs { display: flex; gap: 6px; margin-bottom: 11px; flex-wrap: wrap; align-items: center; }
+  .tab { padding: 5px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; font-size: 11.5px; font-weight: 600; }
+  .tab.active { background: var(--accent); color: #081018; border-color: var(--accent); }
+
+  .pill { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: var(--surface2); color: var(--muted); white-space: nowrap; }
+  .p-in { background: var(--accent-soft); color: #7dd3fc; }
+  .p-out { background: var(--purple-soft); color: #e9d5ff; }
+  .p-ok { background: var(--ok-soft); color: #6ee7b7; }
+  .p-warn { background: var(--warn-soft); color: #fcd34d; }
+  .p-err { background: var(--err-soft); color: #fca5a5; }
+  .p-dim { background: rgba(148,163,184,0.12); color: #94a3b8; }
+
+  .section-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 8px 0 6px; display: flex; align-items: center; justify-content: space-between; }
+  .idle-bar { background: var(--surface); border: 1px dashed var(--border); border-radius: 9px; padding: 9px 12px; color: var(--muted); font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+  .card.running { border-color: var(--warn); background: linear-gradient(180deg, rgba(245,158,11,0.10), var(--surface)); }
+  .card.failed { border-color: rgba(239,68,68,0.45); }
+  .card.expandable { cursor: pointer; }
+  .card.expandable:hover { border-color: rgba(56,189,248,0.48); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .summary { font-family: var(--mono); font-size: 11.5px; color: var(--fg); margin-top: 6px; word-break: break-word; white-space: pre-wrap; max-height: 74px; overflow: hidden; }
+  .meta-row { font-size: 10.5px; color: var(--muted); margin-top: 5px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+  .drawer { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+  .term { background: #07090e; color: #dbeafe; border: 1px solid rgba(148,163,184,0.22); border-radius: 8px; padding: 9px 10px; font-family: var(--mono); font-size: 11px; line-height: 1.42; margin-top: 7px; white-space: pre-wrap; word-break: break-word; max-height: 290px; overflow-y: auto; }
+  .term-err { color: #fca5a5; border-color: rgba(239,68,68,0.35); }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+
+  .toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 9px; }
+  .toolbar input { flex: 1; min-width: 160px; width: auto; }
+  .form-grid { display: grid; gap: 8px; }
+  .form-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .form-row > * { flex: 1; min-width: 140px; }
+  .code-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #07090e; border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-family: var(--mono); font-size: 11.5px; margin-bottom: 7px; word-break: break-all; }
+  .toast { font-size: 11.5px; padding: 6px 10px; border-radius: 7px; margin-top: 7px; display: none; }
+  .toast.ok { display: block; background: var(--ok-soft); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.35); }
+  .toast.err { display: block; background: var(--err-soft); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="title">
+      <span id="liveDot" class="dot"></span>
+      <span>Grok Bot Bridge Monitor</span>
+      <span id="summaryPill" class="pill p-in">Connecting…</span>
+      <span id="sourcePill" class="pill p-dim"></span>
+    </div>
+    <div class="controls">
+      <button id="testWebhookBtn" class="btn-purple" onclick="sendQuickTestPing()" title="Fire an authenticated test ping to Grok Bot's Inbox routine">⚡ Test Webhook</button>
+      <button class="btn-ghost" onclick="openExternal('https://antigravity.google.com')" title="Open Antigravity Remote Control dashboard">↗ Remote Control</button>
+      <button id="autoBtn" class="btn-ghost active" onclick="toggleAuto()">Live 2s</button>
+      <button class="btn-ghost" onclick="refreshNow(true)">Refresh</button>
+    </div>
+  </div>
+
+  <div id="healthGrid" class="health-grid"></div>
+  <div id="statsStrip" class="stats-strip"></div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="jobs" onclick="switchTab('jobs')">Live &amp; Jobs <span id="tabJobsCnt"></span></button>
+    <button class="tab" data-tab="events" onclick="switchTab('events')">All Events <span id="tabEventsCnt"></span></button>
+    <button class="tab" data-tab="send" onclick="switchTab('send')">Send to Grok</button>
+    <button class="tab" data-tab="endpoints" onclick="switchTab('endpoints')">Endpoints &amp; CLI</button>
+    <span id="lastSyncLbl" style="margin-left:auto;font-size:11px;color:var(--muted);"></span>
+  </div>
+
+  <!-- TAB 1: LIVE & JOBS -->
+  <div id="pane-jobs">
+    <div class="section-lbl">
+      <span>Active Jobs (Running for Grok Bot Now)</span>
+      <span id="activeJobsCount" class="pill p-dim">0</span>
+    </div>
+    <div id="activeJobsList"></div>
+
+    <div class="section-lbl" style="margin-top:12px;">
+      <span>Recent Async Jobs &amp; Deep Research Runs</span>
+      <span id="recentJobsCount" class="pill p-dim">0</span>
+    </div>
+    <div id="recentJobsList"></div>
+  </div>
+
+  <!-- TAB 2: ALL EVENTS -->
+  <div id="pane-events" style="display:none;">
+    <div class="toolbar">
+      <button class="btn-ghost active" data-dir="all" onclick="setDirFilter('all', this)">All</button>
+      <button class="btn-ghost" data-dir="grokbot->antigravity" onclick="setDirFilter('grokbot->antigravity', this)">Grok → Agy</button>
+      <button class="btn-ghost" data-dir="antigravity->grokbot" onclick="setDirFilter('antigravity->grokbot', this)">Agy → Grok</button>
+      <button class="btn-ghost" data-dir="errors" onclick="setDirFilter('errors', this)">Errors Only</button>
+      <input id="eventSearch" type="text" placeholder="Filter tool, prompt, job ID, status…" oninput="renderEvents()" />
+    </div>
+    <div id="eventsList"></div>
+  </div>
+
+  <!-- TAB 3: SEND TO GROK -->
+  <div id="pane-send" style="display:none;">
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px;">1. Push Autonomous Webhook to Grok Bot (<code>Antigravity Inbox</code>)</div>
+      <div style="color:var(--muted);font-size:11.5px;margin-bottom:8px;">Delivers 24/7 via Bearer or HMAC-SHA256 webhook auth directly into Grok Bot desktop &amp; mobile without stealing focus.</div>
+      <div class="form-grid">
+        <div class="form-row">
+          <input id="whTitle" type="text" placeholder="Headline (e.g. Build Complete / Research Ready)" />
+          <input id="whEventType" type="text" value="antigravity.handoff" placeholder="event_type" style="max-width:200px;" />
+        </div>
+        <textarea id="whSummary" placeholder="Summary or instructions for Grok Bot…"></textarea>
+        <div class="btn-row">
+          <button class="btn" onclick="submitWebhookForm()">Send Webhook to Inbox Routine</button>
+        </div>
+      </div>
+      <div id="whToast" class="toast"></div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px;">2. Message a Grok Bot Directly (<code>grokbot</code> CLI)</div>
+      <div style="color:var(--muted);font-size:11.5px;margin-bottom:8px;">Queues a message (<code>send</code>, returns job ID in ~2s) or waits for the reply (<code>ask</code>).</div>
+      <div class="form-grid">
+        <div class="form-row">
+          <select id="botSelect" style="max-width:190px;">
+            <option value="">Default Bot</option>
+          </select>
+          <select id="botMode" style="max-width:210px;">
+            <option value="send">Queue message (send — fast)</option>
+            <option value="ask">Ask &amp; wait for reply (ask)</option>
+          </select>
+        </div>
+        <textarea id="botPrompt" placeholder="Message to send to your Grok Bot…"></textarea>
+        <div class="btn-row">
+          <button class="btn" onclick="submitBotCliForm()">Send to Bot</button>
+        </div>
+      </div>
+      <div id="botToast" class="toast"></div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px;">3. Pre-Fill Grok Bot Desktop Compose (<code>grokbot://</code> Deep Link)</div>
+      <div style="color:var(--muted);font-size:11.5px;margin-bottom:8px;">Opens Grok Bot Desktop with up to 990 characters pre-filled for you to review and press Enter (never auto-sends).</div>
+      <div class="form-grid">
+        <div class="form-row">
+          <select id="openNode" style="max-width:190px;">
+            <option value="local">This machine</option>
+          </select>
+          <input id="openBotId" type="text" value="" placeholder="Optional Bot ID" />
+        </div>
+        <textarea id="openText" placeholder="Draft text to pre-fill in Grok Bot…"></textarea>
+        <div class="btn-row">
+          <button class="btn-purple" onclick="submitOpenChatForm()">Open in Grok Bot Desktop</button>
+        </div>
+      </div>
+      <div id="openToast" class="toast"></div>
+    </div>
+  </div>
+
+  <!-- TAB 4: ENDPOINTS & CLI -->
+  <div id="pane-endpoints" style="display:none;">
+    <div id="endpointsCard" class="card"></div>
+
+    <div class="card">
+      <div style="font-weight:700;margin-bottom:6px;">Useful Local <code>agy-bridge</code> Commands (Windows &amp; macOS)</div>
+      <div class="code-row"><span>agy-bridge status</span><button class="btn-ghost" onclick="copyText('agy-bridge status', this)">Copy</button></div>
+      <div class="code-row"><span>agy-bridge jobs</span><button class="btn-ghost" onclick="copyText('agy-bridge jobs', this)">Copy</button></div>
+      <div class="code-row"><span>agy-bridge deep-research "topic"</span><button class="btn-ghost" onclick="copyText('agy-bridge deep-research &quot;topic&quot;', this)">Copy</button></div>
+      <div class="code-row"><span>agy-bridge open --mode terminal</span><button class="btn-ghost" onclick="copyText('agy-bridge open --mode terminal', this)">Copy</button></div>
+    </div>
+  </div>
+
+<script>
+let rpcId = 1;
+const pending = new Map();
+let snap = null;
+let activeTab = "jobs";
+let dirFilter = "all";
+let autoRefresh = true;
+let pollTimer = null;
+let inFlight = false;
+let formsPopulated = false;
+const expandedJobs = new Set();
+const expandedEvents = new Set();
+
+function rpcSend(method, params) {
+  const id = rpcId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, 25000);
+  });
+}
+
+function rpcNotify(method, params) {
+  window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+}
+
+function applyStyles(ctx) {
+  if (!ctx) return;
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      if (v) document.documentElement.style.setProperty(k, v);
+    }
+  }
+}
+
+window.addEventListener("message", (ev) => {
+  const msg = ev.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(msg.error); else resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result" && msg.params) {
+    if (msg.params.structuredContent) hydrate(msg.params.structuredContent);
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    applyStyles(msg.params);
+  }
+});
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+
+function fmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function fmtRel(iso) {
+  if (!iso) return "";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (isNaN(ms) || ms < 0) return "just now";
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function fmtDur(ms) {
+  if (ms == null) return "";
+  if (ms < 1000) return `${ms}ms`;
+  const s = (ms / 1000);
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${Math.round(s % 60)}s`;
+}
+
+function fmtElapsed(iso) {
+  if (!iso) return "";
+  const ms = Math.max(0, Date.now() - new Date(iso).getTime());
+  return fmtDur(ms);
+}
+
+function statusPill(st) {
+  const s = String(st || "").toLowerCase();
+  if (s === "ok" || s === "completed") return `<span class="pill p-ok">${esc(s)}</span>`;
+  if (s === "running" || s === "queued") return `<span class="pill p-warn">${esc(s)}</span>`;
+  if (s === "failed" || s === "error" || s === "timeout" || s === "cancelled") return `<span class="pill p-err">${esc(s)}</span>`;
+  return `<span class="pill p-dim">${esc(s || "unknown")}</span>`;
+}
+
+function dirPill(d) {
+  if (d === "grokbot->antigravity") return `<span class="pill p-in">Grok → Agy</span>`;
+  if (d === "antigravity->grokbot") return `<span class="pill p-out">Agy → Grok</span>`;
+  return `<span class="pill p-dim">${esc(d)}</span>`;
+}
+
+function pathToFileUri(p) {
+  if (!p) return "";
+  const norm = String(p).replace(/\\/g, "/");
+  return norm.startsWith("/") ? `file://${encodeURI(norm)}` : `file:///${encodeURI(norm)}`;
+}
+
+async function openFileInPane(filePath) {
+  const uri = pathToFileUri(filePath);
+  if (!uri) return;
+  try {
+    await rpcSend("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri });
+  } catch (e) {
+    copyText(filePath);
+  }
+}
+
+async function openExternal(url) {
+  try {
+    await rpcSend("ui/open-link", { url });
+  } catch (e) {
+    copyText(url);
+  }
+}
+
+function copyText(txt, btn) {
+  try { navigator.clipboard.writeText(txt); } catch (e) {}
+  if (btn) {
+    const orig = btn.textContent;
+    btn.textContent = "Copied ✓";
+    setTimeout(() => { btn.textContent = orig; }, 1200);
+  }
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  for (const el of document.querySelectorAll(".tab")) {
+    el.classList.toggle("active", el.dataset.tab === tab);
+  }
+  for (const name of ["jobs", "events", "send", "endpoints"]) {
+    document.getElementById(`pane-${name}`).style.display = (name === tab) ? "" : "none";
+  }
+  reportSize();
+}
+
+function setDirFilter(dir, btn) {
+  dirFilter = dir;
+  for (const b of document.querySelectorAll("#pane-events .toolbar .btn-ghost")) {
+    b.classList.toggle("active", b === btn);
+  }
+  renderEvents();
+}
+
+function toggleAuto() {
+  autoRefresh = !autoRefresh;
+  const btn = document.getElementById("autoBtn");
+  btn.classList.toggle("active", autoRefresh);
+  btn.textContent = autoRefresh ? "Live 2s" : "Paused";
+  schedulePoll();
+}
+
+function populateDynamicForms() {
+  if (!snap || formsPopulated) return;
+  const cfg = snap.config || {};
+  const bots = cfg.grok_bots || [];
+  const botSel = document.getElementById("botSelect");
+  if (bots.length) {
+    botSel.innerHTML = bots.map(b => `<option value="${esc(b.name)}">${esc(b.name)}${b.id ? ` (${esc(b.id)})` : ""}</option>`).join("");
+    if (bots[0] && bots[0].id) {
+      document.getElementById("openBotId").value = bots[0].id;
+    }
+  }
+  const peers = cfg.peers || [];
+  const nodeSel = document.getElementById("openNode");
+  const opts = [`<option value="local">This machine</option>`];
+  for (const p of peers) {
+    opts.push(`<option value="${esc(p)}">${esc(p)}</option>`);
+  }
+  nodeSel.innerHTML = opts.join("");
+  formsPopulated = true;
+}
+
+function renderEndpointsCard() {
+  if (!snap) return;
+  const cfg = snap.config || {};
+  const pUrl = cfg.primary_funnel_url ? `${cfg.primary_funnel_url}/mcp` : "";
+  const sUrl = cfg.secondary_custom_url ? `${cfg.secondary_custom_url}/mcp` : "";
+  let rows = "";
+  if (pUrl) {
+    rows += `<div class="code-row"><span><strong>Primary (Tailscale Funnel):</strong> ${esc(pUrl)}</span><button class="btn-ghost" onclick="copyText('${esc(pUrl)}', this)">Copy</button></div>`;
+  } else {
+    rows += `<div class="code-row"><span><strong>Local MCP HTTP:</strong> http://127.0.0.1:18791/mcp</span><button class="btn-ghost" onclick="copyText('http://127.0.0.1:18791/mcp', this)">Copy</button></div>`;
+  }
+  if (sUrl) {
+    rows += `<div class="code-row"><span><strong>Secondary (Custom Domain):</strong> ${esc(sUrl)}</span><button class="btn-ghost" onclick="copyText('${esc(sUrl)}', this)">Copy</button></div>`;
+  }
+  rows += `<div class="code-row"><span><strong>Antigravity Remote Control UI:</strong> https://antigravity.google.com</span><button class="btn-ghost" onclick="openExternal('https://antigravity.google.com')">Open</button></div>`;
+
+  const refs = [cfg.mcp_token_op_ref, cfg.webhook_op_ref].filter(Boolean);
+  const refsNote = refs.length
+    ? `<div style="color:var(--muted);font-size:11px;margin-top:6px;">Secret references (values never displayed): ${refs.map(r => `<code>${esc(r)}</code>`).join(" · ")}</div>`
+    : `<div style="color:var(--muted);font-size:11px;margin-top:6px;">Configure optional endpoints in <code>~/.config/antigravity-bridge/config.json</code>.</div>`;
+
+  document.getElementById("endpointsCard").innerHTML = `
+    <div style="font-weight:700;margin-bottom:6px;">MCP &amp; Remote Control Endpoints (13 Antigravity Tools)</div>
+    ${rows}
+    ${refsNote}
+  `;
+}
+
+function renderHeaderAndHealth() {
+  if (!snap) return;
+  const h = snap.health || {};
+  const cfg = snap.config || {};
+  const active = snap.active_jobs || [];
+  const funnelOk = !!(h.funnel && h.funnel.ok);
+  const funnelCfg = !!(h.funnel && h.funnel.configured);
+  const localOk = !!(h.local_mcp && h.local_mcp.ok);
+  const cfOk = !!(h.cloudflare && h.cloudflare.ok);
+  const cfCfg = !!(h.cloudflare && h.cloudflare.configured);
+  const whRoutines = snap.webhook_routines || {};
+  const inbox = whRoutines[snap.webhook_default || "inbox"];
+
+  const dot = document.getElementById("liveDot");
+  dot.className = "dot " + (active.length > 0 ? "busy" : ((funnelOk || localOk) ? "" : "off"));
+
+  const pill = document.getElementById("summaryPill");
+  if (active.length > 0) {
+    pill.className = "pill p-warn";
+    pill.textContent = `${active.length} active job${active.length > 1 ? "s" : ""} for Grok Bot`;
+  } else if (funnelOk || localOk) {
+    pill.className = "pill p-ok";
+    pill.textContent = "Online · 13 MCP tools ready";
+  } else {
+    pill.className = "pill p-err";
+    pill.textContent = "antigravity-mcp offline";
+  }
+
+  document.getElementById("sourcePill").textContent = snap.source_host ? `Data: ${snap.source_host}` : "";
+
+  const bots = (h.grok_bots || cfg.grok_bots || []);
+  const botsHtml = bots.length
+    ? bots.map(b => `${esc(b.name)}${b.id ? ` (${esc(b.id)})` : ""}`).join(" · ")
+    : "Configure grok_bots in config.json";
+
+  const funnelSub = cfg.primary_funnel_url ? cfg.primary_funnel_url.replace(/^https?:\/\//, "") + "/mcp" : "Not configured in config.json";
+  const cfSub = cfg.secondary_custom_url ? cfg.secondary_custom_url.replace(/^https?:\/\//, "") + "/mcp" : "Optional custom proxy";
+
+  document.getElementById("healthGrid").innerHTML = `
+    <div class="h-card">
+      <div class="h-top">
+        <span class="h-name"><span class="dot ${funnelOk ? "" : (funnelCfg ? "off" : "")}"></span>Primary Ingress</span>
+        <span class="pill ${funnelOk ? "p-ok" : (funnelCfg ? "p-err" : "p-dim")}">${funnelOk ? `${h.funnel.rtt_ms ?? "?"}ms` : (funnelCfg ? "Down" : "Local Only")}</span>
+      </div>
+      <div class="h-sub">${esc(funnelSub)}</div>
+    </div>
+    <div class="h-card">
+      <div class="h-top">
+        <span class="h-name"><span class="dot ${cfOk ? "" : (cfCfg ? "off" : "")}"></span>Secondary Domain</span>
+        <span class="pill ${cfOk ? "p-ok" : (cfCfg ? "p-err" : "p-dim")}">${cfOk ? `${h.cloudflare.rtt_ms ?? "?"}ms` : (cfCfg ? "Down" : "Optional")}</span>
+      </div>
+      <div class="h-sub">${esc(cfSub)}</div>
+    </div>
+    <div class="h-card">
+      <div class="h-top">
+        <span class="h-name"><span class="dot ${inbox && inbox.has_secret ? "" : "off"}"></span>Inbox Webhook</span>
+        <span class="pill ${inbox && inbox.has_secret ? "p-ok" : "p-warn"}">${inbox && inbox.has_secret ? "Ready" : "Not Set"}</span>
+      </div>
+      <div class="h-sub">${inbox ? `Routine: ${esc(snap.webhook_default || "inbox")}` : "Run agy-bridge webhook-set"}</div>
+    </div>
+    <div class="h-card">
+      <div class="h-top">
+        <span class="h-name"><span class="dot"></span>Grok Bots &amp; Remote UI</span>
+        <span class="pill p-out">${esc(snap.remote_control_instance || snap.host || "")}</span>
+      </div>
+      <div class="h-sub">${botsHtml}</div>
+    </div>
+  `;
+
+  const ec = snap.event_counts || {};
+  const jc = snap.job_counts || {};
+  const inCnt = ec["grokbot->antigravity"] || 0;
+  const outCnt = ec["antigravity->grokbot"] || 0;
+  const doneCnt = jc.completed || 0;
+  const failCnt = (jc.failed || 0) + (jc.timeout || 0);
+  document.getElementById("statsStrip").innerHTML = `
+    <span class="stat-chip">Grok → Agy calls <strong>${inCnt}</strong></span>
+    <span class="stat-chip">Agy → Grok pushes <strong>${outCnt}</strong></span>
+    <span class="stat-chip">Jobs completed <strong>${doneCnt}</strong></span>
+    ${failCnt ? `<span class="stat-chip">Jobs failed <strong style="color:#fca5a5;">${failCnt}</strong></span>` : ""}
+    <span class="stat-chip">Local MCP :18791 <strong>${localOk ? "UP" : "REMOTE"}</strong></span>
+  `;
+}
+
+function toggleJob(id) {
+  if (expandedJobs.has(id)) expandedJobs.delete(id); else expandedJobs.add(id);
+  renderJobs();
+}
+
+function toggleEvent(key) {
+  if (expandedEvents.has(key)) expandedEvents.delete(key); else expandedEvents.add(key);
+  renderEvents();
+}
+
+function renderJobCard(j, isActive) {
+  const exp = isActive || expandedJobs.has(j.id);
+  const cls = isActive ? "card running" : `card expandable ${j.status === "failed" ? "failed" : ""}`;
+  const whPill = j.webhook_sent
+    ? `<span class="pill p-out">Webhook Sent ✓</span>`
+    : (j.webhook_routine ? `<span class="pill p-dim">Callback: ${esc(j.webhook_routine)}</span>` : "");
+  const pidNote = isActive && j.pid ? `PID ${j.pid}${j.pid_alive === false ? " (exited)" : ""}` : "";
+  const durStr = isActive ? `Elapsed ${fmtElapsed(j.created_at)}` : fmtDur(j.duration_ms);
+
+  return `
+    <div class="${cls}" ${isActive ? "" : `onclick="toggleJob('${esc(j.id)}')"`}>
+      <div class="card-head">
+        <div class="badges">
+          ${statusPill(j.status)}
+          <span class="pill p-in">${esc(j.kind || "ask")}</span>
+          ${j.skill ? `<span class="pill p-out">/${esc(j.skill)}</span>` : ""}
+          ${j.model ? `<span class="pill p-dim">${esc(j.model)}</span>` : ""}
+          <span class="pill p-dim">${esc(j.node || "")}</span>
+          ${whPill}
+        </div>
+        <div class="badges" onclick="event.stopPropagation()">
+          <span style="font-size:11px;color:var(--muted);">${esc(durStr)} · ${fmtRel(j.created_at)}</span>
+          ${isActive ? `<button class="btn-danger" onclick="cancelJob('${esc(j.id)}')">Cancel</button>` : ""}
+        </div>
+      </div>
+      <div class="summary">${esc(j.prompt)}</div>
+      <div class="meta-row">
+        <span><code>${esc(j.id)}</code></span>
+        ${j.conversation_id ? `<span>conv: <code>${esc(j.conversation_id.slice(0, 12))}…</code></span>` : ""}
+        ${pidNote ? `<span>${esc(pidNote)}</span>` : ""}
+        ${j.report_path ? `<span>Report saved</span>` : ""}
+      </div>
+      ${exp ? `
+        <div class="drawer" onclick="event.stopPropagation()">
+          ${j.error ? `<div class="term term-err">${esc(j.error)}</div>` : ""}
+          ${j.response ? `<div class="term">${esc(j.response)}</div>` : (isActive ? `<div class="term">Running in background worker on ${esc(j.node || "local")}… Polling live every 2s.</div>` : "")}
+          <div class="btn-row">
+            ${j.report_path ? `<button class="btn" onclick="openFileInPane('${esc(j.report_path.replace(/\\/g, "\\\\"))}')">Open Report</button>` : ""}
+            ${j.conversation_id ? `<button class="btn-ghost" onclick="copyText('agy --resume ${esc(j.conversation_id)}', this)">Copy agy --resume</button>` : ""}
+            <button class="btn-ghost" onclick="openExternal('https://antigravity.google.com')">Open Remote Control</button>
+          </div>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function renderJobs() {
+  if (!snap) return;
+  const active = snap.active_jobs || [];
+  const recent = snap.recent_jobs || [];
+  document.getElementById("activeJobsCount").textContent = String(active.length);
+  document.getElementById("recentJobsCount").textContent = String(recent.length);
+  document.getElementById("tabJobsCnt").textContent = active.length ? `(${active.length} live)` : `(${recent.length})`;
+
+  document.getElementById("activeJobsList").innerHTML = active.length
+    ? active.map(j => renderJobCard(j, true)).join("")
+    : `<div class="idle-bar"><span>No Antigravity background jobs running for Grok Bot right now.</span><span class="pill p-ok">Standing By</span></div>`;
+
+  document.getElementById("recentJobsList").innerHTML = recent.length
+    ? recent.map(j => renderJobCard(j, false)).join("")
+    : `<div class="idle-bar"><span>No completed async jobs recorded yet.</span></div>`;
+}
+
+function buildMergedEvents() {
+  if (!snap) return [];
+  const out = [];
+  for (const e of (snap.events || [])) {
+    out.push({
+      key: `ev-${e.seq}`,
+      ts: e.ts,
+      direction: e.direction,
+      channel: e.channel,
+      action: e.action,
+      status: e.status,
+      duration_ms: e.duration_ms,
+      actor: e.actor,
+      summary: e.summary,
+      detail: e.detail_json,
+    });
+  }
+  for (const m of (snap.mesh_grokbot_events || [])) {
+    out.push({
+      key: `mesh-${m.seq}`,
+      ts: m.started_at,
+      direction: m.client === "grokbot-mcp" ? "antigravity->grokbot" : "grokbot->antigravity",
+      channel: "peer-mesh",
+      action: `${m.kind} (${m.client})`,
+      status: m.status,
+      duration_ms: m.duration_ms,
+      actor: m.source_peer,
+      summary: m.summary,
+      detail: JSON.stringify({ id: m.id, stdout_preview: m.stdout_preview, stderr_preview: m.stderr_preview }, null, 2),
+    });
+  }
+  out.sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+  return out;
+}
+
+function renderEvents() {
+  const all = buildMergedEvents();
+  document.getElementById("tabEventsCnt").textContent = `(${all.length})`;
+  const q = (document.getElementById("eventSearch")?.value || "").trim().toLowerCase();
+  const filtered = all.filter(e => {
+    if (dirFilter === "errors" && (e.status === "ok" || e.status === "completed")) return false;
+    if ((dirFilter === "grokbot->antigravity" || dirFilter === "antigravity->grokbot") && e.direction !== dirFilter) return false;
+    if (q) {
+      const hay = `${e.action} ${e.channel} ${e.summary} ${e.status} ${e.actor} ${e.detail || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  document.getElementById("eventsList").innerHTML = filtered.slice(0, 100).map(e => {
+    const exp = expandedEvents.has(e.key);
+    let prettyDetail = e.detail || "";
+    try { prettyDetail = JSON.stringify(JSON.parse(prettyDetail), null, 2); } catch (_) {}
+    return `
+      <div class="card expandable ${e.status === "error" || e.status === "timeout" ? "failed" : ""}" onclick="toggleEvent('${esc(e.key)}')">
+        <div class="card-head">
+          <div class="badges">
+            ${dirPill(e.direction)}
+            ${statusPill(e.status)}
+            <span class="pill p-dim">${esc(e.action)}</span>
+            <span class="pill p-dim">${esc(e.channel)}</span>
+          </div>
+          <span style="font-size:11px;color:var(--muted);">${fmtDur(e.duration_ms)} · ${fmtTime(e.ts)} (${fmtRel(e.ts)})</span>
+        </div>
+        ${e.summary ? `<div class="summary">${esc(e.summary)}</div>` : ""}
+        ${exp ? `<div class="drawer" onclick="event.stopPropagation()"><div class="term">${esc(prettyDetail || "(no extra detail)")}</div></div>` : ""}
+      </div>
+    `;
+  }).join("") || `<div class="idle-bar"><span>No bridge events match the current filter.</span></div>`;
+}
+
+function renderAll() {
+  populateDynamicForms();
+  renderHeaderAndHealth();
+  renderJobs();
+  renderEvents();
+  renderEndpointsCard();
+  if (snap && snap.fetched_at) {
+    document.getElementById("lastSyncLbl").textContent = `Updated ${fmtTime(snap.fetched_at)}`;
+  }
+  reportSize();
+}
+
+function hydrate(data) {
+  if (!data || typeof data !== "object") return;
+  snap = data;
+  renderAll();
+}
+
+async function refreshNow(forceProbes = false) {
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "bridge_monitor_snapshot",
+      arguments: { event_limit: 80, job_limit: 40, force_probes: !!forceProbes }
+    });
+    if (res && res.structuredContent) hydrate(res.structuredContent);
+  } catch (e) {
+  } finally {
+    inFlight = false;
+  }
+}
+
+async function cancelJob(jobId) {
+  try {
+    await rpcSend("tools/call", { name: "bridge_jobs", arguments: { action: "cancel", job_id: jobId } });
+    await refreshNow(false);
+  } catch (e) {}
+}
+
+function showToast(id, ok, text) {
+  const el = document.getElementById(id);
+  el.className = "toast " + (ok ? "ok" : "err");
+  el.textContent = text;
+}
+
+async function sendQuickTestPing() {
+  const btn = document.getElementById("testWebhookBtn");
+  const orig = btn.textContent;
+  btn.textContent = "Pinging…";
+  btn.disabled = true;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "grokbot_send_webhook",
+      arguments: {
+        title: "Bridge Monitor Test Ping",
+        summary: "Quick health check triggered from Antigravity Grok Bot Bridge Monitor.",
+        event_type: "antigravity.test_ping"
+      }
+    });
+    const parsed = res && res.content && res.content[0] ? JSON.parse(res.content[0].text) : {};
+    btn.textContent = parsed.ok ? `Ping HTTP ${parsed.http_status} ✓` : "Ping Failed";
+    await refreshNow(false);
+  } catch (e) {
+    btn.textContent = "Ping Failed";
+  } finally {
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 2200);
+  }
+}
+
+async function submitWebhookForm() {
+  const title = document.getElementById("whTitle").value.trim();
+  const summary = document.getElementById("whSummary").value.trim();
+  const event_type = document.getElementById("whEventType").value.trim() || "antigravity.handoff";
+  if (!title || !summary) { showToast("whToast", false, "Enter both a headline and message body."); return; }
+  showToast("whToast", true, "Sending webhook…");
+  try {
+    const res = await rpcSend("tools/call", { name: "grokbot_send_webhook", arguments: { title, summary, event_type } });
+    const d = res && res.content && res.content[0] ? JSON.parse(res.content[0].text) : {};
+    if (d.ok) {
+      showToast("whToast", true, `Delivered HTTP ${d.http_status} (${d.auth_mode}) — ${d.response || "OK"}`);
+      document.getElementById("whTitle").value = "";
+      document.getElementById("whSummary").value = "";
+      refreshNow(false);
+    } else {
+      showToast("whToast", false, d.error || "Webhook failed");
+    }
+  } catch (e) {
+    showToast("whToast", false, String(e.message || e));
+  }
+}
+
+async function submitBotCliForm() {
+  const agent = document.getElementById("botSelect").value;
+  const subcommand = document.getElementById("botMode").value;
+  const prompt_or_arg = document.getElementById("botPrompt").value.trim();
+  if (!prompt_or_arg) { showToast("botToast", false, "Enter a message for the bot."); return; }
+  showToast("botToast", true, `Sending via grokbot ${subcommand}${agent ? ` --agent ${agent}` : ""}…`);
+  try {
+    const args = { subcommand, prompt_or_arg, timeout: subcommand === "ask" ? 120 : 30 };
+    if (agent) args.agent = agent;
+    const res = await rpcSend("tools/call", { name: "grokbot_cli", arguments: args });
+    const d = res && res.content && res.content[0] ? JSON.parse(res.content[0].text) : {};
+    if (d.ok) {
+      showToast("botToast", true, (d.stdout || "Sent cleanly").slice(0, 400));
+      document.getElementById("botPrompt").value = "";
+      refreshNow(false);
+    } else {
+      showToast("botToast", false, d.error || d.stderr || "CLI command failed");
+    }
+  } catch (e) {
+    showToast("botToast", false, String(e.message || e));
+  }
+}
+
+async function submitOpenChatForm() {
+  const text = document.getElementById("openText").value.trim();
+  const bot_id = document.getElementById("openBotId").value.trim();
+  const node = document.getElementById("openNode").value;
+  if (!text) { showToast("openToast", false, "Enter draft text to pre-fill."); return; }
+  try {
+    const res = await rpcSend("tools/call", { name: "grokbot_open_chat", arguments: { text, bot_id, node } });
+    const d = res && res.content && res.content[0] ? JSON.parse(res.content[0].text) : {};
+    if (d.ok) {
+      showToast("openToast", true, `Opened grokbot:// compose on ${d.node}.`);
+      refreshNow(false);
+    } else {
+      showToast("openToast", false, d.error || "Failed to open grokbot://");
+    }
+  } catch (e) {
+    showToast("openToast", false, String(e.message || e));
+  }
+}
+
+function schedulePoll() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  if (autoRefresh) {
+    pollTimer = setInterval(() => { refreshNow(false); }, 2000);
+  }
+}
+
+function reportSize() {
+  rpcNotify("ui/notifications/size-changed", { height: Math.min(820, document.body.scrollHeight + 24) });
+}
+
+(async () => {
+  try {
+    const init = await rpcSend("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Grok Bot Bridge Monitor", version: "2.0.0" },
+      appCapabilities: {}
+    });
+    if (init && init.hostContext) applyStyles(init.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+    await refreshNow(true);
+    schedulePoll();
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+{
+  "primary_funnel_url": "https://your-host.your-tailnet.ts.net",
+  "secondary_custom_url": "https://agy-mcp.example.com",
+  "primary_node": "your-primary-host",
+  "grok_cli_node": "your-macos-peer",
+  "peers": [
+    "your-primary-host"
+  ],
+  "node_aliases": {
+    "primary": "your-primary-host"
+  },
+  "grok_bots": [
+    {
+      "name": "Grok",
+      "id": ""
+    }
+  ],
+  "mcp_token_op_ref": "",
+  "webhook_op_ref": "",
+  "gemini_api_op_ref": ""
+}

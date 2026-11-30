@@ -1,0 +1,804 @@
+#!/usr/bin/env python3
+"""
+Antigravity Sovereign MCP Server for Grok Bot (`antigravity-mcp` v1.0.0).
+
+Pure Python 3.9+ stdlib, dual-transport:
+  1. --stdio : Local MCP server for Grok Bot Desktop, Claude/Codex/Cursor, `grok mcp add`
+  2. --http  : Authenticated Remote Streamable HTTP (`POST/GET/DELETE /mcp`) + legacy SSE (`GET /sse`, `POST /messages`)
+               bound strictly to 127.0.0.1:18791 (exposed remotely via Tailscale Funnel or an authenticated proxy).
+
+Security:
+  - Constant-time Bearer token auth (`Authorization: Bearer <token>` or `X-API-Key: <token>`) required on ALL MCP endpoints.
+  - Zero arbitrary raw shell execution tools — strictly typed Antigravity agent, skill, Deep Research, Cortex, Life OS, and job tools.
+  - All outputs pass through secret redaction.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import os
+import queue
+import secrets
+import sys
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import agy_bridge  # noqa: E402
+
+SERVER_NAME = "antigravity-mcp"
+SERVER_VERSION = "1.0.0"
+SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
+
+SSE_SESSIONS_LOCK = threading.Lock()
+SSE_SESSIONS: Dict[str, queue.Queue] = {}
+STREAM_SESSIONS_LOCK = threading.Lock()
+STREAM_SESSIONS: Dict[str, float] = {}
+
+
+def ensure_token() -> str:
+    env_tok = os.environ.get("ANTIGRAVITY_BRIDGE_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    agy_bridge.BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    if agy_bridge.TOKEN_FILE.exists():
+        tok = agy_bridge.TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if len(tok) >= 24:
+            return tok
+    tok = "agy_mcp_" + secrets.token_urlsafe(32)
+    agy_bridge.TOKEN_FILE.write_text(tok + "\n", encoding="utf-8")
+    if os.name != "nt":
+        agy_bridge.TOKEN_FILE.chmod(0o600)
+    return tok
+
+
+TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "agy_ask",
+        "description": (
+            "Run a query or task on the user's local Antigravity agent (`agy`) with full access to installed custom plugins, "
+            "custom skills, Cortex Memory, Life OS, Peer Mesh, and local tools. Supports multi-turn conversation_id, "
+            "peer node selection, model/effort overrides, and async background mode for long tasks."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Prompt or task for Antigravity."},
+                "node": {"type": "string", "description": "Target machine peer name or 'local' (default)."},
+                "model": {"type": "string", "description": "Optional model override (e.g. 'gemini-4-neon-xhigh', 'gemini-4-carbon-high', 'claude-opus-5-5-high')."},
+                "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "Optional reasoning effort."},
+                "conversation_id": {"type": "string", "description": "Optional Antigravity conversation ID to continue a prior thread."},
+                "cwd": {"type": "string", "description": "Optional working directory path on target machine."},
+                "timeout": {"type": "integer", "description": "Timeout in seconds (default 240, max 580 sync; use is_async=true for longer tasks)."},
+                "is_async": {"type": "boolean", "description": "If true, launch detached in background and return job_id immediately (recommended for >2 min tasks)."},
+                "notify_routine": {"type": "string", "description": "Optional Grok Bot webhook routine name to push results to when done (e.g. 'inbox')."},
+            },
+            "required": ["prompt"],
+        },
+    },
+    {
+        "name": "agy_run_skill",
+        "description": (
+            "Invoke a specific installed Antigravity custom skill by name (e.g. 'deep-research', 'council', 'life-os', "
+            "'news-brief'). Call agy_list_capabilities to discover all installed skills."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "skill_name": {"type": "string", "description": "Exact skill name (without leading slash)."},
+                "prompt": {"type": "string", "description": "Task or question for the skill."},
+                "node": {"type": "string", "description": "Optional target node name (default 'local')."},
+                "model": {"type": "string", "description": "Optional model override."},
+                "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
+                "conversation_id": {"type": "string", "description": "Optional conversation ID to resume."},
+                "is_async": {"type": "boolean", "description": "Run detached in background and return job_id immediately (default false)."},
+                "notify_routine": {"type": "string", "description": "Optional Grok Bot webhook routine to ping when done."},
+            },
+            "required": ["skill_name", "prompt"],
+        },
+    },
+    {
+        "name": "agy_deep_research",
+        "description": (
+            "Launch an exhaustive Deep Research investigation using Antigravity's multi-agent adversarial /deep-research "
+            "pipeline ('antigravity', subscription-backed default), optional managed Deep Research via gemini-api ('gemini-api'), or both ('both'). "
+            "Runs asynchronously by default so Grok Bot never times out; saves a Markdown report, indexes it in Cortex, "
+            "and pushes a completion webhook back to Grok Bot if configured."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string", "description": "Research question, due diligence scope, or technical topic."},
+                "engine": {"type": "string", "enum": ["antigravity", "gemini-api", "both"], "description": "Deep research engine (default 'antigravity')."},
+                "gemini_agent": {"type": "string", "description": "Google managed agent ID when engine includes gemini-api (default 'deep-research-max-preview-04-2026')."},
+                "node": {"type": "string", "description": "Optional target node name (default 'local')."},
+                "model": {"type": "string", "description": "Antigravity model (default 'gemini-4-neon-xhigh')."},
+                "is_async": {"type": "boolean", "description": "Run detached in background (default true; strongly recommended)."},
+                "notify_routine": {"type": "string", "description": "Grok Bot webhook routine to push summary to on completion (default 'inbox')."},
+            },
+            "required": ["topic"],
+        },
+    },
+    {
+        "name": "agy_open_conversation",
+        "description": (
+            "Open an interactive Antigravity conversation for the user to view or take over. "
+            "mode='remote' seeds/resumes a conversation on the always-on Remote Control daemon (accessible at https://antigravity.google.com); "
+            "mode='terminal' opens a live Windows Terminal / macOS Terminal tab running `agy --remote-control`; "
+            "mode='app' opens an `antigravity://` desktop app link."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Optional initial prompt to start the conversation with."},
+                "conversation_id": {"type": "string", "description": "Optional existing conversation ID to resume."},
+                "mode": {"type": "string", "enum": ["remote", "terminal", "app"], "description": "How to open the conversation (default 'remote')."},
+                "node": {"type": "string", "description": "Optional target node name (default 'local')."},
+                "cwd": {"type": "string", "description": "Optional working directory."},
+                "model": {"type": "string", "description": "Optional model override."},
+                "plugin_name": {"type": "string", "description": "Optional plugin name when mode='app'."},
+            },
+        },
+    },
+    {
+        "name": "agy_job_status",
+        "description": "Check the status, response, Markdown report path, and Antigravity Remote Control details of an async agy-bridge / Deep Research job.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Job ID returned by agy_ask / agy_run_skill / agy_deep_research."},
+            },
+            "required": ["job_id"],
+        },
+    },
+    {
+        "name": "agy_jobs_list",
+        "description": "List recent and active Antigravity bridge / Deep Research jobs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Max jobs to return (default 15)."},
+                "status": {"type": "string", "description": "Optional status filter: queued | running | completed | failed | cancelled."},
+            },
+        },
+    },
+    {
+        "name": "agy_job_cancel",
+        "description": "Cancel a running or queued async Antigravity bridge job.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "Job ID to cancel."},
+            },
+            "required": ["job_id"],
+        },
+    },
+    {
+        "name": "agy_list_capabilities",
+        "description": "Search and list all installed Antigravity custom plugins, custom skills, and MCP servers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Optional filter keyword (omit to list all)."},
+            },
+        },
+    },
+    {
+        "name": "cortex_search",
+        "description": "Fast direct FTS5 search across the user's shared persistent Cortex Memory (cortex.db).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search keywords (omit for top pinned/important memories)."},
+                "category": {"type": "string", "description": "Optional category filter (fact, decision, preference, project, lesson)."},
+                "limit": {"type": "integer", "description": "Max results (default 12)."},
+            },
+        },
+    },
+    {
+        "name": "cortex_store",
+        "description": "Persist a durable fact, decision, or preference into shared Cortex Memory so both Antigravity and Grok Bot stay in sync.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Concise descriptive title."},
+                "content": {"type": "string", "description": "Durable memory content."},
+                "category": {"type": "string", "description": "Category: fact | decision | preference | project | lesson (default 'fact')."},
+                "tags": {"type": "string", "description": "Comma-separated tags (default 'grokbot')."},
+                "importance": {"type": "integer", "description": "1-5 importance (default 3)."},
+                "pinned": {"type": "boolean", "description": "Pin to top of session snapshots (default false)."},
+            },
+            "required": ["title", "content"],
+        },
+    },
+    {
+        "name": "cortex_artifacts_search",
+        "description": "Search indexed Markdown reports, audits, blueprints, and Deep Research artifacts across synced peers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search keywords (omit to list most recent reports)."},
+                "limit": {"type": "integer", "description": "Max artifacts (default 15)."},
+            },
+        },
+    },
+    {
+        "name": "life_briefing",
+        "description": "Fetch a live Life OS executive briefing of open to-dos, P0/P1 deadlines, and status counts from shared life_os.db.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Max open action items (default 20)."},
+            },
+        },
+    },
+    {
+        "name": "life_search",
+        "description": "Search the shared Life OS ledger (open to-dos, deadlines, cases, projects).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search text."},
+                "limit": {"type": "integer", "description": "Max matches (default 15)."},
+            },
+            "required": ["query"],
+        },
+    },
+]
+
+
+def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    t0 = time.time()
+    res = _dispatch_tool(name, args)
+    dur_ms = int((time.time() - t0) * 1000)
+    ok = not (isinstance(res, dict) and res.get("ok") is False)
+    summary = ""
+    if isinstance(args, dict):
+        summary = str(args.get("prompt") or args.get("topic") or args.get("query") or args.get("title") or args.get("job_id") or args.get("skill_name") or "")[:200]
+    agy_bridge.log_bridge_event(
+        "grokbot->antigravity",
+        "antigravity-mcp",
+        name,
+        "ok" if ok else "error",
+        duration_ms=dur_ms,
+        actor="grokbot",
+        summary=summary,
+        detail={"args": args, "job_id": res.get("job_id", "") if isinstance(res, dict) else "", "conversation_id": res.get("conversation_id", "") if isinstance(res, dict) else "", "error": res.get("error", "") if isinstance(res, dict) else ""},
+    )
+    return res
+
+
+def _default_notify_routine(args: Dict[str, Any]) -> str:
+    req_routine = str(args.get("notify_routine") if "notify_routine" in args else "inbox").strip()
+    if not req_routine:
+        return ""
+    wh_cfg = agy_bridge.load_webhooks_config()
+    return req_routine if req_routine in (wh_cfg.get("routines") or {}) else ""
+
+
+def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    if name == "agy_ask":
+        prompt = str(args.get("prompt") or "").strip()
+        if not prompt:
+            return {"ok": False, "error": "prompt is required"}
+        if args.get("is_async"):
+            eff_routine = _default_notify_routine(args)
+            jid = agy_bridge.job_create(
+                "ask",
+                prompt,
+                node=str(args.get("node") or agy_bridge.self_host()),
+                model=str(args.get("model") or ""),
+                effort=agy_bridge.effective_effort(str(args.get("model") or ""), str(args.get("effort") or "")),
+                conversation_id=str(args.get("conversation_id") or ""),
+                webhook_routine=eff_routine,
+                meta={"cwd": str(args.get("cwd") or ""), "timeout": int(args.get("timeout") or 1800)},
+            )
+            out = agy_bridge.spawn_async_job(jid)
+            out["webhook_callback_configured"] = bool(eff_routine)
+            return out
+        res = agy_bridge.run_ask(
+            prompt,
+            node=str(args.get("node") or ""),
+            model=str(args.get("model") or ""),
+            effort=agy_bridge.effective_effort(str(args.get("model") or ""), str(args.get("effort") or "")),
+            conversation_id=str(args.get("conversation_id") or ""),
+            cwd=str(args.get("cwd") or ""),
+            timeout=int(args.get("timeout") or 240),
+        )
+        nr = str(args.get("notify_routine") or "").strip()
+        if nr:
+            res["webhook_callback"] = agy_bridge.send_grokbot_webhook(
+                routine=nr,
+                event_type="antigravity.ask.completed",
+                title=f"Antigravity: {prompt[:80]}",
+                summary=str(res.get("response") or res.get("error") or "")[:3000],
+                payload={"conversation_id": res.get("conversation_id", ""), "node": res.get("node", "")},
+            )
+        return res
+
+    if name == "agy_run_skill":
+        skill = str(args.get("skill_name") or "").strip()
+        prompt = str(args.get("prompt") or "").strip()
+        if not skill or not prompt:
+            return {"ok": False, "error": "skill_name and prompt are required"}
+        if args.get("is_async"):
+            eff_routine = _default_notify_routine(args)
+            jid = agy_bridge.job_create(
+                "skill",
+                prompt,
+                node=str(args.get("node") or agy_bridge.self_host()),
+                skill=skill,
+                model=str(args.get("model") or ""),
+                effort=agy_bridge.effective_effort(str(args.get("model") or ""), str(args.get("effort") or "")),
+                conversation_id=str(args.get("conversation_id") or ""),
+                webhook_routine=eff_routine,
+                meta={"timeout": 1800},
+            )
+            out = agy_bridge.spawn_async_job(jid)
+            out["webhook_callback_configured"] = bool(eff_routine)
+            return out
+        full_prompt, sk_path = agy_bridge.build_skill_prompt(skill, prompt)
+        res = agy_bridge.run_ask(
+            full_prompt,
+            node=str(args.get("node") or ""),
+            model=str(args.get("model") or ""),
+            effort=agy_bridge.effective_effort(str(args.get("model") or ""), str(args.get("effort") or "")),
+            conversation_id=str(args.get("conversation_id") or ""),
+            timeout=420,
+        )
+        res["skill"] = skill
+        res["skill_path"] = sk_path
+        return res
+
+    if name == "agy_deep_research":
+        topic = str(args.get("topic") or "").strip()
+        if not topic:
+            return {"ok": False, "error": "topic is required"}
+        engine = str(args.get("engine") or "antigravity")
+        is_async = bool(args.get("is_async", True))
+        eff_routine = _default_notify_routine(args)
+        dr_model = str(args.get("model") or "gemini-4-neon-xhigh")
+        jid = agy_bridge.job_create(
+            "deep-research",
+            topic,
+            engine=engine,
+            node=str(args.get("node") or agy_bridge.self_host()),
+            skill="deep-research",
+            model=dr_model,
+            effort=agy_bridge.effective_effort(dr_model, ""),
+            webhook_routine=eff_routine,
+            meta={"timeout": 1800, "gemini_agent": str(args.get("gemini_agent") or "deep-research-max-preview-04-2026")},
+        )
+        if not is_async:
+            return agy_bridge._execute_job_inline(jid)
+        out = agy_bridge.spawn_async_job(jid)
+        out["engine"] = engine
+        out["webhook_callback_configured"] = bool(eff_routine)
+        return out
+
+    if name == "agy_open_conversation":
+        return agy_bridge.open_antigravity_conversation(
+            prompt=str(args.get("prompt") or ""),
+            conversation_id=str(args.get("conversation_id") or ""),
+            mode=str(args.get("mode") or "remote"),
+            node=str(args.get("node") or ""),
+            cwd=str(args.get("cwd") or ""),
+            model=str(args.get("model") or ""),
+            plugin_name=str(args.get("plugin_name") or ""),
+        )
+
+    if name == "agy_job_status":
+        row = agy_bridge.job_get(str(args.get("job_id") or ""))
+        return {"ok": bool(row), "job": row} if row else {"ok": False, "error": "Job not found"}
+
+    if name == "agy_jobs_list":
+        return {"ok": True, "jobs": agy_bridge.jobs_list(limit=int(args.get("limit") or 15), status=str(args.get("status") or ""))}
+
+    if name == "agy_job_cancel":
+        return agy_bridge.job_cancel(str(args.get("job_id") or ""))
+
+    if name == "agy_list_capabilities":
+        return agy_bridge.build_catalog(str(args.get("query") or ""))
+
+    if name == "cortex_search":
+        return agy_bridge.cortex_search(
+            query=str(args.get("query") or ""),
+            category=str(args.get("category") or ""),
+            limit=int(args.get("limit") or 12),
+        )
+
+    if name == "cortex_store":
+        return agy_bridge.cortex_store(
+            title=str(args.get("title") or ""),
+            content=str(args.get("content") or ""),
+            category=str(args.get("category") or "fact"),
+            tags=str(args.get("tags") or "grokbot"),
+            importance=int(args.get("importance") or 3),
+            pinned=bool(args.get("pinned", False)),
+        )
+
+    if name == "cortex_artifacts_search":
+        return agy_bridge.cortex_artifacts_search(
+            query=str(args.get("query") or ""),
+            limit=int(args.get("limit") or 15),
+        )
+
+    if name == "life_briefing":
+        return agy_bridge.life_briefing(limit=int(args.get("limit") or 20))
+
+    if name == "life_search":
+        return agy_bridge.life_search(query=str(args.get("query") or ""), limit=int(args.get("limit") or 15))
+
+    return {"ok": False, "error": f"Unknown tool: {name}"}
+
+
+def handle_jsonrpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    method = req.get("method")
+    req_id = req.get("id")
+    params = req.get("params") or {}
+
+    if method == "notifications/initialized" or (method and str(method).startswith("notifications/")):
+        return None
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "initialize":
+        client_ver = str(params.get("protocolVersion") or "2025-03-26")
+        proto = client_ver if client_ver in SUPPORTED_PROTOCOLS else "2025-03-26"
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": proto,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                "instructions": (
+                    "Antigravity Sovereign MCP Bridge for local Antigravity workstations. "
+                    "Use agy_ask / agy_run_skill for queries needing installed Antigravity plugins & custom skills; "
+                    "use agy_deep_research (async by default) for deep multi-agent research; "
+                    "use cortex_search / cortex_store / life_briefing for instant shared memory & task state."
+                ),
+            },
+        }
+
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+
+    if method == "tools/call":
+        tname = str(params.get("name") or "")
+        targs = params.get("arguments") or {}
+        try:
+            res = call_tool(tname, targs)
+            is_err = isinstance(res, dict) and res.get("ok") is False
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}],
+                    "isError": is_err,
+                },
+            }
+        except Exception as e:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": agy_bridge.redact(str(e))})}],
+                    "isError": True,
+                },
+            }
+
+    if method in ("resources/list", "prompts/list"):
+        key = "resources" if method == "resources/list" else "prompts"
+        return {"jsonrpc": "2.0", "id": req_id, "result": {key: []}}
+
+    if req_id is None:
+        return None
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not found: {method}"},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Stdio Transport
+# ---------------------------------------------------------------------------
+
+def run_stdio() -> int:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        resp = handle_jsonrpc(msg)
+        if resp is not None:
+            raw = (json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8")
+            sys.stdout.buffer.write(raw)
+            sys.stdout.buffer.flush()
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Streamable HTTP (/mcp) + Legacy SSE (/sse, /messages) Transport
+# ---------------------------------------------------------------------------
+
+def make_handler(expected_token: str):
+    class MCPHTTPHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            sys.stderr.write(f"[{ts}] {self.address_string()} {fmt % args}\n")
+            sys.stderr.flush()
+
+        def _cors_headers(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, X-API-Key, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version")
+            self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
+
+        def _send_json(self, code: int, obj: Any, extra_headers: Optional[Dict[str, str]] = None) -> None:
+            raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self._cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            if code >= 400:
+                self.send_header("Connection", "close")
+                self.close_connection = True
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_body(self) -> bytes:
+            te = self.headers.get("Transfer-Encoding", "").lower()
+            if "chunked" in te:
+                chunks: List[bytes] = []
+                total = 0
+                while True:
+                    line = self.rfile.readline(64)
+                    if not line:
+                        break
+                    size_str = line.split(b";", 1)[0].strip()
+                    size = int(size_str, 16)
+                    if size == 0:
+                        while True:
+                            trailer = self.rfile.readline(1024)
+                            if not trailer or trailer in (b"\r\n", b"\n"):
+                                break
+                        break
+                    total += size
+                    if total > 10 * 1024 * 1024:
+                        raise ValueError("Chunked body too large")
+                    chunks.append(self.rfile.read(size))
+                    self.rfile.readline(2)
+                return b"".join(chunks)
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 10 * 1024 * 1024:
+                raise ValueError("Invalid Content-Length")
+            return self.rfile.read(length)
+
+        def _check_auth(self) -> bool:
+            auth = self.headers.get("Authorization", "")
+            api_key = self.headers.get("X-API-Key", "")
+            got = ""
+            if auth.startswith("Bearer "):
+                got = auth[7:].strip()
+            elif api_key:
+                got = api_key.strip()
+            if not got:
+                self._send_json(401, {"error": "Unauthorized: missing Authorization Bearer token or X-API-Key"})
+                return False
+            if not hmac.compare_digest(got, expected_token):
+                self._send_json(403, {"error": "Forbidden: invalid MCP bearer token"})
+                return False
+            return True
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self._cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/mcp":
+                self._send_json(404, {"error": "Not found"})
+                return
+            if not self._check_auth():
+                return
+            sid = self.headers.get("Mcp-Session-Id", "")
+            with STREAM_SESSIONS_LOCK:
+                STREAM_SESSIONS.pop(sid, None)
+            self.send_response(204)
+            self._cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path in ("/health", "/healthz"):
+                self._send_json(200, {"ok": True, "service": SERVER_NAME, "version": SERVER_VERSION, "host": agy_bridge.self_host()})
+                return
+            if not self._check_auth():
+                return
+            if parsed.path == "/v1/snapshot":
+                qs = parse_qs(parsed.query)
+                ev_lim = int((qs.get("event_limit") or ["80"])[0])
+                job_lim = int((qs.get("job_limit") or ["40"])[0])
+                self._send_json(200, agy_bridge.collect_local_monitor_data(event_limit=ev_lim, job_limit=job_lim))
+                return
+            if parsed.path == "/sse":
+                # Legacy MCP SSE endpoint
+                sid = uuid.uuid4().hex
+                q: queue.Queue = queue.Queue(maxsize=100)
+                with SSE_SESSIONS_LOCK:
+                    SSE_SESSIONS[sid] = q
+                self.send_response(200)
+                self._cors_headers()
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    self.wfile.write(f"event: endpoint\ndata: /messages?sessionId={sid}\n\n".encode("utf-8"))
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            msg = q.get(timeout=20.0)
+                            self.wfile.write(f"event: message\ndata: {json.dumps(msg, ensure_ascii=False)}\n\n".encode("utf-8"))
+                            self.wfile.flush()
+                        except queue.Empty:
+                            self.wfile.write(b": keepalive\n\n")
+                            self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    pass
+                finally:
+                    with SSE_SESSIONS_LOCK:
+                        SSE_SESSIONS.pop(sid, None)
+                return
+
+            if parsed.path == "/mcp":
+                # Streamable HTTP optional server-initiated SSE channel
+                self.send_response(200)
+                self._cors_headers()
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                try:
+                    for _ in range(360):
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                        time.sleep(20.0)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    pass
+                return
+
+            self._send_json(404, {"error": "Not found. Use POST /mcp (Streamable HTTP) or GET /sse (Legacy SSE)."})
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            if not self._check_auth():
+                return
+
+            try:
+                raw = self._read_body()
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception as e:
+                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {e}"}})
+                return
+
+            if parsed.path == "/messages":
+                qs = parse_qs(parsed.query)
+                sid = (qs.get("sessionId") or [""])[0]
+                resp = handle_jsonrpc(payload) if isinstance(payload, dict) else None
+                if resp is not None:
+                    with SSE_SESSIONS_LOCK:
+                        q = SSE_SESSIONS.get(sid)
+                    if q is not None:
+                        q.put(resp)
+                        self._send_json(202, {"accepted": True})
+                        return
+                    self._send_json(200, resp)
+                    return
+                self.send_response(202)
+                self._cors_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
+            if parsed.path in ("/mcp", "/"):
+                extra_headers: Dict[str, str] = {}
+                if isinstance(payload, list):
+                    responses = []
+                    for item in payload:
+                        if isinstance(item, dict):
+                            r = handle_jsonrpc(item)
+                            if r is not None:
+                                responses.append(r)
+                    if not responses:
+                        self.send_response(202)
+                        self._cors_headers()
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self._send_json(200, responses)
+                    return
+
+                if isinstance(payload, dict):
+                    if payload.get("method") == "initialize":
+                        sid = uuid.uuid4().hex
+                        with STREAM_SESSIONS_LOCK:
+                            STREAM_SESSIONS[sid] = time.time()
+                        extra_headers["Mcp-Session-Id"] = sid
+                    else:
+                        req_sid = self.headers.get("Mcp-Session-Id", "")
+                        if req_sid:
+                            extra_headers["Mcp-Session-Id"] = req_sid
+                    resp = handle_jsonrpc(payload)
+                    if resp is None:
+                        self.send_response(202)
+                        self._cors_headers()
+                        for k, v in extra_headers.items():
+                            self.send_header(k, v)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self._send_json(200, resp, extra_headers=extra_headers)
+                    return
+
+                self._send_json(400, {"error": "Invalid JSON-RPC body"})
+                return
+
+            self._send_json(404, {"error": "Not found"})
+
+    return MCPHTTPHandler
+
+
+def run_http(host: str, port: int) -> int:
+    token = ensure_token()
+    server = ThreadingHTTPServer((host, port), make_handler(token))
+    sys.stderr.write(f"[{SERVER_NAME} v{SERVER_VERSION}] Listening on http://{host}:{port}/mcp (and /sse, /health)\n")
+    sys.stderr.flush()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Antigravity MCP Server for Grok Bot (stdio + Streamable HTTP)")
+    parser.add_argument("--stdio", action="store_true", help="Run over stdio JSON-RPC (default if --http not set)")
+    parser.add_argument("--http", action="store_true", help="Run Streamable HTTP + SSE MCP server")
+    parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=18791, help="HTTP bind port (default 18791)")
+    args = parser.parse_args()
+
+    if args.http:
+        return run_http(args.host, args.port)
+    return run_stdio()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

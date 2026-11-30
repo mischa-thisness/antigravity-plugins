@@ -1,0 +1,17 @@
+{
+  "name": "fastmail-bridge",
+  "displayName": "Fastmail JMAP Mail",
+  "version": "1.0.0",
+  "description": "RFC 8620/8621 Fastmail JMAP MCP server for instant mailbox search, thread reading, batch triage, and safe draft creation via FASTMAIL_API_TOKEN or optional 1Password CLI.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my Fastmail JMAP connection status and mailbox unread counts",
+    "Search both Fastmail and Gmail for recent important messages",
+    "Stage a reply draft in Fastmail"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

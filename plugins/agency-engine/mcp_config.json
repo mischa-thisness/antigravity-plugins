@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "routines": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/agency_mcp.py",
+        "--data-dir",
+        "${HOME}/.gemini/cortex"
+      ]
+    }
+  }
+}

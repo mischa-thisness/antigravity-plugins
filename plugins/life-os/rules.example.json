@@ -1,0 +1,45 @@
+{
+  "categories": [
+    {
+      "name": "travel_and_appointments",
+      "score": 76,
+      "patterns": [
+        "\\b(passport renewal|visa appointment|boarding pass|car rental)\\b"
+      ]
+    },
+    {
+      "name": "projects",
+      "score": 60,
+      "patterns": [
+        "\\b(acme-rebuild|quarterly-roadmap|home-solar-quote)\\b"
+      ]
+    }
+  ],
+  "campaigns": [
+    {
+      "slug": "annual-tax-filing",
+      "patterns": [
+        "\\b(1099-int|w-2 form|cpa-office@example\\.com|tax-return-2026)\\b"
+      ]
+    },
+    {
+      "slug": "apartment-lease-renewal",
+      "patterns": [
+        "\\b(lease renewal|oakwood management|unit 4b)\\b"
+      ]
+    }
+  ],
+  "gmail_extra_queries": [
+    {
+      "tag": "records",
+      "query": "label:Records",
+      "max": 150
+    }
+  ],
+  "gdrive_folders": [
+    {
+      "id": "REPLACE_WITH_DRIVE_FOLDER_ID",
+      "name": "Personal"
+    }
+  ]
+}

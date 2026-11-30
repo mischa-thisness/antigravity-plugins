@@ -1,0 +1,2564 @@
+#!/usr/bin/env python3
+"""
+Colab & GCloud Mission Control Core Engine (`colab-cloud-hub` v1.1.0).
+
+Pure Python 3.9+ stdlib cross-platform telemetry, live run progress parser,
+Peer Mesh aggregator, and unified Colab + GCloud Credit Treasury engine.
+
+Works identically across Windows, macOS, and Linux workstations.
+Also runnable directly as:
+    python3 cloud_hub_core.py --local-snapshot
+so peer machines can fetch a complete local telemetry payload in one silent
+Peer Mesh HTTP call without stealing GUI focus or showing HUD banners.
+"""
+from __future__ import annotations
+
+import calendar
+import concurrent.futures
+import copy
+import datetime as dt
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+VERSION = "1.1.0"
+
+HOME = Path.home()
+HUB_CONFIG_DIR = HOME / ".config" / "colab-cloud-hub"
+CREDITS_FILE = HUB_CONFIG_DIR / "credits.json"
+EVENTS_FILE = HUB_CONFIG_DIR / "events.jsonl"
+
+COLAB_CLI_DIR = HOME / ".config" / "colab-cli"
+COLAB_LOG_FILE = COLAB_CLI_DIR / "colab.log"
+COLAB_SESSIONS_FILE = COLAB_CLI_DIR / "sessions.json"
+COLAB_HISTORY_DIR = COLAB_CLI_DIR / "history"
+
+MESH_CONFIG_DIR = HOME / ".config" / "antigravity-mesh"
+MESH_PEERS_FILE = MESH_CONFIG_DIR / "peers.json"
+MESH_TOKEN_FILE = MESH_CONFIG_DIR / "token"
+
+IS_WINDOWS = os.name == "nt"
+CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+
+# Standard Google Colab CU burn rates (observed + documented estimates)
+DEFAULT_GPU_CU_RATES: Dict[str, float] = {
+    "H100": 14.50,
+    "A100": 11.77,
+    "G4": 10.05,
+    "V6E1": 6.50,
+    "V5E1": 5.20,
+    "L4": 2.33,
+    "T4": 1.96,
+    "CPU": 0.26,
+    "CPU High-RAM": 0.26,
+}
+
+GPU_DISPLAY_LABELS: Dict[str, str] = {
+    "G4": "G4 (RTX PRO 6000 96GB)",
+    "L4": "L4 (24GB Ada RT)",
+    "A100": "A100 (40/80GB)",
+    "H100": "H100 (80GB)",
+    "T4": "T4 (16GB)",
+    "V6E1": "TPU v6e-1",
+    "V5E1": "TPU v5e-1",
+    "CPU": "CPU High-RAM",
+}
+
+# Approximate GCP Compute Engine hourly USD pricing (us-central1) for live VM burn estimates
+GCP_MACHINE_USD_HR: Dict[str, Tuple[float, float]] = {
+    # prefix: (standard_usd_hr, spot_usd_hr)
+    "g2-standard-4": (0.71, 0.22),
+    "g2-standard-8": (0.85, 0.26),
+    "g2-standard-12": (1.00, 0.31),
+    "g2-standard-16": (1.16, 0.36),
+    "g2-standard-24": (2.06, 0.64),
+    "g2-standard-32": (2.37, 0.74),
+    "g2-standard-48": (3.87, 1.20),
+    "g2-standard-96": (7.74, 2.40),
+    "a2-highgpu-1g": (3.67, 1.10),
+    "a2-highgpu-2g": (7.35, 2.20),
+    "a2-ultragpu-1g": (5.07, 1.52),
+    "a3-highgpu-1g": (11.06, 3.32),
+    "n1-standard-4": (0.19, 0.04),
+    "n1-standard-8": (0.38, 0.08),
+    "n2-standard-4": (0.19, 0.05),
+    "n2-standard-8": (0.39, 0.10),
+    "e2-micro": (0.008, 0.003),
+    "e2-small": (0.017, 0.005),
+    "e2-medium": (0.034, 0.010),
+    "e2-standard-2": (0.067, 0.020),
+    "e2-standard-4": (0.134, 0.040),
+    "e2-standard-8": (0.268, 0.080),
+    "c3-standard-4": (0.21, 0.06),
+    "c3-standard-8": (0.42, 0.12),
+}
+
+DEFAULT_CREDITS_CONFIG: Dict[str, Any] = {
+    "colab": {
+        "plan_name": "Google AI Ultra",
+        "cu_usd_rate": 0.10,
+        "monthly_cu_grant": 2000.0,
+        "gpu_rates_cu_hr": copy.deepcopy(DEFAULT_GPU_CU_RATES),
+    },
+    "gcloud": {
+        "currency": "USD",
+        "monthly_ai_ultra_credit_usd": 0.0,
+        "promo_trial_credit_usd": 0.0,
+        "manual_mtd_spend_usd": 0.0,
+        "billing_project_id": "",
+        "billing_console_url": "https://console.cloud.google.com/billing",
+        "notes": "Enable Recurring Monthly Accrual and/or BigQuery Cloud Billing Export below to auto-refresh your GCloud credit balance.",
+        "auto_accrual": {
+            "enabled": False,
+            "label": "Google AI Ultra Monthly GCP Credit",
+            "monthly_grant_usd": 100.0,
+            "start_date": "",
+            "grant_day_of_month": 1,
+            "expiry_months": 12,
+            "max_stacked_months": 12,
+        },
+        "bigquery_billing": {
+            "enabled": False,
+            "project_id": "",
+            "dataset": "",
+            "table": "",
+            "lookback_months": 12,
+            "refresh_interval_min": 15,
+        },
+        "console_verified": {
+            "verified_at": "",
+            "account_id": "",
+            "total_remaining_usd": None,
+            "credits": [],
+        },
+    },
+    "watch_dirs": [],
+    "watched_logs": [],
+}
+
+# Short-lived in-memory caches so rapid UI polling stays snappy & gentle
+_CACHE: Dict[str, Tuple[float, Any]] = {}
+
+
+def _cache_get(key: str, ttl: float) -> Optional[Any]:
+    item = _CACHE.get(key)
+    if item and (time.monotonic() - item[0]) < ttl:
+        return copy.deepcopy(item[1])
+    return None
+
+
+def _cache_set(key: str, val: Any) -> Any:
+    _CACHE[key] = (time.monotonic(), copy.deepcopy(val))
+    return val
+
+
+def utc_now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def iso_from_ts(ts: float) -> str:
+    try:
+        return dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    except Exception:
+        return utc_now_iso()
+
+
+def strip_ansi(text: str) -> str:
+    if not text:
+        return ""
+    return ANSI_RE.sub("", text)
+
+
+def redact(text: str) -> str:
+    if not text:
+        return ""
+    out = str(text)
+    patterns = [
+        (r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?bearer\s+)[A-Za-z0-9._\-+/=]{8,}", r"\1REDACTED"),
+        (r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]{16,}", r"\1REDACTED"),
+        (r"(?i)(['\"]?(?:token|refresh_token|access_token|api_key|secret|password)['\"]?\s*[:=]\s*['\"]?)[A-Za-z0-9._\-+/=]{12,}", r"\1REDACTED"),
+        (r"\b(?:AIza[0-9A-Za-z\-_]{25,}|ya29\.[0-9A-Za-z\-_]{20,}|ghp_[0-9A-Za-z]{20,}|crsr_[0-9A-Za-z\-_]{12,}|whsec_[0-9A-Za-z+/=]{12,}|ops_[0-9A-Za-z\-_]{20,})\b", "REDACTED"),
+    ]
+    for pat, repl in patterns:
+        out = re.sub(pat, repl, out)
+    return out
+
+
+def self_host() -> str:
+    env_host = os.environ.get("COLAB_HUB_HOST", "").strip()
+    if env_host:
+        return env_host
+    try:
+        if MESH_PEERS_FILE.exists():
+            cfg = json.loads(MESH_PEERS_FILE.read_text(encoding="utf-8"))
+            name = str(cfg.get("self") or "").strip()
+            if name:
+                return name
+    except Exception:
+        pass
+    hn = socket.gethostname().split(".")[0].strip()
+    return hn or "local"
+
+
+def _enriched_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    sep = ";" if IS_WINDOWS else ":"
+    extras = (
+        [str(HOME / ".local" / "bin"), str(HOME / "AppData" / "Local" / "Google" / "Cloud SDK" / "google-cloud-sdk" / "bin")]
+        if IS_WINDOWS
+        else [str(HOME / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin", str(HOME / "google-cloud-sdk" / "bin")]
+    )
+    cur = env.get("PATH", "")
+    prefix = sep.join(p for p in extras if os.path.isdir(p) and p not in cur)
+    if prefix:
+        env["PATH"] = f"{prefix}{sep}{cur}" if cur else prefix
+    return env
+
+
+def _find_colab_bin() -> Optional[str]:
+    candidates: List[str] = []
+    if IS_WINDOWS:
+        candidates.extend([
+            str(HOME / ".local" / "bin" / "colab.exe"),
+            str(HOME / ".local" / "bin" / "colab"),
+        ])
+    else:
+        candidates.extend([
+            str(HOME / ".local" / "bin" / "colab"),
+            "/opt/homebrew/bin/colab",
+            "/usr/local/bin/colab",
+        ])
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return shutil.which("colab", path=_enriched_env().get("PATH"))
+
+
+def _find_gcloud_bin() -> Optional[str]:
+    env = _enriched_env()
+    if IS_WINDOWS:
+        candidates = [
+            str(HOME / "AppData" / "Local" / "Google" / "Cloud SDK" / "google-cloud-sdk" / "bin" / "gcloud.cmd"),
+            r"C:\Program Files (x86)\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd",
+            r"C:\Program Files\Google\Cloud SDK\google-cloud-sdk\bin\gcloud.cmd",
+        ]
+        for c in candidates:
+            if os.path.isfile(c):
+                return c
+        found = shutil.which("gcloud.cmd", path=env.get("PATH")) or shutil.which("gcloud", path=env.get("PATH"))
+        return found
+    candidates = [
+        "/opt/homebrew/bin/gcloud",
+        str(HOME / "google-cloud-sdk" / "bin" / "gcloud"),
+        "/usr/local/bin/gcloud",
+    ]
+    for c in candidates:
+        if os.path.isfile(c):
+            return c
+    return shutil.which("gcloud", path=env.get("PATH"))
+
+
+def _run_cmd(cmd: List[str], timeout: float = 12.0, cwd: Optional[str] = None) -> Tuple[int, str, str]:
+    kwargs: Dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "stdin": subprocess.DEVNULL,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "env": _enriched_env(),
+        "timeout": timeout,
+    }
+    if cwd:
+        kwargs["cwd"] = cwd
+    if IS_WINDOWS:
+        kwargs["creationflags"] = CREATE_NO_WINDOW
+    try:
+        proc = subprocess.run(cmd, **kwargs)
+        return proc.returncode, proc.stdout or "", proc.stderr or ""
+    except subprocess.TimeoutExpired:
+        return 124, "", f"Command timed out after {timeout:.0f}s"
+    except FileNotFoundError:
+        return 127, "", f"Binary not found: {cmd[0]}"
+    except Exception as exc:
+        return 1, "", str(exc)
+
+
+# ---------------------------------------------------------------------------
+# Credits & Configuration Store (~/.config/colab-cloud-hub/credits.json)
+# ---------------------------------------------------------------------------
+
+def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    out = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def load_credits_config() -> Dict[str, Any]:
+    cfg = copy.deepcopy(DEFAULT_CREDITS_CONFIG)
+    try:
+        if CREDITS_FILE.exists():
+            raw = json.loads(CREDITS_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                cfg = _deep_merge(cfg, raw)
+    except Exception:
+        pass
+    return cfg
+
+
+def save_credits_config(patch: Dict[str, Any], sync_peer: bool = True) -> Dict[str, Any]:
+    HUB_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    current = load_credits_config()
+    updated = _deep_merge(current, patch)
+    updated["updated_at"] = utc_now_iso()
+    updated["updated_by"] = self_host()
+    CREDITS_FILE.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    _CACHE.pop("local_snapshot", None)
+    _CACHE.pop("combined_snapshot", None)
+    _CACHE.pop("gcloud_local", None)
+    _CACHE.pop("bq_billing_live", None)
+
+    peer_synced = False
+    peer_error = ""
+    if sync_peer:
+        peer_synced, peer_error = _sync_credits_to_peers(updated)
+
+    return {
+        "ok": True,
+        "credits_config": updated,
+        "path": str(CREDITS_FILE),
+        "peer_synced": peer_synced,
+        "peer_error": peer_error,
+    }
+
+
+def _sync_credits_to_peers(cfg: Dict[str, Any]) -> Tuple[bool, str]:
+    peers, self_name, token = _load_mesh_peers()
+    if not peers or not token:
+        return False, "mesh_not_configured"
+    any_ok = False
+    errs: List[str] = []
+    payload_str = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
+    for pname, meta in peers.items():
+        if pname == self_name:
+            continue
+        if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
+            continue
+        peer_home = str(meta.get("home") or "").rstrip("/\\")
+        target_path = (
+            f"{peer_home}/.config/colab-cloud-hub/credits.json"
+            if peer_home
+            else "~/.config/colab-cloud-hub/credits.json"
+        )
+        try:
+            res = _mesh_http(
+                meta,
+                token,
+                "POST",
+                "/v1/file/write",
+                {"path": target_path, "content": payload_str},
+                timeout=8,
+                self_name=self_name,
+                reason="sync colab-cloud-hub credits.json",
+            )
+            if res.get("ok"):
+                any_ok = True
+            else:
+                errs.append(f"{pname}: {res.get('error', 'write failed')}")
+        except Exception as exc:
+            errs.append(f"{pname}: {exc}")
+    return any_ok, "; ".join(errs)
+
+
+# ---------------------------------------------------------------------------
+# Custom Project & Special Run Event Log (~/.config/colab-cloud-hub/events.jsonl)
+# ---------------------------------------------------------------------------
+
+def emit_event(
+    project: str,
+    title: str,
+    status: str = "info",
+    *,
+    platform_name: str = "colab",
+    session: str = "",
+    gpu: str = "",
+    stage: str = "",
+    progress_pct: Optional[float] = None,
+    detail: str = "",
+    log_path: str = "",
+    cost_cu: Optional[float] = None,
+    cost_usd: Optional[float] = None,
+) -> Dict[str, Any]:
+    HUB_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    ev: Dict[str, Any] = {
+        "id": f"ev-{uuid.uuid4().hex[:10]}",
+        "timestamp": utc_now_iso(),
+        "host": self_host(),
+        "source": "custom_event",
+        "platform": platform_name.strip().lower() or "colab",
+        "project": (project or "general").strip(),
+        "session": (session or "").strip(),
+        "title": redact(title.strip())[:240],
+        "status": (status or "info").strip().lower(),
+        "gpu": (gpu or "").strip(),
+        "stage": redact(stage.strip())[:160],
+        "progress_pct": round(float(progress_pct), 1) if progress_pct is not None else None,
+        "detail": redact(detail.strip())[:1200],
+        "log_path": log_path.strip(),
+        "cost_cu": cost_cu,
+        "cost_usd": cost_usd,
+    }
+    with EVENTS_FILE.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    _CACHE.pop("local_snapshot", None)
+    _CACHE.pop("combined_snapshot", None)
+    return {"ok": True, "event": ev}
+
+
+def _read_tail_bytes(path: Path, max_bytes: int = 96_000) -> str:
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                raw = fh.read()
+                nl = raw.find(b"\n")
+                if nl != -1:
+                    raw = raw[nl + 1:]
+            else:
+                raw = fh.read()
+        return raw.decode("utf-8", errors="replace")
+    except Exception:
+        return ""
+
+
+def read_custom_events_local(limit: int = 60) -> List[Dict[str, Any]]:
+    if not EVENTS_FILE.exists():
+        return []
+    text = _read_tail_bytes(EVENTS_FILE, max_bytes=160_000)
+    rows: List[Dict[str, Any]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                rows.append(obj)
+        except Exception:
+            continue
+    rows.reverse()
+    return rows[:limit]
+
+
+# ---------------------------------------------------------------------------
+# Colab Live Telemetry + State Map Discovery
+# ---------------------------------------------------------------------------
+
+def _parse_colab_log_metadata() -> Dict[str, Any]:
+    """Extract latest ccu-info (eligibleGpus/eligibleTpus/balance) and assignment regions from colab.log."""
+    out: Dict[str, Any] = {
+        "eligible_gpus": [],
+        "eligible_tpus": [],
+        "log_balance_cu": None,
+        "log_rate_cu_hr": None,
+        "log_assignments_count": None,
+        "endpoint_regions": {},
+    }
+    if not COLAB_LOG_FILE.exists():
+        return out
+    text = _read_tail_bytes(COLAB_LOG_FILE, max_bytes=180_000)
+    # Find latest JSON line with currentBalance / eligibleGpus
+    for line in reversed(text.splitlines()):
+        if '"currentBalance"' in line and '"eligibleGpus"' in line:
+            idx = line.find("{")
+            if idx != -1:
+                try:
+                    d = json.loads(line[idx:])
+                    if not out["eligible_gpus"] and isinstance(d.get("eligibleGpus"), list):
+                        out["eligible_gpus"] = [str(x) for x in d["eligibleGpus"]]
+                    if not out["eligible_tpus"] and isinstance(d.get("eligibleTpus"), list):
+                        out["eligible_tpus"] = [str(x) for x in d["eligibleTpus"]]
+                    if out["log_balance_cu"] is None and d.get("currentBalance") is not None:
+                        out["log_balance_cu"] = float(d["currentBalance"])
+                    if out["log_rate_cu_hr"] is None and d.get("consumptionRateHourly") is not None:
+                        out["log_rate_cu_hr"] = float(d["consumptionRateHourly"])
+                    if out["log_assignments_count"] is None and d.get("assignmentsCount") is not None:
+                        out["log_assignments_count"] = int(d["assignmentsCount"])
+                    break
+                except Exception:
+                    pass
+    for line in reversed(text.splitlines()):
+        if '"assignments"' in line and '"endpoint"' in line:
+            idx = line.find("{")
+            if idx != -1:
+                try:
+                    d = json.loads(line[idx:])
+                    for a in d.get("assignments") or []:
+                        ep = str(a.get("endpoint") or "")
+                        url = str((a.get("runtimeProxyInfo") or {}).get("url") or "")
+                        m = re.search(r"-a\.([a-z0-9\-]+)\.prod\.r\.colab\.dev", url)
+                        if ep and m and ep not in out["endpoint_regions"]:
+                            out["endpoint_regions"][ep] = m.group(1)
+                    if out["endpoint_regions"]:
+                        break
+                except Exception:
+                    pass
+    return out
+
+
+def _watched_project_roots(credits_cfg: Dict[str, Any]) -> List[Path]:
+    roots: List[Path] = []
+    candidates: List[Path] = []
+    env_dirs = os.environ.get("COLAB_HUB_SCAN_DIRS", "").strip()
+    if env_dirs:
+        for part in env_dirs.split(os.pathsep):
+            part = part.strip()
+            if part:
+                candidates.append(Path(os.path.expanduser(part)))
+    candidates.extend([HOME / "Projects", HOME / "projects", HOME / "Documents"])
+    for extra in credits_cfg.get("watch_dirs") or []:
+        if extra:
+            candidates.append(Path(os.path.expanduser(str(extra))))
+
+    seen: set[str] = set()
+    for c in candidates:
+        try:
+            if c.exists() and c.is_dir():
+                key = str(c.resolve()).lower()
+                if key not in seen:
+                    seen.add(key)
+                    roots.append(c)
+        except Exception:
+            continue
+    return roots
+
+
+def _load_project_rules() -> List[Tuple[str, str]]:
+    """Parse optional COLAB_HUB_PROJECT_RULES env var (JSON dict or 'pattern=project,...')."""
+    raw = os.environ.get("COLAB_HUB_PROJECT_RULES", "").strip()
+    if not raw:
+        return []
+    rules: List[Tuple[str, str]] = []
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                for pat, proj in obj.items():
+                    if str(pat).strip() and str(proj).strip():
+                        rules.append((str(pat).strip().lower(), str(proj).strip()))
+                return rules
+        except Exception:
+            pass
+    for item in raw.split(","):
+        if "=" in item:
+            pat, proj = item.split("=", 1)
+            if pat.strip() and proj.strip():
+                rules.append((pat.strip().lower(), proj.strip()))
+    return rules
+
+
+def _infer_project_from_path(p: Path) -> str:
+    parts = list(p.parts)
+    for idx, part in enumerate(parts):
+        if part.lower() in ("projects", "documents", "workspace", "repos") and idx + 1 < len(parts):
+            cand = parts[idx + 1]
+            if cand and not cand.endswith((".log", ".json", ".jsonl")):
+                return cand
+    stem = p.stem.lower()
+    for pat, proj in _load_project_rules():
+        if pat in stem:
+            return proj
+    return p.parent.name or "general"
+
+
+def _scan_colab_state_files(credits_cfg: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Map Colab runtime endpoints back to human session names & isolated config paths (zero tokens)."""
+    host = self_host()
+    ep_map: Dict[str, Dict[str, Any]] = {}
+
+    def ingest_state_file(sf: Path, project_hint: str) -> None:
+        try:
+            raw = json.loads(sf.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(raw, dict):
+            return
+        # sessions.json can be {session_name: {endpoint: ...}} or {sessions: {...}}
+        buckets = raw.get("sessions") if isinstance(raw.get("sessions"), dict) else raw
+        if not isinstance(buckets, dict):
+            return
+        mtime = sf.stat().st_mtime
+        for sname, sdata in buckets.items():
+            if not isinstance(sdata, dict):
+                continue
+            ep = str(sdata.get("endpoint") or "").strip()
+            if not ep:
+                continue
+            existing = ep_map.get(ep)
+            if existing and existing.get("_mtime", 0) > mtime:
+                continue
+            url = str(sdata.get("proxy_url") or (sdata.get("runtimeProxyInfo") or {}).get("url") or "")
+            m_reg = re.search(r"-a\.([a-z0-9\-]+)\.prod\.r\.colab\.dev", url)
+            ep_map[ep] = {
+                "endpoint": ep,
+                "name": str(sname),
+                "project": project_hint or _infer_project_from_path(sf),
+                "host": host,
+                "config_path": "" if sf == COLAB_SESSIONS_FILE else str(sf),
+                "accelerator": str(sdata.get("accelerator") or sdata.get("gpu") or ""),
+                "variant": str(sdata.get("variant") or ""),
+                "region": m_reg.group(1) if m_reg else "",
+                "updated_at": iso_from_ts(mtime),
+                "_mtime": mtime,
+            }
+
+    if COLAB_SESSIONS_FILE.exists():
+        ingest_state_file(COLAB_SESSIONS_FILE, "")
+
+    for root in _watched_project_roots(credits_cfg):
+        try:
+            for proj_entry in os.scandir(root):
+                if not proj_entry.is_dir() or proj_entry.name.startswith("."):
+                    continue
+                proj_path = Path(proj_entry.path)
+                # Fast targeted check of common Colab log/state dirs, plus project root
+                quick_dirs = [
+                    proj_path / "logs",
+                    proj_path / ".colab",
+                    proj_path / "colab_logs",
+                    proj_path / "outputs" / "colab_logs",
+                    proj_path / "data" / "colab_outputs" / "colab_logs",
+                ]
+                for qd in quick_dirs:
+                    if qd.is_dir():
+                        for f in qd.glob("*colab*state*.json"):
+                            ingest_state_file(f, proj_entry.name)
+                # Also check direct children for *_colab_state.json
+                for f in proj_path.glob("*colab*state*.json"):
+                    ingest_state_file(f, proj_entry.name)
+        except Exception:
+            continue
+
+    # Strip internal sort key
+    for v in ep_map.values():
+        v.pop("_mtime", None)
+    return ep_map
+
+
+def collect_colab_local(credits_cfg: Dict[str, Any], force: bool = False) -> Dict[str, Any]:
+    if not force:
+        cached = _cache_get("colab_local", 5.0)
+        if cached is not None:
+            return cached
+
+    colab_bin = _find_colab_bin()
+    log_meta = _parse_colab_log_metadata()
+    state_map = _scan_colab_state_files(credits_cfg)
+
+    info: Dict[str, Any] = {
+        "installed": bool(colab_bin),
+        "binary": colab_bin or "",
+        "authenticated": False,
+        "account": "",
+        "balance_cu": log_meta.get("log_balance_cu"),
+        "usage_rate_cu_hr": log_meta.get("log_rate_cu_hr") or 0.0,
+        "active_assignments_count": log_meta.get("log_assignments_count") or 0,
+        "eligible_gpus": log_meta.get("eligible_gpus") or [],
+        "eligible_tpus": log_meta.get("eligible_tpus") or [],
+        "sessions": [],
+        "endpoint_map": state_map,
+        "source": "unavailable",
+        "error": "",
+        "checked_at": utc_now_iso(),
+    }
+
+    if not colab_bin:
+        info["error"] = "colab CLI not installed on this host"
+        return _cache_set("colab_local", info)
+
+    whoami_cached = _cache_get("colab_whoami", 300.0)
+
+    def _run_usage() -> Tuple[int, str, str]:
+        return _run_cmd([colab_bin, "usage"], timeout=10.0)
+
+    def _run_sessions() -> Tuple[int, str, str]:
+        return _run_cmd([colab_bin, "sessions"], timeout=10.0)
+
+    def _run_whoami() -> Tuple[int, str, str]:
+        if whoami_cached is not None:
+            return 0, str(whoami_cached), ""
+        return _run_cmd([colab_bin, "whoami"], timeout=10.0)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_usage = pool.submit(_run_usage)
+        f_sess = pool.submit(_run_sessions)
+        f_who = pool.submit(_run_whoami)
+        rc_u, out_u, err_u = f_usage.result()
+        rc_s, out_s, err_s = f_sess.result()
+        rc_w, out_w, err_w = f_who.result()
+
+    # Re-parse colab.log right after usage/sessions ran so eligibleGpus & regions are brand-fresh!
+    log_meta = _parse_colab_log_metadata()
+    if log_meta.get("eligible_gpus"):
+        info["eligible_gpus"] = log_meta["eligible_gpus"]
+    if log_meta.get("eligible_tpus"):
+        info["eligible_tpus"] = log_meta["eligible_tpus"]
+
+    if rc_w == 0 and out_w.strip():
+        _cache_set("colab_whoami", out_w)
+        m_email = re.search(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", out_w)
+        if m_email:
+            info["account"] = m_email.group(0)
+            info["authenticated"] = True
+
+    if rc_u == 0 and out_u.strip():
+        info["authenticated"] = True
+        info["source"] = "live_api"
+        m_bal = re.search(r"Current balance:\s*([0-9]+(?:\.[0-9]+)?)", out_u, re.I)
+        m_rate = re.search(r"Usage rate:\s*([0-9]+(?:\.[0-9]+)?)", out_u, re.I)
+        m_cnt = re.search(r"Active assignments:\s*(\d+)", out_u, re.I)
+        if m_bal:
+            info["balance_cu"] = round(float(m_bal.group(1)), 2)
+        if m_rate:
+            info["usage_rate_cu_hr"] = round(float(m_rate.group(1)), 2)
+        if m_cnt:
+            info["active_assignments_count"] = int(m_cnt.group(1))
+    else:
+        err_msg = redact((err_u or out_u or "").strip())
+        if "not logged in" in err_msg.lower() or "credentials" in err_msg.lower():
+            info["error"] = "Not authenticated (`colab auth login`)"
+        elif err_msg:
+            info["error"] = err_msg[:300]
+
+    sessions: List[Dict[str, Any]] = []
+    if rc_s == 0:
+        for line in out_s.splitlines():
+            clean = strip_ansi(line).strip()
+            if not clean or clean.lower().startswith("no active"):
+                continue
+            # Format: [alias] endpoint | Hardware: L4 | Shape: Standard | Variant: GPU
+            m = re.match(
+                r"^\[([^\]]+)\]\s+(\S+)\s*\|\s*Hardware:\s*([^|]+)\|\s*Shape:\s*([^|]+)\|\s*Variant:\s*(.+)$",
+                clean,
+            )
+            if m:
+                alias = m.group(1).strip()
+                ep = m.group(2).strip()
+                hw = m.group(3).strip()
+                shape = m.group(4).strip()
+                variant = m.group(5).strip()
+                mapped = state_map.get(ep) or {}
+                resolved_name = alias if alias and alias != "?" else mapped.get("name") or ep[:24]
+                gpu_key = hw.upper() if hw.upper() in DEFAULT_GPU_CU_RATES else ("CPU" if variant.upper() == "DEFAULT" else hw.upper())
+                est_cu_hr = DEFAULT_GPU_CU_RATES.get(gpu_key, 2.0 if variant.upper() == "GPU" else 0.26)
+                sessions.append({
+                    "endpoint": ep,
+                    "alias": alias,
+                    "name": resolved_name,
+                    "resolved": bool(alias != "?" or mapped.get("name")),
+                    "hardware": hw,
+                    "shape": shape,
+                    "variant": variant,
+                    "region": mapped.get("region") or (log_meta.get("endpoint_regions") or {}).get(ep, ""),
+                    "project": mapped.get("project") or _infer_project_from_session(resolved_name),
+                    "host": mapped.get("host") or "",
+                    "config_path": mapped.get("config_path") or "",
+                    "est_cu_hr": est_cu_hr,
+                })
+    info["sessions"] = sessions
+    if sessions and info["active_assignments_count"] == 0:
+        info["active_assignments_count"] = len(sessions)
+
+    return _cache_set("colab_local", info)
+
+
+def _infer_project_from_session(session: str) -> str:
+    s = (session or "").lower()
+    for pat, proj in _load_project_rules():
+        if pat in s:
+            return proj
+    return "general"
+
+
+# ---------------------------------------------------------------------------
+# Active OS Processes & Live Project Run / Log Progress Parser
+# ---------------------------------------------------------------------------
+
+def _detect_active_cloud_processes() -> List[Dict[str, Any]]:
+    cached = _cache_get("active_procs", 4.0)
+    if cached is not None:
+        return cached
+
+    procs: List[Dict[str, Any]] = []
+    keywords = ("colab", "run_colab_", "gcloud")
+    exclude = (
+        "cloud_hub_core.py",
+        "cloud_hub_mcp.py",
+        "grep ",
+        "auth list --format=json",
+        "config list --format=json",
+        "billing accounts list --format=json",
+        "print-access-token",
+        "compute instances list",
+        "run jobs list",
+        "colab usage",
+        "colab sessions",
+        "colab whoami",
+        "colab.exe usage",
+        "colab.exe sessions",
+        "colab.exe whoami",
+    )
+
+    if IS_WINDOWS:
+        ps_cmd = (
+            "Get-CimInstance Win32_Process -Filter \"Name='colab.exe' OR Name='python.exe' OR Name='gcloud.exe'\" "
+            "| Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"
+        )
+        rc, out, _ = _run_cmd(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_cmd], timeout=6.0)
+        if rc == 0 and out.strip():
+            try:
+                data = json.loads(out)
+                if isinstance(data, dict):
+                    data = [data]
+                for item in data:
+                    cmdline = str(item.get("CommandLine") or "")
+                    low = cmdline.lower()
+                    if any(ex in low for ex in exclude):
+                        continue
+                    if any(kw in low for kw in keywords):
+                        procs.append({
+                            "pid": int(item.get("ProcessId") or 0),
+                            "name": str(item.get("Name") or ""),
+                            "command": redact(cmdline)[:320],
+                            "host": self_host(),
+                        })
+            except Exception:
+                pass
+    else:
+        rc, out, _ = _run_cmd(["ps", "-eo", "pid=,etime=,command="], timeout=5.0)
+        if rc == 0:
+            for line in out.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                low = line.lower()
+                if any(ex in low for ex in exclude):
+                    continue
+                if any(kw in low for kw in keywords):
+                    parts = line.split(None, 2)
+                    if len(parts) == 3:
+                        try:
+                            pid = int(parts[0])
+                        except ValueError:
+                            pid = 0
+                        procs.append({
+                            "pid": pid,
+                            "elapsed": parts[1],
+                            "command": redact(parts[2])[:320],
+                            "host": self_host(),
+                        })
+
+    return _cache_set("active_procs", procs)
+
+
+def _parse_progress_from_lines(lines: List[str], *, mtime: float, live_pid: Optional[int] = None) -> Dict[str, Any]:
+    """Parse structured cell/tile/render/build progress, GPU, status, and errors from log lines."""
+    clean_lines = [strip_ansi(ln).rstrip() for ln in lines if strip_ansi(ln).strip()]
+    now = time.time()
+    age_sec = max(0.0, now - mtime)
+
+    # Find last run start boundary (if a log was appended across multiple attempts)
+    start_idx = 0
+    for idx, ln in enumerate(clean_lines):
+        if ln.lstrip().startswith(("│", "╭", "╰", "─")):
+            continue
+        if "[colab] Creating session" in ln or ("--jobs " in ln and "[EXEC]" in ln) or "Prepared non-mutating copy" in ln:
+            start_idx = idx
+    recent = clean_lines[max(0, start_idx - 2):] if clean_lines else []
+
+    gpu = ""
+    stage = ""
+    substep = ""
+    progress_pct: Optional[float] = None
+    cell_cur: Optional[int] = None
+    cell_tot: Optional[int] = None
+    last_error = ""
+    saw_terminal_ok = False
+    saw_terminal_fail = False
+    saw_provisioning = False
+    upload_total_chunks = 0
+    upload_done_chunks = 0
+    dl_total_chunks = 0
+    dl_done_chunks = 0
+
+    for ln in recent:
+        if ln.lstrip().startswith(("│", "╭", "╰", "─")):
+            continue
+        # GPU detection
+        m_gpu = re.search(r"\b(?:Device\s*:\s*cuda\s*\(([^)]+)\)|--gpu(?:-type)?\s+(G4|L4|A100|H100|T4|V6E1|V5E1)|Hardware:\s*(G4|L4|A100|H100|T4|CPU))", ln)
+        if m_gpu:
+            gpu = (m_gpu.group(1) or m_gpu.group(2) or m_gpu.group(3) or "").strip()
+
+        if "[colab] Creating session" in ln:
+            saw_provisioning = True
+            stage = "Provisioning Colab VM"
+            substep = ln.split("]", 2)[-1].strip()[:120]
+
+        if "Session READY" in ln:
+            saw_provisioning = False
+            stage = "Session READY"
+
+        # Chunked upload progress
+        m_up_tot = re.search(r"Uploading\s+\S+\s+\(([^)]+)\)\s+in\s+(\d+)\s*x", ln)
+        if m_up_tot:
+            upload_total_chunks = int(m_up_tot.group(2))
+            upload_done_chunks = 0
+            stage = f"Uploading inputs ({m_up_tot.group(1)})"
+            substep = f"0/{upload_total_chunks} chunks"
+            progress_pct = 2.0
+        m_up_part = re.search(r"Uploaded\s+'.*\.part(\d+)'", ln)
+        if m_up_part:
+            upload_done_chunks = int(m_up_part.group(1)) + 1
+            if upload_total_chunks > 0:
+                stage = f"Uploading inputs ({upload_done_chunks}/{upload_total_chunks} chunks)"
+                substep = f"Chunk {upload_done_chunks}/{upload_total_chunks} uploaded"
+                progress_pct = round(min(15.0, (upload_done_chunks / upload_total_chunks) * 15.0), 1)
+
+        # Chunked download progress
+        m_dl_tot = re.search(r"Downloading\s+\S+\s+\(([^)]+)\)\s+in\s+(\d+)\s*x", ln)
+        if m_dl_tot:
+            dl_total_chunks = int(m_dl_tot.group(2))
+            dl_done_chunks = 0
+            stage = f"Downloading outputs ({m_dl_tot.group(1)})"
+            substep = f"0/{dl_total_chunks} chunks"
+            progress_pct = 92.0
+        m_dl_part = re.search(r"Downloaded\s+'.*\.dlpart(\d+)'", ln)
+        if m_dl_part and dl_total_chunks > 0:
+            dl_done_chunks = int(m_dl_part.group(1)) + 1
+            stage = f"Downloading outputs ({dl_done_chunks}/{dl_total_chunks} chunks)"
+            substep = f"Chunk {dl_done_chunks}/{dl_total_chunks}"
+            progress_pct = round(92.0 + (dl_done_chunks / dl_total_chunks) * 7.0, 1)
+
+        # Notebook cell progress
+        m_cell = re.search(r"Executing cell\s+(\d+)/(\d+)", ln)
+        if m_cell:
+            cell_cur = int(m_cell.group(1))
+            cell_tot = int(m_cell.group(2))
+            stage = f"Executing cell {cell_cur}/{cell_tot}"
+            substep = ""
+            if cell_tot > 0:
+                progress_pct = round(((cell_cur - 1) / cell_tot) * 100.0, 1)
+
+        # Substep: tile downloads
+        m_tiles = re.search(r"Downloaded\s+(\d+)/(\d+)\s+tiles(?:\s+\(([^)]+)\))?", ln)
+        if m_tiles:
+            cur, tot = int(m_tiles.group(1)), int(m_tiles.group(2))
+            extra = f" ({m_tiles.group(3)})" if m_tiles.group(3) else ""
+            substep = f"Downloaded {cur}/{tot} tiles{extra}"
+            if tot > 0:
+                if cell_cur and cell_tot:
+                    base = ((cell_cur - 1) / cell_tot) * 100.0
+                    span = (1.0 / cell_tot) * 100.0
+                    progress_pct = round(base + (cur / tot) * span, 1)
+                else:
+                    progress_pct = round((cur / tot) * 100.0, 1)
+
+        # Substep: Multi-pass batch processing (e.g. 'Pass 1 [40/80]')
+        m_pass = re.search(r"(Pass\s+\d+(?:\s+[A-Za-z0-9_\-]+){0,3})\s*\[(\d+)/(\d+)\](.*)", ln)
+        if m_pass:
+            pnum, cur, tot = m_pass.group(1).strip(), int(m_pass.group(2)), int(m_pass.group(3))
+            tail_txt = m_pass.group(4).strip()[:50]
+            substep = f"{pnum} [{cur}/{tot}] {tail_txt}".strip()
+            if tot > 0:
+                if cell_cur and cell_tot:
+                    base = ((cell_cur - 1) / cell_tot) * 100.0
+                    span = (1.0 / cell_tot) * 100.0
+                    progress_pct = round(base + (cur / tot) * span, 1)
+                else:
+                    progress_pct = round((cur / tot) * 100.0, 1)
+
+        # Substep: Blender / Cycles render progress
+        m_ren = re.search(r"\[(?:RENDER|CAMERA|TURNTABLE)\]\s*\[(\d+)/(\d+)\]\s*(.*)", ln, re.I)
+        if m_ren:
+            cur, tot = int(m_ren.group(1)), int(m_ren.group(2))
+            substep = f"Render {cur}/{tot} {m_ren.group(3).strip()[:50]}".strip()
+            if tot > 0:
+                if cell_cur and cell_tot:
+                    base = ((cell_cur - 1) / cell_tot) * 100.0
+                    span = (1.0 / cell_tot) * 100.0
+                    progress_pct = round(base + (cur / tot) * span, 1)
+                else:
+                    progress_pct = round((cur / tot) * 100.0, 1)
+
+        m_samp = re.search(r"(?:Sample|Path Tracing Tile|Rendered)\s+(\d+)/(\d+)", ln)
+        if m_samp:
+            cur, tot = int(m_samp.group(1)), int(m_samp.group(2))
+            substep = f"Cycles sample {cur}/{tot}"
+
+        # Substep: Lake / Lean 4 builds `[cur/total] Built ...`
+        m_lake = re.search(r"\[(\d+)/(\d+)\]\s+(?:Built|Building|Ran)\s+([^\s(]+)", ln)
+        if m_lake:
+            cur, tot, target = int(m_lake.group(1)), int(m_lake.group(2)), m_lake.group(3)
+            stage = f"Lake build [{cur}/{tot}]"
+            substep = f"Built {target}"
+            if tot > 0:
+                progress_pct = round((cur / tot) * 100.0, 1)
+
+        # Generic Step / Epoch / % progress
+        m_step = re.search(r"\b(Step|Epoch|Iter|Iteration|Stage)\s+(\d+)\s*/\s*(\d+)", ln, re.I)
+        if m_step:
+            cur, tot = int(m_step.group(2)), int(m_step.group(3))
+            substep = f"{m_step.group(1).title()} {cur}/{tot}"
+            if tot > 0 and not cell_tot:
+                progress_pct = round((cur / tot) * 100.0, 1)
+
+        # Errors
+        if re.search(r"\b(SyntaxError|RuntimeError|FileNotFoundError|ColabRequestError|Traceback \(most recent call last\)|ERROR:)\b", ln):
+            if "WARN:" not in ln:
+                last_error = redact(ln)[:220]
+                if "Session terminated" not in ln:
+                    saw_terminal_fail = True
+
+        # Completion markers
+        if re.search(r"(Session terminated|Extracted renders ->|All .* completed|exit=0\b|\"status\":\s*\"completed\"|Build completed successfully)", ln):
+            if "exit=0" in ln or "Extracted renders ->" in ln or "Build completed successfully" in ln:
+                saw_terminal_ok = True
+                saw_terminal_fail = False
+                progress_pct = 100.0
+                if not stage:
+                    stage = "Completed"
+            elif "Session terminated" in ln and not saw_terminal_fail:
+                saw_terminal_ok = True
+
+    # Determine status cleanly
+    if live_pid:
+        if saw_provisioning and not stage.startswith("Executing") and not stage.startswith("Uploading"):
+            status = "provisioning"
+        else:
+            status = "running"
+    elif saw_terminal_ok and not saw_terminal_fail:
+        status = "completed"
+        if progress_pct is None:
+            progress_pct = 100.0
+    elif saw_terminal_fail:
+        status = "failed"
+    elif age_sec < 180:
+        status = "running"
+    else:
+        status = "idle"
+
+    last_line = redact(clean_lines[-1])[:220] if clean_lines else ""
+    tail = [redact(x)[:280] for x in clean_lines[-16:]]
+    return {
+        "status": status,
+        "gpu": gpu,
+        "stage": stage or (status.title()),
+        "substep": substep,
+        "progress_pct": progress_pct,
+        "cell_current": cell_cur,
+        "cell_total": cell_tot,
+        "last_line": last_line,
+        "last_error": last_error,
+        "tail": tail,
+    }
+
+
+def _collect_log_runs_local(
+    credits_cfg: Dict[str, Any],
+    active_procs: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    host = self_host()
+    runs: List[Dict[str, Any]] = []
+    discovered: List[Tuple[Path, str]] = []
+    seen_paths: set[str] = set()
+
+    def add_log(p: Path, project: str) -> None:
+        try:
+            if not p.is_file() or p.stat().st_size == 0:
+                return
+            key = str(p.resolve()).lower()
+            if key in seen_paths:
+                return
+            # Ignore very old logs (> 21 days)
+            if (time.time() - p.stat().st_mtime) > 21 * 86400:
+                return
+            seen_paths.add(key)
+            discovered.append((p, project))
+        except Exception:
+            pass
+
+    for root in _watched_project_roots(credits_cfg):
+        try:
+            for proj_entry in os.scandir(root):
+                if not proj_entry.is_dir() or proj_entry.name.startswith("."):
+                    continue
+                proj_path = Path(proj_entry.path)
+                log_dirs = [
+                    proj_path / "logs",
+                    proj_path / "colab_logs",
+                    proj_path / "outputs" / "colab_logs",
+                    proj_path / "data" / "colab_outputs" / "colab_logs",
+                ]
+                for ld in log_dirs:
+                    if ld.is_dir():
+                        for lf in ld.glob("*.log"):
+                            add_log(lf, proj_entry.name)
+        except Exception:
+            continue
+
+    for extra_log in credits_cfg.get("watched_logs") or []:
+        p = Path(os.path.expanduser(str(extra_log)))
+        add_log(p, _infer_project_from_path(p))
+
+    discovered.sort(key=lambda pair: pair[0].stat().st_mtime, reverse=True)
+
+    # Deduplicate by (project, session): prefer newest per-session log
+    seen_log_sessions: set[str] = set()
+    for lf, project in discovered[:24]:
+        st = lf.stat()
+        stem = lf.stem
+        session = stem
+
+        s_key = f"{project.lower()}::{session.lower()}"
+        if s_key in seen_log_sessions:
+            continue
+        seen_log_sessions.add(s_key)
+
+        # Match live process if any
+        live_pid: Optional[int] = None
+        for proc in active_procs:
+            cmd = proc.get("command", "").lower()
+            if session.lower() in cmd or stem.lower() in cmd:
+                live_pid = proc.get("pid")
+                break
+
+        raw_tail = _read_tail_bytes(lf, max_bytes=48_000)
+        parsed = _parse_progress_from_lines(raw_tail.splitlines(), mtime=st.st_mtime, live_pid=live_pid)
+        runs.append({
+            "id": f"log:{host}:{lf.name}",
+            "title": lf.name,
+            "session": session,
+            "project": project,
+            "host": host,
+            "source": "log_file",
+            "platform": "gcloud" if ("gcloud" in stem.lower() or "gcp" in stem.lower()) else "colab",
+            "live": bool(live_pid) or parsed["status"] in ("running", "provisioning"),
+            "pid": live_pid,
+            "status": parsed["status"],
+            "gpu": parsed["gpu"],
+            "stage": parsed["stage"],
+            "substep": parsed["substep"],
+            "progress_pct": parsed["progress_pct"],
+            "cell_current": parsed["cell_current"],
+            "cell_total": parsed["cell_total"],
+            "last_line": parsed["last_line"],
+            "last_error": parsed["last_error"],
+            "updated_at": iso_from_ts(st.st_mtime),
+            "size_bytes": st.st_size,
+            "log_path": str(lf),
+            "tail": parsed["tail"],
+        })
+
+    return runs
+
+
+def _collect_colab_history_local(active_procs: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Read tails of ~/.config/colab-cli/history/*.jsonl for cross-project runs & feed events."""
+    host = self_host()
+    hist_runs: List[Dict[str, Any]] = []
+    hist_events: List[Dict[str, Any]] = []
+
+    if not COLAB_HISTORY_DIR.is_dir():
+        return hist_runs, hist_events
+
+    files = sorted(COLAB_HISTORY_DIR.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for hf in files[:12]:
+        try:
+            st = hf.stat()
+            if (time.time() - st.st_mtime) > 30 * 86400:
+                continue
+        except Exception:
+            continue
+        session = hf.stem
+        project = _infer_project_from_session(session)
+        raw = _read_tail_bytes(hf, max_bytes=96_000)
+        entries: List[Dict[str, Any]] = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    entries.append(obj)
+            except Exception:
+                continue
+        if not entries:
+            continue
+
+        # Extract synthetic lines from outputs to reuse our progress parser!
+        synth_lines: List[str] = []
+        for ent in entries[-8:]:
+            ts = str(ent.get("timestamp") or iso_from_ts(st.st_mtime))
+            code_first = ""
+            code_raw = str(ent.get("code") or "").strip()
+            for cl in code_raw.splitlines():
+                cl_s = cl.strip()
+                if cl_s and not cl_s.startswith("#"):
+                    code_first = cl_s[:100]
+                    break
+            out_texts: List[str] = []
+            had_error = False
+            for o in ent.get("outputs") or []:
+                if not isinstance(o, dict):
+                    continue
+                otype = str(o.get("output_type") or "")
+                if otype == "error":
+                    had_error = True
+                    ename = str(o.get("ename") or "Error")
+                    evalue = str(o.get("evalue") or "")
+                    out_texts.append(f"{ename}: {evalue}")
+                else:
+                    txt = str(o.get("text") or "")
+                    if txt:
+                        out_texts.append(txt)
+            combined_out = "\n".join(out_texts)
+            for ol in combined_out.splitlines()[-25:]:
+                ol_clean = strip_ansi(ol).strip()
+                if ol_clean:
+                    synth_lines.append(ol_clean)
+
+            # Build compact event item for the latest 3 executions per session
+            if ent in entries[-3:]:
+                summary_line = ""
+                for ol in reversed(combined_out.splitlines()):
+                    s_ol = strip_ansi(ol).strip()
+                    if s_ol and not s_ol.startswith("warning:") and not s_ol.startswith("Note:") and not s_ol.startswith("Hint:"):
+                        summary_line = s_ol[:180]
+                        break
+                hist_events.append({
+                    "id": f"hist:{host}:{session}:{ts}",
+                    "timestamp": ts,
+                    "host": host,
+                    "source": "colab_history",
+                    "platform": "colab",
+                    "project": project,
+                    "session": session,
+                    "title": f"[{session}] {summary_line or code_first or 'Colab cell execution'}",
+                    "status": "failed" if had_error else "ok",
+                    "stage": f"Cell {ent.get('cell_index')}" if ent.get("cell_index") is not None else "exec",
+                    "detail": redact(summary_line or code_first)[:300],
+                    "log_path": str(hf),
+                })
+
+        live_pid: Optional[int] = None
+        for proc in active_procs:
+            if session.lower() in proc.get("command", "").lower():
+                live_pid = proc.get("pid")
+                break
+
+        parsed = _parse_progress_from_lines(synth_lines, mtime=st.st_mtime, live_pid=live_pid)
+        last_ts = str(entries[-1].get("timestamp") or iso_from_ts(st.st_mtime))
+        hist_runs.append({
+            "id": f"hist:{host}:{session}",
+            "title": f"{session} (colab history)",
+            "session": session,
+            "project": project,
+            "host": host,
+            "source": "colab_history",
+            "platform": "colab",
+            "live": bool(live_pid) or parsed["status"] in ("running", "provisioning"),
+            "pid": live_pid,
+            "status": parsed["status"],
+            "gpu": parsed["gpu"],
+            "stage": parsed["stage"],
+            "substep": parsed["substep"],
+            "progress_pct": parsed["progress_pct"],
+            "cell_current": parsed["cell_current"],
+            "cell_total": parsed["cell_total"],
+            "last_line": parsed["last_line"],
+            "last_error": parsed["last_error"],
+            "updated_at": last_ts,
+            "size_bytes": st.st_size,
+            "log_path": str(hf),
+            "tail": parsed["tail"],
+        })
+
+    return hist_runs, hist_events
+
+
+# ---------------------------------------------------------------------------
+# GCloud Live Telemetry Collector
+# ---------------------------------------------------------------------------
+
+def _estimate_vm_usd_hr(machine_type: str, provisioning: str, accelerators: List[Dict[str, Any]]) -> float:
+    m_short = machine_type.rsplit("/", 1)[-1].lower()
+    is_spot = provisioning.upper() in ("SPOT", "PREEMPTIBLE")
+    base_std, base_spot = GCP_MACHINE_USD_HR.get(m_short, (0.20, 0.06))
+    rate = base_spot if is_spot else base_std
+    # Add extra attached GPUs (for n1/n2 where GPU isn't bundled in g2/a2/a3 machine type)
+    if not m_short.startswith(("g2-", "a2-", "a3-")):
+        for acc in accelerators or []:
+            atype = str(acc.get("acceleratorType") or "").rsplit("/", 1)[-1].lower()
+            cnt = int(acc.get("acceleratorCount") or 1)
+            if "l4" in atype:
+                rate += cnt * (0.22 if is_spot else 0.70)
+            elif "t4" in atype:
+                rate += cnt * (0.11 if is_spot else 0.35)
+            elif "a100" in atype:
+                rate += cnt * (1.10 if is_spot else 3.67)
+            elif "h100" in atype:
+                rate += cnt * (3.30 if is_spot else 11.00)
+    return round(rate, 3)
+
+
+def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    if not force:
+        cached = _cache_get("gcloud_local", 25.0)
+        if cached is not None:
+            return cached
+
+    if credits_cfg is None:
+        credits_cfg = load_credits_config()
+
+    gcloud_bin = _find_gcloud_bin()
+    info: Dict[str, Any] = {
+        "installed": bool(gcloud_bin),
+        "binary": gcloud_bin or "",
+        "authenticated": False,
+        "account": "",
+        "accounts": [],
+        "project": "",
+        "region": "",
+        "zone": "",
+        "billing_accounts": [],
+        "vms": [],
+        "running_vms_count": 0,
+        "live_vm_burn_usd_hr": 0.0,
+        "cloud_run_jobs": [],
+        "bigquery_billing": {"status": "disabled", "enabled": False},
+        "setup_hint": "gcloud auth login --no-launch-browser && gcloud config set project <PROJECT_ID>",
+        "error": "",
+        "checked_at": utc_now_iso(),
+    }
+    if not gcloud_bin:
+        info["error"] = "gcloud CLI not installed on this host"
+        return _cache_set("gcloud_local", info)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_auth = pool.submit(_run_cmd, [gcloud_bin, "auth", "list", "--format=json"], 10.0)
+        f_cfg = pool.submit(_run_cmd, [gcloud_bin, "config", "list", "--format=json"], 10.0)
+        rc_a, out_a, err_a = f_auth.result()
+        rc_c, out_c, _ = f_cfg.result()
+
+    if rc_a == 0 and out_a.strip():
+        try:
+            accts = json.loads(out_a)
+            if isinstance(accts, list):
+                info["accounts"] = [
+                    {"account": str(a.get("account") or ""), "status": str(a.get("status") or "")}
+                    for a in accts
+                ]
+                for a in accts:
+                    if str(a.get("status") or "").upper() == "ACTIVE":
+                        info["account"] = str(a.get("account") or "")
+                        info["authenticated"] = True
+                        break
+        except Exception:
+            pass
+    elif err_a:
+        info["error"] = redact(err_a.strip())[:240]
+
+    if rc_c == 0 and out_c.strip():
+        try:
+            cfg = json.loads(out_c)
+            core = cfg.get("core") or {}
+            comp = cfg.get("compute") or {}
+            info["project"] = str(core.get("project") or "")
+            if not info["account"] and core.get("account"):
+                info["account"] = str(core.get("account"))
+            info["region"] = str(comp.get("region") or "")
+            info["zone"] = str(comp.get("zone") or "")
+        except Exception:
+            pass
+
+    if info["authenticated"]:
+        futs: Dict[str, concurrent.futures.Future] = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            futs["billing"] = pool.submit(
+                _run_cmd, [gcloud_bin, "billing", "accounts", "list", "--format=json"], 10.0
+            )
+            if info["project"]:
+                futs["vms"] = pool.submit(
+                    _run_cmd,
+                    [gcloud_bin, "compute", "instances", "list", "--project", info["project"], "--format=json"],
+                    12.0,
+                )
+                futs["run_jobs"] = pool.submit(
+                    _run_cmd,
+                    [gcloud_bin, "run", "jobs", "list", "--project", info["project"], "--format=json"],
+                    12.0,
+                )
+
+            rc_b, out_b, _ = futs["billing"].result()
+            if rc_b == 0 and out_b.strip():
+                try:
+                    b_list = json.loads(out_b)
+                    if isinstance(b_list, list):
+                        info["billing_accounts"] = [
+                            {
+                                "name": str(b.get("name") or ""),
+                                "displayName": str(b.get("displayName") or ""),
+                                "open": bool(b.get("open")),
+                            }
+                            for b in b_list
+                        ]
+                except Exception:
+                    pass
+
+            if "vms" in futs:
+                rc_v, out_v, _ = futs["vms"].result()
+                if rc_v == 0 and out_v.strip():
+                    try:
+                        vms_raw = json.loads(out_v)
+                        vms: List[Dict[str, Any]] = []
+                        total_burn = 0.0
+                        running = 0
+                        for vm in vms_raw if isinstance(vms_raw, list) else []:
+                            status = str(vm.get("status") or "UNKNOWN")
+                            mtype = str(vm.get("machineType") or "").rsplit("/", 1)[-1]
+                            zone = str(vm.get("zone") or "").rsplit("/", 1)[-1]
+                            sched = vm.get("scheduling") or {}
+                            prov = str(sched.get("provisioningModel") or ("PREEMPTIBLE" if sched.get("preemptible") else "STANDARD"))
+                            accs = vm.get("guestAccelerators") or []
+                            est_hr = _estimate_vm_usd_hr(mtype, prov, accs) if status == "RUNNING" else 0.0
+                            if status == "RUNNING":
+                                running += 1
+                                total_burn += est_hr
+                            vms.append({
+                                "name": str(vm.get("name") or ""),
+                                "zone": zone,
+                                "machine_type": mtype,
+                                "provisioning": prov,
+                                "status": status,
+                                "accelerators": [
+                                    f"{a.get('acceleratorCount', 1)}x {str(a.get('acceleratorType', '')).rsplit('/', 1)[-1]}"
+                                    for a in accs
+                                ],
+                                "est_usd_hr": est_hr,
+                                "created_at": str(vm.get("creationTimestamp") or ""),
+                            })
+                        info["vms"] = vms
+                        info["running_vms_count"] = running
+                        info["live_vm_burn_usd_hr"] = round(total_burn, 3)
+                    except Exception:
+                        pass
+
+            if "run_jobs" in futs:
+                rc_r, out_r, _ = futs["run_jobs"].result()
+                if rc_r == 0 and out_r.strip():
+                    try:
+                        jobs_raw = json.loads(out_r)
+                        jobs: List[Dict[str, Any]] = []
+                        for j in jobs_raw if isinstance(jobs_raw, list) else []:
+                            meta = j.get("metadata") or {}
+                            st = j.get("status") or {}
+                            latest = st.get("latestCreatedExecution") or {}
+                            jobs.append({
+                                "name": str(meta.get("name") or ""),
+                                "region": str((meta.get("labels") or {}).get("cloud.googleapis.com/location") or ""),
+                                "execution_count": int(st.get("executionCount") or 0),
+                                "latest_execution": str(latest.get("name") or ""),
+                                "latest_status": str(latest.get("completionStatus") or ""),
+                                "updated_at": str(latest.get("completionTimestamp") or latest.get("creationTimestamp") or ""),
+                            })
+                        info["cloud_run_jobs"] = jobs
+                    except Exception:
+                        pass
+
+    # Live BigQuery Cloud Billing Export auto-poller (pure stdlib REST API v2)
+    info["bigquery_billing"] = _collect_bigquery_billing(gcloud_bin, info, credits_cfg, force=force)
+    return _cache_set("gcloud_local", info)
+
+
+# ---------------------------------------------------------------------------
+# Native BigQuery Cloud Billing Export Auto-Poller (Pure Python Stdlib REST)
+# ---------------------------------------------------------------------------
+
+_BQ_IDENT_RE = re.compile(r"^[A-Za-z0-9_.\-:]{1,160}$")
+
+
+def _bq_http_json(
+    token: str,
+    method: str,
+    url: str,
+    payload: Optional[Dict[str, Any]] = None,
+    timeout: int = 12,
+) -> Dict[str, Any]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    ctx = ssl.create_default_context()
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def _get_gcloud_access_token(gcloud_bin: str, force: bool = False) -> Optional[str]:
+    if not force:
+        cached = _cache_get("gcloud_access_token", 480.0)
+        if cached:
+            return str(cached)
+    for cmd in (
+        [gcloud_bin, "auth", "print-access-token"],
+        [gcloud_bin, "auth", "application-default", "print-access-token"],
+    ):
+        rc, out, _ = _run_cmd(cmd, timeout=8.0)
+        tok = (out or "").strip().splitlines()[0].strip() if (rc == 0 and out and out.strip()) else ""
+        if tok and len(tok) > 20 and " " not in tok:
+            _cache_set("gcloud_access_token", tok)
+            return tok
+    return None
+
+
+def _discover_bq_billing_target(token: str, project_id: str, dataset: str, table: str) -> Tuple[str, str, str]:
+    """Auto-discover billing dataset/table if omitted by user."""
+    ds = dataset.strip()
+    tb = table.strip()
+    if not ds:
+        url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(project_id)}/datasets?maxResults=50"
+        res = _bq_http_json(token, "GET", url, timeout=10)
+        for item in res.get("datasets") or []:
+            ds_id = str((item.get("datasetReference") or {}).get("datasetId") or "")
+            if "billing" in ds_id.lower() or "cost" in ds_id.lower():
+                ds = ds_id
+                break
+    if ds and not tb:
+        url = (
+            f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(project_id)}"
+            f"/datasets/{urllib.parse.quote(ds)}/tables?maxResults=50"
+        )
+        res = _bq_http_json(token, "GET", url, timeout=10)
+        candidates: List[str] = []
+        for item in res.get("tables") or []:
+            tid = str((item.get("tableReference") or {}).get("tableId") or "")
+            if tid.startswith("gcp_billing_export_v1_") or tid.startswith("gcp_billing_export_resource_v1_"):
+                candidates.append(tid)
+        # Prefer standard usage export table first (smaller & faster to query)
+        candidates.sort(key=lambda t: (0 if t.startswith("gcp_billing_export_v1_") else 1, t))
+        if candidates:
+            tb = candidates[0]
+    return project_id, ds, tb
+
+
+def _bq_extract_rows(resp: Dict[str, Any]) -> List[Dict[str, Any]]:
+    schema = [f.get("name") for f in ((resp.get("schema") or {}).get("fields") or [])]
+    rows: List[Dict[str, Any]] = []
+    for raw_row in resp.get("rows") or []:
+        vals = [c.get("v") for c in (raw_row.get("f") or [])]
+        row = {str(k): v for k, v in zip(schema, vals)}
+        rows.append(row)
+    return rows
+
+
+def _collect_bigquery_billing(
+    gcloud_bin: Optional[str],
+    gcloud_info: Dict[str, Any],
+    credits_cfg: Dict[str, Any],
+    force: bool = False,
+) -> Dict[str, Any]:
+    g_cfg = credits_cfg.get("gcloud") or {}
+    bq_cfg = g_cfg.get("bigquery_billing") or {}
+    enabled = bool(bq_cfg.get("enabled"))
+    project_id = str(bq_cfg.get("project_id") or g_cfg.get("billing_project_id") or gcloud_info.get("project") or "").strip()
+    dataset = str(bq_cfg.get("dataset") or "").strip()
+    table = str(bq_cfg.get("table") or "").strip()
+    lookback_months = max(1, min(24, int(bq_cfg.get("lookback_months") or 12)))
+    refresh_min = max(1, min(180, int(bq_cfg.get("refresh_interval_min") or 15)))
+
+    base: Dict[str, Any] = {
+        "enabled": enabled,
+        "status": "disabled" if not enabled else "needs_auth",
+        "project_id": project_id,
+        "dataset": dataset,
+        "table": table,
+        "table_fqn": f"{project_id}.{dataset}.{table}" if (project_id and dataset and table) else "",
+        "lookback_months": lookback_months,
+        "refresh_interval_min": refresh_min,
+        "mtd_gross_usd": 0.0,
+        "mtd_credits_applied_usd": 0.0,
+        "mtd_promo_credits_used_usd": 0.0,
+        "mtd_net_usd": 0.0,
+        "lookback_gross_usd": 0.0,
+        "total_promo_credits_used_usd": 0.0,
+        "latest_invoice_month": "",
+        "credit_breakdown": [],
+        "checked_at": utc_now_iso(),
+        "error": "",
+    }
+    if not enabled:
+        return base
+
+    if not force:
+        cached = _cache_get("bq_billing_live", float(refresh_min * 60))
+        if cached is not None:
+            return cached
+
+    if not gcloud_bin or not gcloud_info.get("authenticated"):
+        base["status"] = "needs_auth"
+        base["error"] = "Run `gcloud auth login --no-launch-browser` to enable live BigQuery Billing Export queries."
+        return base
+
+    if not project_id:
+        base["status"] = "needs_config"
+        base["error"] = "Set your GCP Billing Export Project ID in Credits & Runway."
+        return base
+
+    token = _get_gcloud_access_token(gcloud_bin, force=force)
+    if not token:
+        base["status"] = "needs_auth"
+        base["error"] = "Could not obtain gcloud OAuth access token."
+        return base
+
+    try:
+        if not dataset or not table:
+            project_id, dataset, table = _discover_bq_billing_target(token, project_id, dataset, table)
+            base["dataset"] = dataset
+            base["table"] = table
+
+        if not dataset or not table:
+            if dataset and not table:
+                base["status"] = "awaiting_first_export"
+                base["error"] = (
+                    f"Dataset '{project_id}.{dataset}' is ready — enable Billing -> Billing export -> Standard usage cost "
+                    f"in Cloud Console (if not already) and wait for Google's first export table (gcp_billing_export_v1_*)."
+                )
+            else:
+                base["status"] = "needs_config"
+                base["error"] = (
+                    "No BigQuery billing export dataset found yet. Enable Billing -> Billing export -> BigQuery export "
+                    "in Cloud Console, then enter the dataset name."
+                )
+            return _cache_set("bq_billing_live", base)
+
+        for part in (project_id, dataset, table):
+            if not _BQ_IDENT_RE.match(part):
+                raise ValueError(f"Invalid BigQuery identifier: {part!r}")
+
+        fqn = f"{project_id}.{dataset}.{table}"
+        base["table_fqn"] = fqn
+        lookback_days = lookback_months * 31
+
+        summary_sql = f"""
+WITH base AS (
+  SELECT invoice.month AS invoice_month, cost, credits
+  FROM `{fqn}`
+  WHERE usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback_days} DAY)
+),
+cm AS (SELECT FORMAT_TIMESTAMP('%Y%m', CURRENT_TIMESTAMP(), 'UTC') AS ym)
+SELECT
+  IFNULL(ROUND(SUM(CASE WHEN b.invoice_month = cm.ym THEN b.cost ELSE 0 END), 2), 0) AS mtd_gross_usd,
+  IFNULL(ROUND(SUM(CASE WHEN b.invoice_month = cm.ym THEN (SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(b.credits) c) ELSE 0 END), 2), 0) AS mtd_credits_signed,
+  IFNULL(ROUND(SUM(CASE WHEN b.invoice_month = cm.ym THEN (SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(b.credits) c WHERE UPPER(IFNULL(c.type, '')) IN ('PROMOTION', 'DISCOUNT') OR LOWER(IFNULL(c.name, '')) LIKE '%credit%' OR LOWER(IFNULL(c.name, '')) LIKE '%promo%' OR LOWER(IFNULL(c.name, '')) LIKE '%ultra%' OR LOWER(IFNULL(c.name, '')) LIKE '%developer%') ELSE 0 END), 2), 0) AS mtd_promo_signed,
+  IFNULL(ROUND(SUM(b.cost), 2), 0) AS lookback_gross_usd,
+  IFNULL(ROUND(SUM((SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(b.credits) c WHERE UPPER(IFNULL(c.type, '')) = 'PROMOTION' OR LOWER(IFNULL(c.name, '')) LIKE '%credit%' OR LOWER(IFNULL(c.name, '')) LIKE '%promo%' OR LOWER(IFNULL(c.name, '')) LIKE '%ultra%' OR LOWER(IFNULL(c.name, '')) LIKE '%developer%')), 2), 0) AS total_promo_signed,
+  MAX(b.invoice_month) AS latest_invoice_month
+FROM base b CROSS JOIN cm
+""".strip()
+
+        breakdown_sql = f"""
+SELECT
+  IFNULL(c.name, 'Credit') AS credit_name,
+  IFNULL(c.type, 'PROMOTION') AS credit_type,
+  ROUND(ABS(SUM(c.amount)), 2) AS used_usd,
+  MAX(invoice.month) AS last_month
+FROM `{fqn}`, UNNEST(credits) AS c
+WHERE usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback_days} DAY)
+GROUP BY credit_name, credit_type
+ORDER BY used_usd DESC
+LIMIT 12
+""".strip()
+
+        q_url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(project_id)}/queries"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_sum = pool.submit(
+                _bq_http_json,
+                token,
+                "POST",
+                q_url,
+                {"query": summary_sql, "useLegacySql": False, "timeoutMs": 12000},
+                14,
+            )
+            f_brk = pool.submit(
+                _bq_http_json,
+                token,
+                "POST",
+                q_url,
+                {"query": breakdown_sql, "useLegacySql": False, "timeoutMs": 12000},
+                14,
+            )
+            r_sum = f_sum.result()
+            r_brk = f_brk.result()
+
+        s_rows = _bq_extract_rows(r_sum)
+        if s_rows:
+            r0 = s_rows[0]
+            mtd_gross = float(r0.get("mtd_gross_usd") or 0.0)
+            mtd_cred_signed = float(r0.get("mtd_credits_signed") or 0.0)
+            mtd_promo_signed = float(r0.get("mtd_promo_signed") or 0.0)
+            lb_gross = float(r0.get("lookback_gross_usd") or 0.0)
+            tot_promo_signed = float(r0.get("total_promo_signed") or 0.0)
+
+            base["mtd_gross_usd"] = round(mtd_gross, 2)
+            base["mtd_credits_applied_usd"] = round(abs(mtd_cred_signed), 2)
+            base["mtd_promo_credits_used_usd"] = round(abs(mtd_promo_signed), 2)
+            base["mtd_net_usd"] = round(max(0.0, mtd_gross + mtd_cred_signed), 2)
+            base["lookback_gross_usd"] = round(lb_gross, 2)
+            base["total_promo_credits_used_usd"] = round(abs(tot_promo_signed), 2)
+            base["latest_invoice_month"] = str(r0.get("latest_invoice_month") or "")
+            base["status"] = "live" if base["latest_invoice_month"] else "empty"
+        else:
+            base["status"] = "empty"
+
+        b_rows = _bq_extract_rows(r_brk)
+        base["credit_breakdown"] = [
+            {
+                "name": str(br.get("credit_name") or "Credit"),
+                "type": str(br.get("credit_type") or ""),
+                "used_usd": round(float(br.get("used_usd") or 0.0), 2),
+                "last_month": str(br.get("last_month") or ""),
+            }
+            for br in b_rows
+        ]
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        base["status"] = "error"
+        base["error"] = redact(f"BigQuery HTTP {exc.code}: {body[:220]}")
+    except Exception as exc:
+        base["status"] = "error"
+        base["error"] = redact(str(exc))[:240]
+
+    return _cache_set("bq_billing_live", base)
+
+
+# ---------------------------------------------------------------------------
+# Recurring Monthly Credit Auto-Accrual Engine (12-Month Stacking / Expiry)
+# ---------------------------------------------------------------------------
+
+def _add_months(d: dt.date, months: int, preferred_day: Optional[int] = None) -> dt.date:
+    y = d.year + (d.month - 1 + months) // 12
+    m = (d.month - 1 + months) % 12 + 1
+    target_day = preferred_day if preferred_day is not None else d.day
+    last_day = calendar.monthrange(y, m)[1]
+    return dt.date(y, m, min(max(1, target_day), last_day))
+
+
+def _parse_iso_date(text: str) -> Optional[dt.date]:
+    s = (text or "").strip()[:10]
+    if not s:
+        return None
+    try:
+        return dt.date.fromisoformat(s)
+    except Exception:
+        return None
+
+
+def compute_auto_accrual(accrual_cfg: Dict[str, Any], today: Optional[dt.date] = None) -> Dict[str, Any]:
+    today = today or dt.datetime.now(dt.timezone.utc).date()
+    enabled = bool(accrual_cfg.get("enabled"))
+    label = str(accrual_cfg.get("label") or "Google AI Ultra Monthly GCP Credit")
+    monthly_usd = max(0.0, float(accrual_cfg.get("monthly_grant_usd") or 0.0))
+    start_d = _parse_iso_date(str(accrual_cfg.get("start_date") or "")) or today
+    grant_day = max(1, min(28, int(accrual_cfg.get("grant_day_of_month") or min(28, start_d.day))))
+    expiry_months = max(1, min(36, int(accrual_cfg.get("expiry_months") or 12)))
+    max_stacked = max(1, min(36, int(accrual_cfg.get("max_stacked_months") or expiry_months)))
+
+    out: Dict[str, Any] = {
+        "enabled": enabled,
+        "label": label,
+        "monthly_grant_usd": round(monthly_usd, 2),
+        "start_date": start_d.isoformat(),
+        "grant_day_of_month": grant_day,
+        "expiry_months": expiry_months,
+        "max_stacked_months": max_stacked,
+        "active_tranches_count": 0,
+        "accrued_active_usd": 0.0,
+        "next_grant_date": "",
+        "days_until_next_grant": None,
+        "next_expiry_date": "",
+        "tranches": [],
+    }
+    if not enabled or monthly_usd <= 0:
+        return out
+
+    # Generate all monthly grant dates from start_d up to today (plus next upcoming grant date)
+    tranches: List[Dict[str, Any]] = []
+    cur = start_d
+    step = 0
+    while cur <= today and step < 120:
+        exp = _add_months(cur, expiry_months, preferred_day=grant_day)
+        if exp > today:
+            tranches.append({
+                "granted_on": cur.isoformat(),
+                "expires_on": exp.isoformat(),
+                "amount_usd": round(monthly_usd, 2),
+            })
+        step += 1
+        cur = _add_months(start_d, step, preferred_day=grant_day)
+
+    if len(tranches) > max_stacked:
+        tranches = tranches[-max_stacked:]
+
+    next_grant = cur if cur > today else _add_months(start_d, step + 1, preferred_day=grant_day)
+    out["active_tranches_count"] = len(tranches)
+    out["accrued_active_usd"] = round(len(tranches) * monthly_usd, 2)
+    out["next_grant_date"] = next_grant.isoformat()
+    out["days_until_next_grant"] = max(0, (next_grant - today).days)
+    out["next_expiry_date"] = tranches[0]["expires_on"] if tranches else ""
+    out["tranches"] = tranches
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Unified Combined Credit Treasury (Colab CUs + GCloud Credits)
+# ---------------------------------------------------------------------------
+
+def compute_treasury(
+    colab_info: Dict[str, Any],
+    gcloud_info: Dict[str, Any],
+    credits_cfg: Dict[str, Any],
+) -> Dict[str, Any]:
+    c_cfg = credits_cfg.get("colab") or {}
+    g_cfg = credits_cfg.get("gcloud") or {}
+
+    cu_usd_rate = float(c_cfg.get("cu_usd_rate") or 0.10)
+    monthly_cu_grant = float(c_cfg.get("monthly_cu_grant") or 2000.0)
+    gpu_rates = copy.deepcopy(DEFAULT_GPU_CU_RATES)
+    for k, v in (c_cfg.get("gpu_rates_cu_hr") or {}).items():
+        try:
+            gpu_rates[str(k)] = float(v)
+        except Exception:
+            pass
+
+    bal_cu = colab_info.get("balance_cu")
+    bal_cu_f = float(bal_cu) if bal_cu is not None else 0.0
+    rate_cu_hr = float(colab_info.get("usage_rate_cu_hr") or 0.0)
+
+    colab_equiv_usd = round(bal_cu_f * cu_usd_rate, 2)
+    colab_burn_usd_hr = round(rate_cu_hr * cu_usd_rate, 3)
+    colab_runway_at_current_hr = round(bal_cu_f / rate_cu_hr, 1) if rate_cu_hr > 0 else None
+
+    # Auto-accrual + BigQuery Billing Export + Console-Verified Credit integration
+    today = dt.datetime.now(dt.timezone.utc).date()
+    accrual = compute_auto_accrual(g_cfg.get("auto_accrual") or {}, today=today)
+    bq = gcloud_info.get("bigquery_billing") or {"enabled": bool((g_cfg.get("bigquery_billing") or {}).get("enabled")), "status": "disabled"}
+    cv = g_cfg.get("console_verified") or {}
+    cv_verified_at = str(cv.get("verified_at") or "").strip()
+    cv_credits = cv.get("credits") if isinstance(cv.get("credits"), list) else []
+    cv_total_rem = cv.get("total_remaining_usd")
+
+    g_monthly_static = float(g_cfg.get("monthly_ai_ultra_credit_usd") or 0.0)
+    g_promo = float(g_cfg.get("promo_trial_credit_usd") or 0.0)
+    g_manual_spend = float(g_cfg.get("manual_mtd_spend_usd") or 0.0)
+
+    bq_live = bq.get("status") == "live"
+    bq_spend = float(bq.get("total_promo_credits_used_usd") or 0.0)
+    if bq_live and bq_spend == 0.0 and float(bq.get("mtd_gross_usd") or 0.0) > 0.0:
+        bq_spend = float(bq.get("mtd_gross_usd") or 0.0)
+
+    # Determine authoritative credit pool, spend, and transparent formula
+    sources: List[str] = []
+    if cv_verified_at and (cv_total_rem is not None or cv_credits):
+        # Sum unexpired console-verified credits + any new monthly tranches granted AFTER verified_at
+        ver_date = _parse_iso_date(cv_verified_at) or today
+        if cv_credits:
+            base_verified = 0.0
+            for item in cv_credits:
+                exp_d = _parse_iso_date(str(item.get("expires_at") or ""))
+                if exp_d and exp_d <= today:
+                    continue
+                base_verified += max(0.0, float(item.get("remaining_usd") or 0.0))
+        else:
+            base_verified = max(0.0, float(cv_total_rem or 0.0))
+
+        post_verify_accrued = 0.0
+        if accrual["enabled"]:
+            for tr in accrual["tranches"]:
+                td = _parse_iso_date(tr["granted_on"])
+                if td and td > ver_date:
+                    post_verify_accrued += float(tr["amount_usd"] or 0.0)
+            sources.append("auto_accrual")
+
+        sources.insert(0, "console_verified")
+        effective_spend = bq_spend if bq_live else g_manual_spend
+        if bq_live:
+            sources.append("bigquery_live")
+        g_total_granted = round(base_verified + post_verify_accrued + g_promo, 2)
+        g_remaining_usd = round(max(0.0, g_total_granted - effective_spend), 2)
+        formula = (
+            f"Console verified (${base_verified:.2f} on {ver_date.isoformat()})"
+            + (f" + ${post_verify_accrued:.2f} new monthly accrual" if post_verify_accrued > 0 else "")
+            + (f" + ${g_promo:.2f} promo" if g_promo > 0 else "")
+            + (f" - ${effective_spend:.2f} {'BigQuery live' if bq_live else 'tracked'} spend" if effective_spend > 0 else "")
+        )
+    else:
+        recurring_pool = accrual["accrued_active_usd"] if accrual["enabled"] else g_monthly_static
+        if accrual["enabled"]:
+            sources.append("auto_accrual")
+        elif g_monthly_static > 0 or g_promo > 0:
+            sources.append("configured_ledger")
+        effective_spend = bq_spend if bq_live else g_manual_spend
+        if bq_live:
+            sources.append("bigquery_live")
+        g_total_granted = round(recurring_pool + g_promo, 2)
+        g_remaining_usd = round(max(0.0, g_total_granted - effective_spend), 2)
+        formula = (
+            (f"Auto-accrued {accrual['active_tranches_count']}x ${accrual['monthly_grant_usd']:.0f}" if accrual["enabled"] else f"Monthly ${g_monthly_static:.2f}")
+            + (f" + Promo ${g_promo:.2f}" if g_promo > 0 else "")
+            + f" - ${effective_spend:.2f} {'BigQuery live' if bq_live else 'MTD'} spend"
+        )
+
+    if gcloud_info.get("authenticated"):
+        sources.append("live_vms")
+    source_tag = "+".join(sources) if sources else "unconfigured"
+
+    g_live_burn_usd_hr = float(gcloud_info.get("live_vm_burn_usd_hr") or 0.0)
+    g_runway_hr = round(g_remaining_usd / g_live_burn_usd_hr, 1) if (g_live_burn_usd_hr > 0 and g_remaining_usd > 0) else None
+
+    combined_total_usd = round(colab_equiv_usd + g_remaining_usd, 2)
+    combined_burn_usd_hr = round(colab_burn_usd_hr + g_live_burn_usd_hr, 3)
+    combined_runway_hr = round(combined_total_usd / combined_burn_usd_hr, 1) if combined_burn_usd_hr > 0 else None
+
+    # Per-GPU runway breakdown
+    runway_by_gpu: List[Dict[str, Any]] = []
+    order = ["G4", "L4", "A100", "H100", "T4", "V6E1", "CPU"]
+    eligible = set(x.upper() for x in (colab_info.get("eligible_gpus") or []) + (colab_info.get("eligible_tpus") or []))
+    for key in order:
+        cu_hr = float(gpu_rates.get(key) or DEFAULT_GPU_CU_RATES.get(key, 1.0))
+        hrs = round(bal_cu_f / cu_hr, 1) if cu_hr > 0 else 0.0
+        runway_by_gpu.append({
+            "key": key,
+            "label": GPU_DISPLAY_LABELS.get(key, key),
+            "cu_hr": round(cu_hr, 2),
+            "usd_hr": round(cu_hr * cu_usd_rate, 2),
+            "hours_remaining": hrs,
+            "eligible": (key == "CPU") or (not eligible) or (key in eligible),
+        })
+
+    return {
+        "currency": str(g_cfg.get("currency") or "USD"),
+        "combined": {
+            "total_usd_equiv": combined_total_usd,
+            "live_burn_usd_hr": combined_burn_usd_hr,
+            "runway_hours_at_current_burn": combined_runway_hr,
+            "colab_share_pct": round((colab_equiv_usd / combined_total_usd) * 100.0, 1) if combined_total_usd > 0 else 100.0,
+            "gcloud_share_pct": round((g_remaining_usd / combined_total_usd) * 100.0, 1) if combined_total_usd > 0 else 0.0,
+        },
+        "colab": {
+            "plan_name": str(c_cfg.get("plan_name") or "Google AI Ultra"),
+            "balance_cu": bal_cu,
+            "monthly_cu_grant": monthly_cu_grant,
+            "cu_usd_rate": cu_usd_rate,
+            "equiv_usd": colab_equiv_usd,
+            "live_burn_cu_hr": round(rate_cu_hr, 2),
+            "live_burn_usd_hr": colab_burn_usd_hr,
+            "runway_hours_at_current_burn": colab_runway_at_current_hr,
+            "source": colab_info.get("source") or "unavailable",
+            "account": colab_info.get("account") or "",
+            "eligible_gpus": colab_info.get("eligible_gpus") or [],
+            "eligible_tpus": colab_info.get("eligible_tpus") or [],
+            "runway_by_gpu": runway_by_gpu,
+        },
+        "gcloud": {
+            "monthly_ai_ultra_credit_usd": g_monthly_static,
+            "promo_trial_credit_usd": g_promo,
+            "total_granted_usd": g_total_granted,
+            "manual_mtd_spend_usd": g_manual_spend,
+            "effective_spend_usd": round(effective_spend, 2),
+            "remaining_usd": g_remaining_usd,
+            "live_vm_burn_usd_hr": g_live_burn_usd_hr,
+            "runway_hours_at_current_burn": g_runway_hr,
+            "configured": bool(g_total_granted > 0 or effective_spend > 0 or accrual["enabled"] or bq.get("enabled") or cv_verified_at),
+            "authenticated": bool(gcloud_info.get("authenticated")),
+            "account": gcloud_info.get("account") or "",
+            "project": gcloud_info.get("project") or str(g_cfg.get("billing_project_id") or ""),
+            "billing_console_url": str(g_cfg.get("billing_console_url") or "https://console.cloud.google.com/billing"),
+            "notes": str(g_cfg.get("notes") or ""),
+            "source": source_tag,
+            "balance_formula": formula,
+            "auto_accrual": accrual,
+            "bigquery_billing": bq,
+            "console_verified": {
+                "verified_at": cv_verified_at,
+                "account_id": str(cv.get("account_id") or ""),
+                "total_remaining_usd": cv_total_rem,
+                "credits": cv_credits,
+            },
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Peer Mesh Silent Telemetry Aggregator
+# ---------------------------------------------------------------------------
+
+def _load_mesh_peers() -> Tuple[Dict[str, Any], str, str]:
+    try:
+        if not MESH_PEERS_FILE.exists():
+            return {}, self_host(), ""
+        cfg = json.loads(MESH_PEERS_FILE.read_text(encoding="utf-8"))
+        token = os.environ.get("PEER_MESH_TOKEN", "").strip()
+        if not token and MESH_TOKEN_FILE.exists():
+            token = MESH_TOKEN_FILE.read_text(encoding="utf-8").strip()
+        return cfg.get("peers") or {}, str(cfg.get("self") or self_host()), token
+    except Exception:
+        return {}, self_host(), ""
+
+
+def _mesh_http(
+    peer_meta: Dict[str, Any],
+    token: str,
+    method: str,
+    path: str,
+    payload: Optional[Dict[str, Any]] = None,
+    *,
+    timeout: int = 12,
+    self_name: str = "",
+    reason: str = "colab-cloud-hub telemetry",
+) -> Dict[str, Any]:
+    url = str(peer_meta.get("url") or "").rstrip("/") + path
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "X-Mesh-Client": "colab-cloud-hub",
+        "X-Mesh-Silent": "1",
+        "X-Mesh-Reason": reason[:180],
+    }
+    if self_name:
+        headers["X-Mesh-From"] = self_name
+    if data is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    ctx = ssl.create_default_context() if url.startswith("https://") else None
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) -> Dict[str, Any]:
+    cache_key = "local_snapshot" if include_colab_api else "local_snapshot_light"
+    if not force:
+        cached = _cache_get(cache_key, 4.0)
+        if cached is not None:
+            return cached
+
+    credits_cfg = load_credits_config()
+    host = self_host()
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        f_procs = pool.submit(_detect_active_cloud_processes)
+        f_gcloud = pool.submit(collect_gcloud_local, force, credits_cfg)
+        f_colab = pool.submit(collect_colab_local, credits_cfg, force) if include_colab_api else None
+        f_state = None if include_colab_api else pool.submit(_scan_colab_state_files, credits_cfg)
+
+        active_procs = f_procs.result()
+        gcloud_info = f_gcloud.result()
+        colab_info = f_colab.result() if f_colab else {
+            "installed": bool(_find_colab_bin()),
+            "endpoint_map": f_state.result() if f_state else {},
+            "sessions": [],
+        }
+
+    log_runs = _collect_log_runs_local(credits_cfg, active_procs)
+    hist_runs, hist_events = _collect_colab_history_local(active_procs)
+    custom_events = read_custom_events_local(limit=60)
+
+    snap = {
+        "ok": True,
+        "host": host,
+        "os": platform.system().lower(),
+        "generated_at": utc_now_iso(),
+        "colab": colab_info,
+        "gcloud": gcloud_info,
+        "active_processes": active_procs,
+        "log_runs": log_runs,
+        "history_runs": hist_runs,
+        "events": custom_events + hist_events,
+    }
+    return _cache_set(cache_key, snap)
+
+
+def _peer_core_cmd(peer_meta: Dict[str, Any], args: List[str]) -> str:
+    """Build a portable cross-OS Peer Mesh /v1/exec command invoking cloud_hub_core.py."""
+    is_win_target = (peer_meta.get("os") or "").lower() == "windows"
+    plugins_dir = str(peer_meta.get("plugins_dir") or "").rstrip("/\\")
+    if is_win_target:
+        py = str(peer_meta.get("python") or "python").strip('"')
+        def _ps_quote(s: str) -> str:
+            return "'" + s.replace("'", "''") + "'"
+        py_expr = _ps_quote(py) if py != "python" else "python"
+        script_expr = (
+            _ps_quote(rf"{plugins_dir}\colab-cloud-hub\scripts\cloud_hub_core.py")
+            if plugins_dir
+            else '"$env:USERPROFILE\\.gemini\\config\\plugins\\colab-cloud-hub\\scripts\\cloud_hub_core.py"'
+        )
+        arg_str = " ".join(_ps_quote(a) for a in args)
+        return f"& {py_expr} {script_expr} {arg_str}".strip()
+    py = str(peer_meta.get("python") or "python3").strip('"')
+    def _sh_quote(s: str) -> str:
+        return "'" + s.replace("'", "'\"'\"'") + "'"
+    py_expr = _sh_quote(py) if py != "python3" else "python3"
+    script_expr = (
+        _sh_quote(f"{plugins_dir}/colab-cloud-hub/scripts/cloud_hub_core.py")
+        if plugins_dir
+        else '"$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py"'
+    )
+    arg_str = " ".join(_sh_quote(a) for a in args)
+    return f"{py_expr} {script_expr} {arg_str}".strip()
+
+
+def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, self_name: str) -> Dict[str, Any]:
+    cmd = _peer_core_cmd(peer_meta, ["--local-snapshot", "--skip-colab-api"])
+    try:
+        res = _mesh_http(
+            peer_meta,
+            token,
+            "POST",
+            "/v1/exec",
+            {"command": cmd, "shell": "auto", "timeout": 15},
+            timeout=16,
+            self_name=self_name,
+            reason="poll peer colab-cloud-hub telemetry",
+        )
+        if not res.get("ok") or int(res.get("returncode", 1)) != 0:
+            return {"ok": False, "host": peer_name, "error": redact(str(res.get("stderr") or res.get("error") or "peer exec failed"))[:200]}
+        parsed = json.loads(res.get("stdout") or "{}")
+        parsed["ok"] = True
+        return parsed
+    except Exception as exc:
+        return {"ok": False, "host": peer_name, "error": redact(str(exc))[:200]}
+
+
+def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> Dict[str, Any]:
+    if not force:
+        cached = _cache_get("combined_snapshot", 4.0)
+        if cached is not None:
+            return cached
+
+    credits_cfg = load_credits_config()
+    peers, self_name, token = _load_mesh_peers()
+
+    peer_snapshots: Dict[str, Dict[str, Any]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_local = pool.submit(collect_local_snapshot, force, True)
+        f_peers: Dict[str, concurrent.futures.Future] = {}
+        if include_peers and peers and token:
+            for pname, meta in peers.items():
+                if pname == self_name:
+                    continue
+                if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
+                    continue
+                f_peers[pname] = pool.submit(_fetch_peer_snapshot, pname, meta, token, self_name)
+
+        local_snap = f_local.result()
+        for pname, fut in f_peers.items():
+            try:
+                peer_snapshots[pname] = fut.result(timeout=18)
+            except Exception as exc:
+                peer_snapshots[pname] = {"ok": False, "host": pname, "error": str(exc)[:200]}
+
+    # Merge endpoint -> session name/host/config_path across ALL peers
+    merged_ep_map: Dict[str, Dict[str, Any]] = {}
+    all_snaps = [local_snap] + [s for s in peer_snapshots.values() if s.get("ok")]
+    for snap in all_snaps:
+        ep_map = (snap.get("colab") or {}).get("endpoint_map") or {}
+        for ep, meta in ep_map.items():
+            prev = merged_ep_map.get(ep)
+            if not prev or str(meta.get("updated_at") or "") >= str(prev.get("updated_at") or ""):
+                merged_ep_map[ep] = meta
+
+    # Merge runs (prefer project log_file over colab_history when same session on same host)
+    merged_runs: List[Dict[str, Any]] = []
+    seen_session_host: set[Tuple[str, str]] = set()
+    for snap in all_snaps:
+        for r in snap.get("log_runs") or []:
+            merged_runs.append(r)
+            seen_session_host.add((str(r.get("host") or ""), str(r.get("session") or "").lower()))
+    for snap in all_snaps:
+        for hr in snap.get("history_runs") or []:
+            key = (str(hr.get("host") or ""), str(hr.get("session") or "").lower())
+            if key not in seen_session_host:
+                merged_runs.append(hr)
+                seen_session_host.add(key)
+
+    # Enrich active Colab sessions with merged endpoint map + live run progress
+    colab_info = copy.deepcopy(local_snap.get("colab") or {})
+    # If local colab wasn't authenticated/installed, check if a peer had colab data
+    if not colab_info.get("authenticated"):
+        for ps in peer_snapshots.values():
+            if ps.get("ok") and (ps.get("colab") or {}).get("authenticated"):
+                colab_info = copy.deepcopy(ps["colab"])
+                break
+
+    enriched_sessions: List[Dict[str, Any]] = []
+    active_session_names: set[str] = set()
+    for sess in colab_info.get("sessions") or []:
+        s = copy.deepcopy(sess)
+        ep = s.get("endpoint", "")
+        mapped = merged_ep_map.get(ep)
+        if mapped:
+            if not s.get("resolved") or s.get("alias") == "?":
+                s["name"] = mapped.get("name") or s["name"]
+                s["resolved"] = True
+            s["host"] = mapped.get("host") or s.get("host") or self_name
+            s["project"] = mapped.get("project") or s.get("project") or _infer_project_from_session(s["name"])
+            s["config_path"] = mapped.get("config_path") or s.get("config_path") or ""
+            if mapped.get("region") and not s.get("region"):
+                s["region"] = mapped["region"]
+        else:
+            s["host"] = s.get("host") or self_name
+            s["project"] = s.get("project") or _infer_project_from_session(s["name"])
+
+        active_session_names.add(str(s["name"]).lower())
+
+        # Attach matching run's live stage/progress onto session card
+        matching_run = None
+        for r in merged_runs:
+            if str(r.get("session") or "").lower() == str(s["name"]).lower():
+                if not matching_run or str(r.get("updated_at") or "") > str(matching_run.get("updated_at") or ""):
+                    matching_run = r
+        if matching_run:
+            s["stage"] = matching_run.get("stage") or ""
+            s["substep"] = matching_run.get("substep") or ""
+            s["progress_pct"] = matching_run.get("progress_pct")
+            s["log_path"] = matching_run.get("log_path") or ""
+            s["last_line"] = matching_run.get("last_line") or ""
+            matching_run["active_endpoint"] = ep
+            if not matching_run.get("gpu"):
+                matching_run["gpu"] = s.get("hardware") or ""
+            if matching_run.get("status") == "idle":
+                matching_run["status"] = "running"
+                matching_run["live"] = True
+
+        cu_usd_rate = float((credits_cfg.get("colab") or {}).get("cu_usd_rate") or 0.10)
+        s["est_usd_hr"] = round(float(s.get("est_cu_hr") or 0.0) * cu_usd_rate, 2)
+        enriched_sessions.append(s)
+
+    colab_info["sessions"] = enriched_sessions
+    colab_info.pop("endpoint_map", None)
+
+    # Sort runs: live/running first, then most recently updated
+    def _run_sort_key(r: Dict[str, Any]) -> Tuple[int, str]:
+        st = str(r.get("status") or "")
+        prio = 0 if (r.get("live") or st in ("running", "provisioning")) else (1 if st == "failed" else 2)
+        return (prio, "")
+
+    merged_runs.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
+    merged_runs.sort(key=_run_sort_key)
+
+    # Merge GCloud info: prefer whichever host is authenticated (local first, else peer)
+    gcloud_info = copy.deepcopy(local_snap.get("gcloud") or {})
+    gcloud_host = self_name
+    if not gcloud_info.get("authenticated"):
+        for pname, ps in peer_snapshots.items():
+            if ps.get("ok") and (ps.get("gcloud") or {}).get("authenticated"):
+                gcloud_info = copy.deepcopy(ps["gcloud"])
+                gcloud_host = pname
+                break
+    gcloud_info["host"] = gcloud_host
+
+    # Merge chronological events across hosts (dedupe by id)
+    all_events: List[Dict[str, Any]] = []
+    seen_ev_ids: set[str] = set()
+    for snap in all_snaps:
+        for ev in snap.get("events") or []:
+            eid = str(ev.get("id") or "")
+            if eid and eid in seen_ev_ids:
+                continue
+            if eid:
+                seen_ev_ids.add(eid)
+            all_events.append(ev)
+    all_events.sort(key=lambda e: str(e.get("timestamp") or ""), reverse=True)
+
+    # Merge active processes
+    all_procs: List[Dict[str, Any]] = []
+    for snap in all_snaps:
+        all_procs.extend(snap.get("active_processes") or [])
+
+    treasury = compute_treasury(colab_info, gcloud_info, credits_cfg)
+
+    hosts_summary: List[Dict[str, Any]] = [
+        {
+            "host": self_name,
+            "os": local_snap.get("os"),
+            "online": True,
+            "is_self": True,
+            "colab_installed": bool((local_snap.get("colab") or {}).get("installed")),
+            "gcloud_installed": bool((local_snap.get("gcloud") or {}).get("installed")),
+            "gcloud_authenticated": bool((local_snap.get("gcloud") or {}).get("authenticated")),
+            "active_processes": len(local_snap.get("active_processes") or []),
+            "runs_count": len(local_snap.get("log_runs") or []) + len(local_snap.get("history_runs") or []),
+        }
+    ]
+    for pname, ps in peer_snapshots.items():
+        hosts_summary.append({
+            "host": pname,
+            "os": ps.get("os") or ((peers.get(pname) or {}).get("os") or ""),
+            "online": bool(ps.get("ok")),
+            "is_self": False,
+            "colab_installed": bool((ps.get("colab") or {}).get("installed")) if ps.get("ok") else False,
+            "gcloud_installed": bool((ps.get("gcloud") or {}).get("installed")) if ps.get("ok") else False,
+            "gcloud_authenticated": bool((ps.get("gcloud") or {}).get("authenticated")) if ps.get("ok") else False,
+            "active_processes": len(ps.get("active_processes") or []) if ps.get("ok") else 0,
+            "runs_count": (len(ps.get("log_runs") or []) + len(ps.get("history_runs") or [])) if ps.get("ok") else 0,
+            "error": ps.get("error") or "",
+        })
+
+    result = {
+        "ok": True,
+        "version": VERSION,
+        "self_host": self_name,
+        "generated_at": utc_now_iso(),
+        "hosts": hosts_summary,
+        "treasury": treasury,
+        "colab": colab_info,
+        "gcloud": gcloud_info,
+        "runs": merged_runs[:30],
+        "events": all_events[:80],
+        "active_processes": all_procs[:30],
+        "credits_config": credits_cfg,
+    }
+    return _cache_set("combined_snapshot", result)
+
+
+# ---------------------------------------------------------------------------
+# Safe Interactive Controls: Log Tail Viewer & Stop Colab Session
+# ---------------------------------------------------------------------------
+
+def _is_safe_log_path(path_str: str) -> bool:
+    if not path_str:
+        return False
+    low = path_str.replace("\\", "/").lower()
+    if "/../" in low or low.startswith("../") or low.endswith("/.."):
+        return False
+    allowed_ext = low.endswith((".log", ".jsonl", ".txt", ".md"))
+    markers = [
+        "/.config/colab-cli/",
+        "/.config/colab-cloud-hub/",
+        "/projects/",
+        "/documents/",
+        "/workspace/",
+        "/repos/",
+    ]
+    env_dirs = os.environ.get("COLAB_HUB_SCAN_DIRS", "").strip()
+    if env_dirs:
+        for part in env_dirs.split(os.pathsep):
+            p = os.path.expanduser(part.strip()).replace("\\", "/").rstrip("/").lower()
+            if p:
+                markers.append(p + "/")
+    try:
+        for wd in (load_credits_config().get("watch_dirs") or []):
+            p = os.path.expanduser(str(wd).strip()).replace("\\", "/").rstrip("/").lower()
+            if p:
+                markers.append(p + "/")
+    except Exception:
+        pass
+    allowed_dir = any(marker in low for marker in markers)
+    forbidden = any(bad in low for bad in ("token", "secret", "credential", ".ssh", "id_ed25519", "password"))
+    return allowed_ext and allowed_dir and not forbidden
+
+
+def get_run_log(host: str, path_str: str, lines: int = 120) -> Dict[str, Any]:
+    lines = max(10, min(400, int(lines or 120)))
+    if not _is_safe_log_path(path_str):
+        return {"ok": False, "error": "Log path is outside allowed project/colab log directories."}
+
+    local_name = self_host()
+    if not host or host.lower() == local_name.lower():
+        p = Path(path_str)
+        if not p.is_file():
+            return {"ok": False, "error": f"Log file not found: {path_str}"}
+        raw = _read_tail_bytes(p, max_bytes=160_000)
+        clean = [redact(strip_ansi(ln)) for ln in raw.splitlines()[-lines:]]
+        st = p.stat()
+        return {
+            "ok": True,
+            "host": local_name,
+            "path": str(p),
+            "size_bytes": st.st_size,
+            "updated_at": iso_from_ts(st.st_mtime),
+            "lines": clean,
+        }
+
+    peers, self_name, token = _load_mesh_peers()
+    if host not in peers or not token:
+        return {"ok": False, "error": f"Peer '{host}' unavailable in Peer Mesh."}
+    cmd = _peer_core_cmd(peers[host], ["--read-log", path_str, "--lines", str(lines)])
+    try:
+        res = _mesh_http(
+            peers[host],
+            token,
+            "POST",
+            "/v1/exec",
+            {"command": cmd, "shell": "auto", "timeout": 15},
+            timeout=16,
+            self_name=self_name,
+            reason=f"tail run log on {host}",
+        )
+        if res.get("ok") and int(res.get("returncode", 1)) == 0:
+            return json.loads(res.get("stdout") or "{}")
+        return {"ok": False, "error": redact(str(res.get("stderr") or res.get("error") or "peer read failed"))[:300]}
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc))[:300]}
+
+
+def stop_colab_session(
+    session: str,
+    *,
+    host: str = "",
+    config_path: str = "",
+) -> Dict[str, Any]:
+    session = (session or "").strip()
+    if not session or not re.match(r"^[A-Za-z0-9._\-]{1,80}$", session):
+        return {"ok": False, "error": f"Invalid Colab session name: {session!r}"}
+
+    local_name = self_host()
+    target_host = (host or local_name).strip()
+
+    if target_host.lower() == local_name.lower():
+        colab_bin = _find_colab_bin()
+        if not colab_bin:
+            return {"ok": False, "error": "colab CLI not found on this host"}
+        cmd = [colab_bin]
+        if config_path and os.path.isfile(config_path):
+            cmd.extend(["--config", config_path])
+        cmd.extend(["stop", "-s", session])
+        rc, out, err = _run_cmd(cmd, timeout=20.0)
+        _CACHE.clear()
+        ok = rc == 0
+        emit_event(
+            project=_infer_project_from_session(session),
+            title=f"Stopped Colab session '{session}'" if ok else f"Failed to stop '{session}'",
+            status="completed" if ok else "failed",
+            platform_name="colab",
+            session=session,
+            detail=redact((out or err or "").strip())[:400],
+        )
+        return {
+            "ok": ok,
+            "host": local_name,
+            "session": session,
+            "stdout": redact(out.strip())[:500],
+            "stderr": redact(err.strip())[:500],
+            "returncode": rc,
+        }
+
+    peers, self_name, token = _load_mesh_peers()
+    if target_host not in peers or not token:
+        return {"ok": False, "error": f"Peer '{target_host}' unavailable in Peer Mesh."}
+
+    peer_args = ["--stop-session", session]
+    if config_path:
+        peer_args.extend(["--config-path", config_path])
+    cmd = _peer_core_cmd(peers[target_host], peer_args)
+
+    try:
+        res = _mesh_http(
+            peers[target_host],
+            token,
+            "POST",
+            "/v1/exec",
+            {"command": cmd, "shell": "auto", "timeout": 25},
+            timeout=26,
+            self_name=self_name,
+            reason=f"stop Colab session {session} on {target_host}",
+        )
+        _CACHE.clear()
+        if res.get("ok") and int(res.get("returncode", 1)) == 0:
+            return json.loads(res.get("stdout") or "{}")
+        return {"ok": False, "error": redact(str(res.get("stderr") or res.get("stdout") or res.get("error") or "stop failed"))[:300]}
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc))[:300]}
+
+
+# ---------------------------------------------------------------------------
+# CLI Entrypoint (used by Peer Mesh cross-host collector & diagnostics)
+# ---------------------------------------------------------------------------
+
+def _cli_main(argv: List[str]) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+    if "--local-snapshot" in argv:
+        skip_colab = "--skip-colab-api" in argv
+        snap = collect_local_snapshot(force=True, include_colab_api=not skip_colab)
+        print(json.dumps(snap, ensure_ascii=False))
+        return 0
+
+    if "--combined-snapshot" in argv:
+        snap = build_combined_snapshot(force=True, include_peers="--no-peers" not in argv)
+        print(json.dumps(snap, ensure_ascii=False))
+        return 0
+
+    if "--read-log" in argv:
+        idx = argv.index("--read-log")
+        path_str = argv[idx + 1] if idx + 1 < len(argv) else ""
+        lines = 120
+        if "--lines" in argv:
+            lidx = argv.index("--lines")
+            if lidx + 1 < len(argv):
+                lines = int(argv[lidx + 1])
+        res = get_run_log(self_host(), path_str, lines=lines)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+
+    if "--stop-session" in argv:
+        idx = argv.index("--stop-session")
+        session = argv[idx + 1] if idx + 1 < len(argv) else ""
+        cfg_path = ""
+        if "--config-path" in argv:
+            cidx = argv.index("--config-path")
+            if cidx + 1 < len(argv):
+                cfg_path = argv[cidx + 1]
+        res = stop_colab_session(session, host=self_host(), config_path=cfg_path)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+
+    print(json.dumps(build_combined_snapshot(force=True), indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main(sys.argv[1:]))

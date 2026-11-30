@@ -1,0 +1,18 @@
+{
+  "name": "peer-mesh",
+  "displayName": "Antigravity Peer Mesh & Live Monitor",
+  "version": "2.1.0",
+  "description": "Bidirectional Tailscale HTTPS + SSH peer bridge and live Mesh Monitor UI enabling macOS, Windows, and Linux Antigravity instances to delegate tasks (agy -p), execute commands, inspect every running & historical remote command/SSH session in real time, and share plugins.",
+  "suggestedPrompts": [
+    "Open the Mesh Monitor to see what peers are running across the mesh",
+    "Check live mesh activity and recent commands across all peers",
+    "Check status of all Antigravity mesh peers",
+    "Sync a portable plugin across my macOS, Windows, and Linux mesh peers"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "logo": "assets/logo.svg"
+}

@@ -1,0 +1,17 @@
+{
+  "name": "command-deck",
+  "displayName": "Command Deck & Capability Atlas",
+  "version": "1.0.0",
+  "description": "Live searchable Command Deck aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, hook, and 80/20 quick-start workflow in one visual hub.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Command Deck so I can browse and search everything you can do",
+    "What skills and MCP tools do I have for creating a presentation from research?",
+    "Check my installed plugins and show which ones use the most context budget"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

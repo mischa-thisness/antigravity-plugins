@@ -1,0 +1,17 @@
+{
+  "name": "beeper-bridge",
+  "displayName": "Beeper Sovereign Messaging",
+  "version": "1.0.0",
+  "description": "Unified messaging across Beeper Matrix, Google Messages (RCS/SMS), WhatsApp, Signal, Telegram, and macOS iMessage via Beeper Desktop API (:23373), beeper CLI, optional 1Password CLI, and offline SQLite FTS5.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my recent unread Beeper and Google Messages threads",
+    "Search all my Beeper messages and voice-note transcripts",
+    "Send a message or stage a silent reply draft in Beeper"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

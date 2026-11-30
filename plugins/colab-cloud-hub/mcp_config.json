@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "cloud": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/cloud_hub_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      },
+      "tools": {
+        "open_cloud_hub": {
+          "eager": true
+        },
+        "cloud_status": {
+          "eager": true
+        },
+        "cloud_credits": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

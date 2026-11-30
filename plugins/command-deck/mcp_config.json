@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "atlas": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/command_deck_mcp.py"
+      ],
+      "tools": {
+        "atlas_find": {
+          "eager": true
+        },
+        "open_command_deck": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

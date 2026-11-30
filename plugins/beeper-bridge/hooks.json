@@ -1,0 +1,17 @@
+{
+  "beeper-catastrophic-circuit-breaker": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "mcp_.*beeper.*|call_mcp_tool|run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/beeper_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

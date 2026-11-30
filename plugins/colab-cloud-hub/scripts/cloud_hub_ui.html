@@ -1,0 +1,1563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Colab &amp; GCloud Mission Control</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b0f17);
+    --surface: var(--color-background-secondary, #131926);
+    --surface2: var(--color-background-tertiary, #1c2436);
+    --fg: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --border: var(--color-border-primary, rgba(148, 163, 184, 0.22));
+    --colab: #f59e0b;
+    --colab-soft: rgba(245, 158, 11, 0.16);
+    --gcloud: #38bdf8;
+    --gcloud-soft: rgba(56, 189, 248, 0.16);
+    --accent: #38bdf8;
+    --ok: #10b981;
+    --ok-soft: rgba(16, 185, 129, 0.16);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.18);
+    --err: #ef4444;
+    --err-soft: rgba(239, 68, 68, 0.18);
+    --purple: #a78bfa;
+    --purple-soft: rgba(167, 139, 250, 0.16);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, Menlo, monospace);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 13px;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  /* Header */
+  .hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 11px;
+    flex-wrap: wrap;
+  }
+  .title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .title { font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; flex-shrink: 0; }
+  .dot.live { background: var(--colab); animation: pulse 1.5s infinite; }
+  .dot.off { background: var(--err); }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.7); }
+    70% { box-shadow: 0 0 0 8px rgba(245, 158, 11, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+  }
+
+  .controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .btn, .btn-ghost, .btn-colab, .btn-danger, select, input, textarea {
+    font-family: inherit;
+    font-size: 11.5px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+  }
+  .btn {
+    background: var(--gcloud);
+    color: #06101b;
+    border-color: var(--gcloud);
+    font-weight: 700;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+  .btn:hover { filter: brightness(1.08); }
+  .btn-colab {
+    background: var(--colab-soft);
+    color: #fcd34d;
+    border-color: rgba(245, 158, 11, 0.45);
+    font-weight: 700;
+    padding: 4px 9px;
+    cursor: pointer;
+  }
+  .btn-colab:hover { background: var(--colab); color: #0b0f17; }
+  .btn-ghost {
+    background: var(--surface);
+    color: var(--muted);
+    padding: 4px 9px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .btn-ghost:hover { color: var(--fg); border-color: var(--gcloud); }
+  .btn-ghost.active { background: var(--gcloud-soft); color: var(--gcloud); border-color: var(--gcloud); }
+  .btn-danger {
+    background: var(--err-soft);
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.45);
+    padding: 4px 9px;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .btn-danger:hover { background: var(--err); color: #fff; }
+  select, input, textarea { background: var(--surface2); color: var(--fg); padding: 5px 8px; }
+  input[type="text"], input[type="number"], textarea { width: 100%; }
+  textarea { resize: vertical; min-height: 58px; }
+
+  /* Pills */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: var(--surface2);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .p-ok { background: var(--ok-soft); color: #6ee7b7; }
+  .p-colab { background: var(--colab-soft); color: #fcd34d; }
+  .p-gcloud { background: var(--gcloud-soft); color: #7dd3fc; }
+  .p-err { background: var(--err-soft); color: #fca5a5; }
+  .p-purple { background: var(--purple-soft); color: #ddd6fe; }
+  .p-dim { background: rgba(148, 163, 184, 0.13); color: var(--muted); }
+
+  /* Combined Treasury Hero Strip */
+  .treasury-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    gap: 9px;
+    margin-bottom: 12px;
+  }
+  .t-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    position: relative;
+    overflow: hidden;
+  }
+  .t-card.combined {
+    border-color: rgba(56, 189, 248, 0.35);
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(56, 189, 248, 0.08)), var(--surface);
+  }
+  .t-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .t-big {
+    font-size: 21px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    margin-bottom: 4px;
+  }
+  .t-sub { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .split-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface2);
+    overflow: hidden;
+    display: flex;
+    margin: 7px 0 5px 0;
+  }
+  .split-colab { background: var(--colab); height: 100%; }
+  .split-gcloud { background: var(--gcloud); height: 100%; }
+  .gpu-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .gpu-chip {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--surface2);
+    color: var(--fg);
+    border: 1px solid var(--border);
+  }
+  .gpu-chip.g4 { border-color: rgba(245, 158, 11, 0.55); color: #fcd34d; }
+
+  /* Tabs & Toolbars */
+  .tabs { display: flex; gap: 6px; margin-bottom: 11px; flex-wrap: wrap; align-items: center; }
+  .tab {
+    padding: 5px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tab.active { background: var(--gcloud); color: #06101b; border-color: var(--gcloud); }
+  .tab .cnt {
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.22);
+    color: inherit;
+  }
+
+  .section-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 10px 0 7px 0;
+    flex-wrap: wrap;
+  }
+  .section-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 9px; }
+  .toolbar input { max-width: 210px; }
+
+  /* Session & Run Cards */
+  .card-list { display: flex; flex-direction: column; gap: 8px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .card.live-card { border-color: rgba(245, 158, 11, 0.45); }
+  .card.err-card { border-color: rgba(239, 68, 68, 0.45); }
+  .card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .card-title { font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .card-actions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .card-meta { font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+
+  /* Progress Bar */
+  .prog-wrap { margin: 6px 0; }
+  .prog-head { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; margin-bottom: 4px; gap: 8px; }
+  .prog-stage { font-weight: 600; color: var(--fg); }
+  .prog-sub { color: var(--muted); font-size: 11px; }
+  .prog-track { height: 7px; border-radius: 999px; background: var(--surface2); overflow: hidden; }
+  .prog-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--colab), var(--gcloud)); transition: width 0.35s ease; }
+  .prog-fill.done { background: var(--ok); }
+  .prog-fill.err { background: var(--err); }
+  .prog-fill.indet {
+    width: 38%;
+    animation: slide 1.5s infinite ease-in-out;
+  }
+  @keyframes slide {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(300%); }
+  }
+
+  .last-line {
+    font-family: var(--mono);
+    font-size: 10.8px;
+    color: var(--muted);
+    background: var(--surface2);
+    border-radius: 6px;
+    padding: 5px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-top: 5px;
+  }
+  .err-box {
+    font-family: var(--mono);
+    font-size: 10.8px;
+    color: #fca5a5;
+    background: var(--err-soft);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    border-radius: 6px;
+    padding: 5px 8px;
+    margin-top: 5px;
+    word-break: break-word;
+  }
+  .inline-tail {
+    margin-top: 7px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    line-height: 1.4;
+    background: #070a10;
+    color: #cbd5e1;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px;
+    max-height: 190px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* Tables & Forms */
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 700; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 9px; margin-bottom: 10px; }
+  .field label { display: block; font-size: 10.8px; color: var(--muted); margin-bottom: 3px; font-weight: 600; }
+  .code-box {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .toast {
+    margin-top: 8px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    display: none;
+  }
+  .toast.ok { display: block; background: var(--ok-soft); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+  .toast.err { display: block; background: var(--err-soft); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+
+  /* Log Modal Drawer */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.7);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    z-index: 99;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    width: 100%;
+    max-width: 920px;
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 13px;
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-body {
+    padding: 10px 13px;
+    overflow: auto;
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.42;
+    background: #070a10;
+    color: #e2e8f0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    flex: 1;
+  }
+  .empty {
+    text-align: center;
+    padding: 20px 12px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+  }
+  .footer-note {
+    margin-top: 12px;
+    font-size: 10.5px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="title-wrap">
+      <span id="liveDot" class="dot"></span>
+      <span class="title">Colab &amp; GCloud Mission Control</span>
+      <span id="hostChips" style="display:inline-flex;gap:5px;flex-wrap:wrap;"></span>
+    </div>
+    <div class="controls">
+      <select id="pollSelect" title="Auto-refresh interval">
+        <option value="5000" selected>Live 5s</option>
+        <option value="15000">Live 15s</option>
+        <option value="30000">Live 30s</option>
+        <option value="0">Paused</option>
+      </select>
+      <button id="btnRefresh" class="btn" onclick="refreshNow(true)">Refresh</button>
+    </div>
+  </div>
+
+  <!-- Combined Colab + GCloud Credit Treasury -->
+  <div id="treasuryStrip" class="treasury-grid"></div>
+
+  <!-- Navigation Tabs -->
+  <div class="tabs">
+    <button class="tab active" data-tab="live" onclick="switchTab('live')">Live Feed &amp; Runs <span id="cntLive" class="cnt">0</span></button>
+    <button class="tab" data-tab="gcloud" onclick="switchTab('gcloud')">GCloud Fleet <span id="cntGcloud" class="cnt">0</span></button>
+    <button class="tab" data-tab="events" onclick="switchTab('events')">Events &amp; Push <span id="cntEvents" class="cnt">0</span></button>
+    <button class="tab" data-tab="credits" onclick="switchTab('credits')">Credits &amp; Runway</button>
+  </div>
+
+  <!-- TAB 1: Live Feed & Runs -->
+  <div id="pane-live">
+    <div class="section-hdr">
+      <span class="section-title">Active Colab Runtimes</span>
+      <span id="activeBurnNote" class="pill p-dim">Checking…</span>
+    </div>
+    <div id="sessionsList" class="card-list"></div>
+
+    <div class="section-hdr" style="margin-top:14px;">
+      <span class="section-title">Project Runs &amp; Live Progress</span>
+    </div>
+    <div class="toolbar">
+      <span id="hostFilterGroup" style="display:inline-flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn-ghost active" data-host-filter="all">All Hosts</button>
+      </span>
+      <select id="statusFilter" onchange="renderRuns()">
+        <option value="all">All Statuses</option>
+        <option value="live">Live / Active Only</option>
+        <option value="failed">Errors / Failed</option>
+        <option value="completed">Completed</option>
+      </select>
+      <input id="runSearch" type="text" placeholder="Filter project, session, GPU…" oninput="renderRuns()" />
+    </div>
+    <div id="runsList" class="card-list"></div>
+  </div>
+
+  <!-- TAB 2: GCloud Fleet -->
+  <div id="pane-gcloud" style="display:none;">
+    <div id="gcloudContent"></div>
+  </div>
+
+  <!-- TAB 3: Events & Push -->
+  <div id="pane-events" style="display:none;">
+    <div class="card" style="margin-bottom:10px;">
+      <div class="card-top">
+        <div class="card-title">Log Special Run / Project Push Event</div>
+        <span class="pill p-gcloud">cloud_emit_event</span>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label>Project</label>
+          <input id="evProject" type="text" placeholder="my-project" value="" />
+        </div>
+        <div class="field">
+          <label>Headline</label>
+          <input id="evTitle" type="text" placeholder="Launched GPU training run on A100" />
+        </div>
+        <div class="field">
+          <label>Platform</label>
+          <select id="evPlatform">
+            <option value="colab">Google Colab</option>
+            <option value="gcloud">Google Cloud (gcloud)</option>
+            <option value="hybrid">Hybrid</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Status</label>
+          <select id="evStatus">
+            <option value="running">running</option>
+            <option value="provisioning">provisioning</option>
+            <option value="completed">completed</option>
+            <option value="info">info</option>
+            <option value="warning">warning</option>
+            <option value="failed">failed</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Session / VM</label>
+          <input id="evSession" type="text" placeholder="gpu-train" />
+        </div>
+        <div class="field">
+          <label>Stage / Progress %</label>
+          <div style="display:flex;gap:6px;">
+            <input id="evStage" type="text" placeholder="Cell 3/6" />
+            <input id="evPct" type="number" min="0" max="100" step="1" placeholder="%" style="max-width:72px;" />
+          </div>
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label>Detail (optional)</label>
+        <textarea id="evDetail" placeholder="Drive folder, checkpoint, or notes…"></textarea>
+      </div>
+      <button class="btn" onclick="submitEvent()">Push to Live Feed</button>
+      <div id="evToast" class="toast"></div>
+    </div>
+
+    <div class="section-hdr">
+      <span class="section-title">Unified Activity Stream (Colab History + Pushed Runs)</span>
+      <span id="evCountNote" class="pill p-dim">0 events</span>
+    </div>
+    <div id="eventsList" class="card-list"></div>
+  </div>
+
+  <!-- TAB 4: Credits & Runway -->
+  <div id="pane-credits" style="display:none;">
+    <!-- Console-Verified Credits Breakdown (shown when synced from Cloud Billing Console) -->
+    <div id="consoleVerifiedCard" class="card" style="margin-bottom:10px;display:none;"></div>
+
+    <!-- Recurring Monthly Credit Auto-Accrual + BigQuery Billing Export -->
+    <div class="card" style="margin-bottom:10px;">
+      <div class="card-top">
+        <div class="card-title">Automated GCloud Credit Refresh &amp; Ledger</div>
+        <div class="card-actions">
+          <button class="btn-ghost" onclick="applyAutoAccrualPreset(100)">Enable $100/mo AI Ultra Auto-Accrual</button>
+          <button class="btn-ghost" onclick="applyPreset(null, 300)">+$300 GCP Trial</button>
+          <button class="btn-ghost" onclick="applyPreset(0, 0)">Reset Static $0</button>
+        </div>
+      </div>
+      <p style="margin:0 0 10px 0;color:var(--muted);font-size:11.5px;">
+        Colab Compute Units refresh <strong>live from Google Colab API</strong>. Keep GCloud credits auto-populated using <strong>Monthly Auto-Accrual</strong> (stacks up to 12 months automatically) + <strong>BigQuery Cloud Billing Export</strong> (auto-deducts live GCP spend &amp; applied promo credits).
+      </p>
+
+      <div style="border:1px solid var(--border);border-radius:8px;padding:9px 10px;margin-bottom:10px;background:var(--surface2);">
+        <div class="card-top" style="margin-bottom:6px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-weight:700;cursor:pointer;">
+            <input id="cfgAccrualEnabled" type="checkbox" style="width:auto;" />
+            <span>Auto-Accrue Monthly Google AI Ultra / Dev Program GCP Credits</span>
+          </label>
+          <span id="accrualLivePill" class="pill p-dim">Off</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:0;">
+          <div class="field">
+            <label>Monthly Grant (USD)</label>
+            <input id="cfgAccrualUsd" type="number" step="1" min="0" />
+          </div>
+          <div class="field">
+            <label>First Grant Date (YYYY-MM-DD)</label>
+            <input id="cfgAccrualStart" type="text" placeholder="YYYY-MM-DD" />
+          </div>
+          <div class="field">
+            <label>Grant Day of Month (1-28)</label>
+            <input id="cfgAccrualDay" type="number" min="1" max="28" />
+          </div>
+          <div class="field">
+            <label>Credit Expiry (Months)</label>
+            <input id="cfgAccrualExp" type="number" min="1" max="36" />
+          </div>
+        </div>
+        <div id="accrualPreview" style="margin-top:6px;font-size:11px;color:var(--muted);"></div>
+      </div>
+
+      <div style="border:1px solid var(--border);border-radius:8px;padding:9px 10px;margin-bottom:10px;background:var(--surface2);">
+        <div class="card-top" style="margin-bottom:6px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-weight:700;cursor:pointer;">
+            <input id="cfgBqEnabled" type="checkbox" style="width:auto;" />
+            <span>Native BigQuery Cloud Billing Export Auto-Sync</span>
+          </label>
+          <span id="bqStatusPill" class="pill p-dim">Disabled</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:4px;">
+          <div class="field">
+            <label>BigQuery Billing Project ID</label>
+            <input id="cfgBqProject" type="text" placeholder="my-gcp-project-id" />
+          </div>
+          <div class="field">
+            <label>Dataset (blank = auto-discover)</label>
+            <input id="cfgBqDataset" type="text" placeholder="billing_export" />
+          </div>
+          <div class="field">
+            <label>Table (blank = auto-discover v1_*)</label>
+            <input id="cfgBqTable" type="text" placeholder="gcp_billing_export_v1_..." />
+          </div>
+          <div class="field">
+            <label>Cache Refresh (minutes)</label>
+            <input id="cfgBqInterval" type="number" min="1" max="180" />
+          </div>
+        </div>
+        <div id="bqSummaryLine" style="font-size:11px;color:var(--muted);"></div>
+        <div id="bqBreakdownWrap" style="margin-top:6px;"></div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>Static Monthly Credit (if Auto-Accrual off)</label>
+          <input id="cfgGMonthly" type="number" step="0.01" min="0" />
+        </div>
+        <div class="field">
+          <label>One-Time Promo / Trial / Rollover (USD)</label>
+          <input id="cfgGPromo" type="number" step="0.01" min="0" />
+        </div>
+        <div class="field">
+          <label>Manual Spend (overridden when BQ Live)</label>
+          <input id="cfgGMtd" type="number" step="0.01" min="0" />
+        </div>
+        <div class="field">
+          <label>Colab USD Value per CU (default $0.10)</label>
+          <input id="cfgCuRate" type="number" step="0.01" min="0.01" />
+        </div>
+        <div class="field">
+          <label>Colab Monthly CU Grant</label>
+          <input id="cfgCuGrant" type="number" step="50" min="0" />
+        </div>
+        <div class="field">
+          <label>Default GCP Project ID</label>
+          <input id="cfgProject" type="text" placeholder="my-gcp-project-id" />
+        </div>
+      </div>
+      <div class="field" style="margin-bottom:9px;">
+        <label>Ledger Notes</label>
+        <input id="cfgNotes" type="text" placeholder="e.g. Google AI Ultra 2,000 CU/mo + GCP credit" />
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button class="btn" onclick="saveCreditsForm()">Save &amp; Sync Peers</button>
+        <button class="btn-ghost" onclick="openExternal('https://console.cloud.google.com/billing')">Open GCP Billing Console ↗</button>
+        <button class="btn-ghost" onclick="openExternal('https://me.developers.google.com/benefits')">Developer Benefits ↗</button>
+        <button class="btn-ghost" onclick="openExternal('https://colab.research.google.com/signup')">Open Colab Plan ↗</button>
+      </div>
+      <div id="cfgToast" class="toast"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-top">
+        <div class="card-title">Live Colab GPU / TPU Runway Calculator</div>
+        <span id="runwayBasis" class="pill p-colab">Based on live CU balance</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Accelerator</th>
+              <th>Est. CU / hr</th>
+              <th>Est. $ / hr</th>
+              <th>Hours Remaining</th>
+              <th style="width:28%;">Runway</th>
+            </tr>
+          </thead>
+          <tbody id="runwayTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Log Tail Modal -->
+  <div id="logModal" class="modal-backdrop" onclick="if(event.target===this) closeLogModal()">
+    <div class="modal">
+      <div class="modal-hdr">
+        <div>
+          <strong id="logModalTitle">Run Log Tail</strong>
+          <div id="logModalMeta" style="font-size:10.5px;color:var(--muted);"></div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button class="btn-ghost" onclick="reloadModalLog()">Refresh Tail</button>
+          <button class="btn-ghost" onclick="copyModalLog(this)">Copy</button>
+          <button class="btn-ghost" onclick="closeLogModal()">Close ✕</button>
+        </div>
+      </div>
+      <div id="logModalBody" class="modal-body">Loading…</div>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    <span id="lastSyncText">Connecting to colab-cloud-hub…</span>
+    <span>Silent Peer Mesh telemetry · Tokens redacted</span>
+  </div>
+
+<script>
+let rpcId = 1;
+const pending = new Map();
+let state = null;
+let activeTab = "live";
+let hostFilter = "all";
+let pollTimer = null;
+let expandedRunIds = new Set();
+let confirmStopKey = null;
+let modalLogTarget = null;
+let creditsFormDirty = false;
+
+function rpcSend(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = rpcId++;
+    pending.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: "2.0", id, method, params: params || {} }, "*");
+    setTimeout(() => {
+      if (pending.has(id)) {
+        pending.delete(id);
+        reject(new Error("RPC timeout: " + method));
+      }
+    }, 30000);
+  });
+}
+
+function rpcNotify(method, params) {
+  window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+}
+
+function applyStyles(ctx) {
+  if (!ctx) return;
+  const vars = (ctx.styles && ctx.styles.variables) || ctx.cssVariables || {};
+  const root = document.documentElement;
+  for (const [k, v] of Object.entries(vars)) {
+    if (k.startsWith("--") && typeof v === "string") {
+      root.style.setProperty(k, v);
+    }
+  }
+}
+
+window.addEventListener("message", (ev) => {
+  const msg = ev.data;
+  if (!msg || typeof msg !== "object") return;
+  if (msg.id != null && pending.has(msg.id)) {
+    const h = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) h.reject(new Error(msg.error.message || "RPC error"));
+    else h.resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result" && msg.params) {
+    if (msg.params.structuredContent) hydrate(msg.params.structuredContent);
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    applyStyles(msg.params);
+  }
+});
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function fmtUsd(v) {
+  const n = Number(v || 0);
+  return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtNum(v, digits = 2) {
+  if (v == null || isNaN(Number(v))) return "—";
+  return Number(v).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function fmtRel(iso) {
+  if (!iso) return "";
+  const ms = Date.now() - new Date(iso).getTime();
+  if (isNaN(ms) || ms < 0) return "just now";
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return s + "s ago";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + "m " + (s % 60) + "s ago";
+  const h = Math.floor(m / 60);
+  if (h < 24) return h + "h " + (m % 60) + "m ago";
+  return Math.floor(h / 24) + "d ago";
+}
+
+function statusPill(st, live) {
+  const s = String(st || "").toLowerCase();
+  if (live || s === "running" || s === "provisioning") {
+    return `<span class="pill p-colab">● ${esc(s === "provisioning" ? "PROVISIONING" : "LIVE")}</span>`;
+  }
+  if (s === "completed" || s === "ok") return `<span class="pill p-ok">✓ ${esc(s)}</span>`;
+  if (s === "failed" || s === "error") return `<span class="pill p-err">✕ ${esc(s)}</span>`;
+  if (s === "warning") return `<span class="pill p-colab">⚠ warning</span>`;
+  return `<span class="pill p-dim">${esc(s || "idle")}</span>`;
+}
+
+function showToast(id, ok, msg) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.className = "toast " + (ok ? "ok" : "err");
+  el.textContent = msg;
+}
+
+function copyText(txt, btn) {
+  try { navigator.clipboard.writeText(txt); } catch (e) {}
+  if (btn) {
+    const orig = btn.textContent;
+    btn.textContent = "Copied ✓";
+    setTimeout(() => { btn.textContent = orig; }, 1300);
+  }
+}
+
+async function openExternal(url) {
+  try { await rpcSend("ui/open-link", { url }); } catch (e) { copyText(url); }
+}
+
+async function openLocalFile(filePath) {
+  if (!filePath) return;
+  const norm = String(filePath).replace(/\\/g, "/");
+  const uri = norm.startsWith("/") ? "file://" + encodeURI(norm) : "file:///" + encodeURI(norm);
+  try {
+    await rpcSend("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri });
+  } catch (e) {
+    copyText(filePath);
+  }
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  for (const el of document.querySelectorAll(".tab")) {
+    el.classList.toggle("active", el.dataset.tab === tab);
+  }
+  for (const name of ["live", "gcloud", "events", "credits"]) {
+    document.getElementById("pane-" + name).style.display = (name === tab) ? "" : "none";
+  }
+  reportSize();
+}
+
+function setHostFilter(host) {
+  hostFilter = host || "all";
+  for (const b of document.querySelectorAll("#hostFilterGroup [data-host-filter]")) {
+    const val = b.getAttribute("data-host-filter") || "all";
+    b.classList.toggle("active", val.toLowerCase() === hostFilter.toLowerCase());
+  }
+  renderRuns();
+}
+
+function renderHostFilters() {
+  const group = document.getElementById("hostFilterGroup");
+  if (!group || !state) return;
+  const seen = new Set();
+  const hosts = [];
+  for (const h of (state.hosts || [])) {
+    const name = String((h && h.host) || "").trim();
+    if (name && !seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      hosts.push(name);
+    }
+  }
+  for (const r of (state.runs || [])) {
+    const name = String((r && r.host) || "").trim();
+    if (name && !seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      hosts.push(name);
+    }
+  }
+  if (hostFilter !== "all" && hosts.length && !seen.has(hostFilter.toLowerCase())) {
+    hostFilter = "all";
+  }
+  const btns = [
+    `<button class="btn-ghost ${hostFilter === "all" ? "active" : ""}" data-host-filter="all">All Hosts</button>`
+  ];
+  for (const name of hosts) {
+    const isAct = hostFilter.toLowerCase() === name.toLowerCase();
+    btns.push(`<button class="btn-ghost ${isAct ? "active" : ""}" data-host-filter="${esc(name)}">${esc(name)}</button>`);
+  }
+  group.innerHTML = btns.join("");
+}
+
+document.getElementById("hostFilterGroup").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-host-filter]");
+  if (btn) setHostFilter(btn.getAttribute("data-host-filter") || "all");
+});
+
+function reportSize() {
+  try {
+    rpcNotify("ui/notifications/size-changed", { height: Math.min(860, document.body.scrollHeight + 24) });
+  } catch (e) {}
+}
+
+function hydrate(snap) {
+  if (!snap || typeof snap !== "object") return;
+  const firstLoad = !state;
+  state = snap;
+
+  if (firstLoad && snap.initial_tab && ["live", "gcloud", "events", "credits"].includes(snap.initial_tab)) {
+    switchTab(snap.initial_tab);
+  }
+  if (firstLoad && snap.initial_host && snap.initial_host !== "all") {
+    hostFilter = String(snap.initial_host);
+  }
+
+  renderHeader();
+  renderHostFilters();
+  renderTreasury();
+  renderSessions();
+  renderRuns();
+  renderGCloud();
+  renderEvents();
+  renderCreditsTab(firstLoad || !creditsFormDirty);
+  reportSize();
+}
+
+function renderHeader() {
+  const sessions = (state.colab && state.colab.sessions) || [];
+  const vmsRunning = (state.gcloud && state.gcloud.running_vms_count) || 0;
+  const liveRuns = (state.runs || []).filter(r => r.live || r.status === "running" || r.status === "provisioning");
+  const dot = document.getElementById("liveDot");
+  dot.className = "dot" + ((sessions.length > 0 || vmsRunning > 0 || liveRuns.length > 0) ? " live" : "");
+
+  const hostHtml = (state.hosts || []).map(h => {
+    const cls = h.online ? "p-ok" : "p-err";
+    const icon = h.online ? "●" : "○";
+    const selfTag = h.is_self ? " (here)" : "";
+    return `<span class="pill ${cls}" title="${esc(h.error || (h.os + ' · ' + h.runs_count + ' tracked runs'))}">${icon} ${esc(h.host)}${selfTag}</span>`;
+  }).join("");
+  document.getElementById("hostChips").innerHTML = hostHtml;
+
+  document.getElementById("cntLive").textContent = String(sessions.length + liveRuns.length);
+  document.getElementById("cntGcloud").textContent = String(((state.gcloud && state.gcloud.vms) || []).length + ((state.gcloud && state.gcloud.cloud_run_jobs) || []).length);
+  document.getElementById("cntEvents").textContent = String((state.events || []).length);
+
+  document.getElementById("lastSyncText").textContent =
+    `Synced ${fmtRel(state.generated_at)} (${new Date(state.generated_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })})`;
+}
+
+function renderTreasury() {
+  const tr = state.treasury || {};
+  const comb = tr.combined || {};
+  const c = tr.colab || {};
+  const g = tr.gcloud || {};
+  const burnHr = Number(comb.live_burn_usd_hr || 0);
+  const runwayTxt = comb.runway_hours_at_current_burn != null
+    ? `${fmtNum(comb.runway_hours_at_current_burn, 1)}h runway @ current burn`
+    : "Idle · $0.00/hr burn";
+
+  const gpusHtml = (c.eligible_gpus || []).map(x =>
+    `<span class="gpu-chip ${x === "G4" ? "g4" : ""}">${esc(x)}</span>`
+  ).join("") + (c.eligible_tpus || []).map(x =>
+    `<span class="gpu-chip">${esc(x)}</span>`
+  ).join("");
+
+  const html = `
+    <div class="t-card combined">
+      <div class="t-label">
+        <span>Combined Cloud Power</span>
+        <span class="pill ${burnHr > 0 ? "p-colab" : "p-ok"}">${burnHr > 0 ? fmtUsd(burnHr) + "/hr live" : "Idle"}</span>
+      </div>
+      <div class="t-big">${fmtUsd(comb.total_usd_equiv)}</div>
+      <div class="split-bar" title="Colab ${comb.colab_share_pct}% / GCloud ${comb.gcloud_share_pct}%">
+        <div class="split-colab" style="width:${Math.max(0, Math.min(100, comb.colab_share_pct || 0))}%"></div>
+        <div class="split-gcloud" style="width:${Math.max(0, Math.min(100, comb.gcloud_share_pct || 0))}%"></div>
+      </div>
+      <div class="t-sub">
+        <span>Colab ${fmtUsd(c.equiv_usd)} (${comb.colab_share_pct || 0}%)</span>
+        <span>·</span>
+        <span>GCloud ${fmtUsd(g.remaining_usd)} (${comb.gcloud_share_pct || 0}%)</span>
+      </div>
+      <div class="t-sub" style="margin-top:4px;color:var(--fg);font-weight:600;">${esc(runwayTxt)}</div>
+    </div>
+
+    <div class="t-card">
+      <div class="t-label">
+        <span>Google Colab (${esc(c.plan_name || "Pro+")})</span>
+        <span class="pill ${c.source === "live_api" ? "p-ok" : "p-dim"}">${c.source === "live_api" ? "LIVE API" : esc(c.source || "offline")}</span>
+      </div>
+      <div class="t-big" style="color:var(--colab);">${c.balance_cu != null ? fmtNum(c.balance_cu, 2) + " CU" : "—"}</div>
+      <div class="t-sub">
+        <span>≈ ${fmtUsd(c.equiv_usd)} @ ${fmtUsd(c.cu_usd_rate)}/CU</span>
+        <span>·</span>
+        <span style="color:${(c.live_burn_cu_hr || 0) > 0 ? "#fcd34d" : "var(--muted)"};font-weight:600;">${fmtNum(c.live_burn_cu_hr, 2)} CU/hr</span>
+      </div>
+      <div class="gpu-chips">${gpusHtml || `<span class="t-sub">${esc(c.account || "Run colab auth login")}</span>`}</div>
+    </div>
+
+    <div class="t-card">
+      <div class="t-label">
+        <span>Google Cloud (GCloud)</span>
+        <div style="display:flex;gap:4px;align-items:center;">
+          ${(g.bigquery_billing && g.bigquery_billing.status === "live") ? `<span class="pill p-ok">BQ LIVE</span>` : ""}
+          ${(g.auto_accrual && g.auto_accrual.enabled) ? `<span class="pill p-gcloud">AUTO</span>` : ""}
+          ${(g.console_verified && g.console_verified.verified_at) ? `<span class="pill p-purple">VERIFIED</span>` : ""}
+          <button class="btn-ghost" style="padding:1px 7px;font-size:10px;" onclick="switchTab('credits')">Edit</button>
+        </div>
+      </div>
+      <div class="t-big" style="color:var(--gcloud);">${fmtUsd(g.remaining_usd)}</div>
+      <div class="t-sub">
+        <span>${g.configured ? esc(g.balance_formula || "") : "Click Edit to enable Auto-Accrual or BigQuery Export"}</span>
+      </div>
+      <div class="t-sub" style="margin-top:5px;">
+        <span class="pill ${g.authenticated ? "p-ok" : "p-dim"}">${g.authenticated ? "gcloud: " + esc(g.account) : "gcloud CLI unsigned"}</span>
+        ${(g.auto_accrual && g.auto_accrual.enabled && g.auto_accrual.next_grant_date) ? `<span class="pill p-gcloud">+${fmtUsd(g.auto_accrual.monthly_grant_usd)} on ${esc(g.auto_accrual.next_grant_date)}</span>` : `<span class="pill p-dim">Live VMs: ${fmtUsd(g.live_vm_burn_usd_hr)}/hr</span>`}
+      </div>
+    </div>
+  `;
+  document.getElementById("treasuryStrip").innerHTML = html;
+}
+
+function renderSessions() {
+  const sessions = (state.colab && state.colab.sessions) || [];
+  const rate = (state.colab && state.colab.usage_rate_cu_hr) || 0;
+  const burnPill = document.getElementById("activeBurnNote");
+  burnPill.className = "pill " + (sessions.length > 0 ? "p-colab" : "p-ok");
+  burnPill.textContent = sessions.length > 0
+    ? `${sessions.length} active · ${fmtNum(rate, 2)} CU/hr`
+    : "0 active · 0.00 CU/hr idle";
+
+  const el = document.getElementById("sessionsList");
+  if (!sessions.length) {
+    el.innerHTML = `<div class="empty">No active Colab runtimes right now — zero compute units burning.</div>`;
+    return;
+  }
+
+  el.innerHTML = sessions.map(s => {
+    const key = `${s.host}:${s.name}`;
+    const confirming = confirmStopKey === key;
+    const pct = s.progress_pct != null ? Math.max(0, Math.min(100, Number(s.progress_pct))) : null;
+    return `
+      <div class="card live-card">
+        <div class="card-top">
+          <div class="card-title">
+            <span class="pill p-colab">● ${esc(s.hardware)}</span>
+            <span>${esc(s.name)}</span>
+            <span class="pill p-purple">${esc(s.project || "general")}</span>
+            <span class="pill p-dim">${esc(s.host || state.self_host)}</span>
+            ${s.region ? `<span class="pill p-dim">${esc(s.region)}</span>` : ""}
+          </div>
+          <div class="card-actions">
+            ${s.log_path ? `<button class="btn-ghost" onclick="openLogModal(${JSON.stringify(s.host || state.self_host).replace(/"/g, '&quot;')}, ${JSON.stringify(s.log_path).replace(/"/g, '&quot;')}, ${JSON.stringify(s.name).replace(/"/g, '&quot;')})">Tail Log</button>` : ""}
+            ${confirming
+              ? `<button class="btn-danger" onclick="executeStopSession(${JSON.stringify(s.name).replace(/"/g, '&quot;')}, ${JSON.stringify(s.host || state.self_host).replace(/"/g, '&quot;')}, ${JSON.stringify(s.config_path || '').replace(/"/g, '&quot;')})">Confirm Stop</button>
+                 <button class="btn-ghost" onclick="confirmStopKey=null;renderSessions()">Cancel</button>`
+              : `<button class="btn-danger" onclick="confirmStopKey=${JSON.stringify(key).replace(/"/g, '&quot;')};renderSessions()">Stop VM</button>`
+            }
+          </div>
+        </div>
+        <div class="card-meta">
+          <span>Endpoint: <code>${esc(s.endpoint)}</code></span>
+          <span>Shape: ${esc(s.shape)} / ${esc(s.variant)}</span>
+          <span>Est. Burn: <strong>~${fmtNum(s.est_cu_hr, 2)} CU/hr</strong> (${fmtUsd(s.est_usd_hr)}/hr)</span>
+        </div>
+        ${s.stage ? `
+          <div class="prog-wrap">
+            <div class="prog-head">
+              <span class="prog-stage">${esc(s.stage)}${s.substep ? " · " + esc(s.substep) : ""}</span>
+              <span class="prog-sub">${pct != null ? pct.toFixed(1) + "%" : "in progress"}</span>
+            </div>
+            <div class="prog-track">
+              <div class="prog-fill ${pct == null ? "indet" : ""}" style="${pct != null ? "width:" + pct + "%" : ""}"></div>
+            </div>
+          </div>
+        ` : ""}
+        ${s.last_line ? `<div class="last-line" title="${esc(s.last_line)}">${esc(s.last_line)}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+function renderRuns() {
+  const runs = state.runs || [];
+  const stFilter = document.getElementById("statusFilter").value;
+  const q = (document.getElementById("runSearch").value || "").trim().toLowerCase();
+
+  const filtered = runs.filter(r => {
+    if (hostFilter !== "all" && String(r.host || "").toLowerCase() !== hostFilter.toLowerCase()) return false;
+    if (stFilter === "live" && !(r.live || r.status === "running" || r.status === "provisioning")) return false;
+    if (stFilter === "failed" && r.status !== "failed") return false;
+    if (stFilter === "completed" && r.status !== "completed") return false;
+    if (q) {
+      const hay = `${r.project} ${r.session} ${r.title} ${r.gpu} ${r.stage} ${r.substep} ${r.host}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const el = document.getElementById("runsList");
+  if (!filtered.length) {
+    el.innerHTML = `<div class="empty">No matching Colab or GCloud runs found for current filter.</div>`;
+    return;
+  }
+
+  el.innerHTML = filtered.map(r => {
+    const isLive = Boolean(r.live || r.status === "running" || r.status === "provisioning");
+    const isErr = r.status === "failed";
+    const isDone = r.status === "completed";
+    const pct = r.progress_pct != null ? Math.max(0, Math.min(100, Number(r.progress_pct))) : null;
+    const expanded = expandedRunIds.has(r.id);
+    const fillCls = isDone ? "done" : (isErr ? "err" : (pct == null && isLive ? "indet" : ""));
+    const canOpenLocal = String(r.host || "").toLowerCase() === String(state.self_host || "").toLowerCase();
+
+    return `
+      <div class="card ${isLive ? "live-card" : (isErr ? "err-card" : "")}">
+        <div class="card-top">
+          <div class="card-title">
+            ${statusPill(r.status, isLive)}
+            <span>${esc(r.session)}</span>
+            <span class="pill p-purple">${esc(r.project)}</span>
+            <span class="pill p-dim">${esc(r.host)}</span>
+            ${r.gpu ? `<span class="pill p-colab">${esc(r.gpu)}</span>` : ""}
+            ${r.pid ? `<span class="pill p-dim">PID ${esc(r.pid)}</span>` : ""}
+          </div>
+          <div class="card-actions">
+            <span class="pill p-dim">${fmtRel(r.updated_at)}</span>
+            <button class="btn-ghost" onclick="toggleRunTail(${JSON.stringify(r.id).replace(/"/g, '&quot;')})">${expanded ? "Hide Preview" : "Preview"}</button>
+            ${r.log_path ? `<button class="btn-ghost" onclick="openLogModal(${JSON.stringify(r.host).replace(/"/g, '&quot;')}, ${JSON.stringify(r.log_path).replace(/"/g, '&quot;')}, ${JSON.stringify(r.project + ' / ' + r.session).replace(/"/g, '&quot;')})">Full Tail</button>` : ""}
+            ${(r.log_path && canOpenLocal) ? `<button class="btn-ghost" onclick="openLocalFile(${JSON.stringify(r.log_path).replace(/"/g, '&quot;')})">Open</button>` : ""}
+          </div>
+        </div>
+        <div class="prog-wrap">
+          <div class="prog-head">
+            <span class="prog-stage">${esc(r.stage || r.status)}${r.substep ? " · " + esc(r.substep) : ""}</span>
+            <span class="prog-sub">${pct != null ? pct.toFixed(1) + "%" : (isLive ? "streaming…" : "")}</span>
+          </div>
+          <div class="prog-track">
+            <div class="prog-fill ${fillCls}" style="${pct != null ? "width:" + pct + "%" : (isDone ? "width:100%" : "")}"></div>
+          </div>
+        </div>
+        ${r.last_error ? `<div class="err-box">${esc(r.last_error)}</div>` : (r.last_line ? `<div class="last-line" title="${esc(r.last_line)}">${esc(r.last_line)}</div>` : "")}
+        ${expanded ? `<div class="inline-tail">${esc((r.tail || []).join("\n") || "(empty log)")}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+function toggleRunTail(id) {
+  if (expandedRunIds.has(id)) expandedRunIds.delete(id);
+  else expandedRunIds.add(id);
+  renderRuns();
+  reportSize();
+}
+
+function renderGCloud() {
+  const g = state.gcloud || {};
+  const el = document.getElementById("gcloudContent");
+
+  if (!g.authenticated) {
+    const setupCmd = g.setup_hint || "gcloud auth login --no-launch-browser && gcloud config set project <PROJECT_ID>";
+    el.innerHTML = `
+      <div class="card">
+        <div class="card-top">
+          <div class="card-title">Google Cloud CLI Ready — Sign In to Stream Live VMs &amp; Cloud Run</div>
+          <span class="pill p-dim">${g.installed ? "CLI Installed" : "CLI Not Found"}</span>
+        </div>
+        <p style="margin:4px 0 9px 0;color:var(--muted);">
+          Once authenticated on your local machine or any configured Peer Mesh host, this tab automatically streams live Compute Engine Spot/GPU VMs, estimated hourly USD burn, Cloud Run Jobs, and billing accounts.
+        </p>
+        <div class="code-box">
+          <span>${esc(setupCmd)}</span>
+          <button class="btn-ghost" onclick="copyText(${JSON.stringify(setupCmd).replace(/"/g, '&quot;')}, this)">Copy Command</button>
+        </div>
+        <p style="margin:8px 0 0 0;font-size:11px;color:var(--muted);">
+          Tip: On Windows, <code>--no-launch-browser</code> prevents Chrome profile lockfile conflicts when running from terminal shells. Your manual GCloud credits in the <strong>Credits &amp; Runway</strong> tab still combine live with Colab CUs right now.
+        </p>
+      </div>
+    `;
+    return;
+  }
+
+  const vms = g.vms || [];
+  const jobs = g.cloud_run_jobs || [];
+  const bills = g.billing_accounts || [];
+  const openBills = bills.filter(b => b.open);
+  const closedCount = bills.length - openBills.length;
+
+  el.innerHTML = `
+    <div class="card" style="margin-bottom:10px;">
+      <div class="card-top">
+        <div class="card-title">GCloud Account &amp; Project</div>
+        <span class="pill p-ok">Authenticated (${esc(g.host || state.self_host)})</span>
+      </div>
+      <div class="card-meta">
+        <span>Account: <strong>${esc(g.account)}</strong></span>
+        <span>Project: <strong>${esc(g.project || "unset")}</strong></span>
+        ${g.region ? `<span>Region: ${esc(g.region)}</span>` : ""}
+        <span>Live VM Burn: <strong>${fmtUsd(g.live_vm_burn_usd_hr)}/hr</strong></span>
+      </div>
+      ${openBills.length ? `<div class="card-meta">Active Billing Accounts: ${openBills.map(b => `<span class="pill p-ok">${esc(b.displayName || b.name)}</span>`).join(" ")}${closedCount > 0 ? ` <span class="pill p-dim">+${closedCount} closed</span>` : ""}</div>` : ""}
+    </div>
+
+    <div class="section-hdr"><span class="section-title">Compute Engine VMs (${vms.length})</span></div>
+    ${vms.length ? `
+      <div class="card" style="overflow-x:auto;margin-bottom:10px;">
+        <table>
+          <thead><tr><th>VM</th><th>Zone</th><th>Machine</th><th>Model</th><th>GPUs</th><th>Status</th><th>Est. $/hr</th></tr></thead>
+          <tbody>
+            ${vms.map(v => `
+              <tr>
+                <td><strong>${esc(v.name)}</strong></td>
+                <td>${esc(v.zone)}</td>
+                <td><code>${esc(v.machine_type)}</code></td>
+                <td><span class="pill ${v.provisioning === "SPOT" ? "p-gcloud" : "p-dim"}">${esc(v.provisioning)}</span></td>
+                <td>${esc((v.accelerators || []).join(", ") || "—")}</td>
+                <td>${statusPill(v.status === "RUNNING" ? "running" : v.status, v.status === "RUNNING")}</td>
+                <td>${fmtUsd(v.est_usd_hr)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    ` : `<div class="empty" style="margin-bottom:10px;">No Compute Engine VMs found in project <code>${esc(g.project || "default")}</code>.</div>`}
+
+    <div class="section-hdr"><span class="section-title">Cloud Run Jobs (${jobs.length})</span></div>
+    ${jobs.length ? `
+      <div class="card" style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Job</th><th>Region</th><th>Executions</th><th>Latest Status</th><th>Updated</th></tr></thead>
+          <tbody>
+            ${jobs.map(j => `
+              <tr>
+                <td><strong>${esc(j.name)}</strong></td>
+                <td>${esc(j.region)}</td>
+                <td>${esc(j.execution_count)}</td>
+                <td>${statusPill(j.latest_status || "idle", false)}</td>
+                <td>${fmtRel(j.updated_at)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    ` : `<div class="empty">No Cloud Run jobs found in project <code>${esc(g.project || "default")}</code>.</div>`}
+  `;
+}
+
+function renderEvents() {
+  const evs = state.events || [];
+  document.getElementById("evCountNote").textContent = evs.length + " events";
+  const el = document.getElementById("eventsList");
+  if (!evs.length) {
+    el.innerHTML = `<div class="empty">No cloud events recorded yet. Push a project run or use <code>cloud_emit_event</code>.</div>`;
+    return;
+  }
+  el.innerHTML = evs.map(e => `
+    <div class="card">
+      <div class="card-top">
+        <div class="card-title">
+          ${statusPill(e.status, e.status === "running" || e.status === "provisioning")}
+          <span class="pill ${e.platform === "gcloud" ? "p-gcloud" : "p-colab"}">${esc(e.platform || "colab")}</span>
+          <span class="pill p-purple">${esc(e.project || "general")}</span>
+          <span style="font-size:12px;">${esc(e.title)}</span>
+        </div>
+        <div class="card-actions">
+          <span class="pill p-dim">${esc(e.host || "")}</span>
+          <span class="pill p-dim">${fmtRel(e.timestamp)}</span>
+        </div>
+      </div>
+      ${e.detail ? `<div class="last-line" title="${esc(e.detail)}">${esc(e.detail)}</div>` : ""}
+    </div>
+  `).join("");
+}
+
+function renderCreditsTab(fillInputs) {
+  const tr = state.treasury || {};
+  const c = tr.colab || {};
+  const g = tr.gcloud || {};
+  const acc = g.auto_accrual || {};
+  const bq = g.bigquery_billing || {};
+  const cv = g.console_verified || {};
+
+  // Console-verified credit line items card
+  const cvCard = document.getElementById("consoleVerifiedCard");
+  if (cv.verified_at && ((cv.credits && cv.credits.length) || cv.total_remaining_usd != null)) {
+    cvCard.style.display = "";
+    const rows = cv.credits || [];
+    cvCard.innerHTML = `
+      <div class="card-top">
+        <div class="card-title">Cloud Console Verified Credits ${cv.account_id ? `<span class="pill p-dim">${esc(cv.account_id)}</span>` : ""}</div>
+        <span class="pill p-ok">Verified ${fmtRel(cv.verified_at)}</span>
+      </div>
+      ${rows.length ? `
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Credit Name</th><th>Type</th><th>Original</th><th>Remaining</th><th>Expires</th></tr></thead>
+            <tbody>
+              ${rows.map(cr => `
+                <tr>
+                  <td><strong>${esc(cr.name)}</strong></td>
+                  <td><span class="pill p-gcloud">${esc(cr.type || "Credit")}</span></td>
+                  <td>${cr.original_usd != null ? fmtUsd(cr.original_usd) : "—"}</td>
+                  <td><strong>${fmtUsd(cr.remaining_usd)}</strong></td>
+                  <td>${esc(cr.expires_at || "—")}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      ` : `<div class="t-sub">Verified Remaining Total: <strong>${fmtUsd(cv.total_remaining_usd)}</strong></div>`}
+    `;
+  } else {
+    cvCard.style.display = "none";
+  }
+
+  if (fillInputs) {
+    document.getElementById("cfgAccrualEnabled").checked = Boolean(acc.enabled);
+    document.getElementById("cfgAccrualUsd").value = acc.monthly_grant_usd ?? 100;
+    document.getElementById("cfgAccrualStart").value = acc.start_date || new Date().toISOString().slice(0, 10);
+    document.getElementById("cfgAccrualDay").value = acc.grant_day_of_month ?? 1;
+    document.getElementById("cfgAccrualExp").value = acc.expiry_months ?? 12;
+
+    document.getElementById("cfgBqEnabled").checked = Boolean(bq.enabled);
+    document.getElementById("cfgBqProject").value = bq.project_id || g.project || "";
+    document.getElementById("cfgBqDataset").value = bq.dataset || "";
+    document.getElementById("cfgBqTable").value = bq.table || "";
+    document.getElementById("cfgBqInterval").value = bq.refresh_interval_min ?? 15;
+
+    document.getElementById("cfgGMonthly").value = g.monthly_ai_ultra_credit_usd ?? 0;
+    document.getElementById("cfgGPromo").value = g.promo_trial_credit_usd ?? 0;
+    document.getElementById("cfgGMtd").value = g.manual_mtd_spend_usd ?? 0;
+    document.getElementById("cfgCuRate").value = c.cu_usd_rate ?? 0.10;
+    document.getElementById("cfgCuGrant").value = c.monthly_cu_grant ?? 2000;
+    document.getElementById("cfgProject").value = g.project || "";
+    document.getElementById("cfgNotes").value = g.notes || "";
+  }
+
+  const accPill = document.getElementById("accrualLivePill");
+  accPill.className = "pill " + (acc.enabled ? "p-ok" : "p-dim");
+  accPill.textContent = acc.enabled
+    ? `Active · ${acc.active_tranches_count || 0} tranche(s) = ${fmtUsd(acc.accrued_active_usd)}`
+    : "Off";
+  document.getElementById("accrualPreview").textContent = acc.enabled
+    ? `Next automatic +${fmtUsd(acc.monthly_grant_usd)} grant on ${acc.next_grant_date} (in ${acc.days_until_next_grant}d)${acc.next_expiry_date ? " · oldest active tranche expires " + acc.next_expiry_date : ""}`
+    : "Turn on to auto-accrue monthly Google AI Ultra / Developer Program credits (stacks up to 12 months).";
+
+  const bqPill = document.getElementById("bqStatusPill");
+  const bqSt = String(bq.status || "disabled");
+  bqPill.className = "pill " + (bqSt === "live" ? "p-ok" : (bqSt === "error" ? "p-err" : (bqSt === "awaiting_first_export" ? "p-gcloud" : (bqSt === "disabled" ? "p-dim" : "p-colab"))));
+  bqPill.textContent = bqSt === "live" ? `LIVE · ${bq.table_fqn}` : (bqSt === "awaiting_first_export" ? "DATASET READY · AWAITING 1ST EXPORT" : bqSt.toUpperCase());
+  document.getElementById("bqSummaryLine").textContent = bqSt === "live"
+    ? `MTD Gross ${fmtUsd(bq.mtd_gross_usd)} · Credits Applied -${fmtUsd(bq.mtd_credits_applied_usd)} · Net ${fmtUsd(bq.mtd_net_usd)} · Lookback Promo Used ${fmtUsd(bq.total_promo_credits_used_usd)}`
+    : (bq.error || "Enable Billing -> Billing export -> BigQuery export in Cloud Console to auto-deduct real GCP spend.");
+
+  const bqBrk = document.getElementById("bqBreakdownWrap");
+  if (bq.credit_breakdown && bq.credit_breakdown.length) {
+    bqBrk.innerHTML = `
+      <table>
+        <thead><tr><th>BigQuery Credit Line</th><th>Type</th><th>Used (${esc(bq.lookback_months || 12)}mo)</th><th>Last Invoice</th></tr></thead>
+        <tbody>
+          ${bq.credit_breakdown.map(r => `
+            <tr>
+              <td>${esc(r.name)}</td>
+              <td><span class="pill p-dim">${esc(r.type)}</span></td>
+              <td>-${fmtUsd(r.used_usd)}</td>
+              <td>${esc(r.last_month)}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    `;
+  } else {
+    bqBrk.innerHTML = "";
+  }
+
+  document.getElementById("runwayBasis").textContent =
+    c.balance_cu != null ? `Live balance: ${fmtNum(c.balance_cu, 2)} CU` : "No live CU balance";
+
+  const rows = c.runway_by_gpu || [];
+  const maxHrs = Math.max(1, ...rows.filter(r => r.key !== "CPU").map(r => Number(r.hours_remaining || 0)));
+  document.getElementById("runwayTableBody").innerHTML = rows.map(r => {
+    const barPct = r.key === "CPU" ? 100 : Math.min(100, Math.round((Number(r.hours_remaining || 0) / maxHrs) * 100));
+    return `
+      <tr>
+        <td><strong>${esc(r.label)}</strong> ${r.eligible ? "" : `<span class="pill p-dim">ineligible</span>`}</td>
+        <td>${fmtNum(r.cu_hr, 2)}</td>
+        <td>${fmtUsd(r.usd_hr)}</td>
+        <td><strong>${fmtNum(r.hours_remaining, 1)} h</strong></td>
+        <td>
+          <div class="prog-track"><div class="prog-fill" style="width:${barPct}%"></div></div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+for (const id of [
+  "cfgAccrualEnabled", "cfgAccrualUsd", "cfgAccrualStart", "cfgAccrualDay", "cfgAccrualExp",
+  "cfgBqEnabled", "cfgBqProject", "cfgBqDataset", "cfgBqTable", "cfgBqInterval",
+  "cfgGMonthly", "cfgGPromo", "cfgGMtd", "cfgCuRate", "cfgCuGrant", "cfgProject", "cfgNotes"
+]) {
+  document.getElementById(id).addEventListener("input", () => { creditsFormDirty = true; });
+  document.getElementById(id).addEventListener("change", () => { creditsFormDirty = true; });
+}
+
+function applyAutoAccrualPreset(usd, startDate, day) {
+  const now = new Date();
+  const defStart = startDate || now.toISOString().slice(0, 10);
+  const defDay = day || Math.min(28, now.getDate());
+  document.getElementById("cfgAccrualEnabled").checked = true;
+  document.getElementById("cfgAccrualUsd").value = usd;
+  document.getElementById("cfgAccrualStart").value = defStart;
+  document.getElementById("cfgAccrualDay").value = defDay;
+  document.getElementById("cfgAccrualExp").value = 12;
+  creditsFormDirty = true;
+}
+
+function applyPreset(monthly, promo) {
+  if (monthly !== null) document.getElementById("cfgGMonthly").value = monthly;
+  if (promo !== null) document.getElementById("cfgGPromo").value = promo;
+  creditsFormDirty = true;
+}
+
+async function saveCreditsForm() {
+  showToast("cfgToast", true, "Saving & syncing across configured peers…");
+  try {
+    const args = {
+      auto_accrual_enabled: document.getElementById("cfgAccrualEnabled").checked,
+      auto_accrual_monthly_usd: Number(document.getElementById("cfgAccrualUsd").value || 0),
+      auto_accrual_start_date: document.getElementById("cfgAccrualStart").value.trim(),
+      auto_accrual_grant_day: Number(document.getElementById("cfgAccrualDay").value || 1),
+      auto_accrual_expiry_months: Number(document.getElementById("cfgAccrualExp").value || 12),
+      bq_enabled: document.getElementById("cfgBqEnabled").checked,
+      bq_project_id: document.getElementById("cfgBqProject").value.trim(),
+      bq_dataset: document.getElementById("cfgBqDataset").value.trim(),
+      bq_table: document.getElementById("cfgBqTable").value.trim(),
+      bq_refresh_interval_min: Number(document.getElementById("cfgBqInterval").value || 15),
+      monthly_ai_ultra_credit_usd: Number(document.getElementById("cfgGMonthly").value || 0),
+      promo_trial_credit_usd: Number(document.getElementById("cfgGPromo").value || 0),
+      manual_mtd_spend_usd: Number(document.getElementById("cfgGMtd").value || 0),
+      cu_usd_rate: Number(document.getElementById("cfgCuRate").value || 0.10),
+      monthly_cu_grant: Number(document.getElementById("cfgCuGrant").value || 2000),
+      billing_project_id: document.getElementById("cfgProject").value.trim(),
+      notes: document.getElementById("cfgNotes").value.trim(),
+    };
+    const res = await rpcSend("tools/call", { name: "cloud_configure_credits", arguments: args });
+    const d = (res && res.structuredContent) || {};
+    creditsFormDirty = false;
+    if (d.ok) {
+      showToast("cfgToast", true, d.peer_synced ? "Saved & mirrored to peer machine ✓" : "Saved locally ✓");
+      await refreshNow(true);
+    } else {
+      showToast("cfgToast", false, d.error || "Failed to save credits");
+    }
+  } catch (e) {
+    showToast("cfgToast", false, String(e.message || e));
+  }
+}
+
+async function submitEvent() {
+  const project = document.getElementById("evProject").value.trim() || "general";
+  const title = document.getElementById("evTitle").value.trim();
+  if (!title) { showToast("evToast", false, "Enter an event headline."); return; }
+  const pctVal = document.getElementById("evPct").value.trim();
+  const args = {
+    project,
+    title,
+    platform: document.getElementById("evPlatform").value,
+    status: document.getElementById("evStatus").value,
+    session: document.getElementById("evSession").value.trim(),
+    stage: document.getElementById("evStage").value.trim(),
+    detail: document.getElementById("evDetail").value.trim(),
+  };
+  if (pctVal !== "") args.progress_pct = Number(pctVal);
+
+  try {
+    const res = await rpcSend("tools/call", { name: "cloud_emit_event", arguments: args });
+    const d = (res && res.structuredContent) || {};
+    if (d.ok) {
+      showToast("evToast", true, "Pushed event to live feed ✓");
+      document.getElementById("evTitle").value = "";
+      document.getElementById("evDetail").value = "";
+      await refreshNow(true);
+    } else {
+      showToast("evToast", false, d.error || "Failed to push event");
+    }
+  } catch (e) {
+    showToast("evToast", false, String(e.message || e));
+  }
+}
+
+async function executeStopSession(session, host, configPath) {
+  confirmStopKey = null;
+  renderSessions();
+  try {
+    await rpcSend("tools/call", {
+      name: "cloud_stop_session",
+      arguments: { session, host, config_path: configPath }
+    });
+    await refreshNow(true);
+  } catch (e) {
+    alert("Failed to stop session: " + (e.message || e));
+  }
+}
+
+async function openLogModal(host, path, label) {
+  modalLogTarget = { host, path, label };
+  document.getElementById("logModalTitle").textContent = label || path;
+  document.getElementById("logModalMeta").textContent = `${host} · ${path}`;
+  document.getElementById("logModalBody").textContent = "Fetching live log tail…";
+  document.getElementById("logModal").classList.add("open");
+  await reloadModalLog();
+}
+
+async function reloadModalLog() {
+  if (!modalLogTarget) return;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "cloud_run_log",
+      arguments: { host: modalLogTarget.host, path: modalLogTarget.path, lines: 180 }
+    });
+    const d = (res && res.structuredContent) || {};
+    const body = document.getElementById("logModalBody");
+    if (d.ok) {
+      document.getElementById("logModalMeta").textContent =
+        `${d.host} · ${d.path} · updated ${fmtRel(d.updated_at)}`;
+      body.textContent = (d.lines || []).join("\n") || "(empty log)";
+      body.scrollTop = body.scrollHeight;
+    } else {
+      body.textContent = "Error: " + (d.error || "Unable to read log");
+    }
+  } catch (e) {
+    document.getElementById("logModalBody").textContent = "Error: " + String(e.message || e);
+  }
+}
+
+function copyModalLog(btn) {
+  copyText(document.getElementById("logModalBody").textContent, btn);
+}
+
+function closeLogModal() {
+  document.getElementById("logModal").classList.remove("open");
+}
+
+async function refreshNow(force) {
+  const btn = document.getElementById("btnRefresh");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "cloud_hub_snapshot",
+      arguments: { force: Boolean(force), include_peers: true }
+    });
+    if (res && res.structuredContent) hydrate(res.structuredContent);
+  } catch (e) {
+    document.getElementById("lastSyncText").textContent = "Refresh error: " + String(e.message || e);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function schedulePoll() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  const ms = Number(document.getElementById("pollSelect").value || 0);
+  if (ms > 0) {
+    pollTimer = setInterval(() => { refreshNow(false); }, ms);
+  }
+}
+
+document.getElementById("pollSelect").addEventListener("change", schedulePoll);
+
+(async () => {
+  try {
+    const init = await rpcSend("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Colab & GCloud Mission Control", version: "1.1.0" },
+      appCapabilities: {}
+    });
+    if (init && init.hostContext) applyStyles(init.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+    await refreshNow(false);
+    schedulePoll();
+  } catch (e) {
+    document.getElementById("lastSyncText").textContent = "Init error: " + String(e.message || e);
+  }
+})();
+</script>
+</body>
+</html>

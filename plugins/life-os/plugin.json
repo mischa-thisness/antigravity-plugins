@@ -1,0 +1,18 @@
+{
+  "name": "life-os",
+  "displayName": "Life OS — Real-Life Command Center",
+  "version": "2.1.0",
+  "description": "Cross-platform (macOS, Windows & Linux) personal Life OS, Autonomous Agent Action Engine & Multi-Channel Inbox Zero Auto-Cleaner. Interactive 8-tab sidebar MCP App where every real-life to-do is 1-click actionable by live streaming agents, plus lossless Action-Only Inbox Auto-Clean across Gmail, Fastmail & Beeper Texts with 1-click Undo, VIP Whitelists, FTS5 archive, Life Vault, and lossless peer-to-peer CRDT sync.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open my Life OS dashboard and show what needs attention right now",
+    "Run a full delta sync across Gmail, Fastmail, Google Drive, Beeper texts, and Calendar and update my Life OS action items",
+    "Search across all my ingested emails, texts, and Google Drive files for ...",
+    "Add a real-life action item to Life OS and sync it to my other machine"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

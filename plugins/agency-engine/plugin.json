@@ -1,0 +1,17 @@
+{
+  "name": "agency-engine",
+  "displayName": "Autonomous Agency & Routines",
+  "version": "1.0.0",
+  "description": "Grok-style reusable Routines ('Teach-a-Task'), Hermes-style trajectory mining & self-evolving skills, adversarial multi-agent Council, Chief-of-Staff agent, and Sovereign Safety Guard.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Turn our recent workflow into a reusable parameterized Routine",
+    "Run /council to stress-test an architecture or strategic decision with 3 specialist agents",
+    "Run /evolve to mine recent conversation transcripts for reusable skills and lessons"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

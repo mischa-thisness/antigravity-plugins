@@ -1,0 +1,37 @@
+# Runtime environments & dependency caches
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local databases, caches & logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+*.bak
+*.tmp
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets, keys & local configs (NEVER commit)
+*token*
+*secret*
+*.pem
+*.key
+id_ed25519*
+adbkey*
+.env
+.env.*
+!.env.example
+config.json
+config.env
+!*.example.json
+!*.example.env

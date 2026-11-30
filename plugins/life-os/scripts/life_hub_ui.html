@@ -1,0 +1,2311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Life OS — Autonomous Real-Life Command Center</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b0f17);
+    --surface: var(--color-background-secondary, #121826);
+    --surface2: var(--color-background-tertiary, #1a2234);
+    --fg: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --border: var(--color-border-primary, rgba(148,163,184,0.22));
+    --accent: #6366f1;
+    --accent2: #8b5cf6;
+    --accent-soft: rgba(99,102,241,0.16);
+    --sky: #38bdf8;
+    --sky-soft: rgba(56,189,248,0.14);
+    --ok: #10b981;
+    --ok-soft: rgba(16,185,129,0.15);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245,158,11,0.16);
+    --danger: #ef4444;
+    --danger-soft: rgba(239,68,68,0.17);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 13.5px;
+    line-height: 1.48;
+  }
+
+  /* Top Header */
+  .hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .brand-title { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; }
+  .pulse-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px rgba(16,185,129,0.7); display: inline-block; }
+  .pulse-dot.running { background: var(--accent); box-shadow: 0 0 10px rgba(99,102,241,0.9); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: 0.55; } }
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .spin { display: inline-block; animation: spin 1.1s linear infinite; }
+
+  .chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--border); color: var(--muted); font-weight: 600; }
+  .chip.host { background: var(--accent-soft); color: #a5b4fc; border-color: rgba(99,102,241,0.35); }
+  .chip.live { background: rgba(99,102,241,0.22); color: #c7d2fe; border-color: rgba(99,102,241,0.55); cursor: pointer; }
+
+  .hdr-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 7px;
+    cursor: pointer;
+    padding: 6px 11px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    color: var(--fg);
+    transition: all 0.12s;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  button:hover { border-color: rgba(148,163,184,0.5); filter: brightness(1.08); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-agent {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-color: rgba(139,92,246,0.7);
+    color: #fff;
+    box-shadow: 0 2px 10px rgba(99,102,241,0.28);
+  }
+  .btn-agent:hover { filter: brightness(1.12); box-shadow: 0 3px 14px rgba(99,102,241,0.45); }
+  .btn-agent-high {
+    background: linear-gradient(135deg, #059669, #0d9488);
+    border-color: rgba(16,185,129,0.75);
+    color: #fff;
+    box-shadow: 0 2px 10px rgba(16,185,129,0.25);
+  }
+  .btn-agent-high:hover { filter: brightness(1.12); box-shadow: 0 3px 14px rgba(16,185,129,0.45); }
+  .btn-ok { background: var(--ok-soft); border-color: rgba(16,185,129,0.4); color: #34d399; }
+  .btn-warn { background: var(--warn-soft); border-color: rgba(245,158,11,0.4); color: #fbbf24; }
+  .btn-danger { background: var(--danger-soft); border-color: rgba(239,68,68,0.4); color: #f87171; }
+  .btn-ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+  .btn-ghost:hover { color: var(--fg); }
+  .btn-sm { padding: 4px 8px; font-size: 11.5px; }
+  .btn-xs { padding: 3px 7px; font-size: 11px; }
+
+  /* Split button + Playbook Popover */
+  .split-wrap { position: relative; display: inline-flex; }
+  .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+  .split-caret {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left: 1px solid rgba(255,255,255,0.25);
+    padding: 4px 7px;
+  }
+  .pb-menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 5px);
+    min-width: 270px;
+    z-index: 45;
+    background: var(--surface);
+    border: 1px solid rgba(99,102,241,0.45);
+    border-radius: 10px;
+    padding: 5px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.55);
+  }
+  .pb-menu.open { display: block; }
+  .pb-item {
+    width: 100%;
+    text-align: left;
+    justify-content: flex-start;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 7px 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    border-radius: 7px;
+    color: var(--fg);
+  }
+  .pb-item:hover { background: var(--surface2); border-color: var(--border); filter: none; }
+  .pb-item-title { font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .pb-item-desc { font-size: 11px; color: var(--muted); font-weight: 400; }
+  .pb-sep { height: 1px; background: var(--border); margin: 4px 2px; }
+
+  /* Sync Health Ribbon */
+  .sync-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 7px 11px;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .sync-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--border); }
+  .sdot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  .sdot.ok { background: var(--ok); }
+  .sdot.warn { background: var(--warn); }
+  .sdot.err { background: var(--danger); }
+  .sdot.off { background: #64748b; }
+
+  /* Live Autopilot Banner */
+  .autopilot-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    background: linear-gradient(135deg, rgba(99,102,241,0.14), rgba(16,185,129,0.08));
+    border: 1px solid rgba(99,102,241,0.38);
+    border-radius: 10px;
+    padding: 9px 13px;
+    margin-bottom: 12px;
+  }
+  .autopilot-left { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .autopilot-right { display: flex; gap: 7px; flex-wrap: wrap; }
+
+  /* KPI Grid */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 9px; margin-bottom: 13px; }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.12s, transform 0.1s;
+  }
+  .kpi:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .kpi.alert { border-color: rgba(239,68,68,0.5); background: linear-gradient(135deg, rgba(239,68,68,0.12), var(--surface)); }
+  .kpi.active-agent { border-color: rgba(99,102,241,0.65); background: linear-gradient(135deg, rgba(99,102,241,0.18), var(--surface)); }
+  .kpi-lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 700; }
+  .kpi-val { font-size: 22px; font-weight: 800; margin: 2px 0; color: var(--fg); }
+  .kpi.alert .kpi-val { color: #f87171; }
+  .kpi.active-agent .kpi-val { color: #a5b4fc; }
+  .kpi-sub { font-size: 11.5px; color: var(--muted); }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  .tab {
+    padding: 7px 13px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tab-count { margin-left: 4px; font-size: 11px; opacity: 0.9; padding: 1px 6px; border-radius: 999px; background: rgba(0,0,0,0.22); }
+  .tab-count.live-cnt { background: rgba(16,185,129,0.35); color: #6ee7b7; }
+
+  /* Layout & Cards */
+  .panel { display: none; }
+  .panel.active { display: block; }
+  .sec-hdr { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 8px; gap: 8px; flex-wrap: wrap; }
+  .sec-title { font-size: 13.5px; font-weight: 800; letter-spacing: 0.01em; margin: 0; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 13px;
+    margin-bottom: 9px;
+  }
+  .card.p0 { border-left: 3.5px solid var(--danger); }
+  .card.p1 { border-left: 3.5px solid var(--warn); }
+  .card.p2 { border-left: 3.5px solid var(--sky); }
+  .card.p3 { border-left: 3.5px solid #64748b; }
+  .card.done { opacity: 0.62; border-left: 3.5px solid var(--ok); }
+  .card.agent-running { border-color: rgba(99,102,241,0.6); box-shadow: 0 0 0 1px rgba(99,102,241,0.25); }
+
+  .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .row-main { flex: 1; min-width: 240px; }
+  .row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+  .title-line { display: flex; align-items: center; gap: 7px; }
+  .sel-chk { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+  .item-title { font-weight: 700; font-size: 13.5px; color: var(--fg); }
+  .item-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .next-step { font-size: 12.2px; color: var(--fg); background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; margin-top: 7px; }
+  .meta { font-size: 11.8px; color: var(--muted); margin-top: 5px; }
+
+  .pills { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+  .pill { font-size: 10.8px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--border); color: var(--muted); }
+  .pill.crit { background: var(--danger-soft); color: #fca5a5; border-color: rgba(239,68,68,0.4); }
+  .pill.high { background: var(--warn-soft); color: #fcd34d; border-color: rgba(245,158,11,0.4); }
+  .pill.ok { background: var(--ok-soft); color: #6ee7b7; border-color: rgba(16,185,129,0.4); }
+  .pill.info { background: var(--sky-soft); color: #7dd3fc; border-color: rgba(56,189,248,0.35); }
+  .pill.accent { background: var(--accent-soft); color: #c7d2fe; border-color: rgba(99,102,241,0.4); }
+
+  /* Inline Agent Run Drawer inside To-Do & Runs Cards */
+  .run-strip {
+    margin-top: 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface2);
+    overflow: hidden;
+  }
+  .run-strip.st-running, .run-strip.st-queued { border-color: rgba(99,102,241,0.55); background: rgba(99,102,241,0.10); }
+  .run-strip.st-needs_input { border-color: rgba(245,158,11,0.55); background: rgba(245,158,11,0.09); }
+  .run-strip.st-completed { border-color: rgba(16,185,129,0.45); background: rgba(16,185,129,0.08); }
+  .run-strip.st-failed { border-color: rgba(239,68,68,0.5); background: rgba(239,68,68,0.09); }
+  .run-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    cursor: pointer;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .run-hdr-left { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 200px; }
+  .run-body {
+    padding: 10px 11px;
+    border-top: 1px solid var(--border);
+    background: rgba(2,6,23,0.28);
+    font-size: 12.2px;
+  }
+  .step-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+  .step-row { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); }
+  .step-row.active { color: #c7d2fe; font-weight: 600; }
+  .step-ts { font-family: var(--mono); font-size: 10.5px; opacity: 0.7; }
+  .handoff-box {
+    background: rgba(245,158,11,0.13);
+    border: 1px solid rgba(245,158,11,0.45);
+    border-radius: 7px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    color: var(--fg);
+  }
+  .handoff-title { font-size: 11.5px; font-weight: 800; color: #fcd34d; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+  .md-out {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 11px;
+    max-height: 360px;
+    overflow-y: auto;
+    line-height: 1.52;
+  }
+  .md-out h2, .md-out h3 { font-size: 12.5px; margin: 8px 0 4px; color: #c7d2fe; }
+  .md-out h2:first-child, .md-out h3:first-child { margin-top: 0; }
+  .md-out ul { margin: 4px 0 6px 18px; padding: 0; }
+  .md-out li { margin-bottom: 3px; }
+  .md-out code { font-family: var(--mono); font-size: 11.5px; background: var(--surface2); padding: 1px 4px; border-radius: 4px; }
+  .md-out a { color: var(--sky); }
+  .followup-row { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; align-items: center; }
+  .followup-row input { flex: 1; min-width: 210px; }
+
+  /* Filter Toolbar & Batch Bar */
+  .filters { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 11px; align-items: center; }
+  .batch-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    margin-bottom: 10px;
+    border-radius: 9px;
+    background: rgba(99,102,241,0.16);
+    border: 1px solid rgba(99,102,241,0.5);
+  }
+  .batch-bar.show { display: flex; }
+
+  input[type="text"], input[type="date"], input[type="number"], select, textarea {
+    background: var(--surface);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 10px;
+    font-family: inherit;
+    font-size: 12.5px;
+  }
+  input[type="text"]:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  .grow { flex: 1; min-width: 190px; }
+
+  /* Modals */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(2,6,23,0.74);
+    display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    width: 100%;
+    max-width: 540px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+  }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .form-full { grid-column: 1 / -1; }
+  .field-lbl { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 3px; text-transform: uppercase; }
+  .modal input, .modal select, .modal textarea { width: 100%; }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 16px; right: 16px; z-index: 60;
+    background: #1e293b; color: #f8fafc; border: 1px solid var(--accent);
+    border-radius: 9px; padding: 9px 14px; font-size: 12.5px; font-weight: 600;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35); display: none; max-width: 420px;
+  }
+  .toast.show { display: block; }
+  .empty { text-align: center; padding: 26px; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px; }
+  .ref-link { font-size: 11.5px; color: var(--sky); cursor: pointer; text-decoration: underline; margin-right: 10px; background: none; border: none; padding: 0; display: inline; }
+
+  /* Inbox Cleaner Controls */
+  .cln-deck {
+    background: linear-gradient(135deg, rgba(16,185,129,0.11), rgba(99,102,241,0.11));
+    border: 1px solid rgba(16,185,129,0.38);
+    border-radius: 11px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .cln-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .cln-settings { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; }
+  .cln-toggle {
+    padding: 5px 11px; border-radius: 999px; font-weight: 700; font-size: 12px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface2); color: var(--muted);
+  }
+  .cln-toggle.on { background: var(--ok-soft); border-color: rgba(16,185,129,0.6); color: #34d399; }
+  .ch-chk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); cursor: pointer; font-size: 11.5px; }
+  .rule-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; font-size: 11.5px; margin: 3px 4px 3px 0; background: var(--surface2); border: 1px solid var(--border); }
+  .rule-chip.vip { border-color: rgba(16,185,129,0.45); color: #6ee7b7; background: var(--ok-soft); }
+  .rule-chip.always { border-color: rgba(245,158,11,0.45); color: #fcd34d; background: var(--warn-soft); }
+  .rule-x { background: none; border: none; color: inherit; cursor: pointer; padding: 0 2px; font-size: 12px; opacity: 0.75; }
+  .rule-x:hover { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div class="hdr">
+  <div class="brand">
+    <div class="brand-title"><span class="pulse-dot" id="hdrDot"></span> Life OS <span style="font-weight:500;color:var(--muted);font-size:13px;">Autonomous Action Center</span></div>
+    <span class="chip host" id="hostChip">Loading...</span>
+    <span class="chip" id="asOfChip">Syncing...</span>
+    <span class="chip live" id="liveRunsChip" style="display:none;" onclick="switchTab('agents')"></span>
+  </div>
+  <div class="hdr-actions">
+    <button class="btn-agent" id="btnAutoSweep" onclick="launchBatch('agent_ready')" title="Spawn up to 3 parallel autonomous agents on your highest-leverage agent-ready to-dos">⚡ Auto-Run Top 3</button>
+    <button class="btn-agent-high" id="btnInboxZeroHdr" onclick="openCleanerAndScan()" title="Scan & archive non-actionable Gmail, Fastmail, and Beeper texts (100% lossless + undoable)">🧹 Inbox Zero</button>
+    <button class="btn-ok" id="btnSyncLocal" onclick="syncLocalNow()" title="Pull live delta from Fastmail JMAP, Beeper Texts, and Google Keep right now">↻ Sync Local</button>
+    <button class="btn-primary" id="btnFullSync" onclick="triggerFullAiSync()" title="Run full autonomous delta sync across Gmail, Fastmail, Google Drive, Beeper SMS, and Calendar">🔄 Full Sync (Gmail+Drive)</button>
+    <button class="btn-ghost" id="btnPeerSync" onclick="syncPeersNow()" title="Bidirectional CRDT sync with configured peer workstations">⇄ Sync Peer</button>
+    <button class="btn-warn" onclick="openQuickAdd()">+ Add To-Do</button>
+  </div>
+</div>
+
+<div class="sync-bar" id="syncBar">Loading sync health...</div>
+<div class="kpis" id="kpiGrid"></div>
+
+<div class="tabs" id="tabBar">
+  <button class="tab active" data-tab="briefing" onclick="switchTab('briefing')">⚡ Today &amp; Briefing</button>
+  <button class="tab" data-tab="actions" onclick="switchTab('actions')">✅ Master To-Dos <span class="tab-count" id="tcActions">0</span></button>
+  <button class="tab" data-tab="agents" onclick="switchTab('agents')">🤖 Agent Runs <span class="tab-count" id="tcAgents">0</span></button>
+  <button class="tab" data-tab="cleaner" onclick="switchTab('cleaner')">🧹 Inbox Cleaner <span class="tab-count" id="tcCleaner">Auto</span></button>
+  <button class="tab" data-tab="inbox" onclick="switchTab('inbox')">📨 Inbox &amp; Texts <span class="tab-count" id="tcInbox">0</span></button>
+  <button class="tab" data-tab="drive" onclick="switchTab('drive')">📁 Drive Docs <span class="tab-count" id="tcDrive">0</span></button>
+  <button class="tab" data-tab="vault" onclick="switchTab('vault')">🗂️ Life Vault <span class="tab-count" id="tcVault">0</span></button>
+  <button class="tab" data-tab="search" onclick="switchTab('search')">🔍 Search</button>
+</div>
+
+<!-- TAB 1: BRIEFING -->
+<div class="panel active" id="panel-briefing">
+  <div class="autopilot-bar">
+    <div class="autopilot-left">
+      <strong style="font-size:13px;">🤖 Autonomous To-Do Execution Ready</strong>
+      <span class="meta" style="margin:0;">Click any to-do's button to launch a real Antigravity agent (reads Gmail/Fastmail/Drive/Texts/Vault, runs Browser automation, stages drafts &amp; updates Life OS — pauses cleanly only at irreversible/OTP/CAPTCHA gates).</span>
+    </div>
+    <div class="autopilot-right">
+      <button class="btn-agent btn-sm" onclick="launchBatch('p0')">🔥 Auto-Sweep P0</button>
+      <button class="btn-ok btn-sm" onclick="launchBatch('waiting_check')">⏳ Check All Waiting</button>
+    </div>
+  </div>
+
+  <div class="sec-hdr">
+    <h3 class="sec-title">🔥 P0 Critical &amp; Upcoming Deadlines (Next 14 Days)</h3>
+    <span class="chip" id="p0CountChip">0 items</span>
+  </div>
+  <div id="briefingUrgent"></div>
+
+  <div class="grid-2">
+    <div>
+      <div class="sec-hdr"><h3 class="sec-title">📨 New High-Signal Emails &amp; Texts</h3><span class="chip" id="newSigChip">0</span></div>
+      <div id="briefingSignals"></div>
+    </div>
+    <div>
+      <div class="sec-hdr"><h3 class="sec-title">📅 Upcoming Calendar &amp; Standing Bridges</h3></div>
+      <div id="briefingCalendar"></div>
+      <div id="briefingBridges"></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 2: MASTER TO-DO BOARD -->
+<div class="panel" id="panel-actions">
+  <div class="filters">
+    <input type="text" id="actQ" class="grow" placeholder="Filter actions, cases, IDs, notes..." oninput="renderActions()" />
+    <select id="actDom" onchange="renderActions()">
+      <option value="">All Domains</option>
+      <option value="unemployment">Unemployment &amp; Claims</option>
+      <option value="benefits_id">Benefits &amp; ID</option>
+      <option value="legal_debt">Legal &amp; Debt</option>
+      <option value="finance_billing">Finance &amp; Billing</option>
+      <option value="foia_records">Public Records &amp; FOIA</option>
+      <option value="privacy_security">Privacy &amp; Security</option>
+      <option value="health_biometrics">Health &amp; Medical</option>
+      <option value="housing_auto">Auto &amp; Housing</option>
+      <option value="work_projects">Work &amp; Projects</option>
+      <option value="comms_people">People &amp; Comms</option>
+      <option value="system_infra">System &amp; Infrastructure</option>
+    </select>
+    <select id="actPrio" onchange="renderActions()">
+      <option value="">All Priorities</option>
+      <option value="P0">P0 Critical</option>
+      <option value="P1">P1 High</option>
+      <option value="P2">P2 Medium</option>
+      <option value="P3">P3 Low</option>
+    </select>
+    <select id="actStatus" onchange="renderActions()">
+      <option value="active">Active (Open/In Progress/Blocked/Waiting)</option>
+      <option value="agent_ready">🤖 Agent-Ready Only (≥80% Auto)</option>
+      <option value="needs_input">🟡 Agent Handoff Ready</option>
+      <option value="open">Open Only</option>
+      <option value="blocked">Blocked / Waiting</option>
+      <option value="done">Completed</option>
+      <option value="all">All Statuses</option>
+    </select>
+    <select id="actOwner" onchange="renderActions()">
+      <option value="">All Owners</option>
+      <option value="user">User</option>
+      <option value="agent">Antigravity</option>
+      <option value="external">Waiting External</option>
+    </select>
+  </div>
+  <div class="batch-bar" id="batchBar">
+    <div><strong id="batchCountLbl">0 selected</strong> <span class="meta" style="margin-left:6px;">(up to 3 agents run concurrently)</span></div>
+    <div style="display:flex;gap:7px;">
+      <button class="btn-agent btn-sm" onclick="launchSelectedBatch()">🚀 Automate Selected</button>
+      <button class="btn-ghost btn-sm" onclick="clearSelection()">Clear</button>
+    </div>
+  </div>
+  <div id="actionsList"></div>
+</div>
+
+<!-- TAB 3: AUTONOMOUS AGENT RUNS -->
+<div class="panel" id="panel-agents">
+  <div class="autopilot-bar">
+    <div class="autopilot-left">
+      <strong style="font-size:13px;">⚡ Autonomous Agent Queue &amp; Batch Control</strong>
+      <span class="chip" id="agentSlotsChip">0 / 3 active</span>
+    </div>
+    <div class="autopilot-right">
+      <button class="btn-agent-high btn-sm" onclick="launchBatch('agent_ready')">🤖 Auto-Run Top 3 Ready</button>
+      <button class="btn-agent btn-sm" onclick="launchBatch('p0')">🔥 Sweep P0 Critical</button>
+      <button class="btn-ok btn-sm" onclick="launchBatch('waiting_check')">🔍 Check Waiting Items</button>
+      <button class="btn-primary btn-sm" onclick="launchAgentRun('__full_sync__', 'full_sync')">🔄 Full Sync Agent</button>
+      <button class="btn-ghost btn-sm" onclick="refreshAll()">↻ Refresh</button>
+    </div>
+  </div>
+  <div id="agentRunsList"></div>
+</div>
+
+<!-- TAB 4: INBOX CLEANER & AUTO-CLEAN -->
+<div class="panel" id="panel-cleaner">
+  <div class="cln-deck">
+    <div class="cln-row">
+      <div>
+        <strong style="font-size:14px;">🧹 Action-Only Inbox Zero &amp; Auto-Clean</strong>
+        <div class="meta" style="margin-top:2px;">Losslessly <strong>archives</strong> everything you don't need to act on across Gmail, Fastmail &amp; Texts (OTPs, shortcodes, promos, receipts, statements, auto-acks, completed confirmations) — <strong>never deletes</strong>, protects human chats &amp; active items, with 1-click Undo.</div>
+      </div>
+      <div style="display:flex;gap:7px;flex-wrap:wrap;">
+        <button class="btn-agent-high" id="btnAiInboxZero" onclick="launchAiInboxZero()">🤖 AI Deep Inbox Zero (All 3)</button>
+        <button class="btn-primary" id="btnScanCleaner" onclick="runCleanerScan()">🔍 Scan &amp; Preview</button>
+        <button class="btn-warn" id="btnArchiveChecked" style="display:none;" onclick="archiveCheckedItems()">🧹 Archive Checked (0)</button>
+      </div>
+    </div>
+    <div class="cln-settings">
+      <button class="cln-toggle" id="btnAutoCleanToggle" onclick="toggleAutoClean()">Auto-Clean: ...</button>
+      <label class="ch-chk"><input type="checkbox" id="clnChGmail" onchange="saveCleanerSettings()" /> Gmail</label>
+      <label class="ch-chk"><input type="checkbox" id="clnChFastmail" onchange="saveCleanerSettings()" /> Fastmail</label>
+      <label class="ch-chk"><input type="checkbox" id="clnChBeeper" onchange="saveCleanerSettings()" /> Texts (Beeper)</label>
+      <select id="clnMode" onchange="saveCleanerSettings()" title="Cleaning aggressiveness">
+        <option value="action_only">Mode: Action-Only (Recommended)</option>
+        <option value="conservative">Mode: Conservative (Junk &amp; OTPs Only)</option>
+        <option value="aggressive">Mode: Aggressive (All No-Reply)</option>
+      </select>
+      <select id="clnInterval" onchange="saveCleanerSettings()" title="Background Auto-Clean frequency">
+        <option value="30">Auto every 30m</option>
+        <option value="60">Auto every 1h</option>
+        <option value="180">Auto every 3h</option>
+        <option value="360">Auto every 6h</option>
+        <option value="1440">Auto Daily</option>
+      </select>
+      <label class="ch-chk" title="Also mark archived clutter as read"><input type="checkbox" id="clnMarkRead" onchange="saveCleanerSettings()" /> Mark Read</label>
+      <span class="chip" id="clnLastRunChip">Last auto-clean: never</span>
+    </div>
+  </div>
+
+  <!-- Live Scan & Preview Output -->
+  <div id="clnScanArea">
+    <div class="empty">Click <strong>🔍 Scan &amp; Preview</strong> to inspect live Fastmail, Beeper Texts &amp; Gmail Inbox candidates before archiving, or click <strong>🤖 AI Deep Inbox Zero (All 3)</strong> to let an autonomous agent semantically clean all three channels right now.</div>
+  </div>
+
+  <div class="grid-2" style="margin-top:14px;">
+    <div>
+      <div class="sec-hdr">
+        <h3 class="sec-title">↩ Recently Archived (1-Click Undo)</h3>
+        <span class="chip" id="clnUndoCount">0 items</span>
+      </div>
+      <div id="clnUndoList"></div>
+    </div>
+    <div>
+      <div class="sec-hdr">
+        <h3 class="sec-title">🛡️ VIP Whitelist &amp; Always-Archive Rules</h3>
+        <span class="chip" id="clnRuleCount">0 rules</span>
+      </div>
+      <div class="card">
+        <div class="filters" style="margin-bottom:8px;">
+          <select id="ruleType">
+            <option value="never_archive">🛡️ Never Archive (VIP)</option>
+            <option value="always_archive">🧹 Always Archive</option>
+          </select>
+          <select id="ruleChannel">
+            <option value="all">All Channels</option>
+            <option value="gmail">Gmail</option>
+            <option value="fastmail">Fastmail</option>
+            <option value="beeper">Texts</option>
+          </select>
+          <input type="text" id="rulePattern" class="grow" placeholder="Sender, domain, or phone (e.g., example.com, Alex)..." onkeydown="if(event.key==='Enter') addCleanerRuleUi()" />
+          <button class="btn-primary btn-sm" onclick="addCleanerRuleUi()">+ Add</button>
+        </div>
+        <div id="clnRulesList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 5: UNIFIED INBOX & TEXTS -->
+<div class="panel" id="panel-inbox">
+  <div class="filters">
+    <input type="text" id="inbQ" class="grow" placeholder="Filter emails, texts, senders, snippets..." oninput="renderInbox()" />
+    <select id="inbSrc" onchange="renderInbox()">
+      <option value="">All Channels</option>
+      <option value="gmail">Gmail</option>
+      <option value="fastmail">Fastmail</option>
+      <option value="beeper">Beeper Texts (SMS/RCS/Matrix)</option>
+      <option value="keep">Google Keep</option>
+      <option value="gcalendar">Google Calendar</option>
+    </select>
+    <select id="inbCat" onchange="renderInbox()">
+      <option value="">All Categories</option>
+      <option value="deadlines">Deadlines</option>
+      <option value="billing_and_banking">Billing &amp; Banking</option>
+      <option value="government_and_records">Government &amp; Records</option>
+      <option value="legal_and_privacy">Legal &amp; Privacy</option>
+      <option value="travel_and_appointments">Travel &amp; Appointments</option>
+      <option value="deliveries">Deliveries</option>
+      <option value="personal_chat">Personal Chat / SMS</option>
+      <option value="action_required">Action Required</option>
+      <option value="projects">Projects</option>
+    </select>
+    <select id="inbTriage" onchange="renderInbox()">
+      <option value="">All Triage</option>
+      <option value="new">New (Untriaged)</option>
+      <option value="linked">Linked to Action</option>
+      <option value="triaged">Triaged</option>
+    </select>
+  </div>
+  <div id="inboxList"></div>
+</div>
+
+<!-- TAB 5: DRIVE DOCS -->
+<div class="panel" id="panel-drive">
+  <div class="filters">
+    <input type="text" id="drvQ" class="grow" placeholder="Filter Google Drive documents, PDFs, notes..." oninput="renderDrive()" />
+    <select id="drvTag" onchange="renderDrive()">
+      <option value="">All Folders / Types</option>
+      <option value="Personal">Personal</option>
+      <option value="Projects">Projects</option>
+      <option value="Inbox">Inbox</option>
+      <option value="Workspaces">Workspaces</option>
+      <option value="document">Google Docs</option>
+      <option value="spreadsheet">Google Sheets</option>
+      <option value="pdf">PDFs</option>
+      <option value="recent">Recently Modified</option>
+    </select>
+  </div>
+  <div id="driveList"></div>
+</div>
+
+<!-- TAB 6: LIFE VAULT -->
+<div class="panel" id="panel-vault">
+  <div class="filters">
+    <input type="text" id="vltQ" class="grow" placeholder="Filter IDs, policy numbers, FOIA tickets, cases..." oninput="renderVault()" />
+    <select id="vltCat" onchange="renderVault()">
+      <option value="">All Categories</option>
+      <option value="unemployment">Unemployment</option>
+      <option value="id_residency">ID &amp; Residency</option>
+      <option value="benefits">Benefits &amp; Health</option>
+      <option value="legal_case">Legal &amp; Debt Cases</option>
+      <option value="foia_case">Public Records / FOIA</option>
+      <option value="insurance_auto">Auto &amp; Insurance</option>
+      <option value="finance">Finance &amp; Cards</option>
+      <option value="key_document">Key Drive Docs</option>
+    </select>
+  </div>
+  <div class="grid-2" id="vaultGrid"></div>
+</div>
+
+<!-- TAB 7: UNIVERSAL FTS5 SEARCH -->
+<div class="panel" id="panel-search">
+  <div class="filters">
+    <input type="text" id="ftsQ" class="grow" placeholder="Full-text search across ALL Gmail, Fastmail, Drive, Beeper SMS, Keep, Actions &amp; Vault..." onkeydown="if(event.key==='Enter') runUniversalSearch()" />
+    <select id="ftsSrc">
+      <option value="all">All Sources</option>
+      <option value="gmail">Gmail</option>
+      <option value="fastmail">Fastmail</option>
+      <option value="gdrive">Google Drive</option>
+      <option value="beeper">Beeper Texts</option>
+      <option value="keep">Google Keep</option>
+    </select>
+    <button class="btn-primary" onclick="runUniversalSearch()">Search FTS5</button>
+  </div>
+  <div id="searchResults"><div class="empty">Enter any keyword, case number, person, agency, or document name to search your entire ingested Life OS archive in &lt;10ms.</div></div>
+</div>
+
+<!-- QUICK ADD MODAL -->
+<div class="modal-bg" id="quickModal" onclick="if(event.target===this) closeQuickAdd()">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-size:15px;">+ Add Real-Life Action Item</strong>
+      <button class="btn-ghost btn-sm" onclick="closeQuickAdd()">✕</button>
+    </div>
+    <div class="form-grid">
+      <div class="form-full">
+        <label class="field-lbl">Title</label>
+        <input type="text" id="qaTitle" placeholder="e.g., Renew passport before upcoming travel" />
+      </div>
+      <div>
+        <label class="field-lbl">Domain</label>
+        <select id="qaDomain">
+          <option value="benefits_id">Benefits &amp; ID</option>
+          <option value="unemployment">Unemployment &amp; Claims</option>
+          <option value="legal_debt">Legal &amp; Debt</option>
+          <option value="finance_billing">Finance &amp; Billing</option>
+          <option value="foia_records">Public Records &amp; FOIA</option>
+          <option value="privacy_security">Privacy &amp; Security</option>
+          <option value="health_biometrics">Health &amp; Medical</option>
+          <option value="housing_auto">Auto &amp; Housing</option>
+          <option value="work_projects">Work &amp; Projects</option>
+          <option value="comms_people">People &amp; Comms</option>
+          <option value="system_infra">System &amp; Infrastructure</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-lbl">Priority</label>
+        <select id="qaPrio">
+          <option value="P0">P0 Critical</option>
+          <option value="P1" selected>P1 High</option>
+          <option value="P2">P2 Medium</option>
+          <option value="P3">P3 Low</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-lbl">Due Date</label>
+        <input type="date" id="qaDue" />
+      </div>
+      <div>
+        <label class="field-lbl">Owner</label>
+        <select id="qaOwner">
+          <option value="agent">Antigravity (Automate)</option>
+          <option value="user">User</option>
+          <option value="external">External / Waiting</option>
+        </select>
+      </div>
+      <div class="form-full">
+        <label class="field-lbl">Next Step</label>
+        <input type="text" id="qaNext" placeholder="Concrete next action..." />
+      </div>
+      <div class="form-full">
+        <label class="field-lbl">Context / Notes</label>
+        <textarea id="qaSummary" rows="2" placeholder="Optional details, case numbers, phone numbers..."></textarea>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+      <button class="btn-ghost" onclick="closeQuickAdd()">Cancel</button>
+      <button class="btn-primary" onclick="submitQuickAdd(false)">Save</button>
+      <button class="btn-agent" onclick="submitQuickAdd(true)">Save &amp; 🤖 Automate Now</button>
+    </div>
+  </div>
+</div>
+
+<!-- CUSTOM AGENT INSTRUCTION MODAL -->
+<div class="modal-bg" id="agentModal" onclick="if(event.target===this) closeAgentModal()">
+  <div class="modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-size:15px;">🤖 Direct Life OS Agent</strong>
+      <button class="btn-ghost btn-sm" onclick="closeAgentModal()">✕</button>
+    </div>
+    <div class="meta" id="amItemTitle" style="margin-top:6px;color:var(--fg);font-weight:600;"></div>
+    <div class="form-grid">
+      <div>
+        <label class="field-lbl">Playbook</label>
+        <select id="amPlaybook">
+          <option value="autopilot">🤖 Max Autopilot (Safe End-to-End)</option>
+          <option value="research_check">🔍 Live Status Sweep (Read-Only)</option>
+          <option value="draft_comms">✉️ Draft / Review Comms</option>
+          <option value="browser_copilot">🌐 Browser Co-Pilot (Prefill)</option>
+          <option value="verify_links">⚡ Click &amp; Verify Links</option>
+          <option value="call_prep">📞 Call &amp; Action Sheet</option>
+          <option value="custom">✏️ Custom Directive Only</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-lbl">Reasoning Effort</label>
+        <select id="amEffort">
+          <option value="high" selected>High (Default)</option>
+          <option value="medium">Medium (Faster)</option>
+          <option value="low">Low (Quick Check)</option>
+          <option value="xhigh">XHigh (Deep Legal/Complex)</option>
+        </select>
+      </div>
+      <div class="form-full">
+        <label class="field-lbl">Instruction / Permissions (Optional)</label>
+        <textarea id="amInstruction" rows="3" placeholder="e.g., Check all emails and review the staged draft, or pull the latest PDF from Drive and verify the deadline..."></textarea>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap;">
+      <button class="btn-ghost" onclick="closeAgentModal()">Cancel</button>
+      <button class="btn-ghost" id="amChatBtn" style="display:none;" onclick="submitAgentModal('chat')">💬 Send to This Chat</button>
+      <button class="btn-primary" id="amNewChatBtn" style="display:none;" onclick="submitAgentModal('new_chat')">✨ New Chat</button>
+      <button class="btn-agent" onclick="submitAgentModal('background')">🚀 Launch Autonomous Agent</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const DOMAIN_LABELS = {
+  unemployment: "Unemployment & Claims",
+  benefits_id: "Benefits & ID",
+  legal_debt: "Legal & Debt",
+  finance_billing: "Finance & Billing",
+  foia_records: "Public Records / FOIA",
+  privacy_security: "Privacy & Security",
+  health_biometrics: "Health & Medical",
+  housing_auto: "Auto & Housing",
+  work_projects: "Projects",
+  comms_people: "People & Comms",
+  system_infra: "System & Infra",
+};
+
+const SOURCE_LABELS = {
+  gmail: "Gmail",
+  fastmail: "Fastmail",
+  gdrive: "Drive",
+  beeper: "Texts",
+  keep: "Keep",
+  gcalendar: "Calendar",
+  peer_sync: "Peer Sync",
+};
+
+const PLAYBOOK_LABELS = {
+  autopilot: "🤖 Max Autopilot",
+  verify_links: "⚡ Verify Links",
+  research_check: "🔍 Status Sweep",
+  draft_comms: "✉️ Draft Comms",
+  browser_copilot: "🌐 Browser Co-Pilot",
+  call_prep: "📞 Call Sheet",
+  full_sync: "🔄 Full AI Sync",
+  inbox_clean: "🧹 AI Inbox Zero",
+  custom: "✏️ Custom",
+};
+
+const BUCKET_LABELS = {
+  otp_2fa: "🔑 OTP / 2FA",
+  shortcode_sms: "📱 Shortcode / Bot SMS",
+  promo_newsletter: "📰 Promo / Survey",
+  receipt_shipping: "📦 Receipt / Shipping",
+  auto_ack_resolved: "✓ Auto-Ack / Resolved",
+  statement_digest: "🧾 Statement / Digest",
+  action_needed: "⚡ Action Needed",
+  human_chat: "💬 Human Chat",
+  protected_rule: "🛡️ Protected",
+  non_actionable: "🧹 Non-Actionable",
+};
+
+let state = {};
+let hostCaps = {};
+let activeTab = "briefing";
+let rpcId = 1;
+const pendingRpc = new Map();
+const expandedRuns = new Set();
+const selectedSlugs = new Set();
+const followupDrafts = new Map();
+let cleanerScanData = null;
+const selectedCleanKeys = new Set();
+let pollTimer = null;
+let openMenuId = null;
+let customModalSlug = "";
+
+function rpcSend(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = rpcId++;
+    pendingRpc.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    setTimeout(() => {
+      if (pendingRpc.has(id)) {
+        pendingRpc.delete(id);
+        reject(new Error("RPC timeout: " + method));
+      }
+    }, 65000);
+  });
+}
+
+function rpcNotify(method, params) {
+  window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+}
+
+window.addEventListener("message", (ev) => {
+  const m = ev.data;
+  if (!m || typeof m !== "object") return;
+  if (m.id && pendingRpc.has(m.id)) {
+    const { resolve, reject } = pendingRpc.get(m.id);
+    pendingRpc.delete(m.id);
+    if (m.error) reject(new Error(m.error.message || JSON.stringify(m.error)));
+    else resolve(m.result);
+    return;
+  }
+  if (m.method === "ui/notifications/tool-result" && m.params && m.params.structuredContent) {
+    hydrate(m.params.structuredContent);
+  }
+  if (m.method === "ui/notifications/host-context-changed" && m.params) {
+    applyHostStyles(m.params);
+  }
+});
+
+document.addEventListener("click", (ev) => {
+  if (openMenuId && !ev.target.closest(".split-wrap")) {
+    closeAllMenus();
+  }
+});
+
+function closeAllMenus() {
+  document.querySelectorAll(".pb-menu.open").forEach(el => el.classList.remove("open"));
+  openMenuId = null;
+}
+
+function togglePbMenu(ev, menuId) {
+  ev.stopPropagation();
+  const el = document.getElementById(menuId);
+  if (!el) return;
+  const wasOpen = el.classList.contains("open");
+  closeAllMenus();
+  if (!wasOpen) {
+    el.classList.add("open");
+    openMenuId = menuId;
+  }
+}
+
+function applyHostStyles(ctx) {
+  if (!ctx) return;
+  if (ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      if (typeof v === "string") document.documentElement.style.setProperty(k, v);
+    }
+  }
+}
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function jsArg(s) {
+  return String(s == null ? "" : s).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r?\n/g, " ");
+}
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(window._tTimer);
+  window._tTimer = setTimeout(() => el.classList.remove("show"), 3800);
+}
+
+function copyText(txt, msg) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).catch(() => fallbackCopy(txt));
+    } else fallbackCopy(txt);
+  } catch (e) { fallbackCopy(txt); }
+  toast(msg || "Copied!");
+}
+function fallbackCopy(txt) {
+  const ta = document.createElement("textarea");
+  ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  document.body.removeChild(ta);
+}
+
+function openExtUrl(url) {
+  if (!url || !/^https?:\/\//i.test(url)) return;
+  rpcSend("ui/open-link", { url }).catch(() => window.open(url, "_blank"));
+}
+
+document.addEventListener("click", (ev) => {
+  const link = ev.target && ev.target.closest ? ev.target.closest("a.ext-link[data-url]") : null;
+  if (!link) return;
+  ev.preventDefault();
+  openExtUrl(link.dataset.url || "");
+});
+
+function renderMiniMd(md) {
+  if (!md) return "";
+  const lines = String(md).split(/\r?\n/);
+  let html = "";
+  let inUl = false;
+  function inlineFmt(s) {
+    return esc(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, `<a href="#" class="ext-link" data-url="$2">$1 ↗</a>`)
+      .replace(/(^|[\s(])(https?:\/\/[^\s)<]+)/g, `$1<a href="#" class="ext-link" data-url="$2">$2 ↗</a>`);
+  }
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (!t) {
+      if (inUl) { html += "</ul>"; inUl = false; }
+      continue;
+    }
+    if (t.startsWith("### ")) {
+      if (inUl) { html += "</ul>"; inUl = false; }
+      html += `<h3>${inlineFmt(t.slice(4))}</h3>`;
+    } else if (t.startsWith("## ")) {
+      if (inUl) { html += "</ul>"; inUl = false; }
+      html += `<h2>${inlineFmt(t.slice(3))}</h2>`;
+    } else if (/^[-*•]\s+/.test(t) || /^\d+[.)]\s+/.test(t)) {
+      if (!inUl) { html += "<ul>"; inUl = true; }
+      html += `<li>${inlineFmt(t.replace(/^([-*•]|\d+[.)])\s+/, ""))}</li>`;
+    } else {
+      if (inUl) { html += "</ul>"; inUl = false; }
+      html += `<div style="margin-bottom:4px;">${inlineFmt(t)}</div>`;
+    }
+  }
+  if (inUl) html += "</ul>";
+  return html;
+}
+
+function elapsedLabel(startedAt, durationMs) {
+  if (durationMs != null) {
+    const sec = Math.round(durationMs / 1000);
+    return sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+  }
+  if (!startedAt) return "";
+  const t = Date.parse(startedAt);
+  if (isNaN(t)) return "";
+  const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+  return sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+}
+
+function daysDiff(isoDate) {
+  if (!isoDate || !state.today) return null;
+  const a = new Date(state.today + "T00:00:00");
+  const b = new Date(isoDate.slice(0, 10) + "T00:00:00");
+  return Math.round((b - a) / 86400000);
+}
+
+function dueBadge(isoDate, status) {
+  if (!isoDate) return "";
+  if (status === "done" || status === "dismissed") return `<span class="pill ok">Due ${esc(isoDate)}</span>`;
+  const d = daysDiff(isoDate);
+  if (d === null) return `<span class="pill">${esc(isoDate)}</span>`;
+  if (d < 0) return `<span class="pill crit">OVERDUE ${Math.abs(d)}d (${esc(isoDate)})</span>`;
+  if (d === 0) return `<span class="pill crit">DUE TODAY (${esc(isoDate)})</span>`;
+  if (d === 1) return `<span class="pill crit">DUE TOMORROW (${esc(isoDate)})</span>`;
+  if (d <= 3) return `<span class="pill crit">DUE IN ${d}d (${esc(isoDate)})</span>`;
+  if (d <= 14) return `<span class="pill high">Due in ${d}d (${esc(isoDate)})</span>`;
+  return `<span class="pill info">Due ${esc(isoDate)}</span>`;
+}
+
+function fmtMoney(v) {
+  if (v === null || v === undefined || v === "") return "";
+  const n = Number(v);
+  return isNaN(n) ? "" : `<span class="pill high">$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>`;
+}
+
+function switchTab(t) {
+  activeTab = t;
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "panel-" + t));
+  reportSize();
+}
+
+function managePolling() {
+  const active = (state.agent_runs || []).filter(r => r.status === "queued" || r.status === "running").length;
+  if (active > 0 && !pollTimer) {
+    pollTimer = setInterval(() => {
+      // Avoid interrupting typing inside an open modal
+      if (document.querySelector(".modal-bg.open")) return;
+      refreshAll(true);
+    }, 2600);
+  } else if (active === 0 && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function snapshotFollowupInputs() {
+  document.querySelectorAll("[data-followup-run]").forEach(inp => {
+    followupDrafts.set(inp.dataset.followupRun, inp.value);
+  });
+}
+
+function hydrate(data) {
+  if (!data) return;
+  snapshotFollowupInputs();
+  const prevRunning = new Set((state.agent_runs || []).filter(r => r.status === "running" || r.status === "queued").map(r => r.run_id));
+  state = data;
+
+  // Auto-expand any newly completed/needs_input run that was just running
+  (data.agent_runs || []).forEach(r => {
+    if (prevRunning.has(r.run_id) && (r.status === "completed" || r.status === "needs_input" || r.status === "failed")) {
+      expandedRuns.add(r.run_id);
+      toast(r.status === "completed" ? `✅ Agent finished: ${r.action_title.slice(0, 50)}` :
+            r.status === "needs_input" ? `🟡 Agent needs 1 quick step: ${r.action_title.slice(0, 48)}` :
+            `❌ Agent error: ${r.action_title.slice(0, 50)}`);
+    }
+  });
+
+  if (data.initial_tab && !window._didInitTab) {
+    window._didInitTab = true;
+    switchTab(data.initial_tab);
+  }
+  document.getElementById("hostChip").textContent = "Host: " + (data.host || "local");
+  document.getElementById("asOfChip").textContent = "Updated " + (data.as_of_local || "");
+
+  const k = data.kpis || {};
+  const running = k.running_agents || 0;
+  const hdrDot = document.getElementById("hdrDot");
+  hdrDot.classList.toggle("running", running > 0);
+  const liveChip = document.getElementById("liveRunsChip");
+  if (running > 0) {
+    liveChip.style.display = "inline-flex";
+    liveChip.innerHTML = `<span class="spin">⚙️</span> ${running} agent${running > 1 ? "s" : ""} active`;
+  } else {
+    liveChip.style.display = "none";
+  }
+
+  document.getElementById("tcActions").textContent = k.open_actions || 0;
+  const tcAgents = document.getElementById("tcAgents");
+  tcAgents.textContent = running > 0 ? `${running} live` : (data.agent_runs || []).length;
+  tcAgents.classList.toggle("live-cnt", running > 0);
+  const tcCleaner = document.getElementById("tcCleaner");
+  if (tcCleaner) {
+    tcCleaner.textContent = k.auto_clean_enabled ? "ON" : "OFF";
+    tcCleaner.classList.toggle("live-cnt", !!k.auto_clean_enabled);
+  }
+  document.getElementById("tcInbox").textContent = (data.inbox_feed || []).length;
+  document.getElementById("tcDrive").textContent = (data.drive_docs || []).length;
+  document.getElementById("tcVault").textContent = (data.vault || []).length;
+  document.getElementById("agentSlotsChip").textContent = `${running} / 3 active · ${k.needs_input_agents || 0} awaiting handoff · ${k.completed_agents || 0} done`;
+
+  renderSyncBar();
+  renderKpis();
+  renderBriefing();
+  renderActions();
+  renderAgentRuns();
+  renderCleaner();
+  renderInbox();
+  renderDrive();
+  renderVault();
+  updateBatchBar();
+  managePolling();
+  reportSize();
+}
+
+function renderSyncBar() {
+  const bySrc = {};
+  (state.sync_state || []).forEach(s => { bySrc[s.source] = s; });
+  const sc = (state.kpis && state.kpis.source_counts) || {};
+  const order = ["gmail", "fastmail", "gdrive", "beeper", "keep", "gcalendar", "peer_sync"];
+  document.getElementById("syncBar").innerHTML =
+    `<strong style="color:var(--fg);">Sync Pulse:</strong>` +
+    order.map(src => {
+      const s = bySrc[src];
+      const st = s ? s.last_status : "never";
+      const cls = st === "ok" ? "ok" : (st === "cli_unavailable" || st === "skipped" ? "warn" : (st === "error" ? "err" : "off"));
+      const ts = s && s.last_sync_at ? s.last_sync_at.slice(5, 16).replace("T", " ") + "Z" : "never";
+      const cnt = src === "peer_sync" ? (s && s.cursor ? "↔ " + s.cursor : "") : (sc[src] != null ? `(${sc[src].toLocaleString()})` : "");
+      return `<span class="sync-pill" title="${esc(s ? (s.last_error || st + ' @ ' + s.last_sync_at) : 'Not yet synced')}"><span class="sdot ${cls}"></span><strong>${SOURCE_LABELS[src] || src}</strong> ${esc(cnt)} <span>${esc(ts)}</span></span>`;
+    }).join("");
+}
+
+function renderKpis() {
+  const k = state.kpis || {};
+  const critCount = (k.p0_critical || 0) + (k.overdue || 0);
+  const running = k.running_agents || 0;
+  const sc = k.source_counts || {};
+  document.getElementById("kpiGrid").innerHTML = `
+    <div class="kpi ${critCount > 0 ? 'alert' : ''}" onclick="switchTab('briefing')">
+      <div class="kpi-lbl">P0 Critical &amp; Overdue</div>
+      <div class="kpi-val">${k.p0_critical || 0} <span style="font-size:13px;font-weight:600;">P0</span></div>
+      <div class="kpi-sub">${k.overdue || 0} overdue · ${k.due_72h || 0} due ≤72h</div>
+    </div>
+    <div class="kpi ${running > 0 ? 'active-agent' : ''}" onclick="switchTab('agents')">
+      <div class="kpi-lbl">Autonomous Agents</div>
+      <div class="kpi-val">${running > 0 ? `<span class="spin" style="font-size:17px;">⚙️</span> ${running} live` : (k.agent_ready_actions || 0) + ' <span style="font-size:13px;font-weight:600;">ready</span>'}</div>
+      <div class="kpi-sub">${k.needs_input_agents || 0} handoff · ${k.completed_agents || 0} completed</div>
+    </div>
+    <div class="kpi" onclick="switchTab('actions')">
+      <div class="kpi-lbl">Open Real-Life Actions</div>
+      <div class="kpi-val">${k.open_actions || 0}</div>
+      <div class="kpi-sub">${k.due_14d || 0} due in 14d · ${k.done_actions || 0} done</div>
+    </div>
+    <div class="kpi" onclick="switchTab('inbox')">
+      <div class="kpi-lbl">New Signals (Untriaged)</div>
+      <div class="kpi-val">${k.new_signals || 0}</div>
+      <div class="kpi-sub">Emails &amp; non-OTP texts</div>
+    </div>
+    <div class="kpi" onclick="switchTab('search')">
+      <div class="kpi-lbl">Ingested FTS5 Corpus</div>
+      <div class="kpi-val">${(k.total_indexed || 0).toLocaleString()}</div>
+      <div class="kpi-sub">GM ${(sc.gmail||0)} · FM ${(sc.fastmail||0)} · Drv ${(sc.gdrive||0)} · SMS ${(sc.beeper||0)}</div>
+    </div>
+    <div class="kpi" onclick="switchTab('vault')">
+      <div class="kpi-lbl">Life Vault &amp; Bridges</div>
+      <div class="kpi-val">${k.vault_count || 0} <span style="font-size:13px;font-weight:600;">vault</span></div>
+      <div class="kpi-sub">${k.open_ccpa || 0} CCPA · ${k.debt_cases || 0} debt · ${k.standing_intents || 0} intents</div>
+    </div>
+  `;
+}
+
+function runDrawerHtml(run, ctxPrefix) {
+  if (!run) return "";
+  const isLive = run.status === "queued" || run.status === "running";
+  const isOpen = expandedRuns.has(run.run_id);
+  const elap = elapsedLabel(run.started_at, run.duration_ms);
+  const icon = isLive ? `<span class="spin">⚙️</span>` :
+               run.status === "completed" ? "✅" :
+               run.status === "needs_input" ? "🟡" :
+               run.status === "cancelled" ? "⏹" : "❌";
+  const stLbl = run.status === "queued" ? "Queued" :
+                run.status === "running" ? "Running" :
+                run.status === "needs_input" ? "Needs Your Quick Step" :
+                run.status === "completed" ? "Completed Automatically" :
+                run.status === "cancelled" ? "Cancelled" : "Failed";
+  const steps = run.steps || [];
+  const draftVal = followupDrafts.get(run.run_id) || "";
+  const resumeCmd = run.conversation_id ? `agy --resume ${run.conversation_id}` : "";
+
+  return `
+    <div class="run-strip st-${esc(run.status)}">
+      <div class="run-hdr" onclick="toggleRunDrawer('${jsArg(run.run_id)}')">
+        <div class="run-hdr-left">
+          <span>${icon}</span>
+          <strong>${esc(stLbl)}</strong>
+          <span class="pill accent">${esc(PLAYBOOK_LABELS[run.playbook] || run.playbook)}</span>
+          <span style="color:var(--muted);">${esc(run.current_step || "")}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          ${elap ? `<span class="pill">${esc(elap)}</span>` : ""}
+          ${steps.length ? `<span class="pill">${steps.length} steps</span>` : ""}
+          ${isLive ? `<button class="btn-danger btn-xs" onclick="event.stopPropagation();cancelAgentRun('${jsArg(run.run_id)}')">⏹ Stop</button>` : ""}
+          <span style="color:var(--muted);font-size:11px;">${isOpen ? "▲ Hide" : "▼ Details"}</span>
+        </div>
+      </div>
+      ${isOpen ? `
+        <div class="run-body">
+          ${steps.length ? `
+            <div class="step-list">
+              ${steps.slice(-10).map(st => `
+                <div class="step-row ${st.state === 'ACTIVE' ? 'active' : ''}">
+                  <span>${st.state === 'ACTIVE' ? '<span class="spin">⚙</span>' : st.state === 'ERROR' ? '❌' : '✓'}</span>
+                  <span>${esc(st.label || st.tool || '')}${st.duration_s != null ? ` (${st.duration_s}s)` : ''}</span>
+                  <span class="step-ts">${esc((st.ts || '').slice(11, 19))}Z</span>
+                </div>
+              `).join("")}
+            </div>
+          ` : ""}
+          ${run.handoff_md ? `
+            <div class="handoff-box">
+              <div class="handoff-title">⚡ Remaining Step For You</div>
+              <div class="md-out" style="background:transparent;border:none;padding:0;max-height:none;">${renderMiniMd(run.handoff_md)}</div>
+            </div>
+          ` : ""}
+          ${run.error ? `<div class="handoff-box" style="background:var(--danger-soft);border-color:rgba(239,68,68,0.5);"><div class="handoff-title" style="color:#fca5a5;">Error</div><div style="font-family:var(--mono);font-size:11.5px;white-space:pre-wrap;">${esc(run.error)}</div></div>` : ""}
+          ${run.result_md ? `<div class="md-out">${renderMiniMd(run.result_md)}</div>` : (isLive ? `<div class="meta">Agent is working autonomously — steps stream here live...</div>` : "")}
+          ${!isLive ? `
+            <div class="followup-row">
+              <input type="text" data-followup-run="${esc(run.run_id)}" value="${esc(draftVal)}"
+                     placeholder="Reply to continue this agent (e.g., 'Send those drafts', 'OTP: 123456', 'Check Fastmail too')..."
+                     onkeydown="if(event.key==='Enter') continueAgentRun('${jsArg(run.run_id)}', '${jsArg(run.action_slug)}', this)" />
+              <button class="btn-agent btn-sm" onclick="continueAgentRun('${jsArg(run.run_id)}', '${jsArg(run.action_slug)}', this.previousElementSibling)">▶ Continue Agent</button>
+              ${resumeCmd ? `<button class="btn-ghost btn-sm" onclick="copyText('${jsArg(resumeCmd)}', 'Copied CLI resume command!')">📋 CLI Resume</button>` : ""}
+              ${run.action_slug !== '__full_sync__' ? `<button class="btn-ghost btn-sm" onclick="launchAgentRun('${jsArg(run.action_slug)}', '${jsArg(run.playbook)}')">🔄 Re-run</button>` : ""}
+            </div>
+          ` : ""}
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function actionCardHtml(a, ctxKey) {
+  let refs = [];
+  try { refs = JSON.parse(a.source_refs || "[]"); } catch (e) {}
+  const isDone = a.status === "done" || a.status === "dismissed";
+  const auto = a.automation || { level: "medium", score: 75, badge: "🤖 75% Auto", primary_playbook: "autopilot", primary_cta: "🤖 Automate", hint: "", playbooks: [] };
+  const run = a.latest_run || null;
+  const isRunning = run && (run.status === "queued" || run.status === "running");
+  const cls = (isDone ? "done" : (a.priority || "P2").toLowerCase()) + (isRunning ? " agent-running" : "");
+  const canMsg = !!(hostCaps && hostCaps.message);
+  const menuId = `pbm-${ctxKey || 'x'}-${a.slug}`;
+  const isChecked = selectedSlugs.has(a.slug);
+  const btnCls = auto.level === "high" ? "btn-agent-high" : "btn-agent";
+  const autoPillCls = auto.level === "high" ? "ok" : auto.level === "medium" ? "accent" : "info";
+
+  return `
+    <div class="card ${cls}">
+      <div class="row">
+        <div class="row-main">
+          <div class="title-line">
+            ${!isDone && ctxKey === 'act' ? `<input type="checkbox" class="sel-chk" ${isChecked ? 'checked' : ''} onchange="toggleSelectSlug('${jsArg(a.slug)}', this.checked)" title="Select for batch automation" />` : ""}
+            <div class="item-title">${esc(a.title)}</div>
+          </div>
+          <div class="pills">
+            <span class="pill ${a.priority === 'P0' ? 'crit' : a.priority === 'P1' ? 'high' : 'info'}">${esc(a.priority)}</span>
+            <span class="pill accent">${esc(DOMAIN_LABELS[a.domain] || a.domain)}</span>
+            <span class="pill ${isDone ? 'ok' : ''}">${esc(a.status.replace("_", " "))}</span>
+            ${dueBadge(a.due_date, a.status)}
+            ${fmtMoney(a.amount_usd)}
+            ${!isDone ? `<span class="pill ${autoPillCls}" title="${esc(auto.hint)}">${esc(auto.badge)}</span>` : ""}
+            <span class="pill">Owner: ${esc(a.owner)}</span>
+          </div>
+          ${a.summary ? `<div class="item-sub" style="margin-top:6px;">${esc(a.summary)}</div>` : ""}
+          ${a.next_step ? `<div class="next-step"><strong>Next:</strong> ${esc(a.next_step)}</div>` : ""}
+          ${refs.length ? `<div class="meta">${refs.map(r => r.url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(r.url)}')">${esc(r.label || r.source || 'Source')} ↗</button>` : `<span class="pill">${esc(r.label || r.id || '')}</span>`).join(" ")}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          ${!isDone ? `
+            <div class="split-wrap">
+              ${isRunning
+                ? `<button class="btn-agent btn-sm split-main" onclick="toggleRunDrawer('${jsArg(run.run_id)}', true)"><span class="spin">⚙️</span> Running...</button>`
+                : `<button class="${btnCls} btn-sm split-main" title="${esc(auto.hint)}" onclick="launchAgentRun('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}')">${esc(auto.primary_cta)}</button>`
+              }
+              <button class="${btnCls} btn-sm split-caret" onclick="togglePbMenu(event, '${jsArg(menuId)}')" title="More agent actions & playbooks">▾</button>
+              <div class="pb-menu" id="${esc(menuId)}">
+                ${(auto.playbooks || []).map(pb => `
+                  <button class="pb-item" onclick="closeAllMenus(); ${pb.id === 'custom' ? `openAgentModal('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}')` : `launchAgentRun('${jsArg(a.slug)}', '${jsArg(pb.id)}')`}">
+                    <span class="pb-item-title">${esc(pb.icon)} ${esc(pb.label)}</span>
+                    <span class="pb-item-desc">${esc(pb.short)}</span>
+                  </button>
+                `).join("")}
+                ${canMsg ? `
+                  <div class="pb-sep"></div>
+                  <button class="pb-item" onclick="closeAllMenus(); sendEnrichedToChat('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}', false)">
+                    <span class="pb-item-title">💬 Work Together in This Chat</span>
+                    <span class="pb-item-desc">Send full Life OS dossier into active conversation</span>
+                  </button>
+                  <button class="pb-item" onclick="closeAllMenus(); sendEnrichedToChat('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}', true)">
+                    <span class="pb-item-title">✨ Spawn Dedicated Antigravity Chat</span>
+                    <span class="pb-item-desc">Start a fresh conversation with full item context</span>
+                  </button>
+                ` : ""}
+              </div>
+            </div>
+            <button class="btn-ok btn-sm" onclick="setActionStatus('${jsArg(a.slug)}', 'done')" title="Mark completed">✓ Done</button>
+            ${a.status !== 'waiting' ? `<button class="btn-ghost btn-sm" onclick="setActionStatus('${jsArg(a.slug)}', 'waiting')" title="Mark waiting external">⏳</button>` : ""}
+          ` : `<button class="btn-ghost btn-sm" onclick="setActionStatus('${jsArg(a.slug)}', 'open')">↩ Reopen</button>`}
+        </div>
+      </div>
+      ${run ? runDrawerHtml(run, ctxKey) : ""}
+    </div>
+  `;
+}
+
+function renderBriefing() {
+  const acts = (state.actions || []).filter(a => !["done", "dismissed"].includes(a.status));
+  const urgent = acts.filter(a => a.priority === "P0" || (a.due_date && daysDiff(a.due_date) !== null && daysDiff(a.due_date) <= 14));
+  document.getElementById("p0CountChip").textContent = urgent.length + " urgent";
+  document.getElementById("briefingUrgent").innerHTML = urgent.length
+    ? urgent.map(a => actionCardHtml(a, "brf")).join("")
+    : `<div class="empty">🎉 Zero P0 or 14-day urgent deadlines right now!</div>`;
+
+  const sigs = (state.new_signals || []).slice(0, 14);
+  document.getElementById("newSigChip").textContent = (state.new_signals || []).length + " new";
+  document.getElementById("briefingSignals").innerHTML = sigs.length
+    ? sigs.map(s => `
+      <div class="card">
+        <div class="row">
+          <div class="row-main">
+            <div class="item-title">${esc(s.title_or_subject)}</div>
+            <div class="pills">
+              <span class="pill accent">${esc(SOURCE_LABELS[s.source] || s.source)}</span>
+              <span class="pill ${s.importance_score >= 80 ? 'crit' : 'high'}">Score ${s.importance_score}</span>
+              <span class="pill">${esc(s.category)}</span>
+              <span class="pill">${esc((s.timestamp || "").slice(0, 10))}</span>
+            </div>
+            <div class="meta"><strong>${esc(s.sender_or_owner)}</strong> — ${esc((s.snippet_or_body || "").slice(0, 180))}</div>
+          </div>
+          <div class="row-actions">
+            ${s.url ? `<button class="btn-ghost btn-sm" onclick="openExtUrl('${jsArg(s.url)}')">Open ↗</button>` : ""}
+            <button class="btn-agent btn-sm" onclick="promoteSignal(${s.id}, true)" title="Promote to To-Do and launch an autonomous agent immediately">🤖 Act</button>
+            <button class="btn-warn btn-sm" onclick="promoteSignal(${s.id}, false)">+ To-Do</button>
+            <button class="btn-ghost btn-sm" onclick="triageSignal(${s.id}, 'triaged')">✓</button>
+          </div>
+        </div>
+      </div>
+    `).join("")
+    : `<div class="empty">All caught up — no untriaged high-signal arrivals.</div>`;
+
+  const cals = state.calendar_events || [];
+  document.getElementById("briefingCalendar").innerHTML = cals.length
+    ? cals.slice(0, 8).map(ev => `
+      <div class="card p1">
+        <div class="item-title">📅 ${esc(ev.title_or_subject)}</div>
+        <div class="pills"><span class="pill high">${esc((ev.timestamp || "").slice(0, 16).replace("T", " "))}</span></div>
+        <div class="meta">${esc((ev.snippet_or_body || "").slice(0, 220))}</div>
+        ${ev.url ? `<div class="meta"><button class="ref-link" onclick="openExtUrl('${jsArg(ev.url)}')">Open Calendar Event ↗</button></div>` : ""}
+      </div>
+    `).join("")
+    : `<div class="card"><div class="meta">No upcoming Google Calendar events in next 120 days (click Full Sync to pull).</div></div>`;
+
+  const sib = state.siblings || {};
+  const intents = (sib.cortex && sib.cortex.standing_intents) || [];
+  const debts = (sib.privacy && sib.privacy.debt_cases) || [];
+  let bridgeHtml = "";
+  if (intents.length) {
+    bridgeHtml += `<div class="card"><div class="item-title">🧭 Active Cortex Standing Intents (${intents.length})</div>` +
+      intents.map(i => `<div class="meta">• <strong>${esc(i.title)}</strong> (${esc(i.cadence_hint)})</div>`).join("") + `</div>`;
+  }
+  if (debts.length) {
+    bridgeHtml += `<div class="card p0"><div class="item-title">⚖️ Live Privacy Counsel Debt Cases (${debts.length})</div>` +
+      debts.map(d => `<div class="meta">• <strong>${esc(d.collector_name)}</strong> (${esc(d.original_creditor)}) — ${esc(d.claimed_balance)} · <em>${esc(d.status)}</em></div>`).join("") + `</div>`;
+  }
+  document.getElementById("briefingBridges").innerHTML = bridgeHtml;
+}
+
+function renderActions() {
+  const q = (document.getElementById("actQ").value || "").toLowerCase();
+  const dom = document.getElementById("actDom").value;
+  const prio = document.getElementById("actPrio").value;
+  const st = document.getElementById("actStatus").value;
+  const own = document.getElementById("actOwner").value;
+
+  const rows = (state.actions || []).filter(a => {
+    if (st === "active" && ["done", "dismissed"].includes(a.status)) return false;
+    else if (st === "agent_ready" && (["done", "dismissed"].includes(a.status) || ((a.automation || {}).score || 0) < 80)) return false;
+    else if (st === "needs_input" && !(a.latest_run && a.latest_run.status === "needs_input")) return false;
+    else if (st === "blocked" && !["blocked", "waiting"].includes(a.status)) return false;
+    else if (!["active", "agent_ready", "needs_input", "blocked", "all"].includes(st) && a.status !== st) return false;
+    if (dom && a.domain !== dom) return false;
+    if (prio && a.priority !== prio) return false;
+    if (own && a.owner !== own) return false;
+    if (q && !(a.title + " " + a.summary + " " + a.next_step + " " + a.tags).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById("actionsList").innerHTML = rows.length
+    ? rows.map(a => actionCardHtml(a, "act")).join("")
+    : `<div class="empty">No matching action items.</div>`;
+}
+
+function renderAgentRuns() {
+  const runs = state.agent_runs || [];
+  document.getElementById("agentRunsList").innerHTML = runs.length
+    ? runs.map(r => `
+      <div class="card ${r.status === 'running' || r.status === 'queued' ? 'agent-running' : r.status === 'completed' ? 'done' : r.status === 'needs_input' ? 'p1' : 'p0'}">
+        <div class="row">
+          <div class="row-main">
+            <div class="item-title">${esc(r.action_title || r.action_slug)}</div>
+            <div class="pills">
+              <span class="pill accent">${esc(PLAYBOOK_LABELS[r.playbook] || r.playbook)}</span>
+              <span class="pill">${esc(r.run_id)}</span>
+              <span class="pill">Host: ${esc(r.host || 'local')}</span>
+              <span class="pill">${esc((r.started_at || '').replace('T', ' ').slice(0, 16))}Z</span>
+              ${r.tokens_total ? `<span class="pill info">${Number(r.tokens_total).toLocaleString()} tok</span>` : ""}
+            </div>
+          </div>
+          <div class="row-actions">
+            ${r.action_slug !== '__full_sync__' ? `<button class="btn-ghost btn-sm" onclick="focusAction('${jsArg(r.action_slug)}')">View To-Do →</button>` : ""}
+          </div>
+        </div>
+        ${runDrawerHtml(r, "tab")}
+      </div>
+    `).join("")
+    : `<div class="empty">No autonomous agent runs yet! Click any <strong>🤖 Automate</strong> button on a to-do (or <strong>⚡ Auto-Run Top 3</strong> above) to watch an agent handle it live.</div>`;
+}
+
+function renderInbox() {
+  const q = (document.getElementById("inbQ").value || "").toLowerCase();
+  const src = document.getElementById("inbSrc").value;
+  const cat = document.getElementById("inbCat").value;
+  const tr = document.getElementById("inbTriage").value;
+  const rows = (state.inbox_feed || []).filter(r => {
+    if (src && r.source !== src) return false;
+    if (cat && r.category !== cat) return false;
+    if (tr && r.triage_status !== tr) return false;
+    if (q && !(r.title_or_subject + " " + r.sender_or_owner + " " + r.snippet_or_body + " " + r.labels_or_path).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById("inboxList").innerHTML = rows.length
+    ? rows.slice(0, 80).map(r => `
+      <div class="card">
+        <div class="row">
+          <div class="row-main">
+            <div class="item-title">${esc(r.title_or_subject)}</div>
+            <div class="pills">
+              <span class="pill accent">${esc(SOURCE_LABELS[r.source] || r.source)}</span>
+              <span class="pill ${r.importance_score >= 80 ? 'crit' : r.importance_score >= 65 ? 'high' : ''}">Score ${r.importance_score}</span>
+              <span class="pill">${esc(r.category)}</span>
+              <span class="pill ${r.triage_status === 'new' ? 'high' : r.triage_status === 'linked' ? 'ok' : ''}">${esc(r.triage_status)}</span>
+              <span class="pill">${esc((r.timestamp || "").slice(0, 16).replace("T", " "))}</span>
+            </div>
+            <div class="meta"><strong>${esc(r.sender_or_owner)}</strong> · ${esc((r.snippet_or_body || "").slice(0, 240))}</div>
+          </div>
+          <div class="row-actions">
+            ${r.url ? `<button class="btn-ghost btn-sm" onclick="openExtUrl('${jsArg(r.url)}')">Open ↗</button>` : ""}
+            <button class="btn-agent btn-sm" onclick="promoteSignal(${r.id}, true)" title="Create To-Do & run autonomous agent immediately">🤖 Act</button>
+            <button class="btn-warn btn-sm" onclick="promoteSignal(${r.id}, false)">+ To-Do</button>
+            ${r.triage_status === 'new' ? `<button class="btn-ghost btn-sm" onclick="triageSignal(${r.id}, 'triaged')">✓ Clear</button>` : ""}
+            <button class="btn-ghost btn-sm" onclick="triageSignal(${r.id}, 'ignored')">Hide</button>
+          </div>
+        </div>
+      </div>
+    `).join("")
+    : `<div class="empty">No matching messages in feed.</div>`;
+}
+
+function renderDrive() {
+  const q = (document.getElementById("drvQ").value || "").toLowerCase();
+  const tag = (document.getElementById("drvTag").value || "").toLowerCase();
+  const rows = (state.drive_docs || []).filter(d => {
+    if (tag && !(d.labels_or_path + " " + d.mime_type).toLowerCase().includes(tag)) return false;
+    if (q && !(d.title_or_subject + " " + d.snippet_or_body + " " + d.labels_or_path).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById("driveList").innerHTML = rows.length
+    ? rows.slice(0, 80).map(d => `
+      <div class="card">
+        <div class="row">
+          <div class="row-main">
+            <div class="item-title">📄 ${esc(d.title_or_subject)}</div>
+            <div class="pills">
+              <span class="pill info">${esc(d.category)}</span>
+              <span class="pill">${esc(d.labels_or_path)}</span>
+              <span class="pill">${esc((d.timestamp || "").slice(0, 10))}</span>
+            </div>
+            ${d.snippet_or_body ? `<div class="meta">${esc(d.snippet_or_body.slice(0, 220))}</div>` : ""}
+          </div>
+          <div class="row-actions">
+            ${d.url ? `<button class="btn-primary btn-sm" onclick="openExtUrl('${jsArg(d.url)}')">Open in Drive ↗</button>` : ""}
+          </div>
+        </div>
+      </div>
+    `).join("")
+    : `<div class="empty">No matching Google Drive files.</div>`;
+}
+
+function renderVault() {
+  const q = (document.getElementById("vltQ").value || "").toLowerCase();
+  const cat = document.getElementById("vltCat").value;
+  const rows = (state.vault || []).filter(v => {
+    if (cat && v.category !== cat) return false;
+    if (q && !(v.name + " " + v.identifier + " " + v.details + " " + v.contact_info).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById("vaultGrid").innerHTML = rows.length
+    ? rows.map(v => `
+      <div class="card ${v.status === 'urgent' ? 'p0' : 'p2'}">
+        <div class="row">
+          <div class="row-main">
+            <div class="item-title">${esc(v.name)}</div>
+            <div class="pills">
+              <span class="pill accent">${esc(v.category)}</span>
+              <span class="pill ${v.status === 'urgent' ? 'crit' : 'ok'}">${esc(v.status)}</span>
+              ${v.identifier ? `<span class="pill info">ID: ${esc(v.identifier)}</span>` : ""}
+              ${v.key_date ? `<span class="pill high">${esc(v.key_date)}</span>` : ""}
+            </div>
+            ${v.details ? `<div class="item-sub" style="margin-top:6px;">${esc(v.details)}</div>` : ""}
+            ${v.contact_info ? `<div class="meta"><strong>Contact:</strong> ${esc(v.contact_info)}</div>` : ""}
+            <div class="meta">
+              ${v.portal_url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(v.portal_url)}')">Portal ↗</button>` : ""}
+              ${v.drive_file_id ? `<button class="ref-link" onclick="openExtUrl('https://drive.google.com/file/d/${jsArg(v.drive_file_id)}/view')">Drive Doc ↗</button>` : ""}
+            </div>
+          </div>
+        </div>
+      </div>
+    `).join("")
+    : `<div class="empty">No matching Life Vault records.</div>`;
+}
+
+async function runUniversalSearch() {
+  const q = (document.getElementById("ftsQ").value || "").trim();
+  const src = document.getElementById("ftsSrc").value;
+  if (!q) return;
+  document.getElementById("searchResults").innerHTML = `<div class="empty">Searching FTS5 index...</div>`;
+  try {
+    const res = await rpcSend("tools/call", { name: "life_search", arguments: { query: q, source: src, limit: 50 } });
+    const data = res && res.structuredContent;
+    if (!data) {
+      document.getElementById("searchResults").innerHTML = `<div class="empty">No results.</div>`;
+      return;
+    }
+    let html = "";
+    if (data.actions && data.actions.length) {
+      // Merge automation metadata from hydrated state if present
+      const bySlug = {};
+      (state.actions || []).forEach(a => { bySlug[a.slug] = a; });
+      html += `<div class="sec-hdr"><h3 class="sec-title">✅ Matching Action Items (${data.actions.length})</h3></div>` +
+        data.actions.map(a => actionCardHtml(bySlug[a.slug] || a, "src")).join("");
+    }
+    if (data.vault && data.vault.length) {
+      html += `<div class="sec-hdr"><h3 class="sec-title">🗂️ Matching Vault Records (${data.vault.length})</h3></div>` +
+        data.vault.map(v => `<div class="card"><div class="item-title">${esc(v.name)} <span class="pill info">${esc(v.identifier)}</span></div><div class="meta">${esc(v.details)}</div></div>`).join("");
+    }
+    if (data.correspondence && data.correspondence.length) {
+      html += `<div class="sec-hdr"><h3 class="sec-title">📨 Matching Emails, Texts &amp; Drive Files (${data.correspondence.length})</h3></div>` +
+        data.correspondence.map(c => `
+          <div class="card">
+            <div class="row">
+              <div class="row-main">
+                <div class="item-title">${esc(c.title_or_subject)}</div>
+                <div class="pills">
+                  <span class="pill accent">${esc(SOURCE_LABELS[c.source] || c.source)}</span>
+                  <span class="pill">${esc(c.category)}</span>
+                  <span class="pill">${esc((c.timestamp || "").slice(0, 10))}</span>
+                </div>
+                <div class="meta"><strong>${esc(c.sender_or_owner)}</strong> — ${esc((c.snippet_or_body || "").slice(0, 260))}</div>
+              </div>
+              <div class="row-actions">
+                ${c.url ? `<button class="btn-ghost btn-sm" onclick="openExtUrl('${jsArg(c.url)}')">Open ↗</button>` : ""}
+                <button class="btn-agent btn-sm" onclick="promoteSignal(${c.id}, true)">🤖 Act</button>
+                <button class="btn-warn btn-sm" onclick="promoteSignal(${c.id}, false)">+ To-Do</button>
+              </div>
+            </div>
+          </div>
+        `).join("");
+    }
+    document.getElementById("searchResults").innerHTML = html || `<div class="empty">No matches for "${esc(q)}".</div>`;
+    reportSize();
+  } catch (e) {
+    document.getElementById("searchResults").innerHTML = `<div class="empty">Search failed: ${esc(e.message)}</div>`;
+  }
+}
+
+/* ==================== AUTONOMOUS AGENT ACTIONS ==================== */
+
+function toggleRunDrawer(runId, forceOpen) {
+  if (forceOpen) expandedRuns.add(runId);
+  else if (expandedRuns.has(runId)) expandedRuns.delete(runId);
+  else expandedRuns.add(runId);
+  renderBriefing();
+  renderActions();
+  renderAgentRuns();
+  reportSize();
+}
+
+function focusAction(slug) {
+  switchTab("actions");
+  document.getElementById("actQ").value = slug;
+  document.getElementById("actStatus").value = "all";
+  renderActions();
+}
+
+async function launchAgentRun(slug, playbook, instruction, effort) {
+  try {
+    toast("🚀 Launching autonomous Antigravity agent...");
+    const res = await rpcSend("tools/call", {
+      name: "life_agent_run",
+      arguments: {
+        slug,
+        playbook: playbook || "autopilot",
+        instruction: instruction || "",
+        effort: effort || "high",
+      },
+    });
+    if (res && res.isError) {
+      const msg = (res.content && res.content[0] && res.content[0].text) || "Failed to start agent";
+      toast("❌ " + msg);
+      return;
+    }
+    const sc = res && res.structuredContent;
+    if (sc && sc.run_id) {
+      expandedRuns.add(sc.run_id);
+      toast(`🤖 Agent started (${sc.run_id}) — streaming steps live!`);
+    }
+    await refreshAll();
+  } catch (e) {
+    toast("❌ Agent launch failed: " + e.message);
+  }
+}
+
+async function continueAgentRun(runId, slug, inputEl) {
+  const txt = (inputEl && inputEl.value || "").trim();
+  if (!txt) {
+    toast("Type a reply, authorization, or OTP first!");
+    if (inputEl) inputEl.focus();
+    return;
+  }
+  followupDrafts.delete(runId);
+  try {
+    toast("▶ Continuing agent conversation...");
+    const res = await rpcSend("tools/call", {
+      name: "life_agent_run",
+      arguments: {
+        slug,
+        continue_run_id: runId,
+        instruction: txt,
+      },
+    });
+    if (res && res.isError) {
+      toast("❌ " + ((res.content && res.content[0] && res.content[0].text) || "Failed to continue"));
+      return;
+    }
+    const sc = res && res.structuredContent;
+    if (sc && sc.run_id) expandedRuns.add(sc.run_id);
+    toast("🤖 Agent resumed with your input!");
+    await refreshAll();
+  } catch (e) {
+    toast("❌ Continue failed: " + e.message);
+  }
+}
+
+async function cancelAgentRun(runId) {
+  try {
+    await rpcSend("tools/call", { name: "life_agent_cancel", arguments: { run_id: runId } });
+    toast("⏹ Agent run stopped.");
+    await refreshAll();
+  } catch (e) {
+    toast("Stop failed: " + e.message);
+  }
+}
+
+async function launchBatch(preset) {
+  try {
+    toast("⚡ Launching parallel Life OS agents...");
+    const res = await rpcSend("tools/call", {
+      name: "life_agent_batch",
+      arguments: { preset, max_agents: 3 },
+    });
+    if (res && res.isError) {
+      toast("❌ " + ((res.content && res.content[0] && res.content[0].text) || "Batch failed"));
+      return;
+    }
+    const sc = res && res.structuredContent;
+    const cnt = (sc && sc.launched_count) || 0;
+    if (cnt === 0) {
+      toast("No eligible idle items matched that preset.");
+    } else {
+      (sc.runs || []).forEach(r => expandedRuns.add(r.run_id));
+      toast(`🚀 Launched ${cnt} autonomous agent${cnt > 1 ? "s" : ""} in parallel!`);
+      switchTab("agents");
+    }
+    await refreshAll();
+  } catch (e) {
+    toast("❌ Batch launch error: " + e.message);
+  }
+}
+
+function toggleSelectSlug(slug, checked) {
+  if (checked) selectedSlugs.add(slug);
+  else selectedSlugs.delete(slug);
+  updateBatchBar();
+}
+
+function clearSelection() {
+  selectedSlugs.clear();
+  updateBatchBar();
+  renderActions();
+}
+
+function updateBatchBar() {
+  const bar = document.getElementById("batchBar");
+  const n = selectedSlugs.size;
+  bar.classList.toggle("show", n > 0);
+  document.getElementById("batchCountLbl").textContent = `${n} to-do${n === 1 ? "" : "s"} selected`;
+}
+
+async function launchSelectedBatch() {
+  const slugs = Array.from(selectedSlugs).slice(0, 3);
+  if (!slugs.length) return;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "life_agent_batch",
+      arguments: { slugs, max_agents: slugs.length },
+    });
+    if (res && res.isError) {
+      toast("❌ " + ((res.content && res.content[0] && res.content[0].text) || "Batch error"));
+      return;
+    }
+    const sc = res && res.structuredContent;
+    (sc.runs || []).forEach(r => expandedRuns.add(r.run_id));
+    selectedSlugs.clear();
+    toast(`🚀 Launched ${(sc && sc.launched_count) || 0} selected agents!`);
+    switchTab("agents");
+    await refreshAll();
+  } catch (e) {
+    toast("❌ Batch error: " + e.message);
+  }
+}
+
+async function sendEnrichedToChat(slug, playbook, newConv, instruction) {
+  if (!(hostCaps && hostCaps.message)) {
+    toast("No chat attached in sidebar view — launching Autonomous Background Agent instead!");
+    return launchAgentRun(slug, playbook, instruction);
+  }
+  try {
+    const pRes = await rpcSend("tools/call", {
+      name: "life_agent_prompt",
+      arguments: { slug, playbook: playbook || "autopilot", instruction: instruction || "" },
+    });
+    const prompt = (pRes && pRes.structuredContent && pRes.structuredContent.prompt) ||
+      `Automate Life OS action item ${slug} as far as safely possible.`;
+    const params = { role: "user", content: [{ type: "text", text: prompt }] };
+    if (newConv) params._meta = { "com.google.antigravity/message": { target: "new" } };
+    await rpcSend("ui/message", params);
+    toast(newConv ? "✨ Started dedicated Antigravity chat with full dossier!" : "💬 Sent full dossier to active Antigravity chat!");
+  } catch (e) {
+    toast("Chat dispatch error: " + e.message);
+  }
+}
+
+function openAgentModal(slug, defaultPlaybook) {
+  customModalSlug = slug;
+  const item = (state.actions || []).find(a => a.slug === slug);
+  document.getElementById("amItemTitle").textContent = item ? `[${item.priority}] ${item.title}` : slug;
+  document.getElementById("amPlaybook").value = defaultPlaybook || "autopilot";
+  document.getElementById("amEffort").value = "high";
+  document.getElementById("amInstruction").value = "";
+  const canMsg = !!(hostCaps && hostCaps.message);
+  document.getElementById("amChatBtn").style.display = canMsg ? "inline-flex" : "none";
+  document.getElementById("amNewChatBtn").style.display = canMsg ? "inline-flex" : "none";
+  document.getElementById("agentModal").classList.add("open");
+  document.getElementById("amInstruction").focus();
+}
+
+function closeAgentModal() {
+  document.getElementById("agentModal").classList.remove("open");
+}
+
+async function submitAgentModal(mode) {
+  const pb = document.getElementById("amPlaybook").value;
+  const eff = document.getElementById("amEffort").value;
+  const inst = document.getElementById("amInstruction").value.trim();
+  const slug = customModalSlug;
+  closeAgentModal();
+  if (mode === "chat") return sendEnrichedToChat(slug, pb, false, inst);
+  if (mode === "new_chat") return sendEnrichedToChat(slug, pb, true, inst);
+  return launchAgentRun(slug, pb, inst, eff);
+}
+
+/* ==================== INBOX CLEANER & AUTO-CLEAN ==================== */
+
+function cleanItemKey(it) {
+  return `${it.channel}::${it.external_id}`;
+}
+
+function openCleanerAndScan() {
+  switchTab("cleaner");
+  runCleanerScan();
+}
+
+function renderCleaner() {
+  const cln = state.cleaner || {};
+  const cfg = cln.config || {};
+  const ch = cfg.channels || { gmail: true, fastmail: true, beeper: true };
+
+  const tog = document.getElementById("btnAutoCleanToggle");
+  if (tog) {
+    const on = !!cfg.auto_clean_enabled;
+    tog.classList.toggle("on", on);
+    tog.textContent = on ? "● Auto-Clean: ON" : "○ Auto-Clean: OFF";
+  }
+  const setChk = (id, val) => { const el = document.getElementById(id); if (el) el.checked = !!val; };
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el && val != null) el.value = String(val); };
+  setChk("clnChGmail", ch.gmail !== false);
+  setChk("clnChFastmail", ch.fastmail !== false);
+  setChk("clnChBeeper", ch.beeper !== false);
+  setChk("clnMarkRead", cfg.mark_read_on_archive !== false);
+  setVal("clnMode", cfg.mode || "action_only");
+  setVal("clnInterval", cfg.interval_minutes || 60);
+
+  const lastChip = document.getElementById("clnLastRunChip");
+  if (lastChip) {
+    const ts = cfg.last_auto_clean_at ? cfg.last_auto_clean_at.slice(5, 16).replace("T", " ") + "Z" : "never";
+    lastChip.textContent = `Last clean: ${ts} · ${cln.total_archived_7d || 0} archived (7d)`;
+  }
+
+  // Undo log
+  const items = cln.recent_items || [];
+  document.getElementById("clnUndoCount").textContent = `${items.length} recent`;
+  document.getElementById("clnUndoList").innerHTML = items.length
+    ? items.slice(0, 30).map(it => {
+      const restored = it.status === "restored";
+      return `
+        <div class="card ${restored ? 'done' : ''}">
+          <div class="row">
+            <div class="row-main">
+              <div class="item-title">${esc(it.subject || it.sender || it.external_id)}</div>
+              <div class="pills">
+                <span class="pill accent">${esc(SOURCE_LABELS[it.channel] || it.channel)}</span>
+                <span class="pill">${esc(BUCKET_LABELS[it.bucket] || it.bucket)}</span>
+                <span class="pill ${restored ? 'ok' : 'info'}">${esc(it.status)}</span>
+                <span class="pill">${esc((it.actioned_at || '').slice(5, 16).replace('T', ' '))}Z</span>
+              </div>
+              <div class="meta"><strong>${esc(it.sender)}</strong> — ${esc(it.reason)}</div>
+            </div>
+            <div class="row-actions">
+              ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
+              ${!restored ? `
+                <button class="btn-warn btn-xs" onclick="undoCleanItem(${it.id}, false)" title="Move back to Inbox">↩ Restore</button>
+                <button class="btn-ok btn-xs" onclick="undoCleanItem(${it.id}, true)" title="Restore to Inbox AND never auto-archive this sender again">🛡️ + VIP</button>
+              ` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("")
+    : `<div class="empty">No items archived yet — every item cleaned across Gmail, Fastmail &amp; Texts appears here with 1-click Undo.</div>`;
+
+  // Whitelist / Always-Archive rules
+  const rules = cln.rules || [];
+  document.getElementById("clnRuleCount").textContent = `${rules.length} rules`;
+  document.getElementById("clnRulesList").innerHTML = rules.length
+    ? rules.map(r => `
+      <span class="rule-chip ${r.rule_type === 'never_archive' ? 'vip' : 'always'}" title="${esc(r.note || r.rule_type)}">
+        <span>${r.rule_type === 'never_archive' ? '🛡️' : '🧹'} <strong>${esc(r.pattern)}</strong> <span style="opacity:0.75;">(${esc(r.channel)})</span></span>
+        <button class="rule-x" onclick="deleteCleanerRuleUi(${r.id})" title="Remove rule">✕</button>
+      </span>
+    `).join("")
+    : `<div class="meta">No custom rules yet.</div>`;
+
+  if (cleanerScanData) renderCleanerScanResults();
+}
+
+async function toggleAutoClean() {
+  const cur = !!((state.cleaner && state.cleaner.config) || {}).auto_clean_enabled;
+  await rpcSend("tools/call", {
+    name: "life_cleaner_config",
+    arguments: { action: "update", auto_clean_enabled: !cur },
+  });
+  toast(!cur ? "✅ Background Auto-Clean ENABLED!" : "⏸ Background Auto-Clean PAUSED.");
+  await refreshAll();
+}
+
+async function saveCleanerSettings() {
+  const args = {
+    action: "update",
+    mode: document.getElementById("clnMode").value,
+    interval_minutes: Number(document.getElementById("clnInterval").value || 60),
+    mark_read_on_archive: document.getElementById("clnMarkRead").checked,
+    channels: {
+      gmail: document.getElementById("clnChGmail").checked,
+      fastmail: document.getElementById("clnChFastmail").checked,
+      beeper: document.getElementById("clnChBeeper").checked,
+    },
+  };
+  await rpcSend("tools/call", { name: "life_cleaner_config", arguments: args });
+  toast("Saved Auto-Clean preferences!");
+  await refreshAll(true);
+}
+
+async function addCleanerRuleUi() {
+  const pat = (document.getElementById("rulePattern").value || "").trim();
+  if (!pat) return;
+  await rpcSend("tools/call", {
+    name: "life_cleaner_config",
+    arguments: {
+      action: "add_rule",
+      rule_type: document.getElementById("ruleType").value,
+      channel: document.getElementById("ruleChannel").value,
+      pattern: pat,
+    },
+  });
+  document.getElementById("rulePattern").value = "";
+  toast("Added cleaner rule: " + pat);
+  await refreshAll();
+}
+
+async function deleteCleanerRuleUi(ruleId) {
+  await rpcSend("tools/call", {
+    name: "life_cleaner_config",
+    arguments: { action: "delete_rule", rule_id: ruleId },
+  });
+  toast("Removed rule.");
+  await refreshAll();
+}
+
+async function runCleanerScan() {
+  const btn = document.getElementById("btnScanCleaner");
+  btn.disabled = true;
+  btn.textContent = "⏳ Scanning...";
+  document.getElementById("clnScanArea").innerHTML = `<div class="empty"><span class="spin">⚙️</span> Scanning live Fastmail Inbox, Beeper Texts &amp; Gmail Inbox...</div>`;
+  try {
+    const ch = [];
+    if (document.getElementById("clnChGmail").checked) ch.push("gmail");
+    if (document.getElementById("clnChFastmail").checked) ch.push("fastmail");
+    if (document.getElementById("clnChBeeper").checked) ch.push("beeper");
+    const res = await rpcSend("tools/call", {
+      name: "life_cleaner_scan",
+      arguments: { channels: ch, mode: document.getElementById("clnMode").value, limit_per_channel: 60 },
+    });
+    cleanerScanData = res && res.structuredContent;
+    selectedCleanKeys.clear();
+    if (cleanerScanData && cleanerScanData.archive_candidates) {
+      cleanerScanData.archive_candidates.forEach(it => selectedCleanKeys.add(cleanItemKey(it)));
+    }
+    renderCleanerScanResults();
+    reportSize();
+  } catch (e) {
+    document.getElementById("clnScanArea").innerHTML = `<div class="empty">Scan failed: ${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🔍 Scan & Preview";
+  }
+}
+
+function updateArchiveCheckedBtn() {
+  const btn = document.getElementById("btnArchiveChecked");
+  if (!btn) return;
+  const n = selectedCleanKeys.size;
+  btn.style.display = cleanerScanData ? "inline-flex" : "none";
+  btn.disabled = n === 0;
+  btn.textContent = `🧹 Archive Checked (${n})`;
+}
+
+function toggleCleanKey(key, checked) {
+  if (checked) selectedCleanKeys.add(key);
+  else selectedCleanKeys.delete(key);
+  updateArchiveCheckedBtn();
+}
+
+function selectAllClean(selectAll) {
+  selectedCleanKeys.clear();
+  if (selectAll && cleanerScanData && cleanerScanData.archive_candidates) {
+    cleanerScanData.archive_candidates.forEach(it => selectedCleanKeys.add(cleanItemKey(it)));
+  }
+  renderCleanerScanResults();
+}
+
+function renderCleanerScanResults() {
+  updateArchiveCheckedBtn();
+  const area = document.getElementById("clnScanArea");
+  if (!cleanerScanData) return;
+  const cs = cleanerScanData.channel_status || {};
+  const arch = cleanerScanData.archive_candidates || [];
+  const keep = cleanerScanData.keep_items || [];
+
+  const statusBar = Object.entries(cs).map(([ch, st]) => {
+    const lbl = SOURCE_LABELS[ch] || ch;
+    if (!st.ok) return `<span class="sync-pill"><span class="sdot err"></span><strong>${esc(lbl)}</strong> error: ${esc((st.error || '').slice(0, 60))}</span>`;
+    return `<span class="sync-pill" title="${esc(st.note || '')}"><span class="sdot ${st.live ? 'ok' : 'warn'}"></span><strong>${esc(lbl)}</strong> ${st.archive_candidates} archive · ${st.keep} keep ${st.live ? '(live)' : '(cached preview)'}</span>`;
+  }).join("");
+
+  const archHtml = arch.length
+    ? arch.map(it => {
+      const k = cleanItemKey(it);
+      const chk = selectedCleanKeys.has(k);
+      return `
+        <div class="card p2" style="margin-bottom:7px;">
+          <div class="row">
+            <div class="row-main">
+              <div class="title-line">
+                <input type="checkbox" class="sel-chk" ${chk ? 'checked' : ''} onchange="toggleCleanKey('${jsArg(k)}', this.checked)" />
+                <div class="item-title">${esc(it.subject || it.sender)}</div>
+              </div>
+              <div class="pills">
+                <span class="pill accent">${esc(SOURCE_LABELS[it.channel] || it.channel)}</span>
+                <span class="pill high">${esc(BUCKET_LABELS[it.bucket] || it.bucket)}</span>
+                <span class="pill ok">${it.confidence}% conf</span>
+                <span class="pill">${esc((it.timestamp || '').slice(0, 16).replace('T', ' '))}</span>
+              </div>
+              <div class="meta"><strong>${esc(it.sender)}</strong> — ${esc((it.preview || '').slice(0, 180))}</div>
+              <div class="meta" style="color:#a5b4fc;">↳ ${esc(it.reason)}</div>
+            </div>
+            <div class="row-actions">
+              ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
+              <button class="btn-ok btn-xs" onclick="whitelistPreviewItem('${jsArg(it.channel)}', '${jsArg(it.sender)}', '${jsArg(k)}')" title="Keep in Inbox & never auto-archive this sender">🛡️ Keep &amp; VIP</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("")
+    : `<div class="empty">✨ Zero non-actionable clutter detected — your scanned inboxes are already clean!</div>`;
+
+  const keepHtml = keep.length
+    ? keep.slice(0, 35).map(it => {
+      const k = cleanItemKey(it);
+      const chk = selectedCleanKeys.has(k);
+      return `
+        <div class="card" style="margin-bottom:7px;border-left:3px solid var(--ok);">
+          <div class="row">
+            <div class="row-main">
+              <div class="title-line">
+                <input type="checkbox" class="sel-chk" ${chk ? 'checked' : ''} onchange="toggleCleanKey('${jsArg(k)}', this.checked)" title="Manually override & include in archive sweep" />
+                <div class="item-title">${esc(it.subject || it.sender)}</div>
+              </div>
+              <div class="pills">
+                <span class="pill accent">${esc(SOURCE_LABELS[it.channel] || it.channel)}</span>
+                <span class="pill ok">${esc(BUCKET_LABELS[it.bucket] || it.bucket)}</span>
+                ${it.is_unread ? `<span class="pill high">unread</span>` : ""}
+              </div>
+              <div class="meta"><strong>${esc(it.sender)}</strong> — ${esc((it.preview || '').slice(0, 160))}</div>
+              <div class="meta" style="color:#6ee7b7;">🛡️ Kept: ${esc(it.reason)}</div>
+            </div>
+            <div class="row-actions">
+              ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("")
+    : `<div class="empty">No items in Keep list.</div>`;
+
+  area.innerHTML = `
+    <div class="sync-bar" style="margin-bottom:10px;">
+      <strong style="color:var(--fg);">Scan Result:</strong> ${statusBar}
+    </div>
+    <div class="grid-2">
+      <div>
+        <div class="sec-hdr">
+          <h3 class="sec-title">🧹 Safe to Archive (${arch.length})</h3>
+          <div style="display:flex;gap:6px;">
+            <button class="btn-ghost btn-xs" onclick="selectAllClean(true)">All</button>
+            <button class="btn-ghost btn-xs" onclick="selectAllClean(false)">None</button>
+          </div>
+        </div>
+        ${archHtml}
+      </div>
+      <div>
+        <div class="sec-hdr">
+          <h3 class="sec-title">🛡️ Protected / Action Needed (${keep.length})</h3>
+          <span class="chip">Check box to override</span>
+        </div>
+        ${keepHtml}
+      </div>
+    </div>
+  `;
+}
+
+async function whitelistPreviewItem(channel, sender, key) {
+  selectedCleanKeys.delete(key);
+  const m = (sender || "").match(/<([^>]+)>/);
+  const pat = m ? m[1].trim() : (sender || "").trim();
+  if (pat) {
+    await rpcSend("tools/call", {
+      name: "life_cleaner_config",
+      arguments: { action: "add_rule", rule_type: "never_archive", channel, pattern: pat, note: "Kept from cleaner preview" },
+    });
+  }
+  toast("🛡️ Protected & added to VIP Whitelist: " + pat);
+  await refreshAll(true);
+  await runCleanerScan();
+}
+
+async function archiveCheckedItems() {
+  if (!cleanerScanData || selectedCleanKeys.size === 0) return;
+  const all = [...(cleanerScanData.archive_candidates || []), ...(cleanerScanData.keep_items || [])];
+  const chosen = all.filter(it => selectedCleanKeys.has(cleanItemKey(it)));
+  if (!chosen.length) return;
+  const btn = document.getElementById("btnArchiveChecked");
+  btn.disabled = true;
+  btn.textContent = "⏳ Archiving...";
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "life_cleaner_execute",
+      arguments: { items: chosen, mode: document.getElementById("clnMode").value, trigger: "manual_sweep" },
+    });
+    const sc = res && res.structuredContent;
+    const n = (sc && sc.archived_count) || 0;
+    const gmRun = sc && sc.gmail_agent_run;
+    if (gmRun && gmRun.run_id) {
+      expandedRuns.add(gmRun.run_id);
+      toast(`🧹 Archived ${n} Fastmail/Text items + launched fast Gmail archive agent (${gmRun.run_id})!`);
+    } else {
+      toast(`🧹 Losslessly archived ${n} items (1-click Undo ready below)!`);
+    }
+    cleanerScanData = null;
+    selectedCleanKeys.clear();
+    updateArchiveCheckedBtn();
+    await refreshAll();
+    await runCleanerScan();
+  } catch (e) {
+    toast("❌ Archive error: " + e.message);
+  } finally {
+    btn.disabled = false;
+    updateArchiveCheckedBtn();
+  }
+}
+
+async function launchAiInboxZero() {
+  await launchAgentRun("__inbox_clean__", "inbox_clean", "", "medium");
+  switchTab("agents");
+}
+
+async function undoCleanItem(itemId, whitelistSender) {
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "life_cleaner_undo",
+      arguments: { item_id: itemId, whitelist_sender: !!whitelistSender },
+    });
+    const sc = res && res.structuredContent;
+    if (sc && sc.gmail_agent_run) {
+      toast("↩ Restoring Gmail message back to INBOX via background agent...");
+    } else {
+      toast(whitelistSender ? "↩ Restored to Inbox & added sender to VIP Whitelist!" : "↩ Restored back to Inbox!");
+    }
+    await refreshAll();
+  } catch (e) {
+    toast("❌ Restore failed: " + e.message);
+  }
+}
+
+/* ==================== CRUD & SYNC ACTIONS ==================== */
+
+async function setActionStatus(slug, status) {
+  await rpcSend("tools/call", { name: "life_action_complete", arguments: { slug, status } });
+  toast("Updated → " + status);
+  await refreshAll();
+}
+
+async function promoteSignal(id, runAgent) {
+  const res = await rpcSend("tools/call", {
+    name: "life_correspondence_triage",
+    arguments: { action: "promote", id, run_agent: !!runAgent },
+  });
+  toast(runAgent ? "🤖 Promoted to To-Do & launched autonomous agent!" : "Promoted into Master To-Do List!");
+  if (runAgent) switchTab("agents");
+  await refreshAll();
+}
+
+async function triageSignal(id, triage_status) {
+  await rpcSend("tools/call", { name: "life_correspondence_triage", arguments: { action: "set_status", id, triage_status } });
+  toast("Signal marked " + triage_status);
+  await refreshAll();
+}
+
+async function syncLocalNow() {
+  const btn = document.getElementById("btnSyncLocal");
+  btn.disabled = true; btn.textContent = "⏳ Syncing...";
+  try {
+    await rpcSend("tools/call", { name: "life_sync_local", arguments: { include_google_cli: true } });
+    await refreshAll();
+    toast("Synced Fastmail, Beeper Texts & Keep!");
+  } catch (e) {
+    toast("Local sync error: " + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "↻ Sync Local";
+  }
+}
+
+async function syncPeersNow() {
+  const btn = document.getElementById("btnPeerSync");
+  btn.disabled = true; btn.textContent = "⏳ Syncing...";
+  try {
+    await rpcSend("tools/call", { name: "life_sync_peers", arguments: {} });
+    await refreshAll();
+    toast("Synced with peer workstation!");
+  } catch (e) {
+    toast("Peer sync error: " + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "⇄ Sync Peer";
+  }
+}
+
+async function triggerFullAiSync() {
+  // Always works in BOTH Sidebar (global) and Side Pane (aux_pane) via autonomous background agent!
+  await launchAgentRun("__full_sync__", "full_sync", "", "medium");
+  switchTab("agents");
+}
+
+function openQuickAdd() { document.getElementById("quickModal").classList.add("open"); document.getElementById("qaTitle").focus(); }
+function closeQuickAdd() { document.getElementById("quickModal").classList.remove("open"); }
+
+async function submitQuickAdd(autoRun) {
+  const title = document.getElementById("qaTitle").value.trim();
+  if (!title) return;
+  const res = await rpcSend("tools/call", {
+    name: "life_action_upsert",
+    arguments: {
+      title,
+      domain: document.getElementById("qaDomain").value,
+      priority: document.getElementById("qaPrio").value,
+      due_date: document.getElementById("qaDue").value,
+      owner: document.getElementById("qaOwner").value,
+      next_step: document.getElementById("qaNext").value.trim(),
+      summary: document.getElementById("qaSummary").value.trim(),
+      status: "open",
+    },
+  });
+  document.getElementById("qaTitle").value = "";
+  document.getElementById("qaNext").value = "";
+  document.getElementById("qaSummary").value = "";
+  closeQuickAdd();
+  if (autoRun) {
+    try {
+      const created = JSON.parse((res && res.content && res.content[0] && res.content[0].text) || "{}");
+      if (created && created.slug) {
+        await launchAgentRun(created.slug, "autopilot");
+        return;
+      }
+    } catch (e) {}
+  }
+  toast("Saved to Life OS!");
+  await refreshAll();
+}
+
+async function refreshAll(silent) {
+  try {
+    const res = await rpcSend("tools/call", { name: "life_app_dashboard_data", arguments: {} });
+    if (res && res.structuredContent) hydrate(res.structuredContent);
+  } catch (e) {
+    if (!silent) toast("Refresh failed: " + e.message);
+  }
+}
+
+function reportSize() {
+  rpcNotify("ui/notifications/size-changed", { height: Math.min(880, document.body.scrollHeight + 30) });
+}
+
+(async () => {
+  try {
+    const init = await rpcSend("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Life OS Command Center", version: "2.1.0" },
+      appCapabilities: {}
+    });
+    if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
+    if (init && init.hostContext) applyHostStyles(init.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+    await refreshAll();
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

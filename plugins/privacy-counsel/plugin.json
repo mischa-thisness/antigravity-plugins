@@ -1,0 +1,19 @@
+{
+  "name": "privacy-counsel",
+  "displayName": "Sovereign Privacy Suite & Statutory Counsel",
+  "version": "3.0.0",
+  "description": "Portable, shareable 6-pillar sovereign privacy suite & interactive MCP App Command Center: 145+ people-search/B2B/ad-tech/specialty-CRA/facial-rec/telematics/CPNI broker umbrella registry with parent-umbrella cascade, closed-loop Gmail/Fastmail verification reconciler, zero-secret 1Password/Bitwarden/CSV/Gmail/Fastmail/ToS;DR account importers, weekly local + under-$50 API OSINT diff engine, data-sharing & WHOIS leak audit, RFC 8058 spam & CAN-SPAM enforcement, and FDCPA/Reg-F/FCRA/CA-Rosenthal/state-UDAP debt-collector statutory counsel.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Sovereign Privacy Command Center (open_privacy_hub) and run a closed-loop /privacy-sweep audit",
+    "Audit the 145+ people-search and data-broker umbrella registry and show my highest-leverage suppressions",
+    "Import my accounts from 1Password, Gmail, and Fastmail, grade them with ToS;DR, and audit how they share my data",
+    "Run a weekly deep OSINT diff and WHOIS leak check across my domains, emails, and handles",
+    "Audit my inbox for malicious credit debt collector practices under FDCPA, Reg F, FCRA § 1681s-2(b), and state UPA laws"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

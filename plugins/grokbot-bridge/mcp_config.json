@@ -1,0 +1,27 @@
+{
+  "mcpServers": {
+    "grokbot": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/grokbot_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      },
+      "tools": {
+        "open_grokbot_bridge": {
+          "eager": true
+        },
+        "grokbot_status": {
+          "eager": true
+        },
+        "grokbot_send_webhook": {
+          "eager": true
+        },
+        "grokbot_open_chat": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

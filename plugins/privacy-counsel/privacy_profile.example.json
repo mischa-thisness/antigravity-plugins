@@ -1,0 +1,48 @@
+{
+  "schema_version": "3.0.0",
+  "principal_name": "Your Full Name",
+  "primary_emails": [
+    "you@gmail.com",
+    "you@yourdomain.com"
+  ],
+  "masked_email_domain": "yourdomain.com",
+  "handles": [
+    "yourhandle",
+    "your_alt_handle"
+  ],
+  "owned_domains": [
+    "yourdomain.com"
+  ],
+  "current_jurisdiction": {
+    "state": "CA",
+    "city": "San Francisco",
+    "prior_states": []
+  },
+  "applicable_privacy_laws": [
+    "CCPA_CPRA",
+    "CAN_SPAM",
+    "FDCPA",
+    "FCRA"
+  ],
+  "protected_accounts_never_delete": [
+    "1Password",
+    "Primary Bank",
+    "Primary Email",
+    "Government / Tax"
+  ],
+  "onepassword": {
+    "enabled": true,
+    "cli_command": "op",
+    "vault": "Personal",
+    "metadata_only_strict": true
+  },
+  "email_sources": {
+    "gmail_cli": "gmail",
+    "fastmail_jmap_env": "FASTMAIL_API_TOKEN"
+  },
+  "osint_paid_apis": {
+    "serper_env": "SERPER_API_KEY",
+    "hibp_env": "HIBP_API_KEY",
+    "leakcheck_env": "LEAKCHECK_API_KEY"
+  }
+}
