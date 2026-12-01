@@ -66,6 +66,7 @@ WEBHOOKS_FILE = BRIDGE_DIR / "webhooks.json"
 WEBHOOK_SECRETS_FILE = BRIDGE_DIR / "webhook_secrets.json"
 BRIDGE_CONFIG_FILE = BRIDGE_DIR / "config.json"
 TOKEN_FILE = BRIDGE_DIR / "token"
+READ_TOKEN_FILE = BRIDGE_DIR / "read_token"
 REPORTS_DIR = BRIDGE_DIR / "reports"
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
@@ -109,6 +110,56 @@ def load_bridge_config() -> Dict[str, Any]:
     if os.environ.get("ANTIGRAVITY_BRIDGE_GROK_CLI_NODE"):
         cfg["grok_cli_node"] = os.environ["ANTIGRAVITY_BRIDGE_GROK_CLI_NODE"].strip()
     return cfg
+
+
+# ---------------------------------------------------------------------------
+# Agent permission & approval policy
+# ---------------------------------------------------------------------------
+# Requests that reach the bridge through antigravity-mcp come from another assistant (Grok Bot),
+# which reads web pages and posts and can be steered by them. Agent runs started that way always
+# keep the host's permission checks. Only runs typed into the local `agy-bridge` CLI may bypass
+# them, and only after an explicit opt-in.
+
+SKIP_PERMISSIONS_FLAG = "--dangerously-skip-permissions"
+ORIGIN_CLI = "cli"
+ORIGIN_MCP_STDIO = "mcp-stdio"
+ORIGIN_MCP_HTTP = "mcp-http"
+PENDING_APPROVAL = "pending_approval"
+APPROVAL_TTL_SECONDS = 24 * 3600
+MESH_PERMISSION_FEATURE = "agy_permission_mode"
+
+
+def cli_skip_permissions_enabled() -> bool:
+    """True only when the user opted in to permission bypass for runs typed into the local CLI."""
+    env_val = os.environ.get("AGY_BRIDGE_SKIP_PERMISSIONS", "").strip().lower()
+    if env_val:
+        return env_val == "cli"
+    return load_bridge_config().get("cli_skip_permissions") is True
+
+
+def skip_permissions_for_origin(origin: str) -> bool:
+    """Bridge-originated (MCP) runs never bypass permission checks; CLI runs only with the opt-in."""
+    return origin == ORIGIN_CLI and cli_skip_permissions_enabled()
+
+
+def remote_agent_approval_required() -> bool:
+    """Agent tools called over the HTTP transport wait for local approval unless switched off."""
+    env_val = os.environ.get("ANTIGRAVITY_BRIDGE_AGENT_APPROVAL", "").strip().lower()
+    val = env_val or str(load_bridge_config().get("remote_agent_approval") or "required").strip().lower()
+    return val not in ("off", "false", "0", "none", "disabled")
+
+
+def agent_over_funnel_allowed() -> bool:
+    """Agent-scope access through a public Tailscale Funnel stays off unless explicitly enabled."""
+    return load_bridge_config().get("allow_agent_over_funnel") is True
+
+
+def agent_rate_limit_per_hour() -> int:
+    """Max agent launches per hour accepted from MCP clients (0 disables the limit)."""
+    try:
+        return max(0, int(load_bridge_config().get("agent_rate_limit_per_hour", 20)))
+    except (TypeError, ValueError):
+        return 20
 
 
 def self_host() -> str:
@@ -469,6 +520,7 @@ def job_create(
     conversation_id: str = "",
     webhook_routine: str = "",
     meta: Optional[Dict[str, Any]] = None,
+    status: str = "queued",
 ) -> str:
     job_id = f"agyjob-{uuid.uuid4().hex[:10]}"
     now = utc_now()
@@ -478,7 +530,7 @@ def job_create(
             """
             INSERT INTO jobs (id, kind, engine, node, prompt, skill, model, effort, conversation_id,
                               status, created_at, updated_at, webhook_routine, meta_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 job_id,
@@ -490,6 +542,7 @@ def job_create(
                 model,
                 effort,
                 conversation_id,
+                status if status in ("queued", PENDING_APPROVAL) else "queued",
                 now,
                 now,
                 webhook_routine,
@@ -572,6 +625,42 @@ def job_cancel(job_id: str) -> Dict[str, Any]:
                 pass
     job_update(job_id, status="cancelled", finished_at=utc_now(), error="Cancelled by user")
     return {"ok": True, "job_id": job_id, "killed": killed, "status": "cancelled"}
+
+
+def _job_age_seconds(row: Dict[str, Any]) -> float:
+    try:
+        created = datetime.strptime(str(row.get("created_at") or ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return float("inf")
+    return (datetime.now(timezone.utc) - created).total_seconds()
+
+
+def job_approve(job_id: str) -> Dict[str, Any]:
+    """Local, out-of-band approval of an agent job requested over the remote MCP transport."""
+    row = job_get(job_id)
+    if not row:
+        return {"ok": False, "error": f"Job not found: {job_id}"}
+    if row["status"] != PENDING_APPROVAL:
+        return {"ok": False, "job_id": job_id, "status": row["status"], "error": "Job is not waiting for approval"}
+    if _job_age_seconds(row) > APPROVAL_TTL_SECONDS:
+        job_update(job_id, status="cancelled", finished_at=utc_now(), error="Approval request expired")
+        return {"ok": False, "job_id": job_id, "status": "cancelled", "error": "Approval request expired (older than 24h)"}
+    job_update(job_id, status="queued")
+    log_bridge_event("local", "agy-bridge", "job_approve", "ok", actor="user", summary=f"Approved {row['kind']} job {job_id}")
+    out = spawn_async_job(job_id)
+    out["approved"] = True
+    return out
+
+
+def job_deny(job_id: str) -> Dict[str, Any]:
+    row = job_get(job_id)
+    if not row:
+        return {"ok": False, "error": f"Job not found: {job_id}"}
+    if row["status"] != PENDING_APPROVAL:
+        return {"ok": False, "job_id": job_id, "status": row["status"], "error": "Job is not waiting for approval"}
+    job_update(job_id, status="cancelled", finished_at=utc_now(), error="Denied by user")
+    log_bridge_event("local", "agy-bridge", "job_deny", "ok", actor="user", summary=f"Denied {row['kind']} job {job_id}")
+    return {"ok": True, "job_id": job_id, "status": "cancelled", "denied": True}
 
 
 # ---------------------------------------------------------------------------
@@ -686,6 +775,22 @@ def mesh_get(node: str, path: str, timeout: int = 15) -> Dict[str, Any]:
     return res
 
 
+_PERMISSION_FEATURE_CACHE: Dict[str, float] = {}
+
+
+def peer_honors_permission_mode(node: str) -> bool:
+    """True when the node's Peer Mesh daemon advertises that /v1/agy honours "skip_permissions": false."""
+    cname, _, _ = _resolve_node_endpoint(node)
+    if _PERMISSION_FEATURE_CACHE.get(cname, 0.0) > time.time():
+        return True
+    res = mesh_get(cname, "/healthz", timeout=6)
+    feats = res.get("features")
+    if isinstance(feats, list) and MESH_PERMISSION_FEATURE in feats:
+        _PERMISSION_FEATURE_CACHE[cname] = time.time() + 300.0
+        return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Remote Control Instance Name & Links
 # ---------------------------------------------------------------------------
@@ -719,6 +824,14 @@ def remote_control_hint(node: str = "", conversation_id: str = "") -> Dict[str, 
 # Core Antigravity Invocation (`ask` & `skill`)
 # ---------------------------------------------------------------------------
 
+def build_agy_command(agy_bin: str, prompt: str, *, skip_permissions: bool = False) -> List[str]:
+    """Base `agy` argv. The permission bypass flag is added only when the caller's policy allows it."""
+    cmd = [agy_bin, "-p", prompt, "--output-format", "json"]
+    if skip_permissions:
+        cmd.append(SKIP_PERMISSIONS_FLAG)
+    return cmd
+
+
 def _run_agy_direct(
     prompt: str,
     *,
@@ -729,12 +842,13 @@ def _run_agy_direct(
     cwd: str = "",
     add_dirs: Optional[List[str]] = None,
     timeout: int = 600,
+    skip_permissions: bool = False,
 ) -> Dict[str, Any]:
     env = enriched_env()
     agy_bin = find_bin("agy", env)
     if not agy_bin:
         return {"ok": False, "error": "agy binary not found in PATH"}
-    cmd = [agy_bin, "-p", prompt, "--output-format", "json", "--dangerously-skip-permissions"]
+    cmd = build_agy_command(agy_bin, prompt, skip_permissions=skip_permissions)
     if conversation_id:
         cmd.extend(["--conversation", conversation_id])
     elif continue_last:
@@ -827,12 +941,32 @@ def run_ask(
     add_dirs: Optional[List[str]] = None,
     timeout: int = 300,
     prefer_mesh: bool = True,
+    skip_permissions: bool = False,
 ) -> Dict[str, Any]:
+    """
+    Run an Antigravity agent prompt on `node`. `skip_permissions` defaults to False: the agent keeps
+    the host's permission checks unless the caller's policy (see skip_permissions_for_origin)
+    explicitly allows the bypass.
+    """
     cname, _, is_local = _resolve_node_endpoint(node)
-    if prefer_mesh and timeout <= 580:
+    use_mesh = prefer_mesh and timeout <= 580
+    if use_mesh and not skip_permissions and not peer_honors_permission_mode(cname):
+        # An older Peer Mesh daemon would ignore the request and bypass permissions anyway.
+        if not is_local:
+            return {
+                "ok": False,
+                "node": cname,
+                "error": (
+                    f"Peer Mesh daemon on '{cname}' is unreachable or too old to run agents with permission checks on. "
+                    "Update the peer-mesh plugin on that node."
+                ),
+            }
+        use_mesh = False
+    if use_mesh:
         body: Dict[str, Any] = {
             "prompt": prompt,
             "timeout": min(max(timeout, 15), 580),
+            "skip_permissions": bool(skip_permissions),
         }
         if model:
             body["model"] = model
@@ -877,6 +1011,7 @@ def run_ask(
         cwd=cwd,
         add_dirs=add_dirs,
         timeout=timeout,
+        skip_permissions=skip_permissions,
     )
 
 
@@ -1127,7 +1262,13 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
     row = job_get(job_id)
     if not row:
         return {"ok": False, "error": f"Job not found: {job_id}"}
+    if row["status"] == PENDING_APPROVAL:
+        return {"ok": False, "job_id": job_id, "status": PENDING_APPROVAL, "error": f"Job needs local approval first: agy-bridge approve {job_id}"}
+    if row["status"] in ("completed", "failed", "cancelled"):
+        return {"ok": False, "job_id": job_id, "status": row["status"], "error": "Job already finished"}
     meta = json.loads(row.get("meta_json") or "{}")
+    # Jobs without a recorded origin (older rows, MCP-created jobs) keep permission checks on.
+    skip_permissions = skip_permissions_for_origin(str(meta.get("origin") or ""))
     job_update(job_id, status="running", pid=os.getpid())
     t0 = time.time()
 
@@ -1159,6 +1300,7 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
                     conversation_id=conv_id,
                     timeout=int(meta.get("timeout", 1800)),
                     prefer_mesh=(int(meta.get("timeout", 1800)) <= 580),
+                    skip_permissions=skip_permissions,
                 )
                 if agy_res.get("conversation_id"):
                     out_conv = agy_res["conversation_id"]
@@ -1227,6 +1369,7 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
                 add_dirs=meta.get("add_dirs"),
                 timeout=job_timeout,
                 prefer_mesh=(job_timeout <= 580),
+                skip_permissions=skip_permissions,
             )
             dur_ms = int((time.time() - t0) * 1000)
             out_conv = str(agy_res.get("conversation_id") or conv_id)
@@ -1319,6 +1462,7 @@ def open_antigravity_conversation(
     cwd: str = "",
     model: str = "",
     plugin_name: str = "",
+    skip_permissions: bool = False,
 ) -> Dict[str, Any]:
     cname, _, is_local = _resolve_node_endpoint(node)
     mode = (mode or "remote").lower().strip()
@@ -1415,7 +1559,7 @@ def open_antigravity_conversation(
     seeded_conv = conversation_id
     seed_resp = None
     if prompt and not conversation_id:
-        seed_resp = run_ask(prompt, node=cname, model=model, cwd=cwd, timeout=240)
+        seed_resp = run_ask(prompt, node=cname, model=model, cwd=cwd, timeout=240, skip_permissions=skip_permissions)
         seeded_conv = str(seed_resp.get("conversation_id") or "")
     return {
         "ok": True if (seed_resp is None or seed_resp.get("ok")) else False,
@@ -1555,9 +1699,28 @@ def cortex_search(query: str = "", category: str = "", limit: int = 12) -> Dict[
         conn.close()
 
 
-def cortex_store(title: str, content: str, category: str = "fact", tags: str = "", importance: int = 3, pinned: bool = False) -> Dict[str, Any]:
+BRIDGE_ORIGIN_TAG = "origin:grokbot-bridge"
+
+
+def cortex_store(
+    title: str,
+    content: str,
+    category: str = "fact",
+    tags: str = "",
+    importance: int = 3,
+    pinned: bool = False,
+    origin: str = ORIGIN_CLI,
+) -> Dict[str, Any]:
     if not CORTEX_DB.exists():
         return {"ok": False, "error": f"Cortex DB not found at {CORTEX_DB}"}
+    if origin != ORIGIN_CLI:
+        # Written on behalf of a remote assistant: never pinned into session snapshots, capped
+        # importance, and tagged so readers can tell it apart from memories the user stored.
+        pinned = False
+        importance = min(int(importance), 3)
+        tag_list = [t.strip() for t in tags.split(",") if t.strip() and not t.strip().lower().startswith("origin:")]
+        tag_list.append(BRIDGE_ORIGIN_TAG)
+        tags = ",".join(tag_list)
     conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
     try:
         cur = conn.execute(
@@ -2012,6 +2175,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_og.add_argument("--bot-id", default="")
     p_og.add_argument("--node", default="")
 
+    # local approval of agent jobs requested over the remote MCP transport
+    sub.add_parser("pending", help="List agent jobs waiting for your approval")
+    p_ap = sub.add_parser("approve", help="Approve and start an agent job requested over remote MCP")
+    p_ap.add_argument("job_id")
+    p_dn = sub.add_parser("deny", help="Deny an agent job requested over remote MCP")
+    p_dn.add_argument("job_id")
+
     # status
     sub.add_parser("status", help="Show bridge health & status")
 
@@ -2024,6 +2194,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "_worker":
         _execute_job_inline(args.job_id)
         return 0
+
+    if args.cmd == "pending":
+        _print_json({"ok": True, "jobs": jobs_list(limit=50, status=PENDING_APPROVAL)})
+        return 0
+
+    if args.cmd in ("approve", "deny"):
+        res = job_approve(args.job_id) if args.cmd == "approve" else job_deny(args.job_id)
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+
+    cli_skip = skip_permissions_for_origin(ORIGIN_CLI)
 
     if args.cmd == "status":
         env = enriched_env()
@@ -2042,6 +2223,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             "cortex_db_exists": CORTEX_DB.exists(),
             "life_os_db_exists": LIFE_OS_DB.exists(),
             "mcp_token_configured": TOKEN_FILE.exists(),
+            "mcp_read_token_configured": READ_TOKEN_FILE.exists(),
+            "cli_skip_permissions": skip_permissions_for_origin(ORIGIN_CLI),
+            "remote_agent_approval_required": remote_agent_approval_required(),
+            "pending_approvals": len(jobs_list(limit=50, status=PENDING_APPROVAL)),
             "webhook_routines": list((wh_cfg.get("routines") or {}).keys()),
             "recent_jobs_count": len(jobs_list(limit=50)),
         })
@@ -2057,7 +2242,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 effort=args.effort,
                 conversation_id=args.conv,
                 webhook_routine=args.notify_routine,
-                meta={"cwd": args.cwd, "add_dirs": args.add_dir, "timeout": args.timeout},
+                meta={"cwd": args.cwd, "add_dirs": args.add_dir, "timeout": args.timeout, "origin": ORIGIN_CLI},
             )
             _print_json(spawn_async_job(jid))
             return 0
@@ -2071,6 +2256,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             cwd=args.cwd,
             add_dirs=args.add_dir,
             timeout=args.timeout,
+            skip_permissions=cli_skip,
         )
         if args.notify_routine:
             res["webhook_callback"] = send_grokbot_webhook(
@@ -2094,7 +2280,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 effort=args.effort,
                 conversation_id=args.conv,
                 webhook_routine=args.notify_routine,
-                meta={"timeout": args.timeout},
+                meta={"timeout": args.timeout, "origin": ORIGIN_CLI},
             )
             _print_json(spawn_async_job(jid))
             return 0
@@ -2106,6 +2292,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             effort=args.effort,
             conversation_id=args.conv,
             timeout=args.timeout,
+            skip_permissions=cli_skip,
         )
         res["skill"] = args.skill_name
         res["skill_path"] = sk_path
@@ -2125,7 +2312,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             model=args.model,
             effort=args.effort,
             webhook_routine=eff_routine,
-            meta={"timeout": args.timeout, "gemini_agent": args.gemini_agent},
+            meta={"timeout": args.timeout, "gemini_agent": args.gemini_agent, "origin": ORIGIN_CLI},
         )
         if args.sync:
             res = _execute_job_inline(jid)
@@ -2146,6 +2333,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             cwd=args.cwd,
             model=args.model,
             plugin_name=args.plugin,
+            skip_permissions=cli_skip,
         )
         _print_json(res)
         return 0 if res.get("ok") else 1

@@ -1,7 +1,7 @@
 <!-- sovereign-studio:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Grok Bot Bridge icon" /></td>
-  <td><strong>Grok Bot Bridge</strong> &nbsp;·&nbsp; <code>Multi-Agent</code><br/><sub>Bidirectional Tailscale Funnel & webhook bridge with live monitor UI</sub></td>
+  <td><strong>Grok Bot Bridge</strong> &nbsp;·&nbsp; <code>Multi-Agent</code><br/><sub>Bidirectional tailnet-only MCP & webhook bridge with live monitor UI</sub></td>
 </tr></table>
 
 <p align="center">
@@ -22,8 +22,8 @@ Built in **pure Python 3.9+ stdlib** — **zero external runtime dependencies**.
 ```mermaid
 flowchart LR
     GB["Grok Bot<br/>Desktop · Mobile · Cloud VM"]
-    TF["Tailscale Funnel (Primary)<br/>https://your-host.your-tailnet.ts.net/mcp"]
-    CF["Optional Cloudflare Worker<br/>https://agy-mcp.example.com/mcp"]
+    TF["Tailscale Serve (tailnet-only)<br/>https://your-host.your-tailnet.ts.net/mcp"]
+    CF["Optional identity-protected proxy<br/>https://agy-mcp.example.com/mcp"]
     MCP["antigravity-mcp (:18791)<br/>Streamable HTTP · SSE · stdio<br/>13 Typed Tools + /v1/snapshot"]
     BRIDGE["agy-bridge CLI + jobs.db<br/>Detached Async Worker (30m)<br/>bridge_events Audit Trail"]
     AGY["Antigravity (`agy -p`)<br/>Custom Skills · Installed Plugins<br/>/deep-research · Remote Control"]
@@ -31,7 +31,7 @@ flowchart LR
     UI["Grok Bot Bridge Monitor<br/>SEP-1865 Sidebar & Side-Pane App"]
     WH["Grok Bot Webhook Routine<br/>Bearer (crsr_) or HMAC (whsec_)"]
 
-    GB -- "HTTPS + 256-bit Bearer" --> TF --> MCP
+    GB -- "HTTPS + scoped 256-bit Bearer" --> TF --> MCP
     GB -. "Optional Custom Domain" .-> CF --> TF
     GB -- "Local Exec (Auto-Review)" --> BRIDGE
     MCP --> BRIDGE
@@ -49,7 +49,8 @@ flowchart LR
 - **Grok Bot → Antigravity (`antigravity-mcp` & `agy-bridge`):**
   - **13 Typed MCP Tools** over Streamable HTTP (`/mcp`), legacy SSE (`/sse`, `/messages`), and `--stdio`: `agy_ask`, `agy_run_skill`, `agy_deep_research`, `agy_open_conversation`, `agy_job_status`, `agy_jobs_list`, `agy_job_cancel`, `agy_list_capabilities`, `cortex_search`, `cortex_store`, `cortex_artifacts_search`, `life_briefing`, and `life_search`.
   - **Subscription-Only Default:** `agy_deep_research` defaults to `engine="antigravity"` (runs on your Antigravity subscription with $0 separate API billing), launches detached with a 30-minute timeout, saves & indexes reports, and automatically pushes a completion webhook back to Grok Bot.
-  - **Mullvad-VPN-Safe Remote Ingress:** Works over **Tailscale Funnel** even when a Mullvad exit node blocks outbound Cloudflare Argo Tunnel port `7844`. An optional Cloudflare Worker proxy lives in [cloudflare/agy-mcp-proxy-worker.js](cloudflare/agy-mcp-proxy-worker.js).
+  - **Tailnet-Only Remote Ingress:** Publish the server with **`tailscale serve`** so only devices on your tailnet can reach it (works alongside a Mullvad exit node). Do not use Tailscale Funnel: it exposes the agent endpoint to the whole internet. An optional Cloudflare Worker proxy lives in [cloudflare/agy-mcp-proxy-worker.js](cloudflare/agy-mcp-proxy-worker.js); put Cloudflare Access (or another identity check) in front of it.
+  - **Scoped Tokens, Permission Checks & Local Approval:** `read_token` only searches and inspects; `token` can also launch agents. Bridge-requested agent runs never use `--dangerously-skip-permissions`, are rate limited, and over HTTP wait for `agy-bridge approve <job_id>` on the workstation. See [SECURITY.md](SECURITY.md) and the [setup guide](templates/grokbot-setup-guide.md).
 - **Antigravity → Grok Bot (`grokbot-bridge_grokbot` MCP):**
   - `grokbot_send_webhook` (auto-detects `Authorization: Bearer` for `crsr_...` and Standard Webhooks HMAC-SHA256 for `whsec_...`; supports 1Password `op://` refs or user-only local secrets).
   - `grokbot_open_chat` (`grokbot://app/v1/prompt` locally or via Peer Mesh; <= 990 chars, never auto-sends).

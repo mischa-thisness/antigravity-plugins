@@ -15,6 +15,10 @@
       "id": ""
     }
   ],
+  "remote_agent_approval": "required",
+  "allow_agent_over_funnel": false,
+  "agent_rate_limit_per_hour": 20,
+  "cli_skip_permissions": false,
   "mcp_token_op_ref": "",
   "webhook_op_ref": "",
   "gemini_api_op_ref": ""

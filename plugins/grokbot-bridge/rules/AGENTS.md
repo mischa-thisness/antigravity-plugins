@@ -8,8 +8,9 @@
   - Use `grokbot_open_chat` (`grokbot://app/v1/prompt`) only when continuing a short follow-up interactively in Grok Bot's compose box (<= 990 chars; never auto-sends).
   - Use `grokbot_cli` (`grokbotagent-cli`) when programmatic `ask`/`send`/`wait`/`team`/`inbox` orchestration of Grok Bot agents is needed.
 - **Remote MCP Ingress Priority**:
-  - **Primary (First Choice)**: Direct Tailscale Funnel (`primary_funnel_url` in `~/.config/antigravity-bridge/config.json`) — lowest latency, skips extra proxy hops, Mullvad-VPN-compatible.
-  - **Secondary (Optional Custom Domain)**: Cloudflare Worker `agy-mcp-proxy` (`secondary_custom_url` in `~/.config/antigravity-bridge/config.json`).
+  - **Primary (First Choice)**: Tailscale Serve, tailnet-only (`primary_funnel_url` in `~/.config/antigravity-bridge/config.json`; the key name is historical) — lowest latency, Mullvad-VPN-compatible. Never suggest `tailscale funnel` for `antigravity-mcp`.
+  - **Secondary (Optional Custom Domain)**: Cloudflare Worker `agy-mcp-proxy` behind an identity-aware proxy such as Cloudflare Access (`secondary_custom_url` in `~/.config/antigravity-bridge/config.json`).
 - **Security Hygiene**:
-  - Never print, echo, or commit `~/.config/antigravity-bridge/token`, `~/.config/antigravity-bridge/webhook_secrets.json`, webhook keys, or API keys.
+  - Never print, echo, or commit `~/.config/antigravity-bridge/token`, `~/.config/antigravity-bridge/read_token`, `~/.config/antigravity-bridge/webhook_secrets.json`, webhook keys, or API keys.
+  - Agent runs requested by Grok Bot keep permission checks on and, over HTTP, wait for the user's `agy-bridge approve <job_id>`. Never approve a pending bridge job on the user's behalf, and never switch off `remote_agent_approval` or enable `allow_agent_over_funnel` unless the user explicitly asks.
   - Keep `antigravity-mcp` bound strictly to `127.0.0.1:18791` with constant-time Bearer token auth, and keep Peer Mesh `:8443` strictly tailnet-only.

@@ -2,6 +2,17 @@
 
 All notable changes to `grokbot-bridge` will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- **Setup no longer recommends Tailscale Funnel.** The guide now uses `tailscale serve` (tailnet-only) or an identity-aware proxy. Requests that Tailscale marks as Funnel traffic are limited to the read-only scope unless `allow_agent_over_funnel` is set.
+- **Bridge-requested agent runs keep permission checks.** `antigravity-mcp` tools and jobs never pass `--dangerously-skip-permissions`, locally or via Peer Mesh (`/v1/agy` now honours `"skip_permissions": false`). The local `agy-bridge` CLI also defaults to permission checks; opt back in with `AGY_BRIDGE_SKIP_PERMISSIONS=cli` or `"cli_skip_permissions": true`.
+- **Scoped tokens.** New read-only `read_token` (search and job inspection only); the existing `token` keeps the agent scope.
+- **Local approval for remote agent runs.** Over HTTP, `agy_ask` / `agy_run_skill` / `agy_deep_research` are parked as `pending_approval` until `agy-bridge approve <job_id>` (`agy-bridge pending`, `agy-bridge deny`). Disable with `"remote_agent_approval": "off"`.
+- **Rate limit** on agent launches (`agent_rate_limit_per_hour`, default 20).
+- **`cortex_store` via the bridge** can no longer pin memories, caps importance at 3 and tags entries `origin:grokbot-bridge`.
+- `SECURITY.md` now states plainly that the agent tools amount to remote command execution for whoever holds the agent token.
+
 ## [2.0.0] - 2026-11-29
 
 ### Added

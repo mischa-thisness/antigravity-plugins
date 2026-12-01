@@ -21,4 +21,5 @@ Read `README.md`, `mcp/README.md`, and `CONTRIBUTING.md` for architecture, plugi
   - `python3 mcp/antigravity_plugins_mcp.py --self-test` *(isolated temp home; never mutates live `~/.gemini/config/`)*
   - `python3 -m unittest discover -s plugins/grokbot-bridge/tests -p "test_*.py" -v`
   - `python3 -m unittest discover -s plugins/life-os/tests -p "test_*.py" -v`
+  - `python3 -m unittest discover -s plugins/peer-mesh/tests -p "test_*.py" -v`
   - Multi-OS GitHub Actions workflow: `.github/workflows/ci.yml` (`ubuntu-latest`, `macos-latest`, `windows-latest`) and local `.githooks/pre-commit`.

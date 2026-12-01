@@ -46,6 +46,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 DAEMON_VERSION = "2.2.0"
+# Optional protocol features advertised on /healthz so clients can check before relying on them.
+DAEMON_FEATURES = ["agy_permission_mode"]
 IS_WINDOWS = os.name == "nt"
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
 TOKEN_FILE = CONFIG_DIR / "token"
@@ -1799,7 +1801,14 @@ def handle_agy(body: dict, caller: dict) -> dict:
 
     env = _enriched_env(body.get("env"))
     agy_bin = _find_agy(env)
-    cmd = [agy_bin, "-p", prompt, "--output-format", "json", "--dangerously-skip-permissions"]
+    cmd = [agy_bin, "-p", prompt, "--output-format", "json"]
+    # Callers relaying requests that did not start with the local user (e.g. the Grok Bot bridge)
+    # send "skip_permissions": false so the agent keeps the host's permission checks. Only an
+    # explicit false drops the flag; the "agy_permission_mode" feature on /healthz tells callers
+    # that this daemon honours the field.
+    skip_permissions = body.get("skip_permissions") is not False
+    if skip_permissions:
+        cmd.append("--dangerously-skip-permissions")
 
     conv_id = (body.get("conversation_id") or "").strip()
     if conv_id:
@@ -1831,6 +1840,7 @@ def handle_agy(body: dict, caller: dict) -> dict:
         "effort": effort,
         "conversation_id": conv_id,
         "timeout": timeout,
+        "skip_permissions": skip_permissions,
     }
     job = _begin_job(caller, "agy", prompt, detail, classify_blob=prompt)
     job_id = job["id"]
@@ -2340,7 +2350,7 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/healthz":
-            self._send_json(200, {"ok": True, "service": "antigravity-peer-mesh", "version": DAEMON_VERSION})
+            self._send_json(200, {"ok": True, "service": "antigravity-peer-mesh", "version": DAEMON_VERSION, "features": DAEMON_FEATURES})
             return
         if not self._check_auth():
             return
