@@ -7,9 +7,11 @@ Peer Mesh aggregator, and unified Colab + GCloud Credit Treasury engine.
 
 Works identically across Windows, macOS, and Linux workstations.
 Also runnable directly as:
-    python3 cloud_hub_core.py --local-snapshot
+    python3 cloud_hub_core.py --local-snapshot [--max-age 60] [--skip-billing] [--fresh]
 so peer machines can fetch a complete local telemetry payload in one silent
-Peer Mesh HTTP call without stealing GUI focus or showing HUD banners.
+Peer Mesh HTTP call without stealing GUI focus or showing HUD banners. The
+snapshot is cached on disk for --max-age seconds (default 30) so repeated polls
+do not re-run gcloud each time; --fresh (or --max-age 0) always collects.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -49,6 +52,28 @@ COLAB_HISTORY_DIR = COLAB_CLI_DIR / "history"
 MESH_CONFIG_DIR = HOME / ".config" / "antigravity-mesh"
 MESH_PEERS_FILE = MESH_CONFIG_DIR / "peers.json"
 MESH_TOKEN_FILE = MESH_CONFIG_DIR / "token"
+
+
+
+def _env_seconds(name: str, default: float, lo: float, hi: float) -> float:
+    try:
+        return max(lo, min(hi, float(os.environ.get(name, "") or default)))
+    except (TypeError, ValueError):
+        return default
+
+
+# Peer polling budget. The UI may poll every few seconds, but a peer is only asked for a new
+# snapshot once per PEER_SNAPSHOT_TTL_S, and a peer that failed is left alone for
+# PEER_FAILURE_COOLDOWN_S. A forced refresh (Refresh button, force=true) bypasses both.
+PEER_SNAPSHOT_TTL_S = _env_seconds("COLAB_HUB_PEER_TTL_S", 60.0, 5.0, 3600.0)
+PEER_FAILURE_COOLDOWN_S = _env_seconds("COLAB_HUB_PEER_COOLDOWN_S", 60.0, 5.0, 3600.0)
+PEER_LEGACY_RECHECK_S = 600.0
+PEER_TELEMETRY_PATH = "/v1/telemetry/cloud-hub"
+# `--local-snapshot` answers from this on-disk copy when it is younger than `--max-age` seconds.
+PEER_SNAPSHOT_FILE = HUB_CONFIG_DIR / "peer_snapshot.json"
+LOCAL_SNAPSHOT_DEFAULT_MAX_AGE_S = 30.0
+# Last successful BigQuery billing result, so short-lived processes honour refresh_interval_min.
+BILLING_CACHE_FILE = HUB_CONFIG_DIR / "bq_billing_cache.json"
 
 IS_WINDOWS = os.name == "nt"
 CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
@@ -165,6 +190,30 @@ def _cache_get(key: str, ttl: float) -> Optional[Any]:
 def _cache_set(key: str, val: Any) -> Any:
     _CACHE[key] = (time.monotonic(), copy.deepcopy(val))
     return val
+
+
+def _read_json_file(path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except Exception:
+        return None
+
+
+def _write_json_atomic(path: Path, obj: Dict[str, Any]) -> bool:
+    """Best-effort atomic JSON write; a failed cache write must never break telemetry."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+        return True
+    except Exception:
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+        return False
 
 
 def utc_now_iso() -> str:
@@ -1333,9 +1382,14 @@ def _estimate_vm_usd_hr(machine_type: str, provisioning: str, accelerators: List
     return round(rate, 3)
 
 
-def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def collect_gcloud_local(
+    force: bool = False,
+    credits_cfg: Optional[Dict[str, Any]] = None,
+    include_billing: bool = True,
+) -> Dict[str, Any]:
+    cache_key = "gcloud_local" if include_billing else "gcloud_local_nobilling"
     if not force:
-        cached = _cache_get("gcloud_local", 25.0)
+        cached = _cache_get(cache_key, 25.0)
         if cached is not None:
             return cached
 
@@ -1364,7 +1418,7 @@ def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, An
     }
     if not gcloud_bin:
         info["error"] = "gcloud CLI not installed on this host"
-        return _cache_set("gcloud_local", info)
+        return _cache_set(cache_key, info)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         f_auth = pool.submit(_run_cmd, [gcloud_bin, "auth", "list", "--format=json"], 10.0)
@@ -1498,8 +1552,17 @@ def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, An
                         pass
 
     # Live BigQuery Cloud Billing Export auto-poller (pure stdlib REST API v2)
-    info["bigquery_billing"] = _collect_bigquery_billing(gcloud_bin, info, credits_cfg, force=force)
-    return _cache_set("gcloud_local", info)
+    # Billing is account-wide, so peer snapshots normally skip it and the hub host queries it once.
+    if include_billing:
+        info["bigquery_billing"] = _collect_bigquery_billing(gcloud_bin, info, credits_cfg, force=force)
+    else:
+        bq_enabled = bool((((credits_cfg.get("gcloud") or {}).get("bigquery_billing")) or {}).get("enabled"))
+        info["bigquery_billing"] = {
+            "enabled": bq_enabled,
+            "status": "skipped" if bq_enabled else "disabled",
+            "error": "BigQuery billing is queried on the hub host only." if bq_enabled else "",
+        }
+    return _cache_set(cache_key, info)
 
 
 # ---------------------------------------------------------------------------
@@ -1586,6 +1649,23 @@ def _bq_extract_rows(resp: Dict[str, Any]) -> List[Dict[str, Any]]:
     return rows
 
 
+def _billing_disk_cache_get(fingerprint: List[Any], ttl_s: float) -> Optional[Dict[str, Any]]:
+    doc = _read_json_file(BILLING_CACHE_FILE)
+    if not doc or doc.get("fingerprint") != fingerprint or not isinstance(doc.get("result"), dict):
+        return None
+    try:
+        age = time.time() - float(doc.get("saved_at") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if not (0.0 <= age < ttl_s):
+        return None
+    return doc["result"]
+
+
+def _billing_disk_cache_put(fingerprint: List[Any], result: Dict[str, Any]) -> None:
+    _write_json_atomic(BILLING_CACHE_FILE, {"fingerprint": fingerprint, "saved_at": time.time(), "result": result})
+
+
 def _collect_bigquery_billing(
     gcloud_bin: Optional[str],
     gcloud_info: Dict[str, Any],
@@ -1624,10 +1704,17 @@ def _collect_bigquery_billing(
     if not enabled:
         return base
 
+    # Configured target (before auto-discovery fills in blanks); a changed target invalidates the disk copy.
+    fingerprint: List[Any] = [project_id, dataset, table, lookback_months]
     if not force:
         cached = _cache_get("bq_billing_live", float(refresh_min * 60))
         if cached is not None:
             return cached
+        # Fresh processes (peer snapshots, CLI runs, server restarts) reuse the last successful
+        # result instead of paying for the same uncacheable queries again.
+        on_disk = _billing_disk_cache_get(fingerprint, float(refresh_min * 60))
+        if on_disk is not None:
+            return on_disk
 
     if not gcloud_bin or not gcloud_info.get("authenticated"):
         base["status"] = "needs_auth"
@@ -1767,6 +1854,8 @@ LIMIT 12
         base["status"] = "error"
         base["error"] = redact(str(exc))[:240]
 
+    if base["status"] in ("live", "empty"):
+        _billing_disk_cache_put(fingerprint, base)
     return _cache_set("bq_billing_live", base)
 
 
@@ -2074,8 +2163,14 @@ def _mesh_http(
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
-def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) -> Dict[str, Any]:
+def collect_local_snapshot(
+    force: bool = False,
+    include_colab_api: bool = True,
+    include_billing: bool = True,
+) -> Dict[str, Any]:
     cache_key = "local_snapshot" if include_colab_api else "local_snapshot_light"
+    if not include_billing:
+        cache_key += "_nobilling"
     if not force:
         cached = _cache_get(cache_key, 4.0)
         if cached is not None:
@@ -2086,7 +2181,7 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         f_procs = pool.submit(_detect_active_cloud_processes)
-        f_gcloud = pool.submit(collect_gcloud_local, force, credits_cfg)
+        f_gcloud = pool.submit(collect_gcloud_local, force, credits_cfg, include_billing)
         f_colab = pool.submit(collect_colab_local, credits_cfg, force) if include_colab_api else None
         f_state = None if include_colab_api else pool.submit(_scan_colab_state_files, credits_cfg)
 
@@ -2115,6 +2210,36 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
         "events": custom_events + hist_events,
     }
     return _cache_set(cache_key, snap)
+
+
+def collect_local_snapshot_cached(
+    max_age_s: float,
+    include_colab_api: bool = True,
+    include_billing: bool = True,
+) -> Dict[str, Any]:
+    """Local snapshot for `--local-snapshot`: reuse the on-disk copy when it is younger than max_age_s.
+
+    Every peer poll starts a new Python process, so in-memory caches never help there. The disk
+    copy bounds how often a host re-runs gcloud and the log/process scans no matter how many hubs
+    poll it. max_age_s <= 0 always collects (and still refreshes the disk copy).
+    """
+    variant = f"colab_api={int(bool(include_colab_api))};billing={int(bool(include_billing))}"
+    if max_age_s > 0:
+        doc = _read_json_file(PEER_SNAPSHOT_FILE)
+        if doc and doc.get("variant") == variant and isinstance(doc.get("snapshot"), dict):
+            try:
+                age = time.time() - float(doc.get("saved_at") or 0.0)
+            except (TypeError, ValueError):
+                age = -1.0
+            if 0.0 <= age < max_age_s:
+                snap = doc["snapshot"]
+                snap["cache"] = {"hit": True, "age_s": round(age, 1)}
+                return snap
+    snap = collect_local_snapshot(False, include_colab_api, include_billing)
+    _write_json_atomic(PEER_SNAPSHOT_FILE, {"variant": variant, "saved_at": time.time(), "snapshot": snap})
+    out = dict(snap)
+    out["cache"] = {"hit": False, "age_s": 0.0}
+    return out
 
 
 def _peer_core_cmd(peer_meta: Dict[str, Any], args: List[str]) -> str:
@@ -2146,8 +2271,67 @@ def _peer_core_cmd(peer_meta: Dict[str, Any], args: List[str]) -> str:
     return f"{py_expr} {script_expr} {arg_str}".strip()
 
 
-def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, self_name: str) -> Dict[str, Any]:
-    cmd = _peer_core_cmd(peer_meta, ["--local-snapshot", "--skip-colab-api"])
+_PEER_LOCK = threading.Lock()
+# peer name -> {"ts": monotonic seconds, "result": last snapshot or failure entry}
+_PEER_RESULTS: Dict[str, Dict[str, Any]] = {}
+# peer name -> monotonic deadline until which the telemetry endpoint is assumed missing (older daemon)
+_PEER_LEGACY_UNTIL: Dict[str, float] = {}
+
+
+def _peer_failure(peer_name: str, error: Any) -> Dict[str, Any]:
+    return {"ok": False, "host": peer_name, "error": redact(str(error))[:200]}
+
+
+def _fetch_peer_snapshot_live(
+    peer_name: str,
+    peer_meta: Dict[str, Any],
+    token: str,
+    self_name: str,
+    *,
+    max_age_s: int,
+    include_billing: bool,
+) -> Dict[str, Any]:
+    """Ask one peer for its local snapshot (one network round trip, or two on an older daemon).
+
+    Preferred: the daemon's read-only GET telemetry endpoint, which runs a fixed collector command
+    and stays out of the peer's activity log, SSE stream and HUD. The audited /v1/exec path is used
+    only when the peer provably did not run the collector: HTTP 404 (daemon predates the endpoint)
+    or error_code "not_installed" (plugin lives outside the daemon's default plugins directory).
+    Timeouts and other errors never trigger a second attempt.
+    """
+    with _PEER_LOCK:
+        use_endpoint = time.monotonic() >= _PEER_LEGACY_UNTIL.get(peer_name, 0.0)
+    if use_endpoint:
+        query = urllib.parse.urlencode({"max_age": int(max_age_s), "billing": 1 if include_billing else 0})
+        try:
+            res = _mesh_http(
+                peer_meta,
+                token,
+                "GET",
+                f"{PEER_TELEMETRY_PATH}?{query}",
+                timeout=18,
+                self_name=self_name,
+                reason="poll peer colab-cloud-hub telemetry",
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                return _peer_failure(peer_name, exc)
+            with _PEER_LOCK:
+                _PEER_LEGACY_UNTIL[peer_name] = time.monotonic() + PEER_LEGACY_RECHECK_S
+        except Exception as exc:
+            return _peer_failure(peer_name, exc)
+        else:
+            snap = res.get("snapshot")
+            if res.get("ok") and isinstance(snap, dict):
+                snap["ok"] = True
+                return snap
+            if res.get("error_code") != "not_installed":
+                return _peer_failure(peer_name, res.get("error") or "peer telemetry failed")
+
+    args = ["--local-snapshot", "--skip-colab-api", "--max-age", str(int(max_age_s))]
+    if not include_billing:
+        args.append("--skip-billing")
+    cmd = _peer_core_cmd(peer_meta, args)
     try:
         res = _mesh_http(
             peer_meta,
@@ -2160,12 +2344,59 @@ def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, 
             reason="poll peer colab-cloud-hub telemetry",
         )
         if not res.get("ok") or int(res.get("returncode", 1)) != 0:
-            return {"ok": False, "host": peer_name, "error": redact(str(res.get("stderr") or res.get("error") or "peer exec failed"))[:200]}
+            return _peer_failure(peer_name, res.get("stderr") or res.get("error") or "peer exec failed")
         parsed = json.loads(res.get("stdout") or "{}")
+        if not isinstance(parsed, dict):
+            return _peer_failure(peer_name, "peer returned a non-object snapshot")
         parsed["ok"] = True
         return parsed
     except Exception as exc:
-        return {"ok": False, "host": peer_name, "error": redact(str(exc))[:200]}
+        return _peer_failure(peer_name, exc)
+
+
+def _fetch_peer_snapshot(
+    peer_name: str,
+    peer_meta: Dict[str, Any],
+    token: str,
+    self_name: str,
+    force: bool = False,
+    include_billing: bool = False,
+) -> Dict[str, Any]:
+    """Per-peer cache in front of the network call, independent of the 4 s combined-snapshot TTL.
+
+    A good snapshot is reused for PEER_SNAPSHOT_TTL_S; a failure is remembered for
+    PEER_FAILURE_COOLDOWN_S so an offline peer is not retried (and waited on) at every poll.
+    Entries served from here carry "cached": True and "cache_age_s".
+    """
+    now = time.monotonic()
+    if not force:
+        with _PEER_LOCK:
+            entry = _PEER_RESULTS.get(peer_name)
+            if entry is not None:
+                age = now - float(entry["ts"])
+                ttl = PEER_SNAPSHOT_TTL_S if entry["result"].get("ok") else PEER_FAILURE_COOLDOWN_S
+                if 0.0 <= age < ttl:
+                    out = copy.deepcopy(entry["result"])
+                    out["cached"] = True
+                    out["cache_age_s"] = round(age, 1)
+                    return out
+    result = _fetch_peer_snapshot_live(
+        peer_name,
+        peer_meta,
+        token,
+        self_name,
+        max_age_s=0 if force else int(PEER_SNAPSHOT_TTL_S),
+        include_billing=include_billing,
+    )
+    with _PEER_LOCK:
+        _PEER_RESULTS[peer_name] = {"ts": time.monotonic(), "result": copy.deepcopy(result)}
+    return result
+
+
+def _local_gcloud_known_unauthenticated() -> bool:
+    """True only when the last local gcloud probe in this process reported no signed-in account."""
+    item = _CACHE.get("gcloud_local")
+    return bool(item) and not bool((item[1] or {}).get("authenticated"))
 
 
 def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> Dict[str, Any]:
@@ -2177,6 +2408,10 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
     credits_cfg = load_credits_config()
     peers, self_name, token = _load_mesh_peers()
 
+    # Billing export is account-wide: peers are asked for it only when this host is known to have
+    # no gcloud login of its own (their answer is then the only source for the treasury).
+    peer_billing = _local_gcloud_known_unauthenticated()
+
     peer_snapshots: Dict[str, Dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         f_local = pool.submit(collect_local_snapshot, force, True)
@@ -2187,7 +2422,7 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
                     continue
                 if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
                     continue
-                f_peers[pname] = pool.submit(_fetch_peer_snapshot, pname, meta, token, self_name)
+                f_peers[pname] = pool.submit(_fetch_peer_snapshot, pname, meta, token, self_name, force, peer_billing)
 
         local_snap = f_local.result()
         for pname, fut in f_peers.items():
@@ -2341,6 +2576,8 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
             "active_processes": len(ps.get("active_processes") or []) if ps.get("ok") else 0,
             "runs_count": (len(ps.get("log_runs") or []) + len(ps.get("history_runs") or [])) if ps.get("ok") else 0,
             "error": ps.get("error") or "",
+            "cached": bool(ps.get("cached")),
+            "cache_age_s": ps.get("cache_age_s") or 0.0,
         })
 
     result = {
@@ -2522,8 +2759,22 @@ def _cli_main(argv: List[str]) -> int:
             pass
 
     if "--local-snapshot" in argv:
+        # Flags: --skip-colab-api, --skip-billing, --max-age <seconds> (0 = always collect), --fresh
         skip_colab = "--skip-colab-api" in argv
-        snap = collect_local_snapshot(force=True, include_colab_api=not skip_colab)
+        max_age = LOCAL_SNAPSHOT_DEFAULT_MAX_AGE_S
+        if "--max-age" in argv:
+            midx = argv.index("--max-age")
+            try:
+                max_age = float(argv[midx + 1])
+            except (IndexError, ValueError):
+                max_age = LOCAL_SNAPSHOT_DEFAULT_MAX_AGE_S
+        if "--fresh" in argv:
+            max_age = 0.0
+        snap = collect_local_snapshot_cached(
+            max(0.0, min(3600.0, max_age)),
+            include_colab_api=not skip_colab,
+            include_billing="--skip-billing" not in argv,
+        )
         print(json.dumps(snap, ensure_ascii=False))
         return 0
 

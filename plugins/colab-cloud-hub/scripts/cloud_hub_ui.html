@@ -410,9 +410,9 @@
     </div>
     <div class="controls">
       <select id="pollSelect" title="Auto-refresh interval">
-        <option value="5000" selected>Live 5s</option>
-        <option value="15000">Live 15s</option>
-        <option value="30000">Live 30s</option>
+        <option value="10000">Live 10s</option>
+        <option value="30000" selected>Live 30s</option>
+        <option value="60000">Live 60s</option>
         <option value="0">Paused</option>
       </select>
       <button id="btnRefresh" class="btn" onclick="refreshNow(true)">Refresh</button>
@@ -691,7 +691,6 @@ const pending = new Map();
 let state = null;
 let activeTab = "live";
 let hostFilter = "all";
-let pollTimer = null;
 let expandedRunIds = new Set();
 let confirmStopKey = null;
 let modalLogTarget = null;
@@ -911,7 +910,8 @@ function renderHeader() {
     const cls = h.online ? "p-ok" : "p-err";
     const icon = h.online ? "●" : "○";
     const selfTag = h.is_self ? " (here)" : "";
-    return `<span class="pill ${cls}" title="${esc(h.error || (h.os + ' · ' + h.runs_count + ' tracked runs'))}">${icon} ${esc(h.host)}${selfTag}</span>`;
+    const ageTag = (h.cached && h.online) ? ` · peer data ${Math.round(Number(h.cache_age_s) || 0)}s old` : "";
+    return `<span class="pill ${cls}" title="${esc(h.error || (h.os + ' · ' + h.runs_count + ' tracked runs' + ageTag))}">${icon} ${esc(h.host)}${selfTag}</span>`;
   }).join("");
   document.getElementById("hostChips").innerHTML = hostHtml;
 
@@ -1517,7 +1517,69 @@ function closeLogModal() {
   document.getElementById("logModal").classList.remove("open");
 }
 
-async function refreshNow(force) {
+// ---- Polite poller (self-contained; copy as-is into other monitor UIs) ----------------------
+// task(arg) must return a promise and reject on failure. Guarantees:
+//   * one request at a time: a tick that finds a request in flight is skipped, never queued
+//   * the next tick is armed only after the previous request settled (no setInterval pile-up)
+//   * no requests while the panel is hidden; one catch-up refresh when it becomes visible again
+//   * exponential backoff after consecutive failures (interval x2, x4 ... capped at maxBackoffMs)
+// poller.now(arg) runs immediately; with a truthy arg it waits for the in-flight request and then
+// runs once more, so "refresh after save" never shows data fetched before the save.
+function createPoller(task, opts) {
+  const o = opts || {};
+  const maxBackoffMs = o.maxBackoffMs || 300000;
+  let baseMs = 0, timer = null, current = null, queuedArg = null, failures = 0, lastDone = 0;
+
+  function clear() { if (timer) { clearTimeout(timer); timer = null; } }
+  function nextDelay() {
+    if (!failures) return baseMs;
+    return Math.min(baseMs * Math.pow(2, Math.min(failures, 6)), Math.max(baseMs, maxBackoffMs));
+  }
+  function arm() {
+    clear();
+    if (baseMs > 0 && !document.hidden) timer = setTimeout(() => { timer = null; run(); }, nextDelay());
+  }
+  function run(arg) {
+    if (current) {
+      if (!arg) return Promise.resolve(false);
+      queuedArg = arg;
+      return current;
+    }
+    clear();
+    current = (async () => {
+      let nextArg = arg;
+      for (;;) {
+        try {
+          await task(nextArg);
+          failures = 0;
+        } catch (e) {
+          failures += 1;
+          if (o.onError) o.onError(e, nextDelay());
+        }
+        lastDone = Date.now();
+        if (queuedArg === null) break;
+        nextArg = queuedArg;
+        queuedArg = null;
+      }
+      current = null;
+      arm();
+      return true;
+    })();
+    return current;
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { clear(); return; }
+    if (baseMs <= 0 || current) return;
+    if (Date.now() - lastDone >= nextDelay()) run(); else arm();
+  });
+  return {
+    now: run,
+    setIntervalMs(ms) { baseMs = Math.max(0, Number(ms) || 0); failures = 0; arm(); },
+    busy() { return Boolean(current); },
+  };
+}
+
+async function fetchSnapshot(force) {
   const btn = document.getElementById("btnRefresh");
   if (btn) btn.disabled = true;
   try {
@@ -1525,20 +1587,26 @@ async function refreshNow(force) {
       name: "cloud_hub_snapshot",
       arguments: { force: Boolean(force), include_peers: true }
     });
-    if (res && res.structuredContent) hydrate(res.structuredContent);
-  } catch (e) {
-    document.getElementById("lastSyncText").textContent = "Refresh error: " + String(e.message || e);
+    if (!res || res.isError || !res.structuredContent) throw new Error("snapshot unavailable");
+    hydrate(res.structuredContent);
   } finally {
     if (btn) btn.disabled = false;
   }
 }
 
-function schedulePoll() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  const ms = Number(document.getElementById("pollSelect").value || 0);
-  if (ms > 0) {
-    pollTimer = setInterval(() => { refreshNow(false); }, ms);
+const poller = createPoller(fetchSnapshot, {
+  onError(e, retryMs) {
+    const retry = retryMs > 0 ? ` · retrying in ${Math.round(retryMs / 1000)}s` : "";
+    document.getElementById("lastSyncText").textContent = "Refresh error: " + String((e && e.message) || e) + retry;
   }
+});
+
+function refreshNow(force) {
+  return poller.now(Boolean(force));
+}
+
+function schedulePoll() {
+  poller.setIntervalMs(Number(document.getElementById("pollSelect").value || 0));
 }
 
 document.getElementById("pollSelect").addEventListener("change", schedulePoll);

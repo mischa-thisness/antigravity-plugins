@@ -37,3 +37,4 @@ Use the `colab-cloud-hub_cloud` MCP server to monitor and control Google Colab a
   - `COLAB_HUB_SCAN_DIRS`: `os.pathsep`-delimited extra project root directories to scan for Colab/GCloud logs and state files (in addition to `~/Projects`, `~/Documents`, and `watch_dirs`).
   - `COLAB_HUB_PROJECT_RULES`: optional JSON dict (`{"prefix": "project-name"}`) or comma-separated `substring=project` rules for mapping session/log names to project labels.
 - Peer polling uses `X-Mesh-Silent: 1` over Tailscale Peer Mesh `:8443` so zero desktop HUD banners interrupt focus.
+- Peer snapshots are cached for 60 s (`COLAB_HUB_PEER_TTL_S`) and unreachable peers are skipped for 60 s (`COLAB_HUB_PEER_COOLDOWN_S`); pass `force=true` only when the user asks for fresh numbers, because it re-runs `gcloud` on every peer and the BigQuery billing queries.

@@ -15,6 +15,7 @@ v2.1.0 Observability, Security & Cross-Platform Parity:
   - Real-time in-flight job registry with rate-limited live Popen stdout/stderr tail capture
   - Verified caller attribution preferring ip_map / Tailscale-User-Login over client X-Mesh-From
   - Strict X-Mesh-Silent restriction to read-only status/list endpoints
+  - Read-only dashboard telemetry (GET /v1/telemetry/cloud-hub) so polling does not go through /v1/exec
   - Expanded secret redaction before persistence/streaming/logging
   - Live SSE stream (GET /v1/events) & rich activity API (GET /v1/activity)
   - Process-tree job cancellation (POST /v1/activity/cancel)
@@ -47,7 +48,7 @@ from urllib.parse import parse_qs, urlparse
 
 DAEMON_VERSION = "2.2.0"
 # Optional protocol features advertised on /healthz so clients can check before relying on them.
-DAEMON_FEATURES = ["agy_permission_mode"]
+DAEMON_FEATURES = ["agy_permission_mode", "cloud_hub_telemetry"]
 IS_WINDOWS = os.name == "nt"
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
 TOKEN_FILE = CONFIG_DIR / "token"
@@ -73,8 +74,17 @@ SILENT_ALLOWED_PATHS = {
     "/v1/activity",
     "/v1/inbox/list",
     "/v1/events",
+    "/v1/telemetry/cloud-hub",
 }
-SILENT_ALLOWED_KINDS = {"status", "plugins_list", "inbox_list"}
+SILENT_ALLOWED_KINDS = {"status", "plugins_list", "inbox_list", "telemetry"}
+
+# Read-only Colab Cloud Hub telemetry (GET /v1/telemetry/cloud-hub): the daemon runs this fixed
+# collector itself, so dashboards no longer need /v1/exec (and its audit rows) just to poll.
+CLOUD_HUB_CORE = PLUGINS_DIR / "colab-cloud-hub" / "scripts" / "cloud_hub_core.py"
+TELEMETRY_TIMEOUT_S = 15
+TELEMETRY_MAX_AGE_LIMIT_S = 3600
+TELEMETRY_LOCK = threading.Lock()
+TELEMETRY_CACHE: dict = {}
 
 AGY_LOCK = threading.Lock()
 DB_LOCK = threading.Lock()
@@ -606,7 +616,7 @@ def _classify_event(kind: str, client: str, text_blob: str) -> str:
     cl = (client or "").lower()
     if kind == "agy":
         return "agent-ask"
-    if kind in ("status", "plugins_list"):
+    if kind in ("status", "plugins_list", "telemetry"):
         return "health"
     if kind in ("inbox_post", "inbox_list"):
         return "handoff"
@@ -1747,6 +1757,62 @@ def _end_job(
     _log_rich(f"DONE  {(job['kind'] if job else 'job').upper():10s} id={job_id} status={status} rc={returncode} {duration_ms}ms")
 
 
+def handle_cloud_hub_telemetry(qs: dict) -> dict:
+    """Local Colab Cloud Hub snapshot for polling dashboards. Read-only: no caller-supplied command.
+
+    Query: max_age (seconds a cached snapshot may be reused, default 60, 0 = collect now) and
+    billing (1 to include the BigQuery billing lookup, default 0). One collector runs at a time;
+    polls that arrive meanwhile wait for it and are then answered from the in-memory copy.
+    """
+    try:
+        max_age = int(float((qs.get("max_age") or ["60"])[0]))
+    except (TypeError, ValueError):
+        max_age = 60
+    max_age = min(max(max_age, 0), TELEMETRY_MAX_AGE_LIMIT_S)
+    include_billing = str((qs.get("billing") or ["0"])[0]).strip().lower() in ("1", "true", "yes")
+
+    if not CLOUD_HUB_CORE.is_file():
+        return {"ok": False, "error_code": "not_installed", "error": "colab-cloud-hub plugin is not installed on this peer"}
+
+    with TELEMETRY_LOCK:
+        cached = TELEMETRY_CACHE.get(include_billing)
+        if cached and max_age > 0:
+            age = time.monotonic() - cached["ts"]
+            if 0 <= age < max_age:
+                return {"ok": True, "snapshot": cached["snapshot"], "served_from": "daemon-cache", "age_s": round(age, 1)}
+
+        argv = [sys.executable, str(CLOUD_HUB_CORE), "--local-snapshot", "--skip-colab-api", "--max-age", str(max_age)]
+        if not include_billing:
+            argv.append("--skip-billing")
+        try:
+            proc = subprocess.run(
+                argv,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=TELEMETRY_TIMEOUT_S,
+                env=_enriched_env(),
+                cwd=str(Path.home()),
+                **_no_window_kwargs(),
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error_code": "timeout", "error": f"cloud hub collector timed out after {TELEMETRY_TIMEOUT_S}s"}
+        except OSError as exc:
+            return {"ok": False, "error_code": "collector_failed", "error": _redact(str(exc))[:300]}
+        if proc.returncode != 0:
+            return {"ok": False, "error_code": "collector_failed", "error": _redact(proc.stderr or "collector failed")[-300:]}
+        try:
+            snapshot = json.loads(proc.stdout or "")
+        except ValueError:
+            snapshot = None
+        if not isinstance(snapshot, dict):
+            return {"ok": False, "error_code": "collector_failed", "error": "collector returned invalid JSON"}
+        TELEMETRY_CACHE[include_billing] = {"ts": time.monotonic(), "snapshot": snapshot}
+    return {"ok": True, "snapshot": snapshot, "served_from": "collector", "age_s": 0.0}
+
+
 def _record_instant_event(
     caller: dict,
     kind: str,
@@ -2270,7 +2336,7 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         # Suppress default noisy access logs for polling endpoints; rich structured logs handle real work
         msg = fmt % args
-        if any(p in msg for p in ("/v1/activity", "/v1/events", "/healthz", "/v1/settings", "/v1/inbox/list")):
+        if any(p in msg for p in ("/v1/activity", "/v1/events", "/healthz", "/v1/settings", "/v1/inbox/list", "/v1/telemetry/")):
             return
         _log_rich(f"HTTP {self.address_string()} {msg}")
 
@@ -2377,6 +2443,19 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
                 self._handle_sse()
             elif parsed.path == "/v1/settings":
                 self._send_json(200, {"ok": True, "settings": _load_settings()})
+            elif parsed.path == "/v1/telemetry/cloud-hub":
+                t0 = time.time()
+                res = handle_cloud_hub_telemetry(qs)
+                # Audited like a status check: recorded for ordinary callers, skipped for X-Mesh-Silent polls.
+                _record_instant_event(
+                    caller,
+                    "telemetry",
+                    "colab-cloud-hub telemetry snapshot",
+                    {"served_from": res.get("served_from", ""), "error_code": res.get("error_code", "")},
+                    ok=bool(res.get("ok")),
+                    duration_ms=int((time.time() - t0) * 1000),
+                )
+                self._send_json(200, res)
             else:
                 self._send_json(404, {"ok": False, "error": f"unknown endpoint: {parsed.path}"})
         except Exception as exc:
