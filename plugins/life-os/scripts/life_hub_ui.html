@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<!-- No inline event handlers anywhere in this app: script-src-attr 'none' makes the browser refuse
+     them, so text from emails/chats that reaches the DOM can never become a handler. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; script-src-attr 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Life OS — Autonomous Real-Life Command Center</title>
 <style>
@@ -402,15 +405,15 @@
     <div class="brand-title"><span class="pulse-dot" id="hdrDot"></span> Life OS <span style="font-weight:500;color:var(--muted);font-size:13px;">Autonomous Action Center</span></div>
     <span class="chip host" id="hostChip">Loading...</span>
     <span class="chip" id="asOfChip">Syncing...</span>
-    <span class="chip live" id="liveRunsChip" style="display:none;" onclick="switchTab('agents')"></span>
+    <span class="chip live" id="liveRunsChip" style="display:none;" data-act="switchTab" data-args='["agents"]'></span>
   </div>
   <div class="hdr-actions">
-    <button class="btn-agent" id="btnAutoSweep" onclick="launchBatch('agent_ready')" title="Spawn up to 3 parallel autonomous agents on your highest-leverage agent-ready to-dos">⚡ Auto-Run Top 3</button>
-    <button class="btn-agent-high" id="btnInboxZeroHdr" onclick="openCleanerAndScan()" title="Scan & archive non-actionable Gmail, Fastmail, and Beeper texts (100% lossless + undoable)">🧹 Inbox Zero</button>
-    <button class="btn-ok" id="btnSyncLocal" onclick="syncLocalNow()" title="Pull live delta from Fastmail JMAP, Beeper Texts, and Google Keep right now">↻ Sync Local</button>
-    <button class="btn-primary" id="btnFullSync" onclick="triggerFullAiSync()" title="Run full autonomous delta sync across Gmail, Fastmail, Google Drive, Beeper SMS, and Calendar">🔄 Full Sync (Gmail+Drive)</button>
-    <button class="btn-ghost" id="btnPeerSync" onclick="syncPeersNow()" title="Bidirectional CRDT sync with configured peer workstations">⇄ Sync Peer</button>
-    <button class="btn-warn" onclick="openQuickAdd()">+ Add To-Do</button>
+    <button class="btn-agent" id="btnAutoSweep" data-act="launchBatch" data-args='["agent_ready"]' title="Spawn up to 3 parallel autonomous agents on your highest-leverage agent-ready to-dos">⚡ Auto-Run Top 3</button>
+    <button class="btn-agent-high" id="btnInboxZeroHdr" data-act="openCleanerAndScan" title="Scan & archive non-actionable Gmail, Fastmail, and Beeper texts (100% lossless + undoable)">🧹 Inbox Zero</button>
+    <button class="btn-ok" id="btnSyncLocal" data-act="syncLocalNow" title="Pull live delta from Fastmail JMAP, Beeper Texts, and Google Keep right now">↻ Sync Local</button>
+    <button class="btn-primary" id="btnFullSync" data-act="triggerFullAiSync" title="Run full autonomous delta sync across Gmail, Fastmail, Google Drive, Beeper SMS, and Calendar">🔄 Full Sync (Gmail+Drive)</button>
+    <button class="btn-ghost" id="btnPeerSync" data-act="syncPeersNow" title="Bidirectional CRDT sync with configured peer workstations">⇄ Sync Peer</button>
+    <button class="btn-warn" data-act="openQuickAdd">+ Add To-Do</button>
   </div>
 </div>
 
@@ -418,14 +421,14 @@
 <div class="kpis" id="kpiGrid"></div>
 
 <div class="tabs" id="tabBar">
-  <button class="tab active" data-tab="briefing" onclick="switchTab('briefing')">⚡ Today &amp; Briefing</button>
-  <button class="tab" data-tab="actions" onclick="switchTab('actions')">✅ Master To-Dos <span class="tab-count" id="tcActions">0</span></button>
-  <button class="tab" data-tab="agents" onclick="switchTab('agents')">🤖 Agent Runs <span class="tab-count" id="tcAgents">0</span></button>
-  <button class="tab" data-tab="cleaner" onclick="switchTab('cleaner')">🧹 Inbox Cleaner <span class="tab-count" id="tcCleaner">Auto</span></button>
-  <button class="tab" data-tab="inbox" onclick="switchTab('inbox')">📨 Inbox &amp; Texts <span class="tab-count" id="tcInbox">0</span></button>
-  <button class="tab" data-tab="drive" onclick="switchTab('drive')">📁 Drive Docs <span class="tab-count" id="tcDrive">0</span></button>
-  <button class="tab" data-tab="vault" onclick="switchTab('vault')">🗂️ Life Vault <span class="tab-count" id="tcVault">0</span></button>
-  <button class="tab" data-tab="search" onclick="switchTab('search')">🔍 Search</button>
+  <button class="tab active" data-tab="briefing" data-act="switchTab" data-args='["briefing"]'>⚡ Today &amp; Briefing</button>
+  <button class="tab" data-tab="actions" data-act="switchTab" data-args='["actions"]'>✅ Master To-Dos <span class="tab-count" id="tcActions">0</span></button>
+  <button class="tab" data-tab="agents" data-act="switchTab" data-args='["agents"]'>🤖 Agent Runs <span class="tab-count" id="tcAgents">0</span></button>
+  <button class="tab" data-tab="cleaner" data-act="switchTab" data-args='["cleaner"]'>🧹 Inbox Cleaner <span class="tab-count" id="tcCleaner">Auto</span></button>
+  <button class="tab" data-tab="inbox" data-act="switchTab" data-args='["inbox"]'>📨 Inbox &amp; Texts <span class="tab-count" id="tcInbox">0</span></button>
+  <button class="tab" data-tab="drive" data-act="switchTab" data-args='["drive"]'>📁 Drive Docs <span class="tab-count" id="tcDrive">0</span></button>
+  <button class="tab" data-tab="vault" data-act="switchTab" data-args='["vault"]'>🗂️ Life Vault <span class="tab-count" id="tcVault">0</span></button>
+  <button class="tab" data-tab="search" data-act="switchTab" data-args='["search"]'>🔍 Search</button>
 </div>
 
 <!-- TAB 1: BRIEFING -->
@@ -436,8 +439,8 @@
       <span class="meta" style="margin:0;">Click any to-do's button to launch a real Antigravity agent (reads Gmail/Fastmail/Drive/Texts/Vault, runs Browser automation, stages drafts &amp; updates Life OS — pauses cleanly only at irreversible/OTP/CAPTCHA gates).</span>
     </div>
     <div class="autopilot-right">
-      <button class="btn-agent btn-sm" onclick="launchBatch('p0')">🔥 Auto-Sweep P0</button>
-      <button class="btn-ok btn-sm" onclick="launchBatch('waiting_check')">⏳ Check All Waiting</button>
+      <button class="btn-agent btn-sm" data-act="launchBatch" data-args='["p0"]'>🔥 Auto-Sweep P0</button>
+      <button class="btn-ok btn-sm" data-act="launchBatch" data-args='["waiting_check"]'>⏳ Check All Waiting</button>
     </div>
   </div>
 
@@ -463,8 +466,8 @@
 <!-- TAB 2: MASTER TO-DO BOARD -->
 <div class="panel" id="panel-actions">
   <div class="filters">
-    <input type="text" id="actQ" class="grow" placeholder="Filter actions, cases, IDs, notes..." oninput="renderActions()" />
-    <select id="actDom" onchange="renderActions()">
+    <input type="text" id="actQ" class="grow" placeholder="Filter actions, cases, IDs, notes..." data-act="renderActions" data-ev="input" />
+    <select id="actDom" data-act="renderActions" data-ev="change">
       <option value="">All Domains</option>
       <option value="unemployment">Unemployment &amp; Claims</option>
       <option value="benefits_id">Benefits &amp; ID</option>
@@ -478,14 +481,14 @@
       <option value="comms_people">People &amp; Comms</option>
       <option value="system_infra">System &amp; Infrastructure</option>
     </select>
-    <select id="actPrio" onchange="renderActions()">
+    <select id="actPrio" data-act="renderActions" data-ev="change">
       <option value="">All Priorities</option>
       <option value="P0">P0 Critical</option>
       <option value="P1">P1 High</option>
       <option value="P2">P2 Medium</option>
       <option value="P3">P3 Low</option>
     </select>
-    <select id="actStatus" onchange="renderActions()">
+    <select id="actStatus" data-act="renderActions" data-ev="change">
       <option value="active">Active (Open/In Progress/Blocked/Waiting)</option>
       <option value="agent_ready">🤖 Agent-Ready Only (≥80% Auto)</option>
       <option value="needs_input">🟡 Agent Handoff Ready</option>
@@ -494,7 +497,7 @@
       <option value="done">Completed</option>
       <option value="all">All Statuses</option>
     </select>
-    <select id="actOwner" onchange="renderActions()">
+    <select id="actOwner" data-act="renderActions" data-ev="change">
       <option value="">All Owners</option>
       <option value="user">User</option>
       <option value="agent">Antigravity</option>
@@ -504,8 +507,8 @@
   <div class="batch-bar" id="batchBar">
     <div><strong id="batchCountLbl">0 selected</strong> <span class="meta" style="margin-left:6px;">(up to 3 agents run concurrently)</span></div>
     <div style="display:flex;gap:7px;">
-      <button class="btn-agent btn-sm" onclick="launchSelectedBatch()">🚀 Automate Selected</button>
-      <button class="btn-ghost btn-sm" onclick="clearSelection()">Clear</button>
+      <button class="btn-agent btn-sm" data-act="launchSelectedBatch">🚀 Automate Selected</button>
+      <button class="btn-ghost btn-sm" data-act="clearSelection">Clear</button>
     </div>
   </div>
   <div id="actionsList"></div>
@@ -519,11 +522,11 @@
       <span class="chip" id="agentSlotsChip">0 / 3 active</span>
     </div>
     <div class="autopilot-right">
-      <button class="btn-agent-high btn-sm" onclick="launchBatch('agent_ready')">🤖 Auto-Run Top 3 Ready</button>
-      <button class="btn-agent btn-sm" onclick="launchBatch('p0')">🔥 Sweep P0 Critical</button>
-      <button class="btn-ok btn-sm" onclick="launchBatch('waiting_check')">🔍 Check Waiting Items</button>
-      <button class="btn-primary btn-sm" onclick="launchAgentRun('__full_sync__', 'full_sync')">🔄 Full Sync Agent</button>
-      <button class="btn-ghost btn-sm" onclick="refreshAll()">↻ Refresh</button>
+      <button class="btn-agent-high btn-sm" data-act="launchBatch" data-args='["agent_ready"]'>🤖 Auto-Run Top 3 Ready</button>
+      <button class="btn-agent btn-sm" data-act="launchBatch" data-args='["p0"]'>🔥 Sweep P0 Critical</button>
+      <button class="btn-ok btn-sm" data-act="launchBatch" data-args='["waiting_check"]'>🔍 Check Waiting Items</button>
+      <button class="btn-primary btn-sm" data-act="launchAgentRun" data-args='["__full_sync__", "full_sync"]'>🔄 Full Sync Agent</button>
+      <button class="btn-ghost btn-sm" data-act="refreshAll">↻ Refresh</button>
     </div>
   </div>
   <div id="agentRunsList"></div>
@@ -538,29 +541,29 @@
         <div class="meta" style="margin-top:2px;">Losslessly <strong>archives</strong> everything you don't need to act on across Gmail, Fastmail &amp; Texts (OTPs, shortcodes, promos, receipts, statements, auto-acks, completed confirmations) — <strong>never deletes</strong>, protects human chats &amp; active items, with 1-click Undo.</div>
       </div>
       <div style="display:flex;gap:7px;flex-wrap:wrap;">
-        <button class="btn-agent-high" id="btnAiInboxZero" onclick="launchAiInboxZero()">🤖 AI Deep Inbox Zero (All 3)</button>
-        <button class="btn-primary" id="btnScanCleaner" onclick="runCleanerScan()">🔍 Scan &amp; Preview</button>
-        <button class="btn-warn" id="btnArchiveChecked" style="display:none;" onclick="archiveCheckedItems()">🧹 Archive Checked (0)</button>
+        <button class="btn-agent-high" id="btnAiInboxZero" data-act="launchAiInboxZero">🤖 AI Deep Inbox Zero (All 3)</button>
+        <button class="btn-primary" id="btnScanCleaner" data-act="runCleanerScan">🔍 Scan &amp; Preview</button>
+        <button class="btn-warn" id="btnArchiveChecked" style="display:none;" data-act="archiveCheckedItems">🧹 Archive Checked (0)</button>
       </div>
     </div>
     <div class="cln-settings">
-      <button class="cln-toggle" id="btnAutoCleanToggle" onclick="toggleAutoClean()">Auto-Clean: ...</button>
-      <label class="ch-chk"><input type="checkbox" id="clnChGmail" onchange="saveCleanerSettings()" /> Gmail</label>
-      <label class="ch-chk"><input type="checkbox" id="clnChFastmail" onchange="saveCleanerSettings()" /> Fastmail</label>
-      <label class="ch-chk"><input type="checkbox" id="clnChBeeper" onchange="saveCleanerSettings()" /> Texts (Beeper)</label>
-      <select id="clnMode" onchange="saveCleanerSettings()" title="Cleaning aggressiveness">
+      <button class="cln-toggle" id="btnAutoCleanToggle" data-act="toggleAutoClean">Auto-Clean: ...</button>
+      <label class="ch-chk"><input type="checkbox" id="clnChGmail" data-act="saveCleanerSettings" data-ev="change" /> Gmail</label>
+      <label class="ch-chk"><input type="checkbox" id="clnChFastmail" data-act="saveCleanerSettings" data-ev="change" /> Fastmail</label>
+      <label class="ch-chk"><input type="checkbox" id="clnChBeeper" data-act="saveCleanerSettings" data-ev="change" /> Texts (Beeper)</label>
+      <select id="clnMode" data-act="saveCleanerSettings" data-ev="change" title="Cleaning aggressiveness">
         <option value="action_only">Mode: Action-Only (Recommended)</option>
         <option value="conservative">Mode: Conservative (Junk &amp; OTPs Only)</option>
         <option value="aggressive">Mode: Aggressive (All No-Reply)</option>
       </select>
-      <select id="clnInterval" onchange="saveCleanerSettings()" title="Background Auto-Clean frequency">
+      <select id="clnInterval" data-act="saveCleanerSettings" data-ev="change" title="Background Auto-Clean frequency">
         <option value="30">Auto every 30m</option>
         <option value="60">Auto every 1h</option>
         <option value="180">Auto every 3h</option>
         <option value="360">Auto every 6h</option>
         <option value="1440">Auto Daily</option>
       </select>
-      <label class="ch-chk" title="Also mark archived clutter as read"><input type="checkbox" id="clnMarkRead" onchange="saveCleanerSettings()" /> Mark Read</label>
+      <label class="ch-chk" title="Also mark archived clutter as read"><input type="checkbox" id="clnMarkRead" data-act="saveCleanerSettings" data-ev="change" /> Mark Read</label>
       <span class="chip" id="clnLastRunChip">Last auto-clean: never</span>
     </div>
   </div>
@@ -595,8 +598,8 @@
             <option value="fastmail">Fastmail</option>
             <option value="beeper">Texts</option>
           </select>
-          <input type="text" id="rulePattern" class="grow" placeholder="Sender, domain, or phone (e.g., example.com, Alex)..." onkeydown="if(event.key==='Enter') addCleanerRuleUi()" />
-          <button class="btn-primary btn-sm" onclick="addCleanerRuleUi()">+ Add</button>
+          <input type="text" id="rulePattern" class="grow" placeholder="Sender, domain, or phone (e.g., example.com, Alex)..." data-act="addCleanerRuleUi" data-ev="enter" />
+          <button class="btn-primary btn-sm" data-act="addCleanerRuleUi">+ Add</button>
         </div>
         <div id="clnRulesList"></div>
       </div>
@@ -607,8 +610,8 @@
 <!-- TAB 5: UNIFIED INBOX & TEXTS -->
 <div class="panel" id="panel-inbox">
   <div class="filters">
-    <input type="text" id="inbQ" class="grow" placeholder="Filter emails, texts, senders, snippets..." oninput="renderInbox()" />
-    <select id="inbSrc" onchange="renderInbox()">
+    <input type="text" id="inbQ" class="grow" placeholder="Filter emails, texts, senders, snippets..." data-act="renderInbox" data-ev="input" />
+    <select id="inbSrc" data-act="renderInbox" data-ev="change">
       <option value="">All Channels</option>
       <option value="gmail">Gmail</option>
       <option value="fastmail">Fastmail</option>
@@ -616,7 +619,7 @@
       <option value="keep">Google Keep</option>
       <option value="gcalendar">Google Calendar</option>
     </select>
-    <select id="inbCat" onchange="renderInbox()">
+    <select id="inbCat" data-act="renderInbox" data-ev="change">
       <option value="">All Categories</option>
       <option value="deadlines">Deadlines</option>
       <option value="billing_and_banking">Billing &amp; Banking</option>
@@ -628,7 +631,7 @@
       <option value="action_required">Action Required</option>
       <option value="projects">Projects</option>
     </select>
-    <select id="inbTriage" onchange="renderInbox()">
+    <select id="inbTriage" data-act="renderInbox" data-ev="change">
       <option value="">All Triage</option>
       <option value="new">New (Untriaged)</option>
       <option value="linked">Linked to Action</option>
@@ -641,8 +644,8 @@
 <!-- TAB 5: DRIVE DOCS -->
 <div class="panel" id="panel-drive">
   <div class="filters">
-    <input type="text" id="drvQ" class="grow" placeholder="Filter Google Drive documents, PDFs, notes..." oninput="renderDrive()" />
-    <select id="drvTag" onchange="renderDrive()">
+    <input type="text" id="drvQ" class="grow" placeholder="Filter Google Drive documents, PDFs, notes..." data-act="renderDrive" data-ev="input" />
+    <select id="drvTag" data-act="renderDrive" data-ev="change">
       <option value="">All Folders / Types</option>
       <option value="Personal">Personal</option>
       <option value="Projects">Projects</option>
@@ -660,8 +663,8 @@
 <!-- TAB 6: LIFE VAULT -->
 <div class="panel" id="panel-vault">
   <div class="filters">
-    <input type="text" id="vltQ" class="grow" placeholder="Filter IDs, policy numbers, FOIA tickets, cases..." oninput="renderVault()" />
-    <select id="vltCat" onchange="renderVault()">
+    <input type="text" id="vltQ" class="grow" placeholder="Filter IDs, policy numbers, FOIA tickets, cases..." data-act="renderVault" data-ev="input" />
+    <select id="vltCat" data-act="renderVault" data-ev="change">
       <option value="">All Categories</option>
       <option value="unemployment">Unemployment</option>
       <option value="id_residency">ID &amp; Residency</option>
@@ -679,7 +682,7 @@
 <!-- TAB 7: UNIVERSAL FTS5 SEARCH -->
 <div class="panel" id="panel-search">
   <div class="filters">
-    <input type="text" id="ftsQ" class="grow" placeholder="Full-text search across ALL Gmail, Fastmail, Drive, Beeper SMS, Keep, Actions &amp; Vault..." onkeydown="if(event.key==='Enter') runUniversalSearch()" />
+    <input type="text" id="ftsQ" class="grow" placeholder="Full-text search across ALL Gmail, Fastmail, Drive, Beeper SMS, Keep, Actions &amp; Vault..." data-act="runUniversalSearch" data-ev="enter" />
     <select id="ftsSrc">
       <option value="all">All Sources</option>
       <option value="gmail">Gmail</option>
@@ -688,17 +691,17 @@
       <option value="beeper">Beeper Texts</option>
       <option value="keep">Google Keep</option>
     </select>
-    <button class="btn-primary" onclick="runUniversalSearch()">Search FTS5</button>
+    <button class="btn-primary" data-act="runUniversalSearch">Search FTS5</button>
   </div>
   <div id="searchResults"><div class="empty">Enter any keyword, case number, person, agency, or document name to search your entire ingested Life OS archive in &lt;10ms.</div></div>
 </div>
 
 <!-- QUICK ADD MODAL -->
-<div class="modal-bg" id="quickModal" onclick="if(event.target===this) closeQuickAdd()">
+<div class="modal-bg" id="quickModal" data-act="bgCloseQuickAdd">
   <div class="modal">
     <div style="display:flex;justify-content:space-between;align-items:center;">
       <strong style="font-size:15px;">+ Add Real-Life Action Item</strong>
-      <button class="btn-ghost btn-sm" onclick="closeQuickAdd()">✕</button>
+      <button class="btn-ghost btn-sm" data-act="closeQuickAdd">✕</button>
     </div>
     <div class="form-grid">
       <div class="form-full">
@@ -752,19 +755,19 @@
       </div>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
-      <button class="btn-ghost" onclick="closeQuickAdd()">Cancel</button>
-      <button class="btn-primary" onclick="submitQuickAdd(false)">Save</button>
-      <button class="btn-agent" onclick="submitQuickAdd(true)">Save &amp; 🤖 Automate Now</button>
+      <button class="btn-ghost" data-act="closeQuickAdd">Cancel</button>
+      <button class="btn-primary" data-act="submitQuickAdd" data-args='[false]'>Save</button>
+      <button class="btn-agent" data-act="submitQuickAdd" data-args='[true]'>Save &amp; 🤖 Automate Now</button>
     </div>
   </div>
 </div>
 
 <!-- CUSTOM AGENT INSTRUCTION MODAL -->
-<div class="modal-bg" id="agentModal" onclick="if(event.target===this) closeAgentModal()">
+<div class="modal-bg" id="agentModal" data-act="bgCloseAgentModal">
   <div class="modal">
     <div style="display:flex;justify-content:space-between;align-items:center;">
       <strong style="font-size:15px;">🤖 Direct Life OS Agent</strong>
-      <button class="btn-ghost btn-sm" onclick="closeAgentModal()">✕</button>
+      <button class="btn-ghost btn-sm" data-act="closeAgentModal">✕</button>
     </div>
     <div class="meta" id="amItemTitle" style="margin-top:6px;color:var(--fg);font-weight:600;"></div>
     <div class="form-grid">
@@ -795,10 +798,10 @@
       </div>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap;">
-      <button class="btn-ghost" onclick="closeAgentModal()">Cancel</button>
-      <button class="btn-ghost" id="amChatBtn" style="display:none;" onclick="submitAgentModal('chat')">💬 Send to This Chat</button>
-      <button class="btn-primary" id="amNewChatBtn" style="display:none;" onclick="submitAgentModal('new_chat')">✨ New Chat</button>
-      <button class="btn-agent" onclick="submitAgentModal('background')">🚀 Launch Autonomous Agent</button>
+      <button class="btn-ghost" data-act="closeAgentModal">Cancel</button>
+      <button class="btn-ghost" id="amChatBtn" style="display:none;" data-act="submitAgentModal" data-args='["chat"]'>💬 Send to This Chat</button>
+      <button class="btn-primary" id="amNewChatBtn" style="display:none;" data-act="submitAgentModal" data-args='["new_chat"]'>✨ New Chat</button>
+      <button class="btn-agent" data-act="submitAgentModal" data-args='["background"]'>🚀 Launch Autonomous Agent</button>
     </div>
   </div>
 </div>
@@ -945,9 +948,92 @@ function esc(s) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-function jsArg(s) {
-  return String(s == null ? "" : s).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r?\n/g, " ");
+// ---------- UI actions: data attributes + one delegated listener per event type ----------
+// Markup never contains inline handlers. An element names an action from ACTIONS in `data-act`
+// and carries its arguments as HTML-escaped JSON in `data-args`, so values taken from emails,
+// chats or URLs are only ever parsed as data, never as script.
+function actOn(evName, name, ...args) {
+  return `data-act="${esc(name)}"` +
+    (evName && evName !== "click" ? ` data-ev="${esc(evName)}"` : "") +
+    (args.length ? ` data-args="${esc(JSON.stringify(args))}"` : "");
 }
+
+function act(name, ...args) {
+  return actOn("click", name, ...args);
+}
+
+// Each entry receives (element, event, ...args from data-args).
+const plainAct = (fn) => (el, ev, ...args) => fn(...args);
+const ACTIONS = Object.assign(Object.create(null), {
+  addCleanerRuleUi: plainAct(() => addCleanerRuleUi()),
+  archiveCheckedItems: plainAct(() => archiveCheckedItems()),
+  bgCloseAgentModal: (el, ev) => { if (ev.target === el) closeAgentModal(); },
+  bgCloseQuickAdd: (el, ev) => { if (ev.target === el) closeQuickAdd(); },
+  cancelAgentRun: plainAct((runId) => cancelAgentRun(runId)),
+  clearSelection: plainAct(() => clearSelection()),
+  closeAgentModal: plainAct(() => closeAgentModal()),
+  closeQuickAdd: plainAct(() => closeQuickAdd()),
+  continueAgentRun: (el, ev, runId, slug) =>
+    continueAgentRun(runId, slug, el.tagName === "INPUT" ? el : el.previousElementSibling),
+  copyText: plainAct((txt, msg) => copyText(txt, msg)),
+  deleteCleanerRuleUi: plainAct((id) => deleteCleanerRuleUi(id)),
+  focusAction: plainAct((slug) => focusAction(slug)),
+  launchAgentRun: plainAct((slug, playbook) => launchAgentRun(slug, playbook)),
+  launchAiInboxZero: plainAct(() => launchAiInboxZero()),
+  launchBatch: plainAct((preset) => launchBatch(preset)),
+  launchSelectedBatch: plainAct(() => launchSelectedBatch()),
+  menuLaunchAgentRun: plainAct((slug, playbook) => { closeAllMenus(); launchAgentRun(slug, playbook); }),
+  menuOpenAgentModal: plainAct((slug, playbook) => { closeAllMenus(); openAgentModal(slug, playbook); }),
+  menuSendEnrichedToChat: plainAct((slug, playbook, newChat) => { closeAllMenus(); sendEnrichedToChat(slug, playbook, newChat); }),
+  openCleanerAndScan: plainAct(() => openCleanerAndScan()),
+  openExtUrl: plainAct((url) => openExtUrl(url)),
+  openQuickAdd: plainAct(() => openQuickAdd()),
+  promoteSignal: plainAct((id, runAgent) => promoteSignal(id, runAgent)),
+  refreshAll: plainAct(() => refreshAll()),
+  renderActions: plainAct(() => renderActions()),
+  renderDrive: plainAct(() => renderDrive()),
+  renderInbox: plainAct(() => renderInbox()),
+  renderVault: plainAct(() => renderVault()),
+  runCleanerScan: plainAct(() => runCleanerScan()),
+  runUniversalSearch: plainAct(() => runUniversalSearch()),
+  saveCleanerSettings: plainAct(() => saveCleanerSettings()),
+  selectAllClean: plainAct((all) => selectAllClean(all)),
+  setActionStatus: plainAct((slug, status) => setActionStatus(slug, status)),
+  submitAgentModal: plainAct((mode) => submitAgentModal(mode)),
+  submitQuickAdd: plainAct((runNow) => submitQuickAdd(runNow)),
+  switchTab: plainAct((tab) => switchTab(tab)),
+  syncLocalNow: plainAct(() => syncLocalNow()),
+  syncPeersNow: plainAct(() => syncPeersNow()),
+  toggleAutoClean: plainAct(() => toggleAutoClean()),
+  toggleCleanKey: (el, ev, key) => toggleCleanKey(key, el.checked),
+  togglePbMenu: (el, ev, menuId) => togglePbMenu(ev, menuId),
+  toggleRunDrawer: plainAct((runId, forceOpen) => toggleRunDrawer(runId, forceOpen)),
+  toggleSelectSlug: (el, ev, slug) => toggleSelectSlug(slug, el.checked),
+  triageSignal: plainAct((id, status) => triageSignal(id, status)),
+  triggerFullAiSync: plainAct(() => triggerFullAiSync()),
+  undoCleanItem: plainAct((id, whitelistSender) => undoCleanItem(id, whitelistSender)),
+  whitelistPreviewItem: plainAct((channel, sender, key) => whitelistPreviewItem(channel, sender, key)),
+});
+
+function dispatchAct(evName, ev) {
+  // The innermost element with an action wins, so a button inside a clickable row
+  // runs only its own action (no stopPropagation needed).
+  const el = ev.target && ev.target.closest ? ev.target.closest("[data-act]") : null;
+  if (!el || (el.dataset.ev || "click") !== evName) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (typeof fn !== "function") return;
+  let args = [];
+  if (el.dataset.args) {
+    try { args = JSON.parse(el.dataset.args); } catch (e) { return; }
+    if (!Array.isArray(args)) return;
+  }
+  fn(el, ev, ...args);
+}
+
+document.addEventListener("click", (ev) => dispatchAct("click", ev));
+document.addEventListener("change", (ev) => dispatchAct("change", ev));
+document.addEventListener("input", (ev) => dispatchAct("input", ev));
+document.addEventListener("keydown", (ev) => { if (ev.key === "Enter") dispatchAct("enter", ev); });
 
 function toast(msg) {
   const el = document.getElementById("toast");
@@ -1162,7 +1248,7 @@ function renderSyncBar() {
       const cls = st === "ok" ? "ok" : (st === "cli_unavailable" || st === "skipped" ? "warn" : (st === "error" ? "err" : "off"));
       const ts = s && s.last_sync_at ? s.last_sync_at.slice(5, 16).replace("T", " ") + "Z" : "never";
       const cnt = src === "peer_sync" ? (s && s.cursor ? "↔ " + s.cursor : "") : (sc[src] != null ? `(${sc[src].toLocaleString()})` : "");
-      return `<span class="sync-pill" title="${esc(s ? (s.last_error || st + ' @ ' + s.last_sync_at) : 'Not yet synced')}"><span class="sdot ${cls}"></span><strong>${SOURCE_LABELS[src] || src}</strong> ${esc(cnt)} <span>${esc(ts)}</span></span>`;
+      return `<span class="sync-pill" title="${esc(s ? (s.last_error || st + ' @ ' + s.last_sync_at) : 'Not yet synced')}"><span class="sdot ${cls}"></span><strong>${esc(SOURCE_LABELS[src] || src)}</strong> ${esc(cnt)} <span>${esc(ts)}</span></span>`;
     }).join("");
 }
 
@@ -1172,32 +1258,32 @@ function renderKpis() {
   const running = k.running_agents || 0;
   const sc = k.source_counts || {};
   document.getElementById("kpiGrid").innerHTML = `
-    <div class="kpi ${critCount > 0 ? 'alert' : ''}" onclick="switchTab('briefing')">
+    <div class="kpi ${critCount > 0 ? 'alert' : ''}" ${act("switchTab", "briefing")}>
       <div class="kpi-lbl">P0 Critical &amp; Overdue</div>
       <div class="kpi-val">${k.p0_critical || 0} <span style="font-size:13px;font-weight:600;">P0</span></div>
       <div class="kpi-sub">${k.overdue || 0} overdue · ${k.due_72h || 0} due ≤72h</div>
     </div>
-    <div class="kpi ${running > 0 ? 'active-agent' : ''}" onclick="switchTab('agents')">
+    <div class="kpi ${running > 0 ? 'active-agent' : ''}" ${act("switchTab", "agents")}>
       <div class="kpi-lbl">Autonomous Agents</div>
       <div class="kpi-val">${running > 0 ? `<span class="spin" style="font-size:17px;">⚙️</span> ${running} live` : (k.agent_ready_actions || 0) + ' <span style="font-size:13px;font-weight:600;">ready</span>'}</div>
       <div class="kpi-sub">${k.needs_input_agents || 0} handoff · ${k.completed_agents || 0} completed</div>
     </div>
-    <div class="kpi" onclick="switchTab('actions')">
+    <div class="kpi" ${act("switchTab", "actions")}>
       <div class="kpi-lbl">Open Real-Life Actions</div>
       <div class="kpi-val">${k.open_actions || 0}</div>
       <div class="kpi-sub">${k.due_14d || 0} due in 14d · ${k.done_actions || 0} done</div>
     </div>
-    <div class="kpi" onclick="switchTab('inbox')">
+    <div class="kpi" ${act("switchTab", "inbox")}>
       <div class="kpi-lbl">New Signals (Untriaged)</div>
       <div class="kpi-val">${k.new_signals || 0}</div>
       <div class="kpi-sub">Emails &amp; non-OTP texts</div>
     </div>
-    <div class="kpi" onclick="switchTab('search')">
+    <div class="kpi" ${act("switchTab", "search")}>
       <div class="kpi-lbl">Ingested FTS5 Corpus</div>
       <div class="kpi-val">${(k.total_indexed || 0).toLocaleString()}</div>
       <div class="kpi-sub">GM ${(sc.gmail||0)} · FM ${(sc.fastmail||0)} · Drv ${(sc.gdrive||0)} · SMS ${(sc.beeper||0)}</div>
     </div>
-    <div class="kpi" onclick="switchTab('vault')">
+    <div class="kpi" ${act("switchTab", "vault")}>
       <div class="kpi-lbl">Life Vault &amp; Bridges</div>
       <div class="kpi-val">${k.vault_count || 0} <span style="font-size:13px;font-weight:600;">vault</span></div>
       <div class="kpi-sub">${k.open_ccpa || 0} CCPA · ${k.debt_cases || 0} debt · ${k.standing_intents || 0} intents</div>
@@ -1225,7 +1311,7 @@ function runDrawerHtml(run, ctxPrefix) {
 
   return `
     <div class="run-strip st-${esc(run.status)}">
-      <div class="run-hdr" onclick="toggleRunDrawer('${jsArg(run.run_id)}')">
+      <div class="run-hdr" ${act("toggleRunDrawer", run.run_id)}>
         <div class="run-hdr-left">
           <span>${icon}</span>
           <strong>${esc(stLbl)}</strong>
@@ -1235,7 +1321,7 @@ function runDrawerHtml(run, ctxPrefix) {
         <div style="display:flex;align-items:center;gap:6px;">
           ${elap ? `<span class="pill">${esc(elap)}</span>` : ""}
           ${steps.length ? `<span class="pill">${steps.length} steps</span>` : ""}
-          ${isLive ? `<button class="btn-danger btn-xs" onclick="event.stopPropagation();cancelAgentRun('${jsArg(run.run_id)}')">⏹ Stop</button>` : ""}
+          ${isLive ? `<button class="btn-danger btn-xs" ${act("cancelAgentRun", run.run_id)}>⏹ Stop</button>` : ""}
           <span style="color:var(--muted);font-size:11px;">${isOpen ? "▲ Hide" : "▼ Details"}</span>
         </div>
       </div>
@@ -1246,7 +1332,7 @@ function runDrawerHtml(run, ctxPrefix) {
               ${steps.slice(-10).map(st => `
                 <div class="step-row ${st.state === 'ACTIVE' ? 'active' : ''}">
                   <span>${st.state === 'ACTIVE' ? '<span class="spin">⚙</span>' : st.state === 'ERROR' ? '❌' : '✓'}</span>
-                  <span>${esc(st.label || st.tool || '')}${st.duration_s != null ? ` (${st.duration_s}s)` : ''}</span>
+                  <span>${esc(st.label || st.tool || '')}${st.duration_s != null ? ` (${esc(st.duration_s)}s)` : ''}</span>
                   <span class="step-ts">${esc((st.ts || '').slice(11, 19))}Z</span>
                 </div>
               `).join("")}
@@ -1264,10 +1350,10 @@ function runDrawerHtml(run, ctxPrefix) {
             <div class="followup-row">
               <input type="text" data-followup-run="${esc(run.run_id)}" value="${esc(draftVal)}"
                      placeholder="Reply to continue this agent (e.g., 'Send those drafts', 'OTP: 123456', 'Check Fastmail too')..."
-                     onkeydown="if(event.key==='Enter') continueAgentRun('${jsArg(run.run_id)}', '${jsArg(run.action_slug)}', this)" />
-              <button class="btn-agent btn-sm" onclick="continueAgentRun('${jsArg(run.run_id)}', '${jsArg(run.action_slug)}', this.previousElementSibling)">▶ Continue Agent</button>
-              ${resumeCmd ? `<button class="btn-ghost btn-sm" onclick="copyText('${jsArg(resumeCmd)}', 'Copied CLI resume command!')">📋 CLI Resume</button>` : ""}
-              ${run.action_slug !== '__full_sync__' ? `<button class="btn-ghost btn-sm" onclick="launchAgentRun('${jsArg(run.action_slug)}', '${jsArg(run.playbook)}')">🔄 Re-run</button>` : ""}
+                     ${actOn("enter", "continueAgentRun", run.run_id, run.action_slug)} />
+              <button class="btn-agent btn-sm" ${act("continueAgentRun", run.run_id, run.action_slug)}>▶ Continue Agent</button>
+              ${resumeCmd ? `<button class="btn-ghost btn-sm" ${act("copyText", resumeCmd, "Copied CLI resume command!")}>📋 CLI Resume</button>` : ""}
+              ${run.action_slug !== '__full_sync__' ? `<button class="btn-ghost btn-sm" ${act("launchAgentRun", run.action_slug, run.playbook)}>🔄 Re-run</button>` : ""}
             </div>
           ` : ""}
         </div>
@@ -1295,7 +1381,7 @@ function actionCardHtml(a, ctxKey) {
       <div class="row">
         <div class="row-main">
           <div class="title-line">
-            ${!isDone && ctxKey === 'act' ? `<input type="checkbox" class="sel-chk" ${isChecked ? 'checked' : ''} onchange="toggleSelectSlug('${jsArg(a.slug)}', this.checked)" title="Select for batch automation" />` : ""}
+            ${!isDone && ctxKey === 'act' ? `<input type="checkbox" class="sel-chk" ${isChecked ? 'checked' : ''} ${actOn("change", "toggleSelectSlug", a.slug)} title="Select for batch automation" />` : ""}
             <div class="item-title">${esc(a.title)}</div>
           </div>
           <div class="pills">
@@ -1309,39 +1395,39 @@ function actionCardHtml(a, ctxKey) {
           </div>
           ${a.summary ? `<div class="item-sub" style="margin-top:6px;">${esc(a.summary)}</div>` : ""}
           ${a.next_step ? `<div class="next-step"><strong>Next:</strong> ${esc(a.next_step)}</div>` : ""}
-          ${refs.length ? `<div class="meta">${refs.map(r => r.url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(r.url)}')">${esc(r.label || r.source || 'Source')} ↗</button>` : `<span class="pill">${esc(r.label || r.id || '')}</span>`).join(" ")}</div>` : ""}
+          ${refs.length ? `<div class="meta">${refs.map(r => r.url ? `<button class="ref-link" ${act("openExtUrl", r.url)}>${esc(r.label || r.source || 'Source')} ↗</button>` : `<span class="pill">${esc(r.label || r.id || '')}</span>`).join(" ")}</div>` : ""}
         </div>
         <div class="row-actions">
           ${!isDone ? `
             <div class="split-wrap">
               ${isRunning
-                ? `<button class="btn-agent btn-sm split-main" onclick="toggleRunDrawer('${jsArg(run.run_id)}', true)"><span class="spin">⚙️</span> Running...</button>`
-                : `<button class="${btnCls} btn-sm split-main" title="${esc(auto.hint)}" onclick="launchAgentRun('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}')">${esc(auto.primary_cta)}</button>`
+                ? `<button class="btn-agent btn-sm split-main" ${act("toggleRunDrawer", run.run_id, true)}><span class="spin">⚙️</span> Running...</button>`
+                : `<button class="${btnCls} btn-sm split-main" title="${esc(auto.hint)}" ${act("launchAgentRun", a.slug, auto.primary_playbook)}>${esc(auto.primary_cta)}</button>`
               }
-              <button class="${btnCls} btn-sm split-caret" onclick="togglePbMenu(event, '${jsArg(menuId)}')" title="More agent actions & playbooks">▾</button>
+              <button class="${btnCls} btn-sm split-caret" ${act("togglePbMenu", menuId)} title="More agent actions & playbooks">▾</button>
               <div class="pb-menu" id="${esc(menuId)}">
                 ${(auto.playbooks || []).map(pb => `
-                  <button class="pb-item" onclick="closeAllMenus(); ${pb.id === 'custom' ? `openAgentModal('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}')` : `launchAgentRun('${jsArg(a.slug)}', '${jsArg(pb.id)}')`}">
+                  <button class="pb-item" ${pb.id === 'custom' ? act("menuOpenAgentModal", a.slug, auto.primary_playbook) : act("menuLaunchAgentRun", a.slug, pb.id)}>
                     <span class="pb-item-title">${esc(pb.icon)} ${esc(pb.label)}</span>
                     <span class="pb-item-desc">${esc(pb.short)}</span>
                   </button>
                 `).join("")}
                 ${canMsg ? `
                   <div class="pb-sep"></div>
-                  <button class="pb-item" onclick="closeAllMenus(); sendEnrichedToChat('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}', false)">
+                  <button class="pb-item" ${act("menuSendEnrichedToChat", a.slug, auto.primary_playbook, false)}>
                     <span class="pb-item-title">💬 Work Together in This Chat</span>
                     <span class="pb-item-desc">Send full Life OS dossier into active conversation</span>
                   </button>
-                  <button class="pb-item" onclick="closeAllMenus(); sendEnrichedToChat('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}', true)">
+                  <button class="pb-item" ${act("menuSendEnrichedToChat", a.slug, auto.primary_playbook, true)}>
                     <span class="pb-item-title">✨ Spawn Dedicated Antigravity Chat</span>
                     <span class="pb-item-desc">Start a fresh conversation with full item context</span>
                   </button>
                 ` : ""}
               </div>
             </div>
-            <button class="btn-ok btn-sm" onclick="setActionStatus('${jsArg(a.slug)}', 'done')" title="Mark completed">✓ Done</button>
-            ${a.status !== 'waiting' ? `<button class="btn-ghost btn-sm" onclick="setActionStatus('${jsArg(a.slug)}', 'waiting')" title="Mark waiting external">⏳</button>` : ""}
-          ` : `<button class="btn-ghost btn-sm" onclick="setActionStatus('${jsArg(a.slug)}', 'open')">↩ Reopen</button>`}
+            <button class="btn-ok btn-sm" ${act("setActionStatus", a.slug, "done")} title="Mark completed">✓ Done</button>
+            ${a.status !== 'waiting' ? `<button class="btn-ghost btn-sm" ${act("setActionStatus", a.slug, "waiting")} title="Mark waiting external">⏳</button>` : ""}
+          ` : `<button class="btn-ghost btn-sm" ${act("setActionStatus", a.slug, "open")}>↩ Reopen</button>`}
         </div>
       </div>
       ${run ? runDrawerHtml(run, ctxKey) : ""}
@@ -1367,17 +1453,17 @@ function renderBriefing() {
             <div class="item-title">${esc(s.title_or_subject)}</div>
             <div class="pills">
               <span class="pill accent">${esc(SOURCE_LABELS[s.source] || s.source)}</span>
-              <span class="pill ${s.importance_score >= 80 ? 'crit' : 'high'}">Score ${s.importance_score}</span>
+              <span class="pill ${s.importance_score >= 80 ? 'crit' : 'high'}">Score ${esc(s.importance_score)}</span>
               <span class="pill">${esc(s.category)}</span>
               <span class="pill">${esc((s.timestamp || "").slice(0, 10))}</span>
             </div>
             <div class="meta"><strong>${esc(s.sender_or_owner)}</strong> — ${esc((s.snippet_or_body || "").slice(0, 180))}</div>
           </div>
           <div class="row-actions">
-            ${s.url ? `<button class="btn-ghost btn-sm" onclick="openExtUrl('${jsArg(s.url)}')">Open ↗</button>` : ""}
-            <button class="btn-agent btn-sm" onclick="promoteSignal(${s.id}, true)" title="Promote to To-Do and launch an autonomous agent immediately">🤖 Act</button>
-            <button class="btn-warn btn-sm" onclick="promoteSignal(${s.id}, false)">+ To-Do</button>
-            <button class="btn-ghost btn-sm" onclick="triageSignal(${s.id}, 'triaged')">✓</button>
+            ${s.url ? `<button class="btn-ghost btn-sm" ${act("openExtUrl", s.url)}>Open ↗</button>` : ""}
+            <button class="btn-agent btn-sm" ${act("promoteSignal", s.id, true)} title="Promote to To-Do and launch an autonomous agent immediately">🤖 Act</button>
+            <button class="btn-warn btn-sm" ${act("promoteSignal", s.id, false)}>+ To-Do</button>
+            <button class="btn-ghost btn-sm" ${act("triageSignal", s.id, "triaged")}>✓</button>
           </div>
         </div>
       </div>
@@ -1391,7 +1477,7 @@ function renderBriefing() {
         <div class="item-title">📅 ${esc(ev.title_or_subject)}</div>
         <div class="pills"><span class="pill high">${esc((ev.timestamp || "").slice(0, 16).replace("T", " "))}</span></div>
         <div class="meta">${esc((ev.snippet_or_body || "").slice(0, 220))}</div>
-        ${ev.url ? `<div class="meta"><button class="ref-link" onclick="openExtUrl('${jsArg(ev.url)}')">Open Calendar Event ↗</button></div>` : ""}
+        ${ev.url ? `<div class="meta"><button class="ref-link" ${act("openExtUrl", ev.url)}>Open Calendar Event ↗</button></div>` : ""}
       </div>
     `).join("")
     : `<div class="card"><div class="meta">No upcoming Google Calendar events in next 120 days (click Full Sync to pull).</div></div>`;
@@ -1452,7 +1538,7 @@ function renderAgentRuns() {
             </div>
           </div>
           <div class="row-actions">
-            ${r.action_slug !== '__full_sync__' ? `<button class="btn-ghost btn-sm" onclick="focusAction('${jsArg(r.action_slug)}')">View To-Do →</button>` : ""}
+            ${r.action_slug !== '__full_sync__' ? `<button class="btn-ghost btn-sm" ${act("focusAction", r.action_slug)}>View To-Do →</button>` : ""}
           </div>
         </div>
         ${runDrawerHtml(r, "tab")}
@@ -1481,7 +1567,7 @@ function renderInbox() {
             <div class="item-title">${esc(r.title_or_subject)}</div>
             <div class="pills">
               <span class="pill accent">${esc(SOURCE_LABELS[r.source] || r.source)}</span>
-              <span class="pill ${r.importance_score >= 80 ? 'crit' : r.importance_score >= 65 ? 'high' : ''}">Score ${r.importance_score}</span>
+              <span class="pill ${r.importance_score >= 80 ? 'crit' : r.importance_score >= 65 ? 'high' : ''}">Score ${esc(r.importance_score)}</span>
               <span class="pill">${esc(r.category)}</span>
               <span class="pill ${r.triage_status === 'new' ? 'high' : r.triage_status === 'linked' ? 'ok' : ''}">${esc(r.triage_status)}</span>
               <span class="pill">${esc((r.timestamp || "").slice(0, 16).replace("T", " "))}</span>
@@ -1489,11 +1575,11 @@ function renderInbox() {
             <div class="meta"><strong>${esc(r.sender_or_owner)}</strong> · ${esc((r.snippet_or_body || "").slice(0, 240))}</div>
           </div>
           <div class="row-actions">
-            ${r.url ? `<button class="btn-ghost btn-sm" onclick="openExtUrl('${jsArg(r.url)}')">Open ↗</button>` : ""}
-            <button class="btn-agent btn-sm" onclick="promoteSignal(${r.id}, true)" title="Create To-Do & run autonomous agent immediately">🤖 Act</button>
-            <button class="btn-warn btn-sm" onclick="promoteSignal(${r.id}, false)">+ To-Do</button>
-            ${r.triage_status === 'new' ? `<button class="btn-ghost btn-sm" onclick="triageSignal(${r.id}, 'triaged')">✓ Clear</button>` : ""}
-            <button class="btn-ghost btn-sm" onclick="triageSignal(${r.id}, 'ignored')">Hide</button>
+            ${r.url ? `<button class="btn-ghost btn-sm" ${act("openExtUrl", r.url)}>Open ↗</button>` : ""}
+            <button class="btn-agent btn-sm" ${act("promoteSignal", r.id, true)} title="Create To-Do & run autonomous agent immediately">🤖 Act</button>
+            <button class="btn-warn btn-sm" ${act("promoteSignal", r.id, false)}>+ To-Do</button>
+            ${r.triage_status === 'new' ? `<button class="btn-ghost btn-sm" ${act("triageSignal", r.id, "triaged")}>✓ Clear</button>` : ""}
+            <button class="btn-ghost btn-sm" ${act("triageSignal", r.id, "ignored")}>Hide</button>
           </div>
         </div>
       </div>
@@ -1523,7 +1609,7 @@ function renderDrive() {
             ${d.snippet_or_body ? `<div class="meta">${esc(d.snippet_or_body.slice(0, 220))}</div>` : ""}
           </div>
           <div class="row-actions">
-            ${d.url ? `<button class="btn-primary btn-sm" onclick="openExtUrl('${jsArg(d.url)}')">Open in Drive ↗</button>` : ""}
+            ${d.url ? `<button class="btn-primary btn-sm" ${act("openExtUrl", d.url)}>Open in Drive ↗</button>` : ""}
           </div>
         </div>
       </div>
@@ -1554,8 +1640,8 @@ function renderVault() {
             ${v.details ? `<div class="item-sub" style="margin-top:6px;">${esc(v.details)}</div>` : ""}
             ${v.contact_info ? `<div class="meta"><strong>Contact:</strong> ${esc(v.contact_info)}</div>` : ""}
             <div class="meta">
-              ${v.portal_url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(v.portal_url)}')">Portal ↗</button>` : ""}
-              ${v.drive_file_id ? `<button class="ref-link" onclick="openExtUrl('https://drive.google.com/file/d/${jsArg(v.drive_file_id)}/view')">Drive Doc ↗</button>` : ""}
+              ${v.portal_url ? `<button class="ref-link" ${act("openExtUrl", v.portal_url)}>Portal ↗</button>` : ""}
+              ${v.drive_file_id ? `<button class="ref-link" ${act("openExtUrl", "https://drive.google.com/file/d/" + encodeURIComponent(v.drive_file_id) + "/view")}>Drive Doc ↗</button>` : ""}
             </div>
           </div>
         </div>
@@ -1603,9 +1689,9 @@ async function runUniversalSearch() {
                 <div class="meta"><strong>${esc(c.sender_or_owner)}</strong> — ${esc((c.snippet_or_body || "").slice(0, 260))}</div>
               </div>
               <div class="row-actions">
-                ${c.url ? `<button class="btn-ghost btn-sm" onclick="openExtUrl('${jsArg(c.url)}')">Open ↗</button>` : ""}
-                <button class="btn-agent btn-sm" onclick="promoteSignal(${c.id}, true)">🤖 Act</button>
-                <button class="btn-warn btn-sm" onclick="promoteSignal(${c.id}, false)">+ To-Do</button>
+                ${c.url ? `<button class="btn-ghost btn-sm" ${act("openExtUrl", c.url)}>Open ↗</button>` : ""}
+                <button class="btn-agent btn-sm" ${act("promoteSignal", c.id, true)}>🤖 Act</button>
+                <button class="btn-warn btn-sm" ${act("promoteSignal", c.id, false)}>+ To-Do</button>
               </div>
             </div>
           </div>
@@ -1881,10 +1967,10 @@ function renderCleaner() {
               <div class="meta"><strong>${esc(it.sender)}</strong> — ${esc(it.reason)}</div>
             </div>
             <div class="row-actions">
-              ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
+              ${it.url ? `<button class="btn-ghost btn-xs" ${act("openExtUrl", it.url)}>Open ↗</button>` : ""}
               ${!restored ? `
-                <button class="btn-warn btn-xs" onclick="undoCleanItem(${it.id}, false)" title="Move back to Inbox">↩ Restore</button>
-                <button class="btn-ok btn-xs" onclick="undoCleanItem(${it.id}, true)" title="Restore to Inbox AND never auto-archive this sender again">🛡️ + VIP</button>
+                <button class="btn-warn btn-xs" ${act("undoCleanItem", it.id, false)} title="Move back to Inbox">↩ Restore</button>
+                <button class="btn-ok btn-xs" ${act("undoCleanItem", it.id, true)} title="Restore to Inbox AND never auto-archive this sender again">🛡️ + VIP</button>
               ` : ""}
             </div>
           </div>
@@ -1900,7 +1986,7 @@ function renderCleaner() {
     ? rules.map(r => `
       <span class="rule-chip ${r.rule_type === 'never_archive' ? 'vip' : 'always'}" title="${esc(r.note || r.rule_type)}">
         <span>${r.rule_type === 'never_archive' ? '🛡️' : '🧹'} <strong>${esc(r.pattern)}</strong> <span style="opacity:0.75;">(${esc(r.channel)})</span></span>
-        <button class="rule-x" onclick="deleteCleanerRuleUi(${r.id})" title="Remove rule">✕</button>
+        <button class="rule-x" ${act("deleteCleanerRuleUi", r.id)} title="Remove rule">✕</button>
       </span>
     `).join("")
     : `<div class="meta">No custom rules yet.</div>`;
@@ -2024,7 +2110,7 @@ function renderCleanerScanResults() {
   const statusBar = Object.entries(cs).map(([ch, st]) => {
     const lbl = SOURCE_LABELS[ch] || ch;
     if (!st.ok) return `<span class="sync-pill"><span class="sdot err"></span><strong>${esc(lbl)}</strong> error: ${esc((st.error || '').slice(0, 60))}</span>`;
-    return `<span class="sync-pill" title="${esc(st.note || '')}"><span class="sdot ${st.live ? 'ok' : 'warn'}"></span><strong>${esc(lbl)}</strong> ${st.archive_candidates} archive · ${st.keep} keep ${st.live ? '(live)' : '(cached preview)'}</span>`;
+    return `<span class="sync-pill" title="${esc(st.note || '')}"><span class="sdot ${st.live ? 'ok' : 'warn'}"></span><strong>${esc(lbl)}</strong> ${esc(st.archive_candidates)} archive · ${esc(st.keep)} keep ${st.live ? '(live)' : '(cached preview)'}</span>`;
   }).join("");
 
   const archHtml = arch.length
@@ -2036,21 +2122,21 @@ function renderCleanerScanResults() {
           <div class="row">
             <div class="row-main">
               <div class="title-line">
-                <input type="checkbox" class="sel-chk" ${chk ? 'checked' : ''} onchange="toggleCleanKey('${jsArg(k)}', this.checked)" />
+                <input type="checkbox" class="sel-chk" ${chk ? 'checked' : ''} ${actOn("change", "toggleCleanKey", k)} />
                 <div class="item-title">${esc(it.subject || it.sender)}</div>
               </div>
               <div class="pills">
                 <span class="pill accent">${esc(SOURCE_LABELS[it.channel] || it.channel)}</span>
                 <span class="pill high">${esc(BUCKET_LABELS[it.bucket] || it.bucket)}</span>
-                <span class="pill ok">${it.confidence}% conf</span>
+                <span class="pill ok">${esc(it.confidence)}% conf</span>
                 <span class="pill">${esc((it.timestamp || '').slice(0, 16).replace('T', ' '))}</span>
               </div>
               <div class="meta"><strong>${esc(it.sender)}</strong> — ${esc((it.preview || '').slice(0, 180))}</div>
               <div class="meta" style="color:#a5b4fc;">↳ ${esc(it.reason)}</div>
             </div>
             <div class="row-actions">
-              ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
-              <button class="btn-ok btn-xs" onclick="whitelistPreviewItem('${jsArg(it.channel)}', '${jsArg(it.sender)}', '${jsArg(k)}')" title="Keep in Inbox & never auto-archive this sender">🛡️ Keep &amp; VIP</button>
+              ${it.url ? `<button class="btn-ghost btn-xs" ${act("openExtUrl", it.url)}>Open ↗</button>` : ""}
+              <button class="btn-ok btn-xs" ${act("whitelistPreviewItem", it.channel, it.sender, k)} title="Keep in Inbox & never auto-archive this sender">🛡️ Keep &amp; VIP</button>
             </div>
           </div>
         </div>
@@ -2067,7 +2153,7 @@ function renderCleanerScanResults() {
           <div class="row">
             <div class="row-main">
               <div class="title-line">
-                <input type="checkbox" class="sel-chk" ${chk ? 'checked' : ''} onchange="toggleCleanKey('${jsArg(k)}', this.checked)" title="Manually override & include in archive sweep" />
+                <input type="checkbox" class="sel-chk" ${chk ? 'checked' : ''} ${actOn("change", "toggleCleanKey", k)} title="Manually override & include in archive sweep" />
                 <div class="item-title">${esc(it.subject || it.sender)}</div>
               </div>
               <div class="pills">
@@ -2079,7 +2165,7 @@ function renderCleanerScanResults() {
               <div class="meta" style="color:#6ee7b7;">🛡️ Kept: ${esc(it.reason)}</div>
             </div>
             <div class="row-actions">
-              ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
+              ${it.url ? `<button class="btn-ghost btn-xs" ${act("openExtUrl", it.url)}>Open ↗</button>` : ""}
             </div>
           </div>
         </div>
@@ -2096,8 +2182,8 @@ function renderCleanerScanResults() {
         <div class="sec-hdr">
           <h3 class="sec-title">🧹 Safe to Archive (${arch.length})</h3>
           <div style="display:flex;gap:6px;">
-            <button class="btn-ghost btn-xs" onclick="selectAllClean(true)">All</button>
-            <button class="btn-ghost btn-xs" onclick="selectAllClean(false)">None</button>
+            <button class="btn-ghost btn-xs" ${act("selectAllClean", true)}>All</button>
+            <button class="btn-ghost btn-xs" ${act("selectAllClean", false)}>None</button>
           </div>
         </div>
         ${archHtml}
