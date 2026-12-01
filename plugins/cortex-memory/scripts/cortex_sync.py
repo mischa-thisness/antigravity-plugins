@@ -867,7 +867,9 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
     try:
         # 1. Export local snapshot and stage to peer
         local_snap = export_snapshot(cortex_dir)
-        _http_call(
+        # The daemon answers HTTP 200 {"ok": false} when it refuses a write (payload over its 5 MiB cap),
+        # so the body must be checked or the remote merge later fails with a misleading "file not found".
+        write_res = _http_call(
             peer_meta,
             token,
             "POST",
@@ -875,6 +877,9 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
             {"path": in_path, "content": json.dumps(local_snap, ensure_ascii=False)},
             timeout=timeout,
         )
+        if not isinstance(write_res, dict) or not write_res.get("ok"):
+            detail = write_res.get("error") if isinstance(write_res, dict) else write_res
+            raise RuntimeError(f"Failed staging the local snapshot on {peer_name}: {str(detail or write_res)[:300]}")
 
         # 2. Run lossless merge on peer and have peer write post-merge snapshot
         cmd = _remote_py_cmd(
@@ -902,8 +907,9 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
 
         # 3. Read peer's post-merge snapshot back and merge into local Cortex
         read_res = _http_call(peer_meta, token, "POST", "/v1/file/read", {"path": out_path}, timeout=timeout)
-        if not read_res.get("ok"):
-            raise RuntimeError(f"Failed reading post-merge snapshot from {peer_name}: {read_res}")
+        if not isinstance(read_res, dict) or not read_res.get("ok"):
+            detail = read_res.get("error") if isinstance(read_res, dict) else read_res
+            raise RuntimeError(f"Failed reading post-merge snapshot from {peer_name}: {str(detail or read_res)[:300]}")
         remote_snap = json.loads(read_res["content"])
         local_stats = merge_snapshot(remote_snap, cortex_dir)
 
@@ -1006,6 +1012,9 @@ def main() -> int:
 
     if args.merge_file:
         in_p = Path(args.merge_file)
+        if not in_p.is_file():
+            print(json.dumps({"ok": False, "error": f"merge snapshot not found: {in_p}"}), file=sys.stderr)
+            return 1
         incoming = json.loads(in_p.read_text(encoding="utf-8"))
         stats = merge_snapshot(incoming, cdir)
         try:

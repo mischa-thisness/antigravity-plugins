@@ -162,7 +162,7 @@ jobs:
         run: |
           import subprocess, sys
           rc = 0
-          for tests_dir in ("plugins/grokbot-bridge/tests", "plugins/life-os/tests", "plugins/peer-mesh/tests", "plugins/colab-cloud-hub/tests"):
+          for tests_dir in ("plugins/grokbot-bridge/tests", "plugins/life-os/tests", "plugins/cortex-memory/tests", "plugins/peer-mesh/tests", "plugins/colab-cloud-hub/tests"):
               r = subprocess.run(
                   [sys.executable, "-m", "unittest", "discover", "-s", tests_dir, "-p", "test_*.py", "-v"],
                   check=False,

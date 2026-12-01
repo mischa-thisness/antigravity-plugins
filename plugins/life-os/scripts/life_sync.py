@@ -50,7 +50,9 @@ def export_bundle(conn: sqlite3.Connection) -> Dict[str, Any]:
                 SELECT source, external_id, thread_id, timestamp, sender_or_owner, recipients,
                        title_or_subject, substr(snippet_or_body, 1, 1800) AS snippet_or_body,
                        labels_or_path, url, mime_type, importance_score, category,
-                       triage_status, linked_action_slug, raw_meta_json, ingested_at, updated_at
+                       triage_status, linked_action_slug,
+                       CASE WHEN length(raw_meta_json) > 16000 THEN '{}' ELSE raw_meta_json END AS raw_meta_json,
+                       ingested_at, updated_at
                 FROM correspondence_index
                 WHERE category != 'noise' OR triage_status IN ('new', 'linked', 'ignored')
                 ORDER BY timestamp DESC
@@ -344,6 +346,31 @@ def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any]
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
+def _require_ok(res: Any, what: str) -> Dict[str, Any]:
+    """The mesh daemon answers HTTP 200 with {"ok": false} for refused file operations (for example a
+    payload over its 5 MiB cap), so a 200 status alone never means the operation happened."""
+    if not isinstance(res, dict) or not res.get("ok"):
+        detail = res.get("error") if isinstance(res, dict) else res
+        raise RuntimeError(f"{what} failed: {str(detail or res)[:300]}")
+    return res
+
+
+def _record_peer_sync(conn: sqlite3.Connection, peer: str, self_peer: str, merged: int, error: str = "") -> None:
+    """Persist the outcome in sync_state so the dashboard shows failures instead of the last success."""
+    conn.execute(
+        """
+        INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
+        VALUES('peer_sync', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source) DO UPDATE SET
+            cursor=excluded.cursor, total_ingested=excluded.total_ingested,
+            last_delta_count=excluded.last_delta_count, last_status=excluded.last_status,
+            last_error=excluded.last_error, last_sync_at=excluded.last_sync_at, host=excluded.host
+        """,
+        (peer, merged, merged, "error" if error else "ok", error[:400], lm.utc_now_iso(), self_peer),
+    )
+    conn.commit()
+
+
 def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
@@ -396,13 +423,16 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[st
     try:
         # 1. Push our bundle to peer tmp file
         local_bundle = export_bundle(conn)
-        _mesh_call(
-            peer_url,
-            token,
-            "/v1/file/write",
-            {"path": remote_tmp, "content": json.dumps(local_bundle, ensure_ascii=False)},
-            self_peer=self_peer,
-            timeout=45,
+        _require_ok(
+            _mesh_call(
+                peer_url,
+                token,
+                "/v1/file/write",
+                {"path": remote_tmp, "content": json.dumps(local_bundle, ensure_ascii=False)},
+                self_peer=self_peer,
+                timeout=45,
+            ),
+            f"Staging the local bundle on {target_name}",
         )
         # 2. Ask peer to merge our bundle & export its merged bundle to remote_out
         if is_remote_win:
@@ -419,29 +449,24 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[st
             )
         exec_res = _mesh_call(peer_url, token, "/v1/exec", {"command": cmd, "timeout": 40}, self_peer=self_peer, timeout=50)
         if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
-            return {"ok": False, "peer": target_name, "error": (exec_res.get("stderr") or exec_res.get("stdout") or str(exec_res))[:400]}
+            raise RuntimeError(f"Remote merge failed on {target_name}: {(exec_res.get('stderr') or exec_res.get('stdout') or str(exec_res))[:400]}")
 
         # 3. Read remote merged bundle back & merge locally
-        read_res = _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=45)
-        if not read_res.get("ok"):
-            return {"ok": False, "peer": target_name, "error": f"Failed reading remote bundle: {read_res}"}
+        read_res = _require_ok(
+            _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=45),
+            f"Reading the merged bundle from {target_name}",
+        )
         remote_bundle = json.loads(read_res.get("content") or "{}")
         local_counts = merge_bundle(conn, remote_bundle)
 
-        conn.execute(
-            """
-            INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
-            VALUES('peer_sync', ?, ?, ?, 'ok', '', ?, ?)
-            ON CONFLICT(source) DO UPDATE SET
-                cursor=excluded.cursor, total_ingested=excluded.total_ingested,
-                last_delta_count=excluded.last_delta_count, last_status='ok',
-                last_error='', last_sync_at=excluded.last_sync_at, host=excluded.host
-            """,
-            (target_name, sum(local_counts.values()), sum(local_counts.values()), lm.utc_now_iso(), self_peer),
-        )
-        conn.commit()
+        _record_peer_sync(conn, target_name, self_peer, sum(local_counts.values()))
         return {"ok": True, "local_host": self_peer, "peer": target_name, "local_merged": local_counts, "peer_stdout": (exec_res.get("stdout") or "").strip()[:300]}
     except Exception as exc:
+        try:
+            conn.rollback()
+            _record_peer_sync(conn, target_name, self_peer, 0, error=str(exc) or exc.__class__.__name__)
+        except Exception:
+            pass
         return {"ok": False, "peer": target_name, "error": str(exc)}
     finally:
         # Best-effort cleanup of remote temporary bundle files
@@ -457,7 +482,7 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[st
         conn.close()
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description="Life OS Bidirectional Peer Sync")
     parser.add_argument("--data-dir", default=str(lm.DEFAULT_DATA_DIR))
     parser.add_argument("--peer", default="", help="Optional target peer name from peers.json")
@@ -470,20 +495,29 @@ def main() -> None:
     if ns.merge_from or ns.export_to:
         conn = lm.init_db(data_dir)
         res: Dict[str, Any] = {"ok": True}
-        if ns.merge_from and Path(ns.merge_from).exists():
-            remote = json.loads(Path(ns.merge_from).read_text(encoding="utf-8"))
-            res["merged"] = merge_bundle(conn, remote)
-        if ns.export_to:
-            outp = Path(ns.export_to)
-            outp.parent.mkdir(parents=True, exist_ok=True)
-            outp.write_text(json.dumps(export_bundle(conn)), encoding="utf-8")
-            res["exported"] = str(outp)
-        conn.close()
+        try:
+            if ns.merge_from:
+                # A missing bundle means the initiator's upload was refused or lost: fail loudly so
+                # the initiator does not record a one-way exchange as a successful sync.
+                if not Path(ns.merge_from).is_file():
+                    print(json.dumps({"ok": False, "error": f"merge bundle not found: {ns.merge_from}"}))
+                    return 1
+                remote = json.loads(Path(ns.merge_from).read_text(encoding="utf-8"))
+                res["merged"] = merge_bundle(conn, remote)
+            if ns.export_to:
+                outp = Path(ns.export_to)
+                outp.parent.mkdir(parents=True, exist_ok=True)
+                outp.write_text(json.dumps(export_bundle(conn), ensure_ascii=False), encoding="utf-8")
+                res["exported"] = str(outp)
+        finally:
+            conn.close()
         print(json.dumps(res))
-        return
+        return 0
 
-    print(json.dumps(sync_with_peer(data_dir, target_peer=ns.peer or None), indent=2))
+    result = sync_with_peer(data_dir, target_peer=ns.peer or None)
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("ok") else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
