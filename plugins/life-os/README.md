@@ -21,9 +21,10 @@ Cross-platform (macOS, Windows & Linux) Antigravity plugin & interactive 8-tab s
   - `obligations_and_accounts` — **Life Vault** reference cards (IDs, appointments, policies, public records/FOIA tickets, legal cases, accounts, key Drive docs).
   - Live read-through bridges to sibling `privacy_cases.db` (CCPA/broker/debt cases) and `cortex.db` (Standing Intents).
 - **Autonomous Agent Action Engine (`life_agent_runner.py`)**:
-  - 1-click autonomous background runs (`agy -p --output-format stream-json`) on any to-do with tailored playbooks (`autopilot`, `verify_links`, `research_check`, `draft_comms`, `browser_copilot`, `call_prep`, `full_sync`, `inbox_clean`, `custom`), live step streaming, and pause-for-input continuation.
+  - 1-click background runs (`agy -p --output-format stream-json`) on any to-do with tailored playbooks (`autopilot`, `verify_links`, `research_check`, `draft_comms`, `browser_copilot`, `call_prep`, `full_sync`, `inbox_clean`, `custom`), live step streaming, and pause-for-input continuation. Runs keep the host's permission checks by default (see [Safety model](#safety-model)).
 - **Lossless Inbox Zero Auto-Cleaner (`life_cleaner.py`)**:
   - Archives non-actionable clutter (OTPs, shortcodes, promos, receipts, statements, auto-acks) across Gmail, Fastmail, and Beeper Texts without ever deleting or trashing, with a freshness grace window, VIP sender whitelists, and 1-click Undo.
+  - Scheduled **Auto-Clean is off by default**. When you switch it on, the scheduled pass uses deterministic rules and direct APIs only and never starts an AI agent.
 - **Automatic Incremental Updates & Peer Sync**:
   - Direct local delta sync (`Fastmail JMAP` + `Beeper SQLite/Mesh` + `Google Keep`) via `auto_sync_tick.py` (macOS LaunchAgent, Windows Task Scheduler `LifeOS-AutoSync`, or Linux `systemd --user` timer) and the in-dashboard **Sync Local** button.
   - Full OAuth delta sync (`Gmail` + `Google Drive` + `Google Calendar`) via `/life-os`, Antigravity scheduled automation, or the in-dashboard **Full Sync** button.
@@ -40,3 +41,18 @@ Cross-platform (macOS, Windows & Linux) Antigravity plugin & interactive 8-tab s
 | `PEER_MESH_TOKEN` | Peer Mesh bearer token (falls back to `~/.config/antigravity-mesh/token`). |
 | `BEEPER_SELF_CHAT` | Optional Matrix room ID for your `Note to self` scratch chat (protected automatically by title even if unset). |
 | `BEEPER_BIN` / `AGY_BIN` | Optional explicit binary overrides when `beeper` or `agy` is outside `PATH`. |
+| `LIFE_OS_AGENT_SKIP_PERMISSIONS` | Unset by default. Set to `user-runs` (in the environment of the `life-os` MCP server) to let to-do runs that **you** launch skip the host's permission prompts. Never applies to inbox cleaning, full sync, triage-promoted or scheduled runs. Read the [Safety model](#safety-model) first. |
+| `LIFE_OS_AGENT_EXTRA_ARGS` | Optional extra arguments appended to every `agy` launch, for example a flag that selects a restricted tool profile or config on your host. The permission-bypass flag is filtered out of this value. |
+
+## Safety model
+
+Emails, texts and chat messages are written by other people, and Life OS shows that text to AI agents. The plugin therefore treats every message as untrusted data:
+
+- **Scheduled Auto-Clean is opt-in.** A new install, and any install upgraded from a version that shipped it switched on, starts with Auto-Clean **off**. Turn it on in the Cleaner tab (or `life_cleaner_config`) if you want it. The scheduled pass (`auto_sync_tick.py`) archives only what the deterministic classifier rates high-confidence, through Fastmail JMAP, Beeper and the `gmail` CLI. It never launches an agent; if the `gmail` CLI is not on `PATH`, Gmail is skipped until you run a sweep yourself.
+- **No permission bypass for ingestion-driven runs.** Inbox cleaning (`__inbox_clean__`), full sync (`__full_sync__`), runs started while promoting a message to a to-do, and anything started by a timer are launched without `--dangerously-skip-permissions`, always. The host's normal permission policy decides which tool calls they may make.
+- **To-do runs ask by default.** Runs you launch on a to-do also keep permission checks unless you set `LIFE_OS_AGENT_SKIP_PERMISSIONS=user-runs`. With that opt-in, the only remaining guard against instructions hidden in a linked message is the prompt itself, so enable it only if you accept that risk, and prefer a restricted agent profile (`LIFE_OS_AGENT_EXTRA_ARGS`) that does not load remote-execution or messaging tools.
+- **Message text is passed as delimited data.** Subjects, senders and snippets are flattened to one line, stripped of links, and wrapped in `<<<UNTRUSTED_DATA ...>>>` blocks with a random id. To-dos that were created automatically from a message get the same treatment.
+- **Links, sends and commands need your approval.** Playbooks no longer open links found in messages. `verify_links` lists each link's vendor and domain under *Needs Your Action*; approve the ones you want in a follow-up. Sending messages, running shell commands, delegating to a peer and reading password-manager entries are pause gates as well.
+- **Gmail archive without the CLI.** When you archive Gmail items from the dashboard and no `gmail` CLI is available, the helper agent job receives validated message ids only (no sender, subject or body text).
+
+**Upgrading:** if you relied on background Auto-Clean, switch it on again after updating. If the 1-click to-do runs now stop at permission prompts and you want the previous behaviour, set `LIFE_OS_AGENT_SKIP_PERMISSIONS=user-runs` in the `env` block of the installed `life-os` entry in `mcp_config.json`.

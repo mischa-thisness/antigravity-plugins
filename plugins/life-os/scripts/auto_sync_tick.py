@@ -3,8 +3,9 @@
 Life OS Background Auto-Sync & Auto-Clean Tick (macOS LaunchAgent / Windows Task Scheduler / Linux systemd timer).
 1. Runs fast incremental local ingestion (Fastmail JMAP, Beeper SMS/RCS/Matrix, Google Keep).
 2. Bidirectionally CRDT-syncs life_os.db with the configured peer workstation (so cleaner timestamps/rules stay in sync).
-3. If Inbox Auto-Clean is enabled and interval has elapsed, archives high-confidence non-actionable
-   clutter losslessly (and triggers lightweight AI Gmail pass when due), then pushes results to peer.
+3. If the user switched Inbox Auto-Clean on (it is off by default) and the interval has elapsed,
+   archives high-confidence non-actionable clutter losslessly with deterministic rules only, then
+   pushes results to peer. This tick never starts an LLM agent.
 """
 from __future__ import annotations
 

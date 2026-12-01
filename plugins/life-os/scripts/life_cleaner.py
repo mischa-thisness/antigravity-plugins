@@ -47,8 +47,14 @@ PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
 BEEPER_SELF_CHAT = (os.environ.get("BEEPER_SELF_CHAT") or "").strip()
 
+# Unattended cleaning is opt-in. Only AUTO_CLEAN_OPT_IN_KEY switches it on: databases created by
+# earlier versions were seeded with "auto_clean_enabled": true without the user choosing it, so
+# that legacy key is no longer trusted when read back (see get_cleaner_config).
+AUTO_CLEAN_OPT_IN_KEY = "auto_clean_opt_in"
+
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "auto_clean_enabled": True,
+    "auto_clean_enabled": False,
+    AUTO_CLEAN_OPT_IN_KEY: False,
     "mode": "action_only",  # conservative | action_only | aggressive
     "channels": {"gmail": True, "fastmail": True, "beeper": True},
     "mark_read_on_archive": True,
@@ -251,14 +257,22 @@ def get_cleaner_config(conn: sqlite3.Connection) -> Dict[str, Any]:
                     cfg["channels"] = merged_ch
         except Exception:
             pass
+    # The explicit opt-in key is the only source of truth; a stored legacy "auto_clean_enabled"
+    # (old seeded default, or a value synced from a peer on an older version) is ignored.
+    cfg[AUTO_CLEAN_OPT_IN_KEY] = cfg.get(AUTO_CLEAN_OPT_IN_KEY) is True
+    cfg["auto_clean_enabled"] = cfg[AUTO_CLEAN_OPT_IN_KEY]
     return cfg
 
 
 def save_cleaner_config(conn: sqlite3.Connection, patch: Dict[str, Any]) -> Dict[str, Any]:
     cfg = get_cleaner_config(conn)
-    for k in ("auto_clean_enabled", "mode", "mark_read_on_archive", "interval_minutes", "min_age_minutes", "last_auto_clean_at", "last_gmail_clean_at"):
+    for k in ("mode", "mark_read_on_archive", "interval_minutes", "min_age_minutes", "last_auto_clean_at", "last_gmail_clean_at"):
         if k in patch and patch[k] is not None:
             cfg[k] = patch[k]
+    if patch.get("auto_clean_enabled") is not None:
+        # An explicit choice by the user: record it under the opt-in key (and mirror the legacy key).
+        cfg[AUTO_CLEAN_OPT_IN_KEY] = patch["auto_clean_enabled"] is True
+        cfg["auto_clean_enabled"] = cfg[AUTO_CLEAN_OPT_IN_KEY]
     if isinstance(patch.get("channels"), dict):
         ch = dict(cfg.get("channels") or DEFAULT_CONFIG["channels"])
         for ck in ("gmail", "fastmail", "beeper"):
@@ -1134,7 +1148,9 @@ def execute_clean(
     """
     Archive either an explicit list of `{channel, external_id, ...}` items OR all current scan
     candidates above `min_confidence`. Fastmail & Beeper execute immediately; Gmail executes
-    directly when `gmail` CLI is in PATH or automatically spawns a fast background agent runner!
+    directly when the `gmail` CLI is in PATH. Without the CLI, a user-started sweep hands the
+    approved message ids (ids only, no message text) to a background agent job that keeps the
+    host's permission checks; a scheduled `auto_clean` pass never starts an agent and skips Gmail.
     """
     ensure_cleaner_schema(conn)
     cfg = get_cleaner_config(conn)
@@ -1190,7 +1206,8 @@ def execute_clean(
         except Exception as exc:
             errors.append(f"beeper: {exc}")
 
-    # 3. Gmail: direct CLI if available, else dispatch fast background agy archive job!
+    # 3. Gmail: direct CLI if available. Otherwise only a user-started sweep may hand the ids to an agent job.
+    gmail_skipped = ""
     if by_ch["gmail"]:
         gm_ids = [x["external_id"] for x in by_ch["gmail"]]
         direct = archive_gmail_direct(gm_ids, mark_read=mark_read)
@@ -1202,38 +1219,27 @@ def execute_clean(
             if direct.get("failed"):
                 errors.append(f"gmail partial errors: {str(direct['failed'])[:200]}")
             save_cleaner_config(conn, {"last_gmail_clean_at": utc_now_iso()})
+        elif trigger == "auto_clean":
+            # Unattended pass: never start an LLM agent. Gmail waits for the CLI or a user-started sweep.
+            gmail_skipped = "gmail CLI not in PATH; scheduled Auto-Clean never starts an agent, Gmail skipped"
         else:
-            # Spawn fast background agent to run `gmail mutate batch-modify` cleanly with managed OAuth!
+            # User-started sweep without the CLI: a background agent runs the fixed batch-modify
+            # command. It is given validated message ids only (never sender/subject/body text) and
+            # runs with the host's permission checks on.
             import life_agent_runner as lar
-            items_compact = [
-                {
-                    "external_id": x["external_id"],
-                    "thread_id": x.get("thread_id", ""),
-                    "sender": x.get("sender", ""),
-                    "subject": x.get("subject", ""),
-                    "bucket": x.get("bucket", "non_actionable"),
-                    "reason": x.get("reason", "Selected for archive"),
-                }
-                for x in by_ch["gmail"][:60]
-            ]
-            rem = "INBOX,UNREAD" if mark_read else "INBOX"
-            id_csv = ",".join(x["external_id"] for x in items_compact)
-            inst = (
-                f"Execute an immediate Gmail Archive batch for these {len(items_compact)} user-approved non-actionable Gmail IDs:\n"
-                f"1. Run: `gmail mutate batch-modify \"{id_csv}\" --remove-labels \"{rem}\"`\n"
-                f"2. Call `life_cleaner_record_external` with trigger=\"{trigger}\", mode=\"{eff_mode}\", and these archived items JSON:\n"
-                f"```json\n{json.dumps(items_compact)}\n```\n"
-                "3. Do NOT trash or delete anything; archive only. Report exact archived count."
-            )
-            gmail_agent_run = lar.spawn_run(
-                conn,
-                data_dir,
-                slug="__inbox_clean__",
-                playbook="inbox_clean",
-                instruction=inst,
-                effort="low",
-                timeout_sec=180,
-            )
+            job_ids = [x for x in gm_ids if lar.GMAIL_ID_RE.match(str(x))][: lar.MAX_GMAIL_JOB_IDS]
+            if len(job_ids) < len(gm_ids):
+                errors.append(f"gmail: {len(gm_ids) - len(job_ids)} id(s) not sent to the agent job (invalid id or over the {lar.MAX_GMAIL_JOB_IDS}-per-run cap)")
+            if job_ids:
+                gmail_agent_run = lar.spawn_run(
+                    conn,
+                    data_dir,
+                    slug="__inbox_clean__",
+                    playbook="inbox_clean",
+                    gmail_job={"op": "archive", "ids": job_ids, "mark_read": mark_read, "trigger": trigger, "mode": eff_mode},
+                    effort="low",
+                    timeout_sec=180,
+                )
 
     used_channels = [c for c, lst in by_ch.items() if lst]
     clean_id = ""
@@ -1259,6 +1265,7 @@ def execute_clean(
             "gmail": sum(1 for x in archived_records if x["channel"] == "gmail"),
         },
         "gmail_agent_run": gmail_agent_run,
+        "gmail_skipped": gmail_skipped,
         "errors": errors,
     }
 
@@ -1282,6 +1289,25 @@ def record_external_clean(
         if not eid:
             continue
         chans.add(ch)
+        if not (it.get("sender") or it.get("subject")):
+            # Id-only records (the Gmail archive job is given ids, not message text): fill the
+            # Undo log's display fields from the local index instead of from the agent.
+            try:
+                idx = conn.execute(
+                    "SELECT thread_id, sender_or_owner, title_or_subject, substr(snippet_or_body, 1, 300) AS snip, timestamp, url "
+                    "FROM correspondence_index WHERE source = ? AND external_id = ?",
+                    (ch, eid),
+                ).fetchone()
+            except sqlite3.Error:
+                idx = None
+            if idx:
+                it = dict(it)
+                it.setdefault("thread_id", idx["thread_id"] or eid)
+                it["sender"] = idx["sender_or_owner"] or ""
+                it["subject"] = idx["title_or_subject"] or ""
+                it.setdefault("preview", idx["snip"] or "")
+                it.setdefault("timestamp", idx["timestamp"] or "")
+                it.setdefault("url", idx["url"] or "")
         norm_items.append({
             "channel": ch,
             "external_id": eid,
@@ -1333,18 +1359,14 @@ def undo_cleanup_item(
     elif ch == "gmail":
         direct = restore_gmail_direct([eid])
         if direct is None:
+            # No gmail CLI here: a background agent job restores this one validated id.
             import life_agent_runner as lar
-            inst = (
-                f"Restore Gmail message `{eid}` back to INBOX immediately:\n"
-                f"Run: `gmail mutate add-label {eid} INBOX`\n"
-                "Then confirm restoration cleanly."
-            )
             agent_run = lar.spawn_run(
                 conn,
                 data_dir,
                 slug="__inbox_clean__",
                 playbook="inbox_clean",
-                instruction=inst,
+                gmail_job={"op": "restore", "ids": [eid]},
                 effort="low",
                 timeout_sec=120,
             )
@@ -1406,9 +1428,13 @@ def get_cleaner_dashboard_state(conn: sqlite3.Connection) -> Dict[str, Any]:
 def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
     """
     Called periodically by `auto_sync_tick.py` (every 15 min).
-    Respects `auto_clean_enabled` and `interval_minutes`.
-    - Archives high-confidence (>=88) non-actionable Fastmail & Beeper items directly (lossless + undoable).
-    - Optionally triggers a lightweight background AI Gmail cleaner pass when Gmail is enabled and due.
+    Does nothing unless the user switched Auto-Clean on (`auto_clean_enabled`, off by default);
+    then respects `interval_minutes`.
+    - Archives high-confidence (>=88) non-actionable Fastmail, Beeper and Gmail items with the
+      deterministic classifier and direct APIs/CLI only (lossless + undoable).
+    - Never starts an LLM agent: nobody is watching a scheduled run, and inbox text is written by
+      third parties. Gmail is cleaned only when the `gmail` CLI is in PATH; otherwise it is skipped
+      until the user runs a sweep from the dashboard.
     """
     import life_mcp as lm
     conn = lm.init_db(data_dir)
@@ -1434,6 +1460,14 @@ def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
             local_channels.append("beeper")
 
         res: Dict[str, Any] = {"ok": True, "local_clean": None, "gmail_agent": None}
+        gmail_due = False
+        if ch_cfg.get("gmail", True):
+            if _gmail_cli_path():
+                local_channels.append("gmail")
+                gmail_due = True
+            else:
+                res["gmail_skipped"] = "gmail CLI not in PATH; scheduled Auto-Clean never starts an agent"
+
         if local_channels:
             res["local_clean"] = execute_clean(
                 conn,
@@ -1444,31 +1478,10 @@ def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
                 trigger="auto_clean",
             )
 
-        # Trigger lightweight AI Inbox Zero pass for Gmail if due (and no active inbox_clean agent already running)
-        if ch_cfg.get("gmail", True):
-            g_last = cfg.get("last_gmail_clean_at") or ""
-            g_age = _age_minutes(g_last) if g_last else 9999
-            if force or g_age is None or g_age >= interval:
-                import life_agent_runner as lar
-                lar.reconcile_runs(conn)
-                busy = conn.execute(
-                    "SELECT COUNT(*) FROM agent_runs WHERE action_slug = '__inbox_clean__' AND status IN ('queued', 'running')"
-                ).fetchone()[0]
-                if not busy:
-                    try:
-                        res["gmail_agent"] = lar.spawn_run(
-                            conn,
-                            data_dir,
-                            slug="__inbox_clean__",
-                            playbook="inbox_clean",
-                            instruction="Scheduled Auto-Clean pass: focus primarily on Gmail Inbox (and double-check any ambiguous Fastmail/Beeper items). Archive ONLY clearly non-actionable emails/texts; never delete.",
-                            effort="low",
-                            timeout_sec=240,
-                        )
-                    except Exception as exc:
-                        res["gmail_agent_error"] = str(exc)
-
-        save_cleaner_config(conn, {"last_auto_clean_at": utc_now_iso()})
+        stamp = {"last_auto_clean_at": utc_now_iso()}
+        if gmail_due:
+            stamp["last_gmail_clean_at"] = stamp["last_auto_clean_at"]
+        save_cleaner_config(conn, stamp)
         return res
     finally:
         conn.close()
