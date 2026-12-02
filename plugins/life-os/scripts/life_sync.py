@@ -8,15 +8,21 @@ Peer Mesh HTTPS (:8443). 100% Python 3 stdlib; idempotent & timestamp-winner saf
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
+import gzip
+import http.client
 import json
 import os
 import shlex
 import sqlite3
 import ssl
 import sys
+import time
+import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -37,51 +43,132 @@ PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
 
 
-def export_bundle(conn: sqlite3.Connection) -> Dict[str, Any]:
-    return {
-        "host": lm.hostname_id(),
-        "exported_at": lm.utc_now_iso(),
-        "action_items": [dict(r) for r in conn.execute("SELECT * FROM action_items").fetchall()],
-        "obligations_and_accounts": [dict(r) for r in conn.execute("SELECT * FROM obligations_and_accounts").fetchall()],
-        "correspondence_index": [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT source, external_id, thread_id, timestamp, sender_or_owner, recipients,
-                       title_or_subject, substr(snippet_or_body, 1, 1800) AS snippet_or_body,
-                       labels_or_path, url, mime_type, importance_score, category,
-                       triage_status, linked_action_slug,
-                       CASE WHEN length(raw_meta_json) > 16000 THEN '{}' ELSE raw_meta_json END AS raw_meta_json,
-                       ingested_at, updated_at
-                FROM correspondence_index
-                WHERE category != 'noise' OR triage_status IN ('new', 'linked', 'ignored')
-                ORDER BY timestamp DESC
-                LIMIT 2500
-                """
-            ).fetchall()
-        ],
-        "action_events": [dict(r) for r in conn.execute("SELECT action_slug, event_type, detail, created_at FROM action_events ORDER BY id DESC LIMIT 400").fetchall()],
-        "agent_runs": [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT run_id, action_slug, action_title, playbook, execution_mode, host,
-                       status, conversation_id, current_step, steps_json,
-                       substr(result_md, 1, 16000) AS result_md,
-                       substr(handoff_md, 1, 3000) AS handoff_md,
-                       error, duration_ms, tokens_total, started_at, updated_at, finished_at
-                FROM agent_runs
-                ORDER BY started_at DESC LIMIT 60
-                """
-            ).fetchall()
-        ],
-        "briefing_snapshots": [dict(r) for r in conn.execute("SELECT generated_at, host, summary_md, metrics_json FROM briefing_snapshots ORDER BY id DESC LIMIT 10").fetchall()],
-        "cleaner_config": [dict(r) for r in conn.execute("SELECT * FROM cleaner_config").fetchall()],
-        "cleaner_rules": [dict(r) for r in conn.execute("SELECT rule_type, channel, pattern, note, created_at FROM cleaner_rules").fetchall()],
-        "cleanup_runs": [dict(r) for r in conn.execute("SELECT * FROM cleanup_runs ORDER BY started_at DESC LIMIT 40").fetchall()],
-        "cleanup_items": [dict(r) for r in conn.execute("SELECT clean_id, channel, external_id, thread_id, sender, subject, preview, timestamp, url, verdict, bucket, confidence, reason, status, actioned_at FROM cleanup_items ORDER BY id DESC LIMIT 250").fetchall()],
-        "sync_state": [dict(r) for r in conn.execute("SELECT * FROM sync_state").fetchall()],
-    }
+SYNC_PROTO = 2  # 1 = legacy full JSON bundle; 2 = per-table deltas, gzip transport, remote self-cleanup
+DAEMON_MAX_FILE_BYTES = 5 * 1024 * 1024  # peer_daemon.MAX_FILE_BYTES: larger writes/reads are refused
+DELTA_OVERLAP_S = 120  # re-send rows this close to the mark (writes committing while the export ran)
+STALE_TEMP_S = 15 * 60  # proto-2 peers delete leftover sync temp files older than this
+LEGACY_REPROBE_S = 24 * 3600  # how long to remember that a peer only speaks the legacy protocol
+
+
+def _full_resync_seconds() -> float:
+    """A full (non-delta) exchange still runs periodically as a safety net for rows a delta can miss
+    (for example rows relayed from a third peer with old timestamps). LIFE_OS_PEER_FULL_SYNC_HOURS, default 24."""
+    try:
+        return max(float(os.environ.get("LIFE_OS_PEER_FULL_SYNC_HOURS", "24")), 0.0) * 3600
+    except ValueError:
+        return 24 * 3600.0
+
+
+def _n(col: str) -> str:
+    """SQL expression normalising an ISO or SQLite timestamp column to 'YYYY-MM-DD HH:MM:SS' so marks compare
+    correctly across both formats ('T' sorts after ' ', so raw strings of mixed format do not compare)."""
+    return f"replace(substr(COALESCE({col}, ''), 1, 19), 'T', ' ')"
+
+
+def _norm_ts(val: Any) -> str:
+    return str(val or "").strip()[:19].replace("T", " ")
+
+
+def _ts_minus(mark: str, seconds: float) -> Optional[str]:
+    """Lower bound for a delta query, or None (meaning: export that table in full) when the mark is unusable."""
+    try:
+        dt = datetime.strptime(_norm_ts(mark), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    return (dt - timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+# key -> (select list, FROM table, base filter, change expression, full-export tail, row cap)
+# The change expression is what the per-table high-water mark tracks. Full exports keep the historic
+# ordering and caps; delta exports take the oldest changes first so a capped delta resumes where it stopped.
+_EXPORT_SPECS: Dict[str, Any] = {
+    "action_items": ("*", "action_items", "", _n("updated_at"), "", -1),
+    "obligations_and_accounts": ("*", "obligations_and_accounts", "", _n("updated_at"), "", -1),
+    "correspondence_index": (
+        """source, external_id, thread_id, timestamp, sender_or_owner, recipients,
+           title_or_subject, substr(snippet_or_body, 1, 1800) AS snippet_or_body,
+           labels_or_path, url, mime_type, importance_score, category,
+           triage_status, linked_action_slug,
+           CASE WHEN length(raw_meta_json) > 16000 THEN '{}' ELSE raw_meta_json END AS raw_meta_json,
+           ingested_at, updated_at""",
+        "correspondence_index",
+        "category != 'noise' OR triage_status IN ('new', 'linked', 'ignored')",
+        _n("updated_at"),
+        "ORDER BY timestamp DESC",
+        2500,
+    ),
+    "action_events": ("action_slug, event_type, detail, created_at", "action_events", "", _n("created_at"), "ORDER BY id DESC", 400),
+    "agent_runs": (
+        """run_id, action_slug, action_title, playbook, execution_mode, host,
+           status, conversation_id, current_step, steps_json,
+           substr(result_md, 1, 16000) AS result_md,
+           substr(handoff_md, 1, 3000) AS handoff_md,
+           error, duration_ms, tokens_total, started_at, updated_at, finished_at""",
+        "agent_runs",
+        "",
+        _n("updated_at"),
+        "ORDER BY started_at DESC",
+        60,
+    ),
+    "briefing_snapshots": ("generated_at, host, summary_md, metrics_json", "briefing_snapshots", "", _n("generated_at"), "ORDER BY id DESC", 10),
+    "cleaner_config": ("*", "cleaner_config", "", _n("updated_at"), "", -1),
+    "cleaner_rules": ("rule_type, channel, pattern, note, created_at", "cleaner_rules", "", _n("created_at"), "", -1),
+    "cleanup_runs": ("*", "cleanup_runs", "", f"MAX({_n('started_at')}, {_n('finished_at')})", "ORDER BY started_at DESC", 40),
+    "cleanup_items": (
+        "clean_id, channel, external_id, thread_id, sender, subject, preview, timestamp, url, verdict, bucket, confidence, reason, status, actioned_at",
+        "cleanup_items",
+        "",
+        # Items are often written before they are actioned, so they also travel with their (changed) run.
+        f"MAX({_n('actioned_at')}, COALESCE((SELECT MAX({_n('r.started_at')}, {_n('r.finished_at')}) FROM cleanup_runs r WHERE r.clean_id = cleanup_items.clean_id), ''))",
+        "ORDER BY id DESC",
+        250,
+    ),
+    # The peer_sync row describes this host's own exchange; receivers skip it, so it is not shipped.
+    "sync_state": ("*", "sync_state", "source != 'peer_sync'", _n("last_sync_at"), "", -1),
+}
+
+
+def bundle_row_count(bundle: Dict[str, Any]) -> int:
+    return sum(len(bundle.get(k) or []) for k in _EXPORT_SPECS)
+
+
+def export_bundle(conn: sqlite3.Connection, since: Optional[Dict[str, str]] = None, overlap_s: Optional[float] = None) -> Dict[str, Any]:
+    """Export the syncable tables.
+
+    since=None exports everything (the legacy bundle). With a {table: high-water mark} dict, a table that has a
+    mark only exports rows changed after (mark - overlap_s); a table without a mark is exported in full.
+    "high_water" carries the per-table mark the receiver stores and hands back for the next delta. Old peers
+    ignore the extra keys and merge the lists as before.
+    """
+    overlap_s = DELTA_OVERLAP_S if overlap_s is None else overlap_s
+    exported_at = lm.utc_now_iso()
+    # Marks are this exporter's clock at export time, the same clock that stamps its own writes, so a row
+    # written later always sorts after the mark. Only a delta cut short by its row cap marks the newest row
+    # it actually included, so the next delta resumes there.
+    now_mark = _norm_ts(exported_at)
+    bundle: Dict[str, Any] = {"host": lm.hostname_id(), "exported_at": exported_at, "proto": SYNC_PROTO, "delta": since is not None}
+    high_water: Dict[str, str] = {}
+    truncated: List[str] = []
+    for key, (cols, table, where, chg, full_tail, cap) in _EXPORT_SPECS.items():
+        bound = _ts_minus(since[key], overlap_s) if since and since.get(key) else None
+        if bound is None:
+            sql = f"SELECT {cols}, {chg} AS _chg FROM {table}" + (f" WHERE {where}" if where else "") + f" {full_tail} LIMIT {cap}"
+            params: tuple = ()
+        else:
+            sql = f"SELECT {cols}, {chg} AS _chg FROM {table} WHERE {chg} > ?" + (f" AND ({where})" if where else "") + f" ORDER BY _chg ASC LIMIT {cap}"
+            params = (bound,)
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        marks = [str(r.pop("_chg") or "") for r in rows]
+        bundle[key] = rows
+        if bound is not None and cap > 0 and len(rows) >= cap:
+            truncated.append(key)
+            high_water[key] = max(marks)
+        else:
+            high_water[key] = now_mark
+    bundle["high_water"] = high_water
+    if truncated:
+        bundle["truncated"] = truncated
+    return bundle
 
 
 def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, int]:
@@ -326,7 +413,22 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
     return counts
 
 
+_CONN_POOL: Dict[str, http.client.HTTPConnection] = {}
+_IDEMPOTENT_ENDPOINTS = ("/v1/file/read", "/v1/file/write")
+
+
+def _close_mesh_connections() -> None:
+    for c in list(_CONN_POOL.values()):
+        try:
+            c.close()
+        except Exception:
+            pass
+    _CONN_POOL.clear()
+
+
 def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any], self_peer: str = "", timeout: int = 45) -> Dict[str, Any]:
+    """POST one mesh-daemon call. Calls of one sync share a keep-alive connection (one TLS handshake per sync);
+    _close_mesh_connections() ends it. With a proxy configured for the peer, urllib is used as before."""
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json; charset=utf-8",
@@ -335,15 +437,165 @@ def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any]
     }
     if self_peer:
         headers["X-Mesh-From"] = self_peer
-    req = urllib.request.Request(
-        f"{peer_url.rstrip('/')}{endpoint}",
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers=headers,
-        method="POST",
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    parts = urllib.parse.urlsplit(peer_url.rstrip("/"))
+    host = parts.hostname or ""
+    proxied = bool(urllib.request.getproxies().get(parts.scheme)) and not urllib.request.proxy_bypass(host)
+    if proxied or parts.scheme not in ("http", "https"):
+        req = urllib.request.Request(f"{peer_url.rstrip('/')}{endpoint}", data=body, headers=headers, method="POST")
+        ctx = ssl.create_default_context()
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+    pool_key = f"{parts.scheme}://{parts.netloc}"
+    path = parts.path.rstrip("/") + endpoint
+    for attempt in (0, 1):
+        conn = _CONN_POOL.get(pool_key)
+        reused = conn is not None
+        if conn is None:
+            if parts.scheme == "https":
+                conn = http.client.HTTPSConnection(host, parts.port, timeout=timeout, context=ssl.create_default_context())
+            else:
+                conn = http.client.HTTPConnection(host, parts.port, timeout=timeout)
+            _CONN_POOL[pool_key] = conn
+        conn.timeout = timeout
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        try:
+            conn.request("POST", path, body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+        except (http.client.HTTPException, OSError):
+            _CONN_POOL.pop(pool_key, None)
+            conn.close()
+            # A kept-alive connection the server already closed fails on first use. Only file reads/writes
+            # are retried on a fresh connection: an exec may have run, so it is never replayed.
+            if reused and attempt == 0 and endpoint in _IDEMPOTENT_ENDPOINTS:
+                continue
+            raise
+        if resp.will_close:
+            _CONN_POOL.pop(pool_key, None)
+            conn.close()
+        if resp.status >= 400:
+            raise RuntimeError(f"HTTP {resp.status} from {endpoint}: {raw[:300].decode('utf-8', errors='replace')}")
+        return json.loads(raw.decode("utf-8", errors="replace"))
+    raise RuntimeError(f"mesh call to {endpoint} failed")
+
+
+def _encode_payload(bundle: Dict[str, Any]) -> bytes:
+    return gzip.compress(json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), compresslevel=6)
+
+
+def _decode_payload(data: bytes) -> Dict[str, Any]:
+    """Accepts gzip (proto 2) as well as the plain JSON bundles legacy peers write."""
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    obj = json.loads(data.decode("utf-8"))
+    return obj if isinstance(obj, dict) else {}
+
+
+def _encode_marks(marks: Dict[str, str]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(marks, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_marks(raw: str) -> Optional[Dict[str, str]]:
+    try:
+        obj = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    return {str(k): str(v) for k, v in obj.items() if k in _EXPORT_SPECS and isinstance(v, str)}
+
+
+def _merge_marks(old: Dict[str, str], new: Dict[str, Any]) -> Dict[str, str]:
+    out = dict(old)
+    for k, v in (new or {}).items():
+        if k in _EXPORT_SPECS and isinstance(v, str) and v > out.get(k, ""):
+            out[k] = v
+    return out
+
+
+def _ensure_marks_table(conn: sqlite3.Connection) -> None:
+    """Per-peer sync bookkeeping. Local only: this table is never exported to peers."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS peer_sync_marks (
+            peer TEXT PRIMARY KEY,
+            proto INTEGER NOT NULL DEFAULT 0,
+            sent_json TEXT NOT NULL DEFAULT '{}',
+            recv_json TEXT NOT NULL DEFAULT '{}',
+            last_full_epoch REAL NOT NULL DEFAULT 0,
+            proto_checked_epoch REAL NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT ''
+        )
+        """
     )
-    ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+    conn.commit()
+
+
+def _load_marks(conn: sqlite3.Connection, peer: str) -> Dict[str, Any]:
+    _ensure_marks_table(conn)
+    row = conn.execute("SELECT * FROM peer_sync_marks WHERE peer = ?", (peer,)).fetchone()
+    out: Dict[str, Any] = {"proto": 0, "sent": {}, "recv": {}, "last_full": 0.0, "proto_checked": 0.0}
+    if row:
+        out["proto"] = int(row["proto"] or 0)
+        out["last_full"] = float(row["last_full_epoch"] or 0)
+        out["proto_checked"] = float(row["proto_checked_epoch"] or 0)
+        for k, col in (("sent", "sent_json"), ("recv", "recv_json")):
+            try:
+                val = json.loads(row[col] or "{}")
+                out[k] = _merge_marks({}, val if isinstance(val, dict) else {})
+            except ValueError:
+                pass
+    return out
+
+
+def _save_marks(conn: sqlite3.Connection, peer: str, m: Dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT INTO peer_sync_marks(peer, proto, sent_json, recv_json, last_full_epoch, proto_checked_epoch, updated_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(peer) DO UPDATE SET
+            proto=excluded.proto, sent_json=excluded.sent_json, recv_json=excluded.recv_json,
+            last_full_epoch=excluded.last_full_epoch, proto_checked_epoch=excluded.proto_checked_epoch,
+            updated_at=excluded.updated_at
+        """,
+        (peer, int(m["proto"]), json.dumps(m["sent"]), json.dumps(m["recv"]), float(m["last_full"]), float(m["proto_checked"]), lm.utc_now_iso()),
+    )
+    conn.commit()
+
+
+def _sweep_stale_temp(dirs: List[Path]) -> None:
+    """Remove sync temp files an initiator left behind (for example when its cleanup call failed)."""
+    cutoff = time.time() - STALE_TEMP_S
+    for d in {p.resolve() for p in dirs if p}:
+        try:
+            for f in list(d.glob(".life_sync_in_*.json")) + list(d.glob(".life_sync_out_*.json")):
+                try:
+                    if f.stat().st_mtime < cutoff:
+                        f.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
+def _last_json_line(text: str) -> Dict[str, Any]:
+    for line in reversed((text or "").strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+                return obj if isinstance(obj, dict) else {}
+            except ValueError:
+                continue
+    return {}
+
+
+def _is_legacy_rejection(exec_res: Dict[str, Any]) -> bool:
+    """An old life_sync.py rejects the proto-2 flags through argparse (exit 2, 'unrecognized arguments')."""
+    return int(exec_res.get("returncode", 0) or 0) == 2 and "unrecognized arguments" in str(exec_res.get("stderr") or "")
 
 
 def _require_ok(res: Any, what: str) -> Dict[str, Any]:
@@ -384,7 +636,7 @@ def _remote_home_dir(peer_info: Dict[str, Any], remote_os: str) -> str:
     return f"/home/{remote_user}"
 
 
-def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[str, Any]:
+def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None, full: bool = False) -> Dict[str, Any]:
     conn = lm.init_db(data_dir)
     env_token = (os.environ.get("PEER_MESH_TOKEN") or "").strip()
     if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
@@ -420,47 +672,102 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[st
     remote_tmp = f"{remote_cortex}{sep}.life_sync_in_{tag}.json"
     remote_out = f"{remote_cortex}{sep}.life_sync_out_{tag}.json"
 
-    try:
-        # 1. Push our bundle to peer tmp file
-        local_bundle = export_bundle(conn)
-        _require_ok(
-            _mesh_call(
-                peer_url,
-                token,
-                "/v1/file/write",
-                {"path": remote_tmp, "content": json.dumps(local_bundle, ensure_ascii=False)},
-                self_peer=self_peer,
-                timeout=45,
-            ),
-            f"Staging the local bundle on {target_name}",
-        )
-        # 2. Ask peer to merge our bundle & export its merged bundle to remote_out
+    def _remote_cmd(args: List[str]) -> str:
         if is_remote_win:
-            cmd = (
-                f"& {_ps_quote(remote_py)} -X utf8 {_ps_quote(remote_script)} "
-                f"--data-dir {_ps_quote(remote_cortex)} "
-                f"--merge-from {_ps_quote(remote_tmp)} --export-to {_ps_quote(remote_out)}"
-            )
-        else:
-            cmd = (
-                f"{shlex.quote(remote_py)} -X utf8 {shlex.quote(remote_script)} "
-                f"--data-dir {shlex.quote(remote_cortex)} "
-                f"--merge-from {shlex.quote(remote_tmp)} --export-to {shlex.quote(remote_out)}"
-            )
-        exec_res = _mesh_call(peer_url, token, "/v1/exec", {"command": cmd, "timeout": 40}, self_peer=self_peer, timeout=50)
-        if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
-            raise RuntimeError(f"Remote merge failed on {target_name}: {(exec_res.get('stderr') or exec_res.get('stdout') or str(exec_res))[:400]}")
+            return " ".join([f"& {_ps_quote(remote_py)}", "-X", "utf8", _ps_quote(remote_script)] + [_ps_quote(a) for a in args])
+        return " ".join([shlex.quote(remote_py), "-X", "utf8", shlex.quote(remote_script)] + [shlex.quote(a) for a in args])
 
-        # 3. Read remote merged bundle back & merge locally
-        read_res = _require_ok(
-            _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=45),
-            f"Reading the merged bundle from {target_name}",
-        )
-        remote_bundle = json.loads(read_res.get("content") or "{}")
+    def _call(endpoint: str, payload: Dict[str, Any], timeout: int) -> Dict[str, Any]:
+        return _mesh_call(peer_url, token, endpoint, payload, self_peer=self_peer, timeout=timeout)
+
+    def _stage(data: Dict[str, Any], what: str) -> None:
+        _require_ok(_call("/v1/file/write", dict(data, path=remote_tmp), 45), f"Staging the local {what} on {target_name}")
+
+    now = time.time()
+    marks = _load_marks(conn, target_name)
+    do_full = full or marks["last_full"] <= 0 or (now - marks["last_full"]) >= _full_resync_seconds()
+    use_legacy = marks["proto"] == 1 and (now - marks["proto_checked"]) < LEGACY_REPROBE_S
+    probed = not use_legacy  # this run offers proto 2 and learns what the peer speaks
+    need_cleanup = True
+
+    try:
+        # 1. Only rows changed since the last exchange with this peer travel (everything on a full resync).
+        local_bundle = export_bundle(conn, since=None if do_full else marks["sent"])
+        local_rows = bundle_row_count(local_bundle)
+        exec_res: Dict[str, Any] = {}
+        remote_bundle: Dict[str, Any] = {}
+        proto_used = SYNC_PROTO
+
+        if not use_legacy:
+            # Proto 2: gzip bundle via the write endpoint's base64 field (skipped when nothing changed), then one
+            # exec that merges, deletes its input and exports the peer's own delta (no file when it is empty).
+            staged = False
+            if local_rows:
+                payload = _encode_payload(local_bundle)
+                if len(payload) > DAEMON_MAX_FILE_BYTES:
+                    raise RuntimeError(f"Compressed bundle is {len(payload)} bytes, over the peer daemon's {DAEMON_MAX_FILE_BYTES}-byte file limit")
+                _stage({"base64": base64.b64encode(payload).decode("ascii")}, "bundle")
+                staged = True
+            args = ["--data-dir", remote_cortex, "--sync-proto", str(SYNC_PROTO), "--export-to", remote_out]
+            if staged:
+                args += ["--merge-from", remote_tmp]
+            if not do_full:
+                args += ["--since", _encode_marks(marks["recv"])]
+            exec_res = _call("/v1/exec", {"command": _remote_cmd(args), "timeout": 40}, 50)
+            if _is_legacy_rejection(exec_res):
+                use_legacy = True
+            else:
+                if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
+                    raise RuntimeError(f"Remote merge failed on {target_name}: {(exec_res.get('stderr') or exec_res.get('stdout') or str(exec_res))[:400]}")
+                info = _last_json_line(exec_res.get("stdout") or "")
+                if info.get("exported"):
+                    read_res = _require_ok(
+                        _call("/v1/file/read", {"path": remote_out, "base64": True}, 45),
+                        f"Reading the merged bundle from {target_name}",
+                    )
+                    remote_bundle = _decode_payload(base64.b64decode(read_res.get("base64") or ""))
+                # The peer already removed its input; only an exported output file still needs the cleanup call.
+                need_cleanup = bool(info.get("exported"))
+
+        if use_legacy:
+            # Peer still runs the legacy script: plain JSON in, full plain JSON bundle back, explicit cleanup.
+            proto_used = 1
+            args = ["--data-dir", remote_cortex, "--export-to", remote_out]
+            if local_rows:
+                _stage({"content": json.dumps(local_bundle, ensure_ascii=False)}, "bundle")
+                args += ["--merge-from", remote_tmp]
+            exec_res = _call("/v1/exec", {"command": _remote_cmd(args), "timeout": 40}, 50)
+            if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
+                raise RuntimeError(f"Remote merge failed on {target_name}: {(exec_res.get('stderr') or exec_res.get('stdout') or str(exec_res))[:400]}")
+            read_res = _require_ok(
+                _call("/v1/file/read", {"path": remote_out}, 45),
+                f"Reading the merged bundle from {target_name}",
+            )
+            remote_bundle = json.loads(read_res.get("content") or "{}")
+
+        # 2. Merge what came back, then advance the per-peer marks only after both directions succeeded.
         local_counts = merge_bundle(conn, remote_bundle)
+        marks["sent"] = _merge_marks(marks["sent"], local_bundle.get("high_water") or {})
+        marks["recv"] = _merge_marks(marks["recv"], remote_bundle.get("high_water") or {})
+        if probed:
+            marks["proto_checked"] = now
+        marks["proto"] = proto_used
+        if do_full:
+            marks["last_full"] = now
+        _save_marks(conn, target_name, marks)
 
         _record_peer_sync(conn, target_name, self_peer, sum(local_counts.values()))
-        return {"ok": True, "local_host": self_peer, "peer": target_name, "local_merged": local_counts, "peer_stdout": (exec_res.get("stdout") or "").strip()[:300]}
+        return {
+            "ok": True,
+            "local_host": self_peer,
+            "peer": target_name,
+            "mode": "full" if do_full else "delta",
+            "proto": proto_used,
+            "sent_rows": local_rows,
+            "received_rows": bundle_row_count(remote_bundle),
+            "local_merged": local_counts,
+            "peer_stdout": (exec_res.get("stdout") or "").strip()[:300],
+        }
     except Exception as exc:
         try:
             conn.rollback()
@@ -469,17 +776,61 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[st
             pass
         return {"ok": False, "peer": target_name, "error": str(exc)}
     finally:
-        # Best-effort cleanup of remote temporary bundle files
-        try:
-            clean_code = "import pathlib,sys;[pathlib.Path(p).unlink(missing_ok=True) for p in sys.argv[1:]]"
-            if is_remote_win:
-                clean_cmd = f"& {_ps_quote(remote_py)} -c {_ps_quote(clean_code)} {_ps_quote(remote_tmp)} {_ps_quote(remote_out)}"
-            else:
-                clean_cmd = f"{shlex.quote(remote_py)} -c {shlex.quote(clean_code)} {shlex.quote(remote_tmp)} {shlex.quote(remote_out)}"
-            _mesh_call(peer_url, token, "/v1/exec", {"command": clean_cmd, "timeout": 10}, self_peer=self_peer, timeout=12)
-        except Exception:
-            pass
+        # Best-effort cleanup of remote temporary bundle files (legacy peers and failed exchanges)
+        if need_cleanup:
+            try:
+                clean_code = "import pathlib,sys;[pathlib.Path(p).unlink(missing_ok=True) for p in sys.argv[1:]]"
+                if is_remote_win:
+                    clean_cmd = f"& {_ps_quote(remote_py)} -c {_ps_quote(clean_code)} {_ps_quote(remote_tmp)} {_ps_quote(remote_out)}"
+                else:
+                    clean_cmd = f"{shlex.quote(remote_py)} -c {shlex.quote(clean_code)} {shlex.quote(remote_tmp)} {shlex.quote(remote_out)}"
+                _mesh_call(peer_url, token, "/v1/exec", {"command": clean_cmd, "timeout": 10}, self_peer=self_peer, timeout=12)
+            except Exception:
+                pass
+        _close_mesh_connections()
         conn.close()
+
+
+def _serve_peer_request(data_dir: Path, merge_from: str, export_to: str, since_raw: str) -> int:
+    """Peer side of a proto-2 exchange: export our own delta, then merge the initiator's (gzip) delta and delete it.
+
+    Exporting first keeps the initiator's just-merged rows from being echoed straight back to it; rows that
+    conflict are still resolved identically on both sides by the per-row timestamp rules in merge_bundle.
+    """
+    conn = lm.init_db(data_dir)
+    res: Dict[str, Any] = {"ok": True, "proto": SYNC_PROTO}
+    try:
+        _sweep_stale_temp([Path(p).parent for p in (merge_from, export_to) if p])
+        in_p = Path(merge_from) if merge_from else None
+        if in_p is not None and not in_p.is_file():
+            print(json.dumps({"ok": False, "proto": SYNC_PROTO, "error": f"merge bundle not found: {merge_from}"}))
+            return 1
+        out_data = b""
+        if export_to:
+            since = _decode_marks(since_raw) if since_raw else None
+            bundle = export_bundle(conn, since=since)
+            rows = bundle_row_count(bundle)
+            res.update({"mode": "full" if since is None else "delta", "rows": rows, "high_water": bundle.get("high_water") or {}, "exported": None})
+            if rows:
+                out_data = _encode_payload(bundle)
+                if len(out_data) > DAEMON_MAX_FILE_BYTES:
+                    print(json.dumps({"ok": False, "proto": SYNC_PROTO, "error": f"compressed bundle is {len(out_data)} bytes, over the {DAEMON_MAX_FILE_BYTES}-byte daemon file limit"}))
+                    return 1
+        if in_p is not None:
+            res["merged"] = merge_bundle(conn, _decode_payload(in_p.read_bytes()))
+            try:
+                in_p.unlink()
+            except OSError:
+                pass
+        if out_data:
+            outp = Path(export_to)
+            outp.parent.mkdir(parents=True, exist_ok=True)
+            outp.write_bytes(out_data)
+            res.update({"exported": str(outp), "bytes": len(out_data)})
+    finally:
+        conn.close()
+    print(json.dumps(res))
+    return 0
 
 
 def main() -> int:
@@ -488,10 +839,15 @@ def main() -> int:
     parser.add_argument("--peer", default="", help="Optional target peer name from peers.json")
     parser.add_argument("--merge-from", default="", help="Internal: merge JSON bundle from path")
     parser.add_argument("--export-to", default="", help="Internal: export JSON bundle to path")
+    parser.add_argument("--sync-proto", type=int, default=1, help="Internal: sync protocol spoken by the initiating peer")
+    parser.add_argument("--since", default="", help="Internal: base64url JSON {table: mark}; export only rows changed after them")
+    parser.add_argument("--full", action="store_true", help="Force a full exchange instead of a delta")
     parser.add_argument("--json", action="store_true")
     ns = parser.parse_args()
 
     data_dir = lm._expand_path(ns.data_dir)
+    if (ns.merge_from or ns.export_to) and ns.sync_proto >= 2:
+        return _serve_peer_request(data_dir, ns.merge_from, ns.export_to, ns.since)
     if ns.merge_from or ns.export_to:
         conn = lm.init_db(data_dir)
         res: Dict[str, Any] = {"ok": True}
@@ -502,7 +858,7 @@ def main() -> int:
                 if not Path(ns.merge_from).is_file():
                     print(json.dumps({"ok": False, "error": f"merge bundle not found: {ns.merge_from}"}))
                     return 1
-                remote = json.loads(Path(ns.merge_from).read_text(encoding="utf-8"))
+                remote = _decode_payload(Path(ns.merge_from).read_bytes())
                 res["merged"] = merge_bundle(conn, remote)
             if ns.export_to:
                 outp = Path(ns.export_to)
@@ -514,7 +870,7 @@ def main() -> int:
         print(json.dumps(res))
         return 0
 
-    result = sync_with_peer(data_dir, target_peer=ns.peer or None)
+    result = sync_with_peer(data_dir, target_peer=ns.peer or None, full=ns.full)
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
 

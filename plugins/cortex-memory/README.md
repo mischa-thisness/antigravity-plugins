@@ -12,3 +12,11 @@
 # Cortex Memory, Reports Registry & Standing Intents
 
 Brings OpenClaw (`SOUL.md`, `USER.md`, `HEARTBEAT.md`), Nous Hermes (token-bounded session snapshot + FTS5 recall), and OpenAI Dots (always-on Standing Intents) into Antigravity — and goes beyond with a temporal Knowledge Graph, a cross-peer **Markdown Reports & Audits FTS5 Registry** (`artifacts` + `~/Documents/Antigravity-Reports/` mirror), conversation `transcript.jsonl` time-travel search, and an interactive **Cortex Hub** MCP App in the sidebar and side panel.
+
+## Peer sync
+
+`cortex_sync.py --sync` (also the `cortex_sync` tool and the automatic sync after writes) merges memories, the knowledge graph, artifacts, standing intents, routines and the profile docs with every peer in `~/.config/antigravity-mesh/peers.json` that has `cortex_dir` and `plugins_dir` set.
+
+- **Incremental.** Per-peer marks live in `<cortex_dir>/sync_peers.json`; only what changed since the last exchange travels, gzip-compressed, and an unchanged sync costs one mesh call per peer.
+- **Daily full exchange.** A full snapshot is still exchanged every `CORTEX_PEER_FULL_SYNC_HOURS` hours (default `24`) and on `cortex_sync.py --sync --full`.
+- **Mixed versions.** A peer still running an older `cortex_sync.py` is detected and gets the old full-snapshot exchange until it is updated.

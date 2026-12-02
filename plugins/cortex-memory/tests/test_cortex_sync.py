@@ -160,5 +160,120 @@ class SilentFailureTests(_SyncCase):
             self.assertEqual(cs.main(), 1)
 
 
+class IncrementalSyncTests(_SyncCase):
+    """PERF-2: only changed rows travel, gzip keeps snapshots under the daemon cap, and fewer calls per sync."""
+
+    LATER = "2099-01-01 00:00:00"  # clearly after any mark a test sync stores
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.object(cs, "DELTA_OVERLAP_S", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _sync(self, **kw: Any) -> Dict[str, Any]:
+        self.peer.calls.clear()
+        self.peer.commands.clear()
+        res = cs.sync_with_peers(cortex_dir=self.local_dir, **kw)
+        self.assertTrue(res["ok"], res)
+        return res["results"][0]
+
+    def _content(self, cortex_dir: Path, title: str) -> List[str]:
+        conn = cs.ensure_db(cortex_dir)
+        try:
+            return [r["content"] for r in conn.execute("SELECT content FROM memories WHERE title = ? AND superseded_by IS NULL", (title,))]
+        finally:
+            conn.close()
+
+    def test_unchanged_second_sync_is_a_single_call(self) -> None:
+        for i in range(10):
+            self._add_memory(self.local_dir, f"alpha {i}")
+            self._add_memory(self.remote_dir, f"beta {i}")
+        first = self._sync()
+        self.assertEqual((first["mode"], first["proto"]), ("full", 2))
+        second = self._sync()
+        self.assertEqual(second["mode"], "delta")
+        self.assertEqual((second["sent_rows"], second["received_rows"]), (0, 0))
+        self.assertEqual(self.peer.calls, ["/v1/exec"], "nothing changed: no upload, no download, no cleanup")
+        self.assertEqual(list(self.remote_dir.glob(".cortex_sync_*")), [])
+
+    def test_delta_carries_only_changed_rows_both_ways(self) -> None:
+        for i in range(10):
+            self._add_memory(self.local_dir, f"alpha {i}")
+            self._add_memory(self.remote_dir, f"beta {i}")
+        self._sync()
+        self._add_memory(self.local_dir, "alpha new", updated_at=self.LATER)
+        self._add_memory(self.remote_dir, "beta new", updated_at=self.LATER)
+        res = self._sync()
+        self.assertEqual((res["mode"], res["sent_rows"], res["received_rows"]), ("delta", 1, 1))
+        self.assertEqual(self._titles(self.local_dir), self._titles(self.remote_dir))
+        self.assertIn("alpha new", self._titles(self.remote_dir))
+        self.assertEqual(list(self.remote_dir.glob(".cortex_sync_*")), [], "remote temp files must be cleaned up")
+
+    def test_tombstone_in_a_delta_does_not_supersede_the_unchanged_replacement(self) -> None:
+        # Both peers hold the current "Plan". Later a tombstone for an older same-title version (no resolvable
+        # superseded_by, as merges write them) changes locally. The delta must carry the unchanged active row
+        # too, or the peer would treat the tombstone as superseding its current "Plan".
+        self._add_memory(self.local_dir, "Plan", content="second version")
+        self._sync()
+        conn = cs.ensure_db(self.local_dir)
+        try:
+            conn.execute(
+                "INSERT INTO memories(title, content, superseded_by, created_at, updated_at) VALUES('Plan', 'first version', -1, ?, ?)",
+                (self.LATER, self.LATER),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        res = self._sync()
+        self.assertEqual(res["mode"], "delta")
+        self.assertEqual(self._content(self.remote_dir, "Plan"), ["second version"])
+        self.assertEqual(self._content(self.local_dir, "Plan"), ["second version"])
+
+    def test_snapshot_over_the_daemon_cap_syncs_compressed(self) -> None:
+        body = "Meeting notes: nothing new, carry on with the plan. " * 120
+        for i in range(1000):
+            self._add_memory(self.local_dir, f"note {i}", content=body)
+        self.assertGreater(len(json.dumps(cs.export_snapshot(self.local_dir), ensure_ascii=False).encode("utf-8")), DAEMON_MAX_FILE_BYTES)
+        res = self._sync()
+        self.assertGreaterEqual(res["sent_rows"], 1000)
+        self.assertEqual(len(self._titles(self.remote_dir)), 1000)
+
+    def test_full_resync_interval(self) -> None:
+        self._sync()
+        with mock.patch.dict(os.environ, {"CORTEX_PEER_FULL_SYNC_HOURS": "0"}):
+            self.assertEqual(self._sync()["mode"], "full")
+        self.assertEqual(self._sync()["mode"], "delta")
+        self.assertEqual(self._sync(full=True)["mode"], "full")
+
+    def test_legacy_peer_gets_plain_json_and_is_remembered(self) -> None:
+        self._add_memory(self.local_dir, "from alpha")
+        self._add_memory(self.remote_dir, "from beta")
+        writes: List[Dict[str, Any]] = []
+        real_handle, real_run = self.peer.handle, self.peer.run_command
+
+        def legacy_handle(endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+            if endpoint == "/v1/file/write":
+                writes.append(payload)
+            return real_handle(endpoint, payload)
+
+        def legacy_run(command: str) -> Dict[str, Any]:
+            if "--sync-proto" in command:
+                self.peer.commands.append(command)
+                return {"ok": False, "returncode": 2, "stdout": "", "stderr": "cortex_sync.py: error: unrecognized arguments: --sync-proto 2"}
+            return real_run(command)
+
+        with mock.patch.object(self.peer, "handle", side_effect=legacy_handle), mock.patch.object(self.peer, "run_command", side_effect=legacy_run):
+            first = self._sync()
+            self.assertEqual(first["proto"], 1)
+            self.assertEqual(self._titles(self.local_dir), ["from alpha", "from beta"])
+            self.assertEqual(self._titles(self.remote_dir), ["from alpha", "from beta"])
+            self.assertIn("content", writes[-1], "legacy peers read the staged snapshot as plain JSON")
+            self.assertEqual(list(self.remote_dir.glob(".cortex_sync_*")), [])
+            second = self._sync()
+            self.assertEqual(second["proto"], 1)
+            self.assertFalse(any("--sync-proto" in c for c in self.peer.commands), "no re-probe within a day")
+
+
 if __name__ == "__main__":
     unittest.main()

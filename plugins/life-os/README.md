@@ -29,6 +29,7 @@ Cross-platform (macOS, Windows & Linux) Antigravity plugin & interactive 8-tab s
   - Direct local delta sync (`Fastmail JMAP` + `Beeper SQLite/Mesh` + `Google Keep`) via `auto_sync_tick.py` (macOS LaunchAgent, Windows Task Scheduler `LifeOS-AutoSync`, or Linux `systemd --user` timer) and the in-dashboard **Sync Local** button.
   - Full OAuth delta sync (`Gmail` + `Google Drive` + `Google Calendar`) via `/life-os`, Antigravity scheduled automation, or the in-dashboard **Full Sync** button.
   - Lossless bidirectional CRDT sync (`life_sync.py`) across configured workstations over Tailscale Peer Mesh HTTPS (`:8443`).
+  - Peer sync is incremental: each side keeps per-peer marks (local `peer_sync_marks` table) and only rows changed since the last exchange travel, gzip-compressed. An unchanged tick costs one mesh call. A full exchange still runs once a day (`LIFE_OS_PEER_FULL_SYNC_HOURS`) or on `life_sync.py --full`. Peers still running an older `life_sync.py` are detected and served the old full-bundle exchange until they are updated.
 
 ## Configuration
 
@@ -39,6 +40,7 @@ Cross-platform (macOS, Windows & Linux) Antigravity plugin & interactive 8-tab s
 | `FASTMAIL_API_TOKEN` | Fastmail JMAP API bearer token. If unset, falls back to optional 1Password CLI secret `op://${OP_VAULT}/Fastmail/jmap_token` (`OP_VAULT` defaults to `Bot`). |
 | `LIFE_OS_PEER` | Target peer name from `~/.config/antigravity-mesh/peers.json` for Beeper Mesh fallback and CRDT peer sync (defaults to the first non-self peer). |
 | `PEER_MESH_TOKEN` | Peer Mesh bearer token (falls back to `~/.config/antigravity-mesh/token`). |
+| `LIFE_OS_PEER_FULL_SYNC_HOURS` | Hours between full (non-incremental) peer-sync exchanges, default `24`. `0` makes every sync a full one. |
 | `BEEPER_SELF_CHAT` | Optional Matrix room ID for your `Note to self` scratch chat (protected automatically by title even if unset). |
 | `BEEPER_BIN` / `AGY_BIN` | Optional explicit binary overrides when `beeper` or `agy` is outside `PATH`. |
 | `LIFE_OS_AGENT_SKIP_PERMISSIONS` | Unset by default. Set to `user-runs` (in the environment of the `life-os` MCP server) to let to-do runs that **you** launch skip the host's permission prompts. Never applies to inbox cleaning, full sync, triage-promoted or scheduled runs. Read the [Safety model](#safety-model) first. |

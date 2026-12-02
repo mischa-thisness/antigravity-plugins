@@ -226,5 +226,188 @@ class SilentFailureTests(_SyncCase):
         self.assertEqual(json.loads(rows["m-small"]["raw_meta_json"]), {"k": "v"})
 
 
+class IncrementalSyncTests(_SyncCase):
+    """PERF-2: only changed rows travel, gzip keeps bundles under the daemon cap, and fewer calls per sync."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # No overlap window: rows stamped in the same second as the previous export are not re-sent,
+        # which keeps call and row counts deterministic.
+        patcher = mock.patch.object(ls, "DELTA_OVERLAP_S", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _sync(self, **kw: Any) -> Dict[str, Any]:
+        self.peer.calls.clear()
+        self.peer.commands.clear()
+        res = ls.sync_with_peer(self.local_dir, **kw)
+        self.assertTrue(res["ok"], res)
+        return res
+
+    def test_unchanged_second_sync_is_a_single_call(self) -> None:
+        for i in range(20):
+            self._add_action(self.local_dir, f"alpha-{i}")
+            self._add_action(self.remote_dir, f"beta-{i}")
+        first = self._sync()
+        self.assertEqual(first["mode"], "full")
+        self.assertEqual(first["proto"], 2)
+        second = self._sync()
+        self.assertEqual(second["mode"], "delta")
+        self.assertEqual((second["sent_rows"], second["received_rows"]), (0, 0))
+        self.assertEqual(self.peer.calls, ["/v1/exec"], "nothing changed: no upload, no download, no cleanup")
+        self.assertEqual(list(self.remote_dir.glob(".life_sync_*")), [])
+
+    def test_delta_carries_only_changed_rows_both_ways(self) -> None:
+        for i in range(30):
+            self._add_action(self.local_dir, f"alpha-{i}")
+            self._add_action(self.remote_dir, f"beta-{i}")
+        self._sync()
+        now = "2099-01-01T00:00:00Z"  # clearly after the mark the first sync stored
+        self._add_action(self.local_dir, "alpha-new", updated_at=now)
+        self._add_action(self.remote_dir, "beta-new", updated_at=now)
+        self._add_action(self.remote_dir, "alpha-3", title="renamed on beta", updated_at=now)
+        res = self._sync()
+        self.assertEqual(res["mode"], "delta")
+        self.assertEqual(res["sent_rows"], 1)
+        self.assertEqual(res["received_rows"], 2, "beta-new and the rename; alpha-new is not echoed back")
+        self.assertEqual(self._slugs(self.local_dir), self._slugs(self.remote_dir))
+        self.assertIn("alpha-new", self._slugs(self.remote_dir))
+        conn = lm.init_db(self.local_dir)
+        try:
+            title = conn.execute("SELECT title FROM action_items WHERE slug = 'alpha-3'").fetchone()["title"]
+        finally:
+            conn.close()
+        self.assertEqual(title, "renamed on beta")
+        self.assertEqual(list(self.remote_dir.glob(".life_sync_*")), [], "remote temp files must be cleaned up")
+
+    def test_bundle_over_the_daemon_cap_syncs_compressed(self) -> None:
+        body = "Quarterly statement attached, nothing to do. " * 40
+        for i in range(400):
+            self._add_mail(self.local_dir, f"m-{i}", body=body, raw_meta=json.dumps({"headers": body * 8}))
+        conn = lm.init_db(self.local_dir)
+        try:
+            plain = len(json.dumps(ls.export_bundle(conn), ensure_ascii=False).encode("utf-8"))
+        finally:
+            conn.close()
+        self.assertGreater(plain, DAEMON_MAX_FILE_BYTES, "fixture must exceed the uncompressed limit")
+        res = self._sync()
+        self.assertGreaterEqual(res["sent_rows"], 400)
+        conn = lm.init_db(self.remote_dir)
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM correspondence_index").fetchone()[0], 400)
+        finally:
+            conn.close()
+
+    def test_capped_delta_resumes_where_it_stopped(self) -> None:
+        self._sync()
+        spec = ls._EXPORT_SPECS["action_items"]
+        with mock.patch.dict(ls._EXPORT_SPECS, {"action_items": spec[:5] + (5,)}):
+            for i in range(12):
+                self._add_action(self.local_dir, f"later-{i:02d}", updated_at=f"2099-01-01T00:00:{i:02d}Z")
+            sent = [self._sync()["sent_rows"] for _ in range(3)]
+        self.assertEqual(sent, [5, 5, 2])
+        self.assertEqual(self._slugs(self.remote_dir), [f"later-{i:02d}" for i in range(12)])
+
+    def test_full_resync_interval(self) -> None:
+        self._sync()
+        with mock.patch.dict(os.environ, {"LIFE_OS_PEER_FULL_SYNC_HOURS": "0"}):
+            self.assertEqual(self._sync()["mode"], "full")
+        self.assertEqual(self._sync()["mode"], "delta")
+        self.assertEqual(self._sync(full=True)["mode"], "full")
+
+    def test_legacy_peer_gets_plain_json_and_is_remembered(self) -> None:
+        self._add_action(self.local_dir, "from-alpha")
+        self._add_action(self.remote_dir, "from-beta")
+        writes: List[Dict[str, Any]] = []
+        real_handle, real_run = self.peer.handle, self.peer.run_command
+
+        def legacy_handle(endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+            if endpoint == "/v1/file/write":
+                writes.append(payload)
+            return real_handle(endpoint, payload)
+
+        def legacy_run(command: str) -> Dict[str, Any]:
+            if "--sync-proto" in command or "--since" in command:
+                self.peer.commands.append(command)
+                return {"ok": False, "returncode": 2, "stdout": "", "stderr": "life_sync.py: error: unrecognized arguments: --sync-proto 2"}
+            return real_run(command)
+
+        with mock.patch.object(self.peer, "handle", side_effect=legacy_handle), mock.patch.object(self.peer, "run_command", side_effect=legacy_run):
+            first = self._sync()
+            self.assertEqual(first["proto"], 1)
+            self.assertEqual(self._slugs(self.local_dir), ["from-alpha", "from-beta"])
+            self.assertEqual(self._slugs(self.remote_dir), ["from-alpha", "from-beta"])
+            self.assertIn("content", writes[-1], "legacy peers read the staged bundle as plain JSON")
+            self.assertEqual(list(self.remote_dir.glob(".life_sync_*")), [])
+            second = self._sync()
+            self.assertEqual(second["proto"], 1)
+            self.assertFalse(any("--sync-proto" in c for c in self.peer.commands), "no re-probe within a day")
+
+    def test_old_initiator_still_gets_a_full_plain_bundle(self) -> None:
+        self._add_action(self.remote_dir, "from-beta")
+        out_file = self.remote_dir / "legacy-out.json"
+        argv = ["life_sync.py", "--data-dir", str(self.remote_dir), "--export-to", str(out_file)]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ls.main(), 0)
+        bundle = json.loads(out_file.read_text(encoding="utf-8"))
+        self.assertEqual([a["slug"] for a in bundle["action_items"]], ["from-beta"])
+        self.assertNotIn("peer_sync_marks", bundle)
+
+
+class MeshTransportTests(unittest.TestCase):
+    """PERF-2: the calls of one sync share one keep-alive connection; HTTP errors still raise."""
+
+    def setUp(self) -> None:
+        import http.server
+        import threading
+
+        self.connections = 0
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def setup(self) -> None:
+                test.connections += 1
+                super().setup()
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+                code = 500 if self.path == "/v1/boom" else 200
+                raw = json.dumps({"ok": code == 200, "echo": body}).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(ls._close_mesh_connections)
+        patcher = mock.patch.object(ls.urllib.request, "getproxies", return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def test_calls_reuse_one_connection(self) -> None:
+        for i in range(3):
+            res = ls._mesh_call(self.url, "test-mesh-credential", "/v1/file/read", {"n": i}, timeout=5)
+            self.assertEqual(res["echo"], {"n": i})
+        self.assertEqual(self.connections, 1)
+        ls._close_mesh_connections()
+        ls._mesh_call(self.url, "test-mesh-credential", "/v1/exec", {"command": "noop"}, timeout=5)
+        self.assertEqual(self.connections, 2)
+
+    def test_http_error_raises(self) -> None:
+        with self.assertRaises(RuntimeError):
+            ls._mesh_call(self.url, "test-mesh-credential", "/v1/boom", {}, timeout=5)
+
+
 if __name__ == "__main__":
     unittest.main()

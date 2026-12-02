@@ -8,7 +8,10 @@ Merges SQLite tables (memories, entities, relations, artifacts, standing_intents
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
 import hashlib
+import http.client
 import json
 import os
 import shlex
@@ -17,9 +20,10 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -33,6 +37,12 @@ MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
 PROFILE_DOCS = ("SOUL.md", "USER.md", "HEARTBEAT.md")
+SNAPSHOT_KEYS = ("memories", "entities", "relations", "artifacts", "standing_intents", "routines", "docs")
+SYNC_PROTO = 2  # 1 = legacy full JSON snapshot; 2 = per-section deltas, gzip transport, remote self-cleanup
+DAEMON_MAX_FILE_BYTES = 5 * 1024 * 1024  # peer_daemon.MAX_FILE_BYTES: larger writes/reads are refused
+DELTA_OVERLAP_S = 120  # re-send rows this close to the mark (writes committing while the export ran)
+STALE_TEMP_S = 15 * 60  # proto-2 peers delete leftover sync temp files older than this
+LEGACY_REPROBE_S = 24 * 3600  # how long to remember that a peer only speaks the legacy protocol
 
 ROUTINES_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS routines (
@@ -204,7 +214,30 @@ def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
     return row is not None
 
 
-def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
+def _chg(*vals: Any) -> str:
+    """Comparable 'YYYY-MM-DD HH:MM:SS' change stamp: the newest of the given timestamp values."""
+    return max((_norm_ts(v)[:19] for v in vals), default="")
+
+
+def _ts_minus(mark: str, seconds: float) -> Optional[str]:
+    try:
+        dt = datetime.strptime(_chg(mark), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    return (dt - timedelta(seconds=seconds)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def export_snapshot(cortex_dir: Path = CORTEX_DIR, since: Optional[Dict[str, str]] = None, overlap_s: Optional[float] = None) -> Dict[str, Any]:
+    """Export the Cortex snapshot. since=None exports everything; with {section: mark} a section that has a
+    mark only carries rows changed after (mark - overlap_s), plus what merge_snapshot needs to apply them."""
+    overlap = DELTA_OVERLAP_S if overlap_s is None else overlap_s
+    exported = datetime.now(timezone.utc)
+    now_mark = exported.strftime("%Y-%m-%d %H:%M:%S")
+
+    def bound(key: str) -> Optional[str]:
+        mark = (since or {}).get(key)
+        return _ts_minus(mark, overlap) if mark else None
+
     conn = ensure_db(cortex_dir)
     try:
         all_mem_rows = conn.execute(
@@ -292,16 +325,50 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
     for doc_name in PROFILE_DOCS:
         fp = cortex_dir / doc_name
         if fp.exists():
+            mtime = fp.stat().st_mtime
+            if bound("docs") is not None and _chg(datetime.fromtimestamp(mtime, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")) <= bound("docs"):
+                continue
             txt = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
             docs[doc_name] = {
                 "content": txt,
-                "mtime": fp.stat().st_mtime,
+                "mtime": mtime,
                 "sha256": hashlib.sha256(txt.encode("utf-8")).hexdigest(),
             }
 
+    if since is not None:
+        b = bound("memories")
+        if b is not None:
+            # A tombstone travels with the active rows it refers to: merge_snapshot uses them to tell a same-title
+            # replacement from a plain supersession, exactly as it does with a full snapshot.
+            superseded_memories = [t for t in superseded_memories if _chg(t["updated_at"], t["created_at"]) > b]
+            keep = {t["dedupe_key"] for t in superseded_memories} | {t["superseded_by_key"] for t in superseded_memories if t.get("superseded_by_key")}
+            memories = [m for m in memories if _chg(m["updated_at"], m["created_at"]) > b or m["dedupe_key"] in keep]
+        b = bound("entities")
+        if b is not None:
+            entities = [e for e in entities if _chg(e["updated_at"]) > b]
+        b = bound("relations")
+        if b is not None:
+            # Relations carry no updated_at; a notes change (kg_upsert_relation) bumps both endpoint entities.
+            touched = {e["name"] for e in entities} if bound("entities") is not None else set()
+            relations = [r for r in relations if _chg(r["created_at"]) > b or r["subject"] in touched or r["object"] in touched]
+        b = bound("artifacts")
+        if b is not None:
+            artifacts = [a for a in artifacts if _chg(a["updated_at"], a["created_at"]) > b]
+        b = bound("standing_intents")
+        if b is not None:
+            intents = [i for i in intents if _chg(i["updated_at"], i["last_checked_at"], i["created_at"]) > b]
+        b = bound("routines")
+        if b is not None:
+            routines = [r for r in routines if _chg(r["updated_at"], r["last_run_at"]) > b]
+
     return {
         "schema_version": 3,
-        "exported_utc": datetime.now(timezone.utc).isoformat(),
+        "proto": SYNC_PROTO,
+        "delta": since is not None,
+        "exported_utc": exported.isoformat(),
+        # Marks the receiver hands back for the next delta: this exporter's clock at export time, the same
+        # clock that stamps its own writes. Older peers ignore these keys.
+        "high_water": {k: now_mark for k in SNAPSHOT_KEYS},
         "memories": memories,
         "superseded_memories": superseded_memories,
         "entities": entities,
@@ -311,6 +378,10 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
         "routines": routines,
         "docs": docs,
     }
+
+
+def snapshot_row_count(snap: Dict[str, Any]) -> int:
+    return sum(len(snap.get(k) or []) for k in ("memories", "superseded_memories", "entities", "relations", "artifacts", "standing_intents", "routines", "docs"))
 
 
 def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
@@ -816,10 +887,171 @@ def _http_call(peer_meta: Dict[str, Any], token: str, method: str, path: str, pa
         headers["X-Mesh-From"] = self_peer
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+    parts = urllib.parse.urlsplit(peer_meta["url"].rstrip("/"))
+    host = parts.hostname or ""
+    proxied = bool(urllib.request.getproxies().get(parts.scheme)) and not urllib.request.proxy_bypass(host)
+    if proxied or parts.scheme not in ("http", "https"):
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        ctx = ssl.create_default_context()
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+    # Calls of one sync share a keep-alive connection (one TLS handshake per peer); _close_connections() ends it.
+    pool_key = f"{parts.scheme}://{parts.netloc}"
+    req_path = parts.path.rstrip("/") + path
+    for attempt in (0, 1):
+        conn = _CONN_POOL.get(pool_key)
+        reused = conn is not None
+        if conn is None:
+            if parts.scheme == "https":
+                conn = http.client.HTTPSConnection(host, parts.port, timeout=timeout, context=ssl.create_default_context())
+            else:
+                conn = http.client.HTTPConnection(host, parts.port, timeout=timeout)
+            _CONN_POOL[pool_key] = conn
+        conn.timeout = timeout
+        if conn.sock is not None:
+            conn.sock.settimeout(timeout)
+        try:
+            conn.request(method, req_path, body=data, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+        except (http.client.HTTPException, OSError):
+            _CONN_POOL.pop(pool_key, None)
+            conn.close()
+            # A kept-alive connection the server already closed fails on first use. Only file reads/writes
+            # are retried on a fresh connection: an exec may have run, so it is never replayed.
+            if reused and attempt == 0 and path in ("/v1/file/read", "/v1/file/write"):
+                continue
+            raise
+        if resp.will_close:
+            _CONN_POOL.pop(pool_key, None)
+            conn.close()
+        if resp.status >= 400:
+            raise RuntimeError(f"HTTP {resp.status} from {path}: {raw[:300].decode('utf-8', errors='replace')}")
+        return json.loads(raw.decode("utf-8", errors="replace"))
+    raise RuntimeError(f"mesh call to {path} failed")
+
+
+_CONN_POOL: Dict[str, http.client.HTTPConnection] = {}
+
+
+def _close_connections() -> None:
+    for c in list(_CONN_POOL.values()):
+        try:
+            c.close()
+        except Exception:
+            pass
+    _CONN_POOL.clear()
+
+
+def _encode_payload(snap: Dict[str, Any]) -> bytes:
+    return gzip.compress(json.dumps(snap, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), compresslevel=6)
+
+
+def _decode_payload(data: bytes) -> Dict[str, Any]:
+    """Accepts gzip (proto 2) as well as the plain JSON snapshots legacy peers write."""
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    obj = json.loads(data.decode("utf-8"))
+    return obj if isinstance(obj, dict) else {}
+
+
+def _encode_marks(marks: Dict[str, str]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(marks, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_marks(raw: str) -> Optional[Dict[str, str]]:
+    try:
+        obj = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    return {str(k): str(v) for k, v in obj.items() if k in SNAPSHOT_KEYS and isinstance(v, str)}
+
+
+def _merge_marks(old: Dict[str, str], new: Dict[str, Any]) -> Dict[str, str]:
+    out = {k: v for k, v in (old or {}).items() if k in SNAPSHOT_KEYS and isinstance(v, str)}
+    for k, v in (new or {}).items():
+        if k in SNAPSHOT_KEYS and isinstance(v, str) and v > out.get(k, ""):
+            out[k] = v
+    return out
+
+
+def _marks_path(cortex_dir: Path) -> Path:
+    return cortex_dir / "sync_peers.json"
+
+
+def _load_marks(cortex_dir: Path, peer: str) -> Dict[str, Any]:
+    """Per-peer sync bookkeeping (local only, never exported): protocol, marks, last full exchange."""
+    out: Dict[str, Any] = {"proto": 0, "sent": {}, "recv": {}, "last_full": 0.0, "proto_checked": 0.0}
+    try:
+        data = json.loads(_marks_path(cortex_dir).read_text(encoding="utf-8"))
+        rec = data.get(peer) if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        rec = None
+    if isinstance(rec, dict):
+        out["proto"] = int(rec.get("proto") or 0)
+        out["last_full"] = float(rec.get("last_full") or 0)
+        out["proto_checked"] = float(rec.get("proto_checked") or 0)
+        out["sent"] = _merge_marks({}, rec.get("sent") if isinstance(rec.get("sent"), dict) else {})
+        out["recv"] = _merge_marks({}, rec.get("recv") if isinstance(rec.get("recv"), dict) else {})
+    return out
+
+
+def _save_marks(cortex_dir: Path, peer: str, marks: Dict[str, Any]) -> None:
+    path = _marks_path(cortex_dir)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    data[peer] = dict(marks, updated_utc=datetime.now(timezone.utc).isoformat())
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+
+
+def _full_resync_seconds() -> float:
+    """A full exchange still runs periodically as a safety net for rows a delta can miss (for example rows relayed
+    from a third peer with old timestamps). CORTEX_PEER_FULL_SYNC_HOURS, default 24."""
+    try:
+        return max(float(os.environ.get("CORTEX_PEER_FULL_SYNC_HOURS", "24")), 0.0) * 3600
+    except ValueError:
+        return 24 * 3600.0
+
+
+def _sweep_stale_temp(dirs: List[Path]) -> None:
+    """Remove sync temp files an initiator left behind (for example when its cleanup call failed)."""
+    cutoff = time.time() - STALE_TEMP_S
+    for d in {p.resolve() for p in dirs if p}:
+        try:
+            for f in list(d.glob(".cortex_sync_in_*.json")) + list(d.glob(".cortex_sync_out_*.json")):
+                try:
+                    if f.stat().st_mtime < cutoff:
+                        f.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
+def _last_json_line(text: str) -> Dict[str, Any]:
+    for line in reversed((text or "").strip().splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+                return obj if isinstance(obj, dict) else {}
+            except ValueError:
+                continue
+    return {}
+
+
+def _is_legacy_rejection(exec_res: Dict[str, Any]) -> bool:
+    """An old cortex_sync.py rejects the proto-2 flags through argparse (exit 2, 'unrecognized arguments')."""
+    return int(exec_res.get("returncode", 0) or 0) == 2 and "unrecognized arguments" in str(exec_res.get("stderr") or "")
 
 
 def _remote_python_bin(peer_meta: Dict[str, Any]) -> str:
@@ -852,7 +1084,16 @@ def _remote_cleanup_cmd(is_win: bool, py_bin: str, paths: List[str]) -> str:
     return " ".join(parts)
 
 
-def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex_dir: Path = CORTEX_DIR, timeout: float = 12.0) -> Dict[str, Any]:
+def _require_ok(res: Any, what: str) -> Dict[str, Any]:
+    """The mesh daemon answers HTTP 200 {"ok": false} when it refuses a file operation (for example a payload
+    over its 5 MiB cap), so the body must be checked, not just the status."""
+    if not isinstance(res, dict) or not res.get("ok"):
+        detail = res.get("error") if isinstance(res, dict) else res
+        raise RuntimeError(f"{what}: {str(detail or res)[:300]}")
+    return res
+
+
+def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex_dir: Path = CORTEX_DIR, timeout: float = 12.0, full: bool = False) -> Dict[str, Any]:
     remote_cortex = peer_meta["cortex_dir"].rstrip("/\\")
     remote_plugins = peer_meta["plugins_dir"].rstrip("/\\")
     is_win = (peer_meta.get("os") or "").lower() == "windows"
@@ -864,56 +1105,94 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
     out_path = f"{remote_cortex}{sep}.cortex_sync_out_{tag}.json"
     remote_script = f"{remote_plugins}{sep}cortex-memory{sep}scripts{sep}cortex_sync.py"
 
-    try:
-        # 1. Export local snapshot and stage to peer
-        local_snap = export_snapshot(cortex_dir)
-        # The daemon answers HTTP 200 {"ok": false} when it refuses a write (payload over its 5 MiB cap),
-        # so the body must be checked or the remote merge later fails with a misleading "file not found".
-        write_res = _http_call(
-            peer_meta,
-            token,
-            "POST",
-            "/v1/file/write",
-            {"path": in_path, "content": json.dumps(local_snap, ensure_ascii=False)},
-            timeout=timeout,
-        )
-        if not isinstance(write_res, dict) or not write_res.get("ok"):
-            detail = write_res.get("error") if isinstance(write_res, dict) else write_res
-            raise RuntimeError(f"Failed staging the local snapshot on {peer_name}: {str(detail or write_res)[:300]}")
+    def _exec(args: List[str]) -> Dict[str, Any]:
+        cmd = _remote_py_cmd(is_win, py_bin, remote_script, args)
+        return _http_call(peer_meta, token, "POST", "/v1/exec", {"command": cmd, "timeout": int(timeout) + 5}, timeout=timeout + 10)
 
-        # 2. Run lossless merge on peer and have peer write post-merge snapshot
-        cmd = _remote_py_cmd(
-            is_win,
-            py_bin,
-            remote_script,
-            ["--cortex-dir", remote_cortex, "--merge-file", in_path, "--out", out_path],
-        )
-        exec_res = _http_call(
-            peer_meta,
-            token,
-            "POST",
-            "/v1/exec",
-            {"command": cmd, "timeout": int(timeout) + 5},
-            timeout=timeout + 10,
-        )
+    def _check_exec(exec_res: Dict[str, Any]) -> None:
         if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
             raise RuntimeError(f"Remote merge failed on {peer_name}: {exec_res.get('stderr') or exec_res.get('stdout') or exec_res}")
 
-        remote_stats = {}
-        try:
-            remote_stats = json.loads((exec_res.get("stdout") or "").strip())
-        except Exception:
-            remote_stats = {"raw": (exec_res.get("stdout") or "").strip()[:300]}
+    now = time.time()
+    marks = _load_marks(cortex_dir, peer_name)
+    do_full = full or marks["last_full"] <= 0 or (now - marks["last_full"]) >= _full_resync_seconds()
+    use_legacy = marks["proto"] == 1 and (now - marks["proto_checked"]) < LEGACY_REPROBE_S
+    probed = not use_legacy  # this run offers proto 2 and learns what the peer speaks
+    need_cleanup = True
 
-        # 3. Read peer's post-merge snapshot back and merge into local Cortex
-        read_res = _http_call(peer_meta, token, "POST", "/v1/file/read", {"path": out_path}, timeout=timeout)
-        if not isinstance(read_res, dict) or not read_res.get("ok"):
-            detail = read_res.get("error") if isinstance(read_res, dict) else read_res
-            raise RuntimeError(f"Failed reading post-merge snapshot from {peer_name}: {str(detail or read_res)[:300]}")
-        remote_snap = json.loads(read_res["content"])
+    try:
+        # 1. Only what changed since the last exchange with this peer travels (everything on a full resync).
+        local_snap = export_snapshot(cortex_dir, since=None if do_full else marks["sent"])
+        local_rows = snapshot_row_count(local_snap)
+        remote_snap: Dict[str, Any] = {}
+        remote_stats: Dict[str, Any] = {}
+        proto_used = SYNC_PROTO
+
+        if not use_legacy:
+            # Proto 2: gzip snapshot via the write endpoint's base64 field (skipped when nothing changed), then one
+            # exec that merges, deletes its input and exports the peer's own delta (no file when it is empty).
+            staged = False
+            if local_rows:
+                payload = _encode_payload(local_snap)
+                if len(payload) > DAEMON_MAX_FILE_BYTES:
+                    raise RuntimeError(f"Compressed snapshot is {len(payload)} bytes, over the peer daemon's {DAEMON_MAX_FILE_BYTES}-byte file limit")
+                _require_ok(
+                    _http_call(peer_meta, token, "POST", "/v1/file/write", {"path": in_path, "base64": base64.b64encode(payload).decode("ascii")}, timeout=timeout),
+                    f"Failed staging the local snapshot on {peer_name}",
+                )
+                staged = True
+            args = ["--cortex-dir", remote_cortex, "--sync-proto", str(SYNC_PROTO), "--out", out_path]
+            if staged:
+                args += ["--merge-file", in_path]
+            if not do_full:
+                args += ["--since", _encode_marks(marks["recv"])]
+            exec_res = _exec(args)
+            if _is_legacy_rejection(exec_res):
+                use_legacy = True
+            else:
+                _check_exec(exec_res)
+                info = _last_json_line(exec_res.get("stdout") or "")
+                remote_stats = info.get("merged") or {}
+                if info.get("exported"):
+                    read_res = _require_ok(
+                        _http_call(peer_meta, token, "POST", "/v1/file/read", {"path": out_path, "base64": True}, timeout=timeout),
+                        f"Failed reading post-merge snapshot from {peer_name}",
+                    )
+                    remote_snap = _decode_payload(base64.b64decode(read_res.get("base64") or ""))
+                # The peer already removed its input; only an exported output file still needs the cleanup call.
+                need_cleanup = bool(info.get("exported"))
+
+        if use_legacy:
+            # Peer still runs the legacy script: plain JSON in (it requires an input file), full snapshot back.
+            proto_used = 1
+            _require_ok(
+                _http_call(peer_meta, token, "POST", "/v1/file/write", {"path": in_path, "content": json.dumps(local_snap, ensure_ascii=False)}, timeout=timeout),
+                f"Failed staging the local snapshot on {peer_name}",
+            )
+            exec_res = _exec(["--cortex-dir", remote_cortex, "--merge-file", in_path, "--out", out_path])
+            _check_exec(exec_res)
+            try:
+                remote_stats = json.loads((exec_res.get("stdout") or "").strip())
+            except Exception:
+                remote_stats = {"raw": (exec_res.get("stdout") or "").strip()[:300]}
+            read_res = _require_ok(
+                _http_call(peer_meta, token, "POST", "/v1/file/read", {"path": out_path}, timeout=timeout),
+                f"Failed reading post-merge snapshot from {peer_name}",
+            )
+            remote_snap = json.loads(read_res["content"])
+
+        # 2. Merge what came back (an empty delta is a no-op), then advance marks only after both directions succeeded.
         local_stats = merge_snapshot(remote_snap, cortex_dir)
+        marks["sent"] = _merge_marks(marks["sent"], local_snap.get("high_water") or {})
+        marks["recv"] = _merge_marks(marks["recv"], remote_snap.get("high_water") or {})
+        if probed:
+            marks["proto_checked"] = now
+        marks["proto"] = proto_used
+        if do_full:
+            marks["last_full"] = now
+        _save_marks(cortex_dir, peer_name, marks)
 
-        # 4. Record sync timestamp
+        # 3. Record sync timestamp
         state_path = cortex_dir / "sync_state.json"
         state_path.write_text(
             json.dumps(
@@ -931,26 +1210,32 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
         return {
             "ok": True,
             "peer": peer_name,
+            "mode": "full" if do_full else "delta",
+            "proto": proto_used,
+            "sent_rows": local_rows,
+            "received_rows": snapshot_row_count(remote_snap),
             "remote_merge": remote_stats,
             "local_merge": local_stats,
         }
     finally:
-        # Always clean up remote staging/output temp files so they never leak
-        try:
-            clean_cmd = _remote_cleanup_cmd(is_win, py_bin, [in_path, out_path])
-            _http_call(
-                peer_meta,
-                token,
-                "POST",
-                "/v1/exec",
-                {"command": clean_cmd, "timeout": 10},
-                timeout=12.0,
-            )
-        except Exception:
-            pass
+        # Clean up remote staging/output temp files (legacy peers, exported deltas and failed exchanges)
+        if need_cleanup:
+            try:
+                clean_cmd = _remote_cleanup_cmd(is_win, py_bin, [in_path, out_path])
+                _http_call(
+                    peer_meta,
+                    token,
+                    "POST",
+                    "/v1/exec",
+                    {"command": clean_cmd, "timeout": 10},
+                    timeout=12.0,
+                )
+            except Exception:
+                pass
+        _close_connections()
 
 
-def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX_DIR, timeout: float = 12.0) -> Dict[str, Any]:
+def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX_DIR, timeout: float = 12.0, full: bool = False) -> Dict[str, Any]:
     env_token = os.environ.get("PEER_MESH_TOKEN", "").strip()
     if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
         return {"ok": False, "error": "Antigravity peer mesh config not found"}
@@ -965,7 +1250,7 @@ def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX
         if not meta.get("cortex_dir") or not meta.get("plugins_dir"):
             continue
         try:
-            results.append(sync_with_peer(pname, meta, token, cortex_dir=cortex_dir, timeout=timeout))
+            results.append(sync_with_peer(pname, meta, token, cortex_dir=cortex_dir, timeout=timeout, full=full))
         except Exception as exc:
             results.append({"ok": False, "peer": pname, "error": str(exc)})
     if not results:
@@ -987,6 +1272,45 @@ def _expand_path(raw: str) -> Path:
     return Path(os.path.expanduser(expanded))
 
 
+def _serve_peer_request(cdir: Path, merge_file: str, out: str, since_raw: str) -> int:
+    """Peer side of a proto-2 exchange: export our own delta, then merge the initiator's (gzip) delta and delete it.
+
+    Exporting first keeps the initiator's just-merged rows from being echoed straight back to it; conflicting
+    rows are still resolved identically on both sides by merge_snapshot's per-row rules.
+    """
+    res: Dict[str, Any] = {"ok": True, "proto": SYNC_PROTO}
+    _sweep_stale_temp([Path(p).parent for p in (merge_file, out) if p])
+    in_p = Path(merge_file) if merge_file else None
+    if in_p is not None and not in_p.is_file():
+        print(json.dumps({"ok": False, "proto": SYNC_PROTO, "error": f"merge snapshot not found: {in_p}"}), file=sys.stderr)
+        return 1
+    out_data = b""
+    if out:
+        since = _decode_marks(since_raw) if since_raw else None
+        snap = export_snapshot(cdir, since=since)
+        rows = snapshot_row_count(snap)
+        res.update({"mode": "full" if since is None else "delta", "rows": rows, "exported": None})
+        if rows:
+            out_data = _encode_payload(snap)
+            if len(out_data) > DAEMON_MAX_FILE_BYTES:
+                print(json.dumps({"ok": False, "proto": SYNC_PROTO, "error": f"compressed snapshot is {len(out_data)} bytes, over the {DAEMON_MAX_FILE_BYTES}-byte daemon file limit"}), file=sys.stderr)
+                return 1
+    if in_p is not None:
+        stats = merge_snapshot(_decode_payload(in_p.read_bytes()), cdir)
+        res["merged"] = {k: v for k, v in stats.items() if k != "totals"}
+        try:
+            in_p.unlink()
+        except OSError:
+            pass
+    if out_data:
+        outp = Path(out)
+        outp.parent.mkdir(parents=True, exist_ok=True)
+        outp.write_bytes(out_data)
+        res.update({"exported": str(outp), "bytes": len(out_data)})
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bidirectional lossless Cortex sync across Antigravity peers")
     parser.add_argument("--cortex-dir", default=str(CORTEX_DIR))
@@ -997,9 +1321,15 @@ def main() -> int:
     parser.add_argument("--peer", help="Optional specific peer name (e.g. mac-studio or dev-desktop)")
     parser.add_argument("--timeout", type=float, default=12.0)
     parser.add_argument("--status", action="store_true", help="Print local Cortex counts and last sync timestamp")
+    parser.add_argument("--full", action="store_true", help="With --sync: force a full exchange instead of a delta")
+    parser.add_argument("--sync-proto", type=int, default=1, help="Internal: sync protocol spoken by the initiating peer")
+    parser.add_argument("--since", default="", help="Internal: base64url JSON {section: mark}; export only changes after them")
     args = parser.parse_args()
 
     cdir = _expand_path(args.cortex_dir)
+
+    if args.sync_proto >= 2 and (args.merge_file or args.out):
+        return _serve_peer_request(cdir, args.merge_file or "", args.out or "", args.since)
 
     if args.export:
         snap = export_snapshot(cdir)
@@ -1015,7 +1345,7 @@ def main() -> int:
         if not in_p.is_file():
             print(json.dumps({"ok": False, "error": f"merge snapshot not found: {in_p}"}), file=sys.stderr)
             return 1
-        incoming = json.loads(in_p.read_text(encoding="utf-8"))
+        incoming = _decode_payload(in_p.read_bytes())
         stats = merge_snapshot(incoming, cdir)
         try:
             in_p.unlink(missing_ok=True)
@@ -1051,7 +1381,7 @@ def main() -> int:
         return 0
 
     # Default action: --sync
-    res = sync_with_peers(target_peer=args.peer, cortex_dir=cdir, timeout=args.timeout)
+    res = sync_with_peers(target_peer=args.peer, cortex_dir=cdir, timeout=args.timeout, full=args.full)
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0 if res.get("ok") else 1
 
