@@ -36,6 +36,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -1702,6 +1703,44 @@ def cortex_search(query: str = "", category: str = "", limit: int = 12) -> Dict[
 BRIDGE_ORIGIN_TAG = "origin:grokbot-bridge"
 
 
+_CORTEX_SYNC_LOCK = threading.Lock()
+_CORTEX_SYNC_STATE = {"running": False, "pending": False}
+
+
+def _run_cortex_sync() -> bool:
+    cortex_scripts = PLUGINS_DIR / "cortex-memory" / "scripts"
+    if str(cortex_scripts) not in sys.path:
+        sys.path.insert(0, str(cortex_scripts))
+    import cortex_sync  # type: ignore
+
+    return bool(cortex_sync.sync_with_peers(cortex_dir=CORTEX_DIR, timeout=6.0).get("ok"))
+
+
+def _schedule_cortex_sync() -> None:
+    """Run the peer sync on a background thread so the caller's request does not wait for every peer.
+    Stores that arrive while a sync is running are coalesced into one follow-up sync."""
+    with _CORTEX_SYNC_LOCK:
+        if _CORTEX_SYNC_STATE["running"]:
+            _CORTEX_SYNC_STATE["pending"] = True
+            return
+        _CORTEX_SYNC_STATE["running"] = True
+        _CORTEX_SYNC_STATE["pending"] = False
+
+    def _worker() -> None:
+        while True:
+            try:
+                _run_cortex_sync()
+            except Exception:
+                pass
+            with _CORTEX_SYNC_LOCK:
+                if not _CORTEX_SYNC_STATE["pending"]:
+                    _CORTEX_SYNC_STATE["running"] = False
+                    return
+                _CORTEX_SYNC_STATE["pending"] = False
+
+    threading.Thread(target=_worker, name="cortex-peer-sync", daemon=True).start()
+
+
 def cortex_store(
     title: str,
     content: str,
@@ -1710,7 +1749,10 @@ def cortex_store(
     importance: int = 3,
     pinned: bool = False,
     origin: str = ORIGIN_CLI,
+    sync: str = "background",
 ) -> Dict[str, Any]:
+    """Store a memory. sync="background" (servers) schedules the peer sync and returns at once;
+    sync="inline" (the one-shot CLI, whose process would exit before a background sync ran) waits for it."""
     if not CORTEX_DB.exists():
         return {"ok": False, "error": f"Cortex DB not found at {CORTEX_DB}"}
     if origin != ORIGIN_CLI:
@@ -1736,15 +1778,12 @@ def cortex_store(
         conn.close()
 
     # Best-effort peer sync
+    if sync != "inline":
+        _schedule_cortex_sync()
+        return {"ok": True, "id": mem_id, "title": title, "category": category, "peer_sync": "scheduled"}
     sync_ok = False
     try:
-        cortex_scripts = PLUGINS_DIR / "cortex-memory" / "scripts"
-        if str(cortex_scripts) not in sys.path:
-            sys.path.insert(0, str(cortex_scripts))
-        import cortex_sync  # type: ignore
-
-        cortex_sync.sync_with_peers(cortex_dir=CORTEX_DIR, timeout=6.0)
-        sync_ok = True
+        sync_ok = _run_cortex_sync()
     except Exception:
         pass
     return {"ok": True, "id": mem_id, "title": title, "category": category, "peer_synced": sync_ok}
@@ -2360,7 +2399,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cx_cmd == "search":
             _print_json(cortex_search(args.query, args.category, args.limit))
         elif args.cx_cmd == "store":
-            _print_json(cortex_store(args.title, args.content, args.category, args.tags, args.importance, args.pinned))
+            _print_json(cortex_store(args.title, args.content, args.category, args.tags, args.importance, args.pinned, sync="inline"))
         elif args.cx_cmd == "artifacts":
             _print_json(cortex_artifacts_search(args.query, args.limit))
         return 0

@@ -19,4 +19,5 @@ Brings OpenClaw (`SOUL.md`, `USER.md`, `HEARTBEAT.md`), Nous Hermes (token-bound
 
 - **Incremental.** Per-peer marks live in `<cortex_dir>/sync_peers.json`; only what changed since the last exchange travels, gzip-compressed, and an unchanged sync costs one mesh call per peer.
 - **Daily full exchange.** A full snapshot is still exchanged every `CORTEX_PEER_FULL_SYNC_HOURS` hours (default `24`) and on `cortex_sync.py --sync --full`.
+- **Batched.** Writes start a sync only when peers need to see them (not heartbeat `touch_checked` or a scan that found nothing new), and writes within `CORTEX_SYNC_DEBOUNCE_SEC` seconds (default `30`) share one sync. A pending sync runs before the MCP server exits.
 - **Mixed versions.** A peer still running an older `cortex_sync.py` is detected and gets the old full-snapshot exchange until it is updated.

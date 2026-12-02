@@ -215,6 +215,54 @@ class McpScopeTests(_IsolatedBridge):
         self.assertEqual(rows[2][1:], ("x", 5, 1))
 
 
+class CortexSyncSchedulingTests(_IsolatedBridge):
+    """PERF-12: a bridge cortex_store returns at once; the peer sync runs (coalesced) in the background."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._wait_idle()  # a sync scheduled by an earlier test must not absorb this test's stores
+        conn = sqlite3.connect(str(agy_bridge.CORTEX_DB))
+        conn.execute(
+            "CREATE TABLE memories (id INTEGER PRIMARY KEY, category TEXT, title TEXT, content TEXT, tags TEXT, "
+            "importance INTEGER, pinned INTEGER, created_at TEXT, updated_at TEXT)"
+        )
+        conn.commit()
+        conn.close()
+        self.release = threading.Event()
+        self.calls = 0
+        self.idle = threading.Event()
+
+        def slow_sync() -> bool:
+            self.calls += 1
+            self.release.wait(10)
+            return True
+
+        mock.patch.object(agy_bridge, "_run_cortex_sync", side_effect=slow_sync).start()
+
+    def _wait_idle(self) -> None:
+        for _ in range(200):
+            with agy_bridge._CORTEX_SYNC_LOCK:
+                if not agy_bridge._CORTEX_SYNC_STATE["running"]:
+                    return
+            threading.Event().wait(0.02)
+        self.fail("background sync did not finish")
+
+    def test_store_does_not_wait_for_the_sync_and_bursts_coalesce(self) -> None:
+        for i in range(3):
+            res = antigravity_mcp.call_tool("cortex_store", {"title": f"t{i}", "content": "c"}, HTTP_AGENT)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["peer_sync"], "scheduled")
+        self.assertFalse(self.release.is_set(), "stores returned while the first sync was still blocked")
+        self.release.set()
+        self._wait_idle()
+        self.assertEqual(self.calls, 2, "one running sync plus one coalesced follow-up for the burst")
+
+    def test_cli_store_syncs_inline(self) -> None:
+        self.release.set()
+        res = agy_bridge.cortex_store("mine", "c", sync="inline")
+        self.assertEqual((res["peer_synced"], self.calls), (True, 1))
+
+
 class ApprovalTests(_IsolatedBridge):
     def test_http_agent_calls_wait_for_local_approval(self) -> None:
         with mock.patch.object(agy_bridge, "run_ask") as ask, \

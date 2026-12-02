@@ -26,24 +26,38 @@ SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "
 _SYNC_LOCK = threading.Lock()
 _SYNC_RUNNING = False
 _SYNC_PENDING = False
-_SYNC_DEBOUNCE_SEC = 1.5
+_SYNC_WAKE = threading.Event()
+_SYNC_THREAD = None
+
+
+def _sync_debounce_sec() -> float:
+    """Writes within this window share one peer sync. CORTEX_SYNC_DEBOUNCE_SEC, default 30."""
+    try:
+        return max(float(os.environ.get("CORTEX_SYNC_DEBOUNCE_SEC", "30")), 0.0)
+    except ValueError:
+        return 30.0
 
 
 def trigger_background_sync(cortex_dir: Path) -> None:
-    """Coalesced, serialized best-effort bidirectional Cortex sync with configured mesh peer(s)."""
-    global _SYNC_RUNNING, _SYNC_PENDING
+    """Coalesced, serialized best-effort bidirectional Cortex sync with configured mesh peer(s).
+
+    Call it only after a write that peers need to see: a burst of writes inside the debounce window becomes
+    a single (incremental) sync, and flush_background_sync() runs a pending one early when the server exits.
+    """
+    global _SYNC_RUNNING, _SYNC_PENDING, _SYNC_THREAD
     with _SYNC_LOCK:
         if _SYNC_RUNNING:
             _SYNC_PENDING = True
             return
         _SYNC_RUNNING = True
         _SYNC_PENDING = False
+        _SYNC_WAKE.clear()
 
     def _worker() -> None:
         global _SYNC_RUNNING, _SYNC_PENDING
         try:
             while True:
-                time.sleep(_SYNC_DEBOUNCE_SEC)
+                _SYNC_WAKE.wait(_sync_debounce_sec())
                 with _SYNC_LOCK:
                     _SYNC_PENDING = False
                 try:
@@ -61,7 +75,18 @@ def trigger_background_sync(cortex_dir: Path) -> None:
                 _SYNC_PENDING = False
 
     t = threading.Thread(target=_worker, daemon=True)
+    _SYNC_THREAD = t
     t.start()
+
+
+def flush_background_sync(timeout: float = 20.0) -> None:
+    """Run a scheduled sync now instead of after the debounce, and wait for it (bounded) so writes made just
+    before the server exits still reach peers."""
+    t = _SYNC_THREAD
+    if t is None or not t.is_alive():
+        return
+    _SYNC_WAKE.set()
+    t.join(timeout)
 
 
 def init_cortex(cortex_dir: Path) -> sqlite3.Connection:
@@ -1114,7 +1139,8 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
                 mirror_dir=cortex_artifacts.DEFAULT_MIRROR_DIR if mirror else None,
             )
             res.pop("manifest", None)
-            trigger_background_sync(cortex_dir)
+            if res.get("inserted") or res.get("updated"):
+                trigger_background_sync(cortex_dir)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
 
     if name == "transcript_search":
@@ -1215,12 +1241,12 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
             conn.commit()
             trigger_background_sync(cortex_dir)
         elif act == "touch_checked":
+            # Heartbeat bookkeeping only: it rides along with the next real sync instead of starting one.
             conn.execute(
                 "UPDATE standing_intents SET last_checked_at = ?, updated_at = ? WHERE id = ?",
                 (now, now, int(args["intent_id"])),
             )
             conn.commit()
-            trigger_background_sync(cortex_dir)
         rows = [
             dict(r)
             for r in conn.execute("SELECT * FROM standing_intents ORDER BY status ASC, priority DESC, id ASC").fetchall()
@@ -1401,4 +1427,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cortex-dir", default=os.path.expanduser("~/.gemini/cortex"))
     ns = parser.parse_args()
-    serve_stdio(_expand_path(ns.cortex_dir))
+    try:
+        serve_stdio(_expand_path(ns.cortex_dir))
+    finally:
+        flush_background_sync()

@@ -13,6 +13,9 @@ All notable changes to `grokbot-bridge` will be documented in this file.
 - **`cortex_store` via the bridge** can no longer pin memories, caps importance at 3 and tags entries `origin:grokbot-bridge`.
 - `SECURITY.md` now states plainly that the agent tools amount to remote command execution for whoever holds the agent token.
 
+### Performance
+- **`cortex_store` returns without waiting for the Cortex peer sync.** The bridge schedules the sync on a background thread (stores that arrive meanwhile share one follow-up sync) and reports `"peer_sync": "scheduled"`. The one-shot `agy-bridge cortex store` CLI still syncs before it exits and reports `peer_synced`.
+
 ## [2.0.0] - 2026-11-29
 
 ### Added
