@@ -354,6 +354,47 @@ class IncrementalSyncTests(_SyncCase):
         self.assertNotIn("peer_sync_marks", bundle)
 
 
+class HistoryMergeTests(_SyncCase):
+    """COR-32: action_events and briefing_snapshots are exported, so they must merge, exactly once."""
+
+    def _history(self, data_dir: Path) -> Dict[str, List[tuple]]:
+        conn = lm.init_db(data_dir)
+        try:
+            return {
+                "events": sorted(tuple(r) for r in conn.execute("SELECT action_slug, event_type, detail, created_at FROM action_events")),
+                "briefings": sorted(tuple(r) for r in conn.execute("SELECT generated_at, host, summary_md FROM briefing_snapshots")),
+            }
+        finally:
+            conn.close()
+
+    def _add_history(self, data_dir: Path, host: str) -> None:
+        conn = lm.init_db(data_dir)
+        conn.execute(
+            "INSERT INTO action_events(action_slug, event_type, detail, created_at) VALUES(?, 'note', ?, '2026-01-02T03:04:05Z')",
+            (f"task-{host}", f"seen on {host}"),
+        )
+        conn.execute(
+            "INSERT INTO briefing_snapshots(generated_at, host, summary_md) VALUES('2026-01-02T03:04:05Z', ?, ?)",
+            (host, f"briefing from {host}"),
+        )
+        conn.commit()
+        conn.close()
+
+    def test_histories_merge_both_ways_without_duplicates(self) -> None:
+        self._add_history(self.local_dir, "alpha")
+        self._add_history(self.remote_dir, "beta")
+        res = ls.sync_with_peer(self.local_dir)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["local_merged"]["events_merged"], 1)
+        self.assertEqual(res["local_merged"]["briefings_merged"], 1)
+        self.assertEqual(self._history(self.local_dir), self._history(self.remote_dir))
+        self.assertEqual(len(self._history(self.local_dir)["events"]), 2)
+        for _ in range(2):
+            self.assertTrue(ls.sync_with_peer(self.local_dir, full=True)["ok"])
+        self.assertEqual(len(self._history(self.local_dir)["events"]), 2, "re-syncing must not duplicate events")
+        self.assertEqual(len(self._history(self.remote_dir)["briefings"]), 2, "re-syncing must not duplicate briefings")
+
+
 class MeshTransportTests(unittest.TestCase):
     """PERF-2: the calls of one sync share one keep-alive connection; HTTP errors still raise."""
 

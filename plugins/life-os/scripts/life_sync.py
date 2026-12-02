@@ -2,8 +2,11 @@
 """
 Bidirectional, lossless CRDT-style Life OS Sync across Antigravity peers.
 Merges action_items, obligations_and_accounts, correspondence_index (recent/high-signal +
-manual triage states), action_events, and briefing_snapshots over authenticated Tailscale
-Peer Mesh HTTPS (:8443). 100% Python 3 stdlib; idempotent & timestamp-winner safe.
+manual triage states), agent_runs, cleaner config/rules/runs/items and ingestion sync_state
+(timestamp winner), plus the append-only action_events and briefing_snapshots histories
+(deduplicated on their content), over authenticated Tailscale Peer Mesh HTTPS (:8443).
+Incremental: only rows changed since the last exchange with a peer travel (see export_bundle).
+100% Python 3 stdlib; idempotent & timestamp-winner safe.
 """
 from __future__ import annotations
 
@@ -172,7 +175,7 @@ def export_bundle(conn: sqlite3.Connection, since: Optional[Dict[str, str]] = No
 
 
 def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, int]:
-    counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "runs_merged": 0, "cleaner_merged": 0}
+    counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "briefings_merged": 0, "runs_merged": 0, "cleaner_merged": 0}
 
     for a in remote.get("action_items") or []:
         slug = a.get("slug")
@@ -275,6 +278,38 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
                 ),
             )
             counts["corr_merged"] += 1
+
+    # Append-only history: a row is the same event on every peer when all of its fields match.
+    for ev in remote.get("action_events") or []:
+        slug, etype, created = ev.get("action_slug"), ev.get("event_type"), ev.get("created_at")
+        if not slug or not etype or not created:
+            continue
+        detail = ev.get("detail") or ""
+        if conn.execute(
+            "SELECT 1 FROM action_events WHERE action_slug = ? AND event_type = ? AND created_at = ? AND detail = ? LIMIT 1",
+            (slug, etype, created, detail),
+        ).fetchone():
+            continue
+        conn.execute(
+            "INSERT INTO action_events(action_slug, event_type, detail, created_at) VALUES(?, ?, ?, ?)",
+            (slug, etype, detail, created),
+        )
+        counts["events_merged"] += 1
+
+    for b in remote.get("briefing_snapshots") or []:
+        generated = b.get("generated_at")
+        if not generated:
+            continue
+        host = b.get("host") or ""
+        if conn.execute(
+            "SELECT 1 FROM briefing_snapshots WHERE generated_at = ? AND host = ? LIMIT 1", (generated, host)
+        ).fetchone():
+            continue
+        conn.execute(
+            "INSERT INTO briefing_snapshots(generated_at, host, summary_md, metrics_json) VALUES(?, ?, ?, ?)",
+            (generated, host, b.get("summary_md") or "", b.get("metrics_json") or "{}"),
+        )
+        counts["briefings_merged"] += 1
 
     for s in remote.get("sync_state") or []:
         src = s.get("source")
