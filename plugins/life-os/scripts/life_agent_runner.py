@@ -762,7 +762,9 @@ def _collect_context_for_action(
     events = [
         dict(r)
         for r in conn.execute(
-            "SELECT event_type, detail, created_at FROM action_events WHERE action_slug = ? ORDER BY id DESC LIMIT 5",
+            # Ordered by event time, not insertion id: events merged from a peer get new local ids.
+            "SELECT event_type, detail, created_at FROM action_events WHERE action_slug = ? "
+            "ORDER BY replace(substr(created_at, 1, 19), 'T', ' ') DESC, id DESC LIMIT 5",
             (slug,),
         ).fetchall()
     ]

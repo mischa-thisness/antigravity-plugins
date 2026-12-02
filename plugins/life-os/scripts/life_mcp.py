@@ -732,8 +732,9 @@ def build_dashboard_snapshot(conn: sqlite3.Connection, data_dir: Path) -> Dict[s
     }
     total_indexed = sum(source_counts.values())
 
+    # Newest by generation time, not insertion id: briefings merged from a peer get new local ids.
     latest_briefing_row = conn.execute(
-        "SELECT * FROM briefing_snapshots ORDER BY id DESC LIMIT 1"
+        "SELECT * FROM briefing_snapshots ORDER BY replace(substr(generated_at, 1, 19), 'T', ' ') DESC, id DESC LIMIT 1"
     ).fetchone()
     latest_briefing = dict(latest_briefing_row) if latest_briefing_row else None
 

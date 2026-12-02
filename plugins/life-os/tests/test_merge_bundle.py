@@ -96,6 +96,16 @@ class MergeBundleTests(unittest.TestCase):
         counts = self.merge({"host": "elsewhere", "unknown_table": [{"x": 1}], "action_items": None})
         self.assertTrue(all(v == 0 for v in counts.values()), counts)
 
+    def test_older_merged_briefing_does_not_replace_the_latest(self) -> None:
+        self.conn.execute(
+            "INSERT INTO briefing_snapshots(generated_at, host, summary_md) VALUES(?, 'testhost', 'local, newest')", (T3,)
+        )
+        self.conn.commit()
+        # Merged after the local row, so it gets a higher local id although it is older.
+        self.merge({"briefing_snapshots": [{"generated_at": T1, "host": "peer", "summary_md": "peer, older"}]})
+        snap = lm.build_dashboard_snapshot(self.conn, self.dir)
+        self.assertEqual(snap["latest_briefing"]["summary_md"], "local, newest")
+
     def test_export_then_merge_round_trip(self) -> None:
         self.merge({"action_items": [action("a-1", "First", T1), action("a-2", "Second", T2)], "correspondence_index": [mail("m1", "Hi", T1)]})
         bundle = ls.export_bundle(self.conn)
