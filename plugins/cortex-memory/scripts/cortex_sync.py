@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import sqlite3
 import ssl
@@ -172,8 +173,15 @@ def _norm_key(s: str) -> str:
     return " ".join((s or "").strip().lower().split())
 
 
+_TOMBSTONE_CONTENT_RE = re.compile(r"^\[superseded:([0-9a-f]{16,64})\]$", re.IGNORECASE)
+
+
 def _content_sha(content: str) -> str:
-    return hashlib.sha256(_norm_key(content).encode("utf-8")).hexdigest()[:16]
+    s = (content or "").strip()
+    m = _TOMBSTONE_CONTENT_RE.match(s)
+    if m:
+        return m.group(1).lower()
+    return hashlib.sha256(_norm_key(s).encode("utf-8")).hexdigest()[:16]
 
 
 def _norm_ts(val: Optional[str]) -> str:
@@ -214,7 +222,7 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
         id_to_key: Dict[int, str] = {r["id"]: _norm_key(r["title"]) for r in all_mem_rows}
 
         memories: List[Dict[str, Any]] = []
-        superseded_memories: List[Dict[str, Any]] = []
+        superseded_by_pair: Dict[Tuple[str, str], Dict[str, Any]] = {}
         for r in all_mem_rows:
             d = dict(r)
             dkey = _norm_key(d["title"])
@@ -236,18 +244,21 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
                     }
                 )
             else:
-                superseded_memories.append(
-                    {
-                        "dedupe_key": dkey,
-                        "content_sha": csha,
-                        "category": d["category"],
-                        "title": d["title"],
-                        "superseded_by": d["superseded_by"],
-                        "superseded_by_key": id_to_key.get(d["superseded_by"]),
-                        "created_at": d["created_at"],
-                        "updated_at": d["updated_at"],
-                    }
-                )
+                pair = (dkey, csha)
+                cand = {
+                    "dedupe_key": dkey,
+                    "content_sha": csha,
+                    "category": d["category"],
+                    "title": d["title"],
+                    "superseded_by": d["superseded_by"],
+                    "superseded_by_key": id_to_key.get(d["superseded_by"]),
+                    "created_at": d["created_at"],
+                    "updated_at": d["updated_at"],
+                }
+                prev = superseded_by_pair.get(pair)
+                if prev is None or _norm_ts(cand["updated_at"]) >= _norm_ts(prev["updated_at"]):
+                    superseded_by_pair[pair] = cand
+        superseded_memories: List[Dict[str, Any]] = list(superseded_by_pair.values())
 
         entities = [
             dict(r)
@@ -869,7 +880,7 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
     try:
         # 1. Export local snapshot and stage to peer
         local_snap = export_snapshot(cortex_dir)
-        _http_call(
+        write_res = _http_call(
             peer_meta,
             token,
             "POST",
@@ -877,6 +888,8 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
             {"path": in_path, "content": json.dumps(local_snap, ensure_ascii=False)},
             timeout=timeout,
         )
+        if not write_res.get("ok"):
+            raise RuntimeError(f"Failed staging sync bundle to {peer_name}: {write_res}")
 
         # 2. Run lossless merge on peer and have peer write post-merge snapshot
         cmd = _remote_py_cmd(
