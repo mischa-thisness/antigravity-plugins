@@ -1281,6 +1281,12 @@ def spawn_run(
         gmail_job=gmail_job,
     )
     permission_mode = resolve_permission_mode(slug, origin)
+    if permission_mode == PERMISSION_SKIP:
+        # A to-do promoted from a message is the sender's wording, whoever clicks Run later:
+        # it never gets the bypass, even with the opt-in (batch runs pick these up too).
+        ad_row = conn.execute("SELECT auto_detected FROM action_items WHERE slug = ?", (slug,)).fetchone()
+        if ad_row and ad_row[0]:
+            permission_mode = PERMISSION_ASK
 
     run_id = f"lrun-{uuid.uuid4().hex[:10]}"
     now_iso = utc_now_iso()

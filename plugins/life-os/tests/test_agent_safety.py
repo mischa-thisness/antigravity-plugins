@@ -239,6 +239,19 @@ class SpawnTests(_DbCase):
         self.assertEqual(sweep["permission_mode"], lar.PERMISSION_ASK)
         self.assertEqual(self._row(promoted["run_id"])["origin"], "ingestion")
 
+    def test_opt_in_never_covers_auto_detected_todos(self) -> None:
+        created = lm.upsert_action_item(self.conn, {"title": "Verify your account", "auto_detected": 1})
+        with mock.patch.dict(os.environ, OPT_IN), self._fake_popen():
+            res = lar.spawn_run(self.conn, self.data_dir, slug=created["slug"])
+        self.assertEqual(res["origin"], "user")
+        self.assertEqual(res["permission_mode"], lar.PERMISSION_ASK)
+        row = self._row(res["run_id"])
+        cmd = lar.build_agent_command(
+            "agy", prompt="p", slug=row["action_slug"], origin=row["origin"],
+            permission_mode=row["permission_mode"], env=OPT_IN,
+        )
+        self.assertNotIn(SKIP, cmd)
+
     def test_follow_up_inherits_restricted_origin(self) -> None:
         created = lm.upsert_action_item(self.conn, {"title": "Renew passport"})
         with mock.patch.dict(os.environ, OPT_IN), self._fake_popen():
