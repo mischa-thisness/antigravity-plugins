@@ -41,6 +41,14 @@ python3 install.py list
 python3 install.py install --dry-run
 python3 mcp/antigravity_plugins_mcp.py --self-test
 python3 -m py_compile install.py mcp/antigravity_plugins_mcp.py $(find plugins -name '*.py')
+python3 -m unittest discover -s tests -p "test_*.py"     # hooks, installer, manager, MCP conformance
+node --test "tests/js/*.test.mjs"                         # Node.js validator tests
 ```
+
+The repository tests run against a temporary home directory and never touch your live `~/.gemini/config`.
+
+- **Guard hooks:** when you change a regex in `safety_guard.py`, a `circuit_breaker.py` or `beeper_guard.py`, add allow and deny cases to `tests/hook_cases.json`.
+- **Installer path rewriting:** when `install.normalize_for_target` or a plugin's `mcp_config.json` / `hooks.json` changes intentionally, regenerate the golden file with `python3 tests/test_install.py --update-golden` and review the diff.
+- **Plugin suites:** plugins with a `tests/` folder (`grokbot-bridge`, `life-os`, `cortex-memory`, `peer-mesh`, `colab-cloud-hub`) run with `python3 -m unittest discover -s plugins/<name>/tests -p "test_*.py"`.
 
 All pull requests are automatically validated across `ubuntu-latest`, `macos-latest`, and `windows-latest` via `.github/workflows/ci.yml`.

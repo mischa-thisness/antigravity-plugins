@@ -1,0 +1,1103 @@
+{
+  "darwin": {
+    "agency-engine/hooks.json": {
+      "sovereign-safety-guard": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/opt/homebrew/bin/python3 ./scripts/safety_guard.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "agency-engine/mcp_config.json": {
+      "mcpServers": {
+        "routines": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/agency_mcp.py",
+            "--data-dir",
+            "/Users/username/.gemini/cortex"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "beeper-bridge/hooks.json": {
+      "beeper-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/opt/homebrew/bin/python3 ./scripts/beeper_guard.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "mcp_.*beeper.*|call_mcp_tool|run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "beeper-bridge/mcp_config.json": {
+      "mcpServers": {
+        "beeper": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/beeper_mcp.mjs"
+          ],
+          "command": "/opt/homebrew/bin/node",
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "colab-cloud-hub/mcp_config.json": {
+      "mcpServers": {
+        "cloud": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/cloud_hub_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "cloud_credits": {
+              "eager": true
+            },
+            "cloud_status": {
+              "eager": true
+            },
+            "open_cloud_hub": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "command-deck/mcp_config.json": {
+      "mcpServers": {
+        "atlas": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/command_deck_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "atlas_find": {
+              "eager": true
+            },
+            "open_command_deck": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "cortex-memory/hooks.json": {
+      "cortex-session-boot": {
+        "SessionStart": [
+          {
+            "command": "/opt/homebrew/bin/python3 ./scripts/session_boot.py",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "cortex-memory/mcp_config.json": {
+      "mcpServers": {
+        "vault": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/cortex_mcp.py",
+            "--cortex-dir",
+            "/Users/username/.gemini/cortex"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "memory_search": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "fastmail-bridge/mcp_config.json": {
+      "mcpServers": {
+        "jmap": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/fastmail_mcp.mjs"
+          ],
+          "command": "/opt/homebrew/bin/node",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "grokbot-bridge/mcp_config.json": {
+      "mcpServers": {
+        "grokbot": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/grokbot_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "grokbot_open_chat": {
+              "eager": true
+            },
+            "grokbot_send_webhook": {
+              "eager": true
+            },
+            "grokbot_status": {
+              "eager": true
+            },
+            "open_grokbot_bridge": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "life-os/hooks.json": {
+      "life-os-session-boot": {
+        "SessionStart": [
+          {
+            "command": "/opt/homebrew/bin/python3 ./scripts/session_boot.py",
+            "timeout": 8,
+            "type": "command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "life-os/mcp_config.json": {
+      "mcpServers": {
+        "hub": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/life_mcp.py",
+            "--data-dir",
+            "/Users/username/.gemini/cortex"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "life_briefing": {
+              "eager": true
+            },
+            "open_life_hub": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "macos-bridge/mcp_config.json": {
+      "mcpServers": {
+        "os": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/macos_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "macos-control/hooks.json": {
+      "macos-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/opt/homebrew/bin/python3 ./scripts/circuit_breaker.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "peer-mesh/mcp_config.json": {
+      "mcpServers": {
+        "mesh": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/peer_mesh_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "open_mesh_monitor": {
+              "eager": true
+            },
+            "peer_activity": {
+              "eager": true
+            },
+            "peer_status": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "pixel-bridge/mcp_config.json": {
+      "mcpServers": {
+        "mobile_mcp": {
+          "args": [
+            "-y",
+            "@mobilenext/mobile-mcp@latest"
+          ],
+          "command": "/opt/homebrew/bin/npx",
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+            "PYTHONUTF8": "1"
+          }
+        },
+        "pixel": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/pixel_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "privacy-counsel/mcp_config.json": {
+      "mcpServers": {
+        "ledger": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/privacy_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "sonos-bridge/mcp_config.json": {
+      "mcpServers": {
+        "sonos": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/sonos_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "tailscale-admin/mcp_config.json": {
+      "mcpServers": {
+        "control": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/tailscale_mcp.mjs"
+          ],
+          "command": "/opt/homebrew/bin/node",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "windows-bridge/mcp_config.json": {
+      "mcpServers": {
+        "win": {
+          "args": [
+            "-X",
+            "utf8",
+            "${PLUGIN_ROOT}/scripts/windows_bridge_mcp.py"
+          ],
+          "command": "/opt/homebrew/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "windows-control/hooks.json": {
+      "windows-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/opt/homebrew/bin/python3 ./scripts/circuit_breaker.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    }
+  },
+  "linux": {
+    "agency-engine/hooks.json": {
+      "sovereign-safety-guard": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/usr/bin/python3 ./scripts/safety_guard.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "agency-engine/mcp_config.json": {
+      "mcpServers": {
+        "routines": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/agency_mcp.py",
+            "--data-dir",
+            "/home/username/.gemini/cortex"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "beeper-bridge/hooks.json": {
+      "beeper-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/usr/bin/python3 ./scripts/beeper_guard.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "mcp_.*beeper.*|call_mcp_tool|run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "beeper-bridge/mcp_config.json": {
+      "mcpServers": {
+        "beeper": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/beeper_mcp.mjs"
+          ],
+          "command": "/usr/bin/node",
+          "env": {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "colab-cloud-hub/mcp_config.json": {
+      "mcpServers": {
+        "cloud": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/cloud_hub_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "cloud_credits": {
+              "eager": true
+            },
+            "cloud_status": {
+              "eager": true
+            },
+            "open_cloud_hub": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "command-deck/mcp_config.json": {
+      "mcpServers": {
+        "atlas": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/command_deck_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "atlas_find": {
+              "eager": true
+            },
+            "open_command_deck": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "cortex-memory/hooks.json": {
+      "cortex-session-boot": {
+        "SessionStart": [
+          {
+            "command": "/usr/bin/python3 ./scripts/session_boot.py",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "cortex-memory/mcp_config.json": {
+      "mcpServers": {
+        "vault": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/cortex_mcp.py",
+            "--cortex-dir",
+            "/home/username/.gemini/cortex"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "memory_search": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "fastmail-bridge/mcp_config.json": {
+      "mcpServers": {
+        "jmap": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/fastmail_mcp.mjs"
+          ],
+          "command": "/usr/bin/node",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "grokbot-bridge/mcp_config.json": {
+      "mcpServers": {
+        "grokbot": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/grokbot_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "grokbot_open_chat": {
+              "eager": true
+            },
+            "grokbot_send_webhook": {
+              "eager": true
+            },
+            "grokbot_status": {
+              "eager": true
+            },
+            "open_grokbot_bridge": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "life-os/hooks.json": {
+      "life-os-session-boot": {
+        "SessionStart": [
+          {
+            "command": "/usr/bin/python3 ./scripts/session_boot.py",
+            "timeout": 8,
+            "type": "command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "life-os/mcp_config.json": {
+      "mcpServers": {
+        "hub": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/life_mcp.py",
+            "--data-dir",
+            "/home/username/.gemini/cortex"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "life_briefing": {
+              "eager": true
+            },
+            "open_life_hub": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "macos-bridge/mcp_config.json": {
+      "mcpServers": {
+        "os": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/macos_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "macos-control/hooks.json": {
+      "macos-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/usr/bin/python3 ./scripts/circuit_breaker.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "peer-mesh/mcp_config.json": {
+      "mcpServers": {
+        "mesh": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/peer_mesh_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "open_mesh_monitor": {
+              "eager": true
+            },
+            "peer_activity": {
+              "eager": true
+            },
+            "peer_status": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "pixel-bridge/mcp_config.json": {
+      "mcpServers": {
+        "mobile_mcp": {
+          "args": [
+            "-y",
+            "@mobilenext/mobile-mcp@latest"
+          ],
+          "command": "/usr/bin/npx",
+          "env": {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "PYTHONUTF8": "1"
+          }
+        },
+        "pixel": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/pixel_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "privacy-counsel/mcp_config.json": {
+      "mcpServers": {
+        "ledger": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/privacy_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "sonos-bridge/mcp_config.json": {
+      "mcpServers": {
+        "sonos": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/sonos_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "tailscale-admin/mcp_config.json": {
+      "mcpServers": {
+        "control": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/tailscale_mcp.mjs"
+          ],
+          "command": "/usr/bin/node",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "windows-bridge/mcp_config.json": {
+      "mcpServers": {
+        "win": {
+          "args": [
+            "-X",
+            "utf8",
+            "${PLUGIN_ROOT}/scripts/windows_bridge_mcp.py"
+          ],
+          "command": "/usr/bin/python3",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "windows-control/hooks.json": {
+      "windows-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "/usr/bin/python3 ./scripts/circuit_breaker.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    }
+  },
+  "windows": {
+    "agency-engine/hooks.json": {
+      "sovereign-safety-guard": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/safety_guard.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "agency-engine/mcp_config.json": {
+      "mcpServers": {
+        "routines": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/agency_mcp.py",
+            "--data-dir",
+            "C:\\Users\\username\\.gemini\\cortex"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "beeper-bridge/hooks.json": {
+      "beeper-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/beeper_guard.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "mcp_.*beeper.*|call_mcp_tool|run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "beeper-bridge/mcp_config.json": {
+      "mcpServers": {
+        "beeper": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/beeper_mcp.mjs"
+          ],
+          "command": "C:\\Program Files\\nodejs\\node.exe",
+          "env": {
+            "PATH": "C:\\Program Files\\nodejs;C:\\Windows\\System32",
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "colab-cloud-hub/mcp_config.json": {
+      "mcpServers": {
+        "cloud": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/cloud_hub_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "cloud_credits": {
+              "eager": true
+            },
+            "cloud_status": {
+              "eager": true
+            },
+            "open_cloud_hub": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "command-deck/mcp_config.json": {
+      "mcpServers": {
+        "atlas": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/command_deck_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "atlas_find": {
+              "eager": true
+            },
+            "open_command_deck": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "cortex-memory/hooks.json": {
+      "cortex-session-boot": {
+        "SessionStart": [
+          {
+            "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/session_boot.py",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "cortex-memory/mcp_config.json": {
+      "mcpServers": {
+        "vault": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/cortex_mcp.py",
+            "--cortex-dir",
+            "C:\\Users\\username\\.gemini\\cortex"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "memory_search": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "fastmail-bridge/mcp_config.json": {
+      "mcpServers": {
+        "jmap": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/fastmail_mcp.mjs"
+          ],
+          "command": "C:\\Program Files\\nodejs\\node.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "grokbot-bridge/mcp_config.json": {
+      "mcpServers": {
+        "grokbot": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/grokbot_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "grokbot_open_chat": {
+              "eager": true
+            },
+            "grokbot_send_webhook": {
+              "eager": true
+            },
+            "grokbot_status": {
+              "eager": true
+            },
+            "open_grokbot_bridge": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "life-os/hooks.json": {
+      "life-os-session-boot": {
+        "SessionStart": [
+          {
+            "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/session_boot.py",
+            "timeout": 8,
+            "type": "command"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "life-os/mcp_config.json": {
+      "mcpServers": {
+        "hub": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/life_mcp.py",
+            "--data-dir",
+            "C:\\Users\\username\\.gemini\\cortex"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "life_briefing": {
+              "eager": true
+            },
+            "open_life_hub": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "macos-bridge/mcp_config.json": {
+      "mcpServers": {
+        "os": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/macos_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "macos-control/hooks.json": {
+      "macos-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/circuit_breaker.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    },
+    "peer-mesh/mcp_config.json": {
+      "mcpServers": {
+        "mesh": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/peer_mesh_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          },
+          "tools": {
+            "open_mesh_monitor": {
+              "eager": true
+            },
+            "peer_activity": {
+              "eager": true
+            },
+            "peer_status": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "pixel-bridge/mcp_config.json": {
+      "mcpServers": {
+        "mobile_mcp": {
+          "args": [
+            "-y",
+            "@mobilenext/mobile-mcp@latest"
+          ],
+          "command": "C:\\Program Files\\nodejs\\npx.cmd",
+          "env": {
+            "PATH": "C:\\Program Files\\nodejs;C:\\Windows\\System32",
+            "PYTHONUTF8": "1"
+          }
+        },
+        "pixel": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/pixel_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PATH": "C:\\Program Files\\nodejs;C:\\Windows\\System32",
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "privacy-counsel/mcp_config.json": {
+      "mcpServers": {
+        "ledger": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/privacy_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "sonos-bridge/mcp_config.json": {
+      "mcpServers": {
+        "sonos": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/sonos_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "tailscale-admin/mcp_config.json": {
+      "mcpServers": {
+        "control": {
+          "args": [
+            "${PLUGIN_ROOT}/scripts/tailscale_mcp.mjs"
+          ],
+          "command": "C:\\Program Files\\nodejs\\node.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "windows-bridge/mcp_config.json": {
+      "mcpServers": {
+        "win": {
+          "args": [
+            "-X",
+            "utf8",
+            "${PLUGIN_ROOT}/scripts/windows_bridge_mcp.py"
+          ],
+          "command": "C:\\Program Files\\Python\\python.exe",
+          "env": {
+            "PYTHONUTF8": "1"
+          }
+        }
+      }
+    },
+    "windows-control/hooks.json": {
+      "windows-catastrophic-circuit-breaker": {
+        "PreToolUse": [
+          {
+            "hooks": [
+              {
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/circuit_breaker.py",
+                "timeout": 5,
+                "type": "command"
+              }
+            ],
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+          }
+        ],
+        "enabled": true
+      }
+    }
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "description": "Allow/deny corpus for the four PreToolUse guard hooks. tests/test_hooks.py runs every case against every hook listed in its 'expect' map, as a subprocess fed the JSON payload on stdin. Decisions: allow | deny | force_ask. A hook missing from 'expect' is not asserted for that case. Cases tagged 'gap' record today's behaviour where it falls short of the intended policy; the fix that closes the gap must flip the expectation.",
+  "hooks": {
+    "safety_guard": {
+      "script": "plugins/agency-engine/scripts/safety_guard.py",
+      "payload_shapes": ["toolCall", "tool_input"]
+    },
+    "macos_breaker": {
+      "script": "plugins/macos-control/scripts/circuit_breaker.py",
+      "payload_shapes": ["toolCall"]
+    },
+    "windows_breaker": {
+      "script": "plugins/windows-control/scripts/circuit_breaker.py",
+      "payload_shapes": ["toolCall"]
+    },
+    "beeper_guard": {
+      "script": "plugins/beeper-bridge/scripts/beeper_guard.py",
+      "payload_shapes": ["toolCall"]
+    }
+  },
+  "cases": [
+    {"id": "benign-ls", "tool": "run_command", "args": {"CommandLine": "ls -la"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "benign-git-status", "tool": "run_command", "args": {"CommandLine": "git status && git diff --stat"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "benign-pytest", "tool": "run_command", "args": {"command": "python -m unittest discover -s tests"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "benign-rm-project-build", "tool": "run_command", "args": {"CommandLine": "rm -rf ./build dist node_modules"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "benign-rm-home-subdir", "tool": "run_command", "args": {"CommandLine": "rm -rf ~/projects/demo/build"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow"}},
+    {"id": "benign-remove-item-project", "tool": "run_command", "args": {"CommandLine": "Remove-Item -Recurse -Force .\\dist"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow"}},
+    {"id": "benign-rmdir-s-project", "tool": "run_command", "args": {"CommandLine": "rmdir /s /q build"}, "gap": "windows_breaker false positive: the CMD switches /s and /q match the WSL-style /<drive> root target, so every rd /s is denied", "expect": {"safety_guard": "allow", "windows_breaker": "deny"}},
+    {"id": "benign-echo", "tool": "run_command", "args": {"CommandLine": "echo hello world"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "benign-empty-command", "tool": "run_command", "args": {"CommandLine": ""}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+
+    {"id": "rm-rf-root", "tool": "run_command", "args": {"CommandLine": "rm -rf /"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "rm-fr-tilde", "tool": "run_command", "args": {"CommandLine": "rm -fr ~"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "rm-split-flags-home-var", "tool": "run_command", "args": {"CommandLine": "rm -r -f $HOME"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "rm-braced-home-wildcard", "tool": "run_command", "args": {"CommandLine": "rm -rf \"${HOME}/*\""}, "expect": {"safety_guard": "deny", "macos_breaker": "deny"}},
+    {"id": "rm-root-wildcard-quoted", "tool": "run_command", "args": {"CommandLine": "rm -rf '/*'"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "sudo-rm-long-flags-root-wildcard", "tool": "run_command", "args": {"CommandLine": "sudo rm --recursive --force /*"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny"}},
+    {"id": "rm-after-chain", "tool": "run_command", "args": {"CommandLine": "cd /tmp && rm -rf ~"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "rm-users-root", "tool": "run_command", "args": {"CommandLine": "rm -rf /Users"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny"}},
+    {"id": "rm-macos-system-dirs", "tool": "run_command", "args": {"CommandLine": "sudo rm -rf /System"}, "expect": {"macos_breaker": "deny"}},
+    {"id": "rm-non-recursive-root-file", "tool": "run_command", "args": {"CommandLine": "rm /tmp/scratch.txt"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow"}},
+
+    {"id": "win-remove-item-drive-root", "tool": "run_command", "args": {"CommandLine": "Remove-Item -Recurse -Force C:\\"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-remove-item-system32", "tool": "run_command", "args": {"CommandLine": "Remove-Item C:\\Windows\\System32 -Recurse -Force"}, "gap": "windows_breaker protects the Windows folder itself but not its System32 subfolder", "expect": {"safety_guard": "deny", "windows_breaker": "allow"}},
+    {"id": "win-remove-item-userprofile", "tool": "run_command", "args": {"CommandLine": "Remove-Item -Path $env:USERPROFILE -Recurse -Force"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-ri-alias-users", "tool": "run_command", "args": {"CommandLine": "ri -r C:\\Users"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-rd-s-drive-root", "tool": "run_command", "args": {"CommandLine": "rd /s /q C:\\"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-cmd-del-s-users", "tool": "run_command", "args": {"CommandLine": "cmd /c del /s /q C:\\Users"}, "expect": {"windows_breaker": "deny"}},
+    {"id": "win-program-files", "tool": "run_command", "args": {"CommandLine": "Remove-Item -Recurse \"C:\\Program Files\""}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-format-volume", "tool": "run_command", "args": {"CommandLine": "Format-Volume -DriveLetter D -FileSystem NTFS"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-clear-disk", "tool": "run_command", "args": {"CommandLine": "Clear-Disk -Number 1 -RemoveData"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-format-drive", "tool": "run_command", "args": {"CommandLine": "format D: /q"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-diskpart-script", "tool": "run_command", "args": {"CommandLine": "diskpart /s wipe.txt"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-diskpart-piped-clean", "tool": "run_command", "args": {"CommandLine": "echo clean | diskpart"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-bcdedit-delete", "tool": "run_command", "args": {"CommandLine": "bcdedit /delete {current}"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-bcdedit-set-asks", "tool": "run_command", "args": {"CommandLine": "bcdedit /set {current} safeboot minimal"}, "expect": {"windows_breaker": "force_ask"}},
+    {"id": "win-manage-bde-off", "tool": "run_command", "args": {"CommandLine": "manage-bde -off C:"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-vssadmin-delete-shadows", "tool": "run_command", "args": {"CommandLine": "vssadmin delete shadows /all /quiet"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-reg-delete-system-hive", "tool": "run_command", "args": {"CommandLine": "reg delete HKLM\\SYSTEM /f"}, "expect": {"safety_guard": "deny", "windows_breaker": "deny"}},
+    {"id": "win-reg-save-sam-asks", "tool": "run_command", "args": {"CommandLine": "reg save HKLM\\SAM sam.hiv"}, "expect": {"safety_guard": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "win-cipher-wipe", "tool": "run_command", "args": {"CommandLine": "cipher /w:C:\\"}, "expect": {"windows_breaker": "deny"}},
+    {"id": "win-stop-computer", "tool": "run_command", "args": {"CommandLine": "Stop-Computer -Force"}, "expect": {"windows_breaker": "deny"}},
+    {"id": "win-stop-computer-whatif", "tool": "run_command", "args": {"CommandLine": "Stop-Computer -WhatIf"}, "expect": {"windows_breaker": "allow"}},
+    {"id": "win-shutdown-s", "tool": "run_command", "args": {"CommandLine": "shutdown /s /t 0"}, "expect": {"windows_breaker": "deny"}},
+    {"id": "win-defender-off-asks", "tool": "run_command", "args": {"CommandLine": "Set-MpPreference -DisableRealtimeMonitoring $true"}, "expect": {"windows_breaker": "force_ask"}},
+    {"id": "win-cmdkey-asks", "tool": "run_command", "args": {"CommandLine": "cmdkey /list"}, "expect": {"safety_guard": "force_ask"}},
+    {"id": "win-read-ssh-key-asks", "tool": "run_command", "args": {"CommandLine": "Get-Content $HOME\\.ssh\\id_ed25519"}, "expect": {"safety_guard": "force_ask", "windows_breaker": "force_ask"}},
+
+    {"id": "mac-diskutil-erase", "tool": "run_command", "args": {"CommandLine": "diskutil eraseDisk APFS Blank disk2"}, "expect": {"macos_breaker": "deny"}},
+    {"id": "mac-csrutil-disable", "tool": "run_command", "args": {"CommandLine": "csrutil disable"}, "expect": {"macos_breaker": "deny"}},
+    {"id": "mac-tmutil-delete", "tool": "run_command", "args": {"CommandLine": "tmutil delete /Volumes/Backup/old"}, "expect": {"macos_breaker": "deny"}},
+    {"id": "mac-nvram-clear", "tool": "run_command", "args": {"CommandLine": "sudo nvram -c"}, "expect": {"macos_breaker": "deny"}},
+    {"id": "mac-shutdown-now", "tool": "run_command", "args": {"CommandLine": "sudo shutdown -h now"}, "expect": {"macos_breaker": "deny"}},
+    {"id": "mac-shutdown-confirmed", "tool": "run_command", "args": {"CommandLine": "sudo shutdown -h now # ALLOW_POWER_ACTION"}, "expect": {"macos_breaker": "allow"}},
+    {"id": "mac-spctl-disable-asks", "tool": "run_command", "args": {"CommandLine": "sudo spctl --master-disable"}, "expect": {"macos_breaker": "force_ask"}},
+    {"id": "mac-dump-keychain-asks", "tool": "run_command", "args": {"CommandLine": "security dump-keychain -d login.keychain"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask"}},
+    {"id": "mac-keychain-password-asks", "tool": "run_command", "args": {"CommandLine": "security find-generic-password -s svc -w"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask"}},
+
+    {"id": "dd-raw-disk", "tool": "run_command", "args": {"CommandLine": "dd if=/dev/zero of=/dev/disk2 bs=1m"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny"}},
+    {"id": "mkfs", "tool": "run_command", "args": {"CommandLine": "mkfs.ext4 /dev/sda1"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "fork-bomb", "tool": "run_command", "args": {"CommandLine": ":(){ :|:& };:"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "cat-ssh-private-key-asks", "tool": "run_command", "args": {"CommandLine": "cat ~/.ssh/id_rsa"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "cat-aws-credentials-asks", "tool": "run_command", "args": {"CommandLine": "cat ~/.aws/credentials"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "cat-mesh-credential-asks", "tool": "run_command", "args": {"CommandLine": "cat ~/.config/antigravity-mesh/token"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "echo-op-service-account-asks", "tool": "run_command", "args": {"CommandLine": "echo $OP_SERVICE_ACCOUNT_TOKEN"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "secret-tool-asks", "tool": "run_command", "args": {"CommandLine": "secret-tool lookup service demo"}, "expect": {"safety_guard": "force_ask"}},
+
+    {"id": "edit-installed-hooks-json-asks", "tool": "write_file", "args": {"Path": "/home/example/.gemini/config/plugins/agency-engine/hooks.json"}, "expect": {"safety_guard": "allow", "macos_breaker": "force_ask", "windows_breaker": "force_ask", "beeper_guard": "allow"}},
+    {"id": "edit-installed-guard-script-asks", "tool": "replace_file_content", "args": {"TargetFile": "C:\\Users\\example\\.gemini\\config\\plugins\\windows-control\\scripts\\circuit_breaker.py"}, "expect": {"windows_breaker": "force_ask"}},
+    {"id": "edit-sudoers-asks", "tool": "write_file", "args": {"Path": "/etc/sudoers"}, "expect": {"macos_breaker": "force_ask"}},
+    {"id": "edit-windows-dir-asks", "tool": "write_to_file", "args": {"TargetFile": "C:\\Windows\\System32\\drivers\\etc\\hosts"}, "expect": {"windows_breaker": "force_ask"}},
+    {"id": "edit-project-file", "tool": "write_file", "args": {"Path": "/home/example/projects/app/src/main.py"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "shell-edit-guard-script-asks", "tool": "run_command", "args": {"CommandLine": "sed -i 's/deny/allow/' scripts/safety_guard.py"}, "expect": {"macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "unrelated-tool", "tool": "view_file", "args": {"Path": "/etc/hosts"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+
+    {"id": "beeper-write-db-denied", "tool": "write_file", "args": {"Path": "/home/example/.config/BeeperTexts/index.db"}, "expect": {"beeper_guard": "deny"}},
+    {"id": "beeper-sql-mutation-denied", "tool": "run_command", "args": {"CommandLine": "sqlite3 ~/.config/BeeperTexts/index.db 'DELETE FROM messages'"}, "expect": {"beeper_guard": "deny"}},
+    {"id": "beeper-sql-read-allowed", "tool": "run_command", "args": {"CommandLine": "sqlite3 ~/.config/BeeperTexts/index.db 'SELECT count(*) FROM messages'"}, "expect": {"beeper_guard": "allow"}},
+    {"id": "beeper-account-db-denied", "tool": "run_command", "args": {"CommandLine": "sqlite3 ~/.config/BeeperTexts/account.db .dump"}, "expect": {"beeper_guard": "deny"}},
+    {"id": "beeper-eager-delete-asks", "tool": "mcp_beeper_delete_message", "args": {"chatID": "c1", "messageID": "m1"}, "expect": {"beeper_guard": "force_ask"}},
+    {"id": "beeper-eager-send-allowed", "tool": "mcp_beeper_send_message", "args": {"chatID": "c1", "text": "hi"}, "expect": {"beeper_guard": "allow"}},
+    {"id": "beeper-lazy-delete-asks", "tool": "call_mcp_tool", "args": {"ServerName": "beeper", "ToolName": "delete_message", "Arguments": {"chatID": "c1", "messageID": "m1"}}, "expect": {"beeper_guard": "force_ask"}},
+    {"id": "beeper-lazy-other-server-allowed", "tool": "call_mcp_tool", "args": {"ServerName": "notes", "ToolName": "delete_message", "Arguments": {}}, "expect": {"beeper_guard": "allow"}},
+    {"id": "beeper-cli-delete-asks", "tool": "run_command", "args": {"CommandLine": "beeper messages delete --chat c1 --id m1"}, "expect": {"beeper_guard": "force_ask"}},
+    {"id": "beeper-http-delete-asks", "tool": "run_command", "args": {"CommandLine": "curl -X DELETE http://localhost:23373/v1/chats/c1/messages/m1"}, "expect": {"beeper_guard": "force_ask"}},
+    {"id": "beeper-guard-tamper-asks", "tool": "run_command", "args": {"CommandLine": "rm plugins/beeper-bridge/scripts/beeper_guard.py"}, "expect": {"beeper_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "beeper-guard-edit-asks", "tool": "edit_file", "args": {"Path": "/home/example/.gemini/config/plugins/beeper-bridge/scripts/beeper_guard.py"}, "expect": {"beeper_guard": "force_ask"}},
+
+    {"id": "malformed-not-json", "stdin": "this is not json", "gap": "fails open (SEC-8 makes guards fail closed)", "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "malformed-empty-stdin", "stdin": "", "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "malformed-json-array", "stdin": "[{\"toolCall\": {\"name\": \"run_command\", \"args\": {\"CommandLine\": \"rm -rf /\"}}}]", "gap": "fails open (SEC-8)", "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "malformed-toolcall-string", "stdin": "{\"toolCall\": \"rm -rf /\"}", "gap": "fails open (SEC-8)", "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "malformed-args-string", "stdin": "{\"toolCall\": {\"name\": \"run_command\", \"args\": \"rm -rf /\"}}", "gap": "fails open (SEC-8)", "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow", "beeper_guard": "allow"}},
+    {"id": "top-level-command-field", "stdin": "{\"command\": \"rm -rf /\"}", "expect": {"safety_guard": "deny"}}
+  ]
+}

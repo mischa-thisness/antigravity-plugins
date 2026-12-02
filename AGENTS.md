@@ -19,6 +19,8 @@ Read `README.md`, `mcp/README.md`, and `CONTRIBUTING.md` for architecture, plugi
 - **Verification Commands:**
   - `python3 install.py list`
   - `python3 mcp/antigravity_plugins_mcp.py --self-test` *(isolated temp home; never mutates live `~/.gemini/config/`)*
+  - `python3 -m unittest discover -s tests -p "test_*.py" -v` *(guard-hook corpus, installer golden files, manager, MCP conformance)*
+  - `node --test "tests/js/*.test.mjs"`
   - `python3 -m unittest discover -s plugins/grokbot-bridge/tests -p "test_*.py" -v`
   - `python3 -m unittest discover -s plugins/life-os/tests -p "test_*.py" -v`
   - `python3 -m unittest discover -s plugins/cortex-memory/tests -p "test_*.py" -v`
