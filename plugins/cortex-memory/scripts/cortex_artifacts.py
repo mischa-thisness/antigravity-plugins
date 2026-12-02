@@ -144,7 +144,7 @@ def canonical_sha256_file(path: Path) -> str:
 
 def write_utf8_lf(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(canonical_lf_text(text), encoding="utf-8", newline="\n")
+    path.write_bytes(canonical_lf_text(text).encode("utf-8"))
 
 
 def ensure_artifacts_db(cortex_dir: Path = CORTEX_DIR) -> sqlite3.Connection:

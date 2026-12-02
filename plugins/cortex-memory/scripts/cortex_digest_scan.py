@@ -69,7 +69,7 @@ def load_state() -> Dict[str, Any]:
 
 def save_state(state: Dict[str, Any]) -> None:
     CORTEX_DIR.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8", newline="\n")
+    STATE_FILE.write_bytes(json.dumps(state, indent=2).encode("utf-8"))
 
 
 def summarize_transcript(path: Path) -> Dict[str, Any]:

@@ -73,7 +73,7 @@ def render_all() -> Dict[str, Dict[str, Any]]:
 
 def write_golden() -> None:
     GOLDEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-    GOLDEN_FILE.write_text(json.dumps(render_all(), indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    GOLDEN_FILE.write_bytes((json.dumps(render_all(), indent=2, sort_keys=True) + "\n").encode("utf-8"))
 
 
 class NormalizeGoldenTests(unittest.TestCase):

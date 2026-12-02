@@ -206,7 +206,7 @@ def handle_tool(name: str, args: dict, conn: sqlite3.Connection) -> dict:
             f"# {r['title']}\n\n{param_block}## Execution Steps\n{r['steps_markdown']}\n{ver_block}"
         )
         skill_path = skill_dir / "SKILL.md"
-        skill_path.write_text(md, encoding="utf-8", newline="\n")
+        skill_path.write_bytes(md.encode("utf-8"))
         return {"content": [{"type": "text", "text": json.dumps({"promoted_skill": str(skill_path), "slash_command": f"/{slug}"}, indent=2, ensure_ascii=False)}]}
 
     if name == "trajectory_digest":

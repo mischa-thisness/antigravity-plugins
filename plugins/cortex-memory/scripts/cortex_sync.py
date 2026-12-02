@@ -846,15 +846,15 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
         inc_norm = _canonical_lf(inc_txt)
         fp = cortex_dir / doc_name
         if not fp.exists():
-            fp.write_text(inc_norm, encoding="utf-8", newline="\n")
+            fp.write_bytes(inc_norm.encode("utf-8"))
             os.utime(fp, (inc_mtime or time.time(), inc_mtime or time.time()))
             stats["docs_updated"].append(doc_name)
         else:
             cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
             cur_mtime = fp.stat().st_mtime
             if cur_norm != inc_norm and inc_mtime > cur_mtime + 1.0:
-                (cortex_dir / f"{doc_name}.bak").write_text(cur_norm, encoding="utf-8", newline="\n")
-                fp.write_text(inc_norm, encoding="utf-8", newline="\n")
+                (cortex_dir / f"{doc_name}.bak").write_bytes(cur_norm.encode("utf-8"))
+                fp.write_bytes(inc_norm.encode("utf-8"))
                 os.utime(fp, (inc_mtime, inc_mtime))
                 stats["docs_updated"].append(doc_name)
 
@@ -1009,7 +1009,7 @@ def _save_marks(cortex_dir: Path, peer: str, marks: Dict[str, Any]) -> None:
         data = {}
     data[peer] = dict(marks, updated_utc=datetime.now(timezone.utc).isoformat())
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
+    tmp.write_bytes(json.dumps(data, indent=2).encode("utf-8"))
     os.replace(tmp, path)
 
 
@@ -1194,7 +1194,7 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
 
         # 3. Record sync timestamp
         state_path = cortex_dir / "sync_state.json"
-        state_path.write_text(
+        state_path.write_bytes(
             json.dumps(
                 {
                     "last_sync_utc": datetime.now(timezone.utc).isoformat(),
@@ -1202,9 +1202,7 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
                     "totals": local_stats.get("totals"),
                 },
                 indent=2,
-            ),
-            encoding="utf-8",
-            newline="\n",
+            ).encode("utf-8")
         )
 
         return {
@@ -1337,7 +1335,7 @@ def main() -> int:
         if args.export == "-":
             print(text)
         else:
-            Path(args.export).write_text(text, encoding="utf-8", newline="\n")
+            Path(args.export).write_bytes(text.encode("utf-8"))
         return 0
 
     if args.merge_file:
@@ -1352,7 +1350,7 @@ def main() -> int:
         except Exception:
             pass
         if args.out:
-            Path(args.out).write_text(json.dumps(export_snapshot(cdir), ensure_ascii=False), encoding="utf-8", newline="\n")
+            Path(args.out).write_bytes(json.dumps(export_snapshot(cdir), ensure_ascii=False).encode("utf-8"))
         print(json.dumps(stats, ensure_ascii=False))
         return 0
 

@@ -30,7 +30,7 @@ Every plugin in `plugins/<name>/` must follow these conventions:
 - **Cross-Platform Hygiene:**
   - Use LF line endings (`.gitattributes` enforces `* text=auto eol=lf`).
   - Mark shell scripts executable (`git update-index --chmod=+x path/to/script.sh` if committing from Windows).
-  - Keep runtime dependencies minimal (prefer Python 3.9+ / Node.js 22+ stdlib wherever feasible).
+  - Keep runtime dependencies minimal (prefer Python 3.9+ / Node.js 22+ stdlib wherever feasible). CI runs the full suite on Python 3.9 (Ubuntu) as well as 3.13 (all three OSes), so avoid newer-only APIs such as `Path.write_text(newline=...)`, `match` statements or `X | Y` outside postponed annotations.
 
 ## Verification Before Opening a PR
 

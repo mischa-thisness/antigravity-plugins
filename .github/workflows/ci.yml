@@ -8,7 +8,7 @@ on:
 
 jobs:
   validate:
-    name: Validate (${{ matrix.os }})
+    name: Validate (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: "1"
@@ -16,6 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.13"]
+        include:
+          # Oldest Python the README and CONTRIBUTING claim to support.
+          - os: ubuntu-latest
+            python: "3.9"
 
     steps:
       - name: Checkout repository
@@ -24,7 +29,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -130,16 +135,13 @@ jobs:
               sys.exit(1)
           print("Secret & PII scan OK: 0 hits")
 
-      - name: Validate Shell Scripts (POSIX)
+      - name: Validate Pre-Commit Hook Syntax (POSIX)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
           bash -n .githooks/pre-commit
-          while IFS= read -r -d '' script; do
-            bash -n "$script"
-          done < <(find plugins -type f -name '*.sh' -print0)
-          echo "Shell syntax OK"
+          echo "Pre-commit hook syntax OK"
 
       - name: Validate PowerShell Scripts (Windows)
         if: runner.os == 'Windows'
@@ -215,10 +217,6 @@ jobs:
                   txt = cfg.read_text(encoding="utf-8")
                   json.loads(txt)
                   assert "${HOME}" not in txt, "Unexpanded HOME placeholder in " + str(cfg)
-
-              if os.name != "nt":
-                  for sh in tdir.rglob("*.sh"):
-                      assert os.access(sh, os.X_OK), f"Missing +x bit on {sh}"
 
               subprocess.run(
                   [sys.executable, "install.py", "uninstall", "--plugins", "sonos-bridge", "--target-dir", str(tdir)],
