@@ -442,9 +442,9 @@
       <span class="section-title">Project Runs &amp; Live Progress</span>
     </div>
     <div class="toolbar">
-      <span id="hostFilterGroup" style="display:inline-flex;gap:6px;flex-wrap:wrap;">
-        <button class="btn-ghost active" data-host-filter="all">All Hosts</button>
-      </span>
+      <button class="btn-ghost active" data-host-filter="all" onclick="setHostFilter('all', this)">All Hosts</button>
+      <button class="btn-ghost" data-host-filter="mac-host" onclick="setHostFilter('mac-host', this)">mac-host</button>
+      <button class="btn-ghost" data-host-filter="win-host" onclick="setHostFilter('win-host', this)">win-host</button>
       <select id="statusFilter" onchange="renderRuns()">
         <option value="all">All Statuses</option>
         <option value="live">Live / Active Only</option>
@@ -471,11 +471,11 @@
       <div class="form-grid">
         <div class="field">
           <label>Project</label>
-          <input id="evProject" type="text" placeholder="my-project" value="" />
+          <input id="evProject" type="text" placeholder="everything-port-townsend" value="everything-port-townsend" />
         </div>
         <div class="field">
           <label>Headline</label>
-          <input id="evTitle" type="text" placeholder="Launched GPU training run on A100" />
+          <input id="evTitle" type="text" placeholder="Launched NB09 4K OptiX render on G4" />
         </div>
         <div class="field">
           <label>Platform</label>
@@ -498,7 +498,7 @@
         </div>
         <div class="field">
           <label>Session / VM</label>
-          <input id="evSession" type="text" placeholder="gpu-train" />
+          <input id="evSession" type="text" placeholder="pt-nb09-optix" />
         </div>
         <div class="field">
           <label>Stage / Progress %</label>
@@ -533,7 +533,7 @@
       <div class="card-top">
         <div class="card-title">Automated GCloud Credit Refresh &amp; Ledger</div>
         <div class="card-actions">
-          <button class="btn-ghost" onclick="applyAutoAccrualPreset(100)">Enable $100/mo AI Ultra Auto-Accrual</button>
+          <button class="btn-ghost" onclick="applyAutoAccrualPreset(100, '2026-11-23', 23)">Enable $100/mo AI Ultra Auto-Accrual</button>
           <button class="btn-ghost" onclick="applyPreset(null, 300)">+$300 GCP Trial</button>
           <button class="btn-ghost" onclick="applyPreset(0, 0)">Reset Static $0</button>
         </div>
@@ -557,7 +557,7 @@
           </div>
           <div class="field">
             <label>First Grant Date (YYYY-MM-DD)</label>
-            <input id="cfgAccrualStart" type="text" placeholder="YYYY-MM-DD" />
+            <input id="cfgAccrualStart" type="text" placeholder="2026-11-23" />
           </div>
           <div class="field">
             <label>Grant Day of Month (1-28)</label>
@@ -632,7 +632,7 @@
         <input id="cfgNotes" type="text" placeholder="e.g. Google AI Ultra 2,000 CU/mo + GCP credit" />
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <button class="btn" onclick="saveCreditsForm()">Save &amp; Sync Peers</button>
+        <button class="btn" onclick="saveCreditsForm()">Save &amp; Sync Both Machines</button>
         <button class="btn-ghost" onclick="openExternal('https://console.cloud.google.com/billing')">Open GCP Billing Console ↗</button>
         <button class="btn-ghost" onclick="openExternal('https://me.developers.google.com/benefits')">Developer Benefits ↗</button>
         <button class="btn-ghost" onclick="openExternal('https://colab.research.google.com/signup')">Open Colab Plan ↗</button>
@@ -825,51 +825,13 @@ function switchTab(tab) {
   reportSize();
 }
 
-function setHostFilter(host) {
-  hostFilter = host || "all";
-  for (const b of document.querySelectorAll("#hostFilterGroup [data-host-filter]")) {
-    const val = b.getAttribute("data-host-filter") || "all";
-    b.classList.toggle("active", val.toLowerCase() === hostFilter.toLowerCase());
+function setHostFilter(host, btn) {
+  hostFilter = host;
+  for (const b of document.querySelectorAll("[data-host-filter]")) {
+    b.classList.toggle("active", b === btn);
   }
   renderRuns();
 }
-
-function renderHostFilters() {
-  const group = document.getElementById("hostFilterGroup");
-  if (!group || !state) return;
-  const seen = new Set();
-  const hosts = [];
-  for (const h of (state.hosts || [])) {
-    const name = String((h && h.host) || "").trim();
-    if (name && !seen.has(name.toLowerCase())) {
-      seen.add(name.toLowerCase());
-      hosts.push(name);
-    }
-  }
-  for (const r of (state.runs || [])) {
-    const name = String((r && r.host) || "").trim();
-    if (name && !seen.has(name.toLowerCase())) {
-      seen.add(name.toLowerCase());
-      hosts.push(name);
-    }
-  }
-  if (hostFilter !== "all" && hosts.length && !seen.has(hostFilter.toLowerCase())) {
-    hostFilter = "all";
-  }
-  const btns = [
-    `<button class="btn-ghost ${hostFilter === "all" ? "active" : ""}" data-host-filter="all">All Hosts</button>`
-  ];
-  for (const name of hosts) {
-    const isAct = hostFilter.toLowerCase() === name.toLowerCase();
-    btns.push(`<button class="btn-ghost ${isAct ? "active" : ""}" data-host-filter="${esc(name)}">${esc(name)}</button>`);
-  }
-  group.innerHTML = btns.join("");
-}
-
-document.getElementById("hostFilterGroup").addEventListener("click", (ev) => {
-  const btn = ev.target.closest("[data-host-filter]");
-  if (btn) setHostFilter(btn.getAttribute("data-host-filter") || "all");
-});
 
 function reportSize() {
   try {
@@ -886,11 +848,11 @@ function hydrate(snap) {
     switchTab(snap.initial_tab);
   }
   if (firstLoad && snap.initial_host && snap.initial_host !== "all") {
-    hostFilter = String(snap.initial_host);
+    const btn = document.querySelector(`[data-host-filter="${snap.initial_host}"]`);
+    if (btn) setHostFilter(snap.initial_host, btn);
   }
 
   renderHeader();
-  renderHostFilters();
   renderTreasury();
   renderSessions();
   renderRuns();
@@ -1141,7 +1103,7 @@ function renderGCloud() {
           <span class="pill p-dim">${g.installed ? "CLI Installed" : "CLI Not Found"}</span>
         </div>
         <p style="margin:4px 0 9px 0;color:var(--muted);">
-          Once authenticated on your local machine or any configured Peer Mesh host, this tab automatically streams live Compute Engine Spot/GPU VMs, estimated hourly USD burn, Cloud Run Jobs, and billing accounts.
+          Once authenticated on either <code>win-host</code> or <code>mac-host</code>, this tab automatically streams live Compute Engine Spot/GPU VMs, estimated hourly USD burn, Cloud Run Jobs, and billing accounts.
         </p>
         <div class="code-box">
           <span>${esc(setupCmd)}</span>
@@ -1291,8 +1253,8 @@ function renderCreditsTab(fillInputs) {
   if (fillInputs) {
     document.getElementById("cfgAccrualEnabled").checked = Boolean(acc.enabled);
     document.getElementById("cfgAccrualUsd").value = acc.monthly_grant_usd ?? 100;
-    document.getElementById("cfgAccrualStart").value = acc.start_date || new Date().toISOString().slice(0, 10);
-    document.getElementById("cfgAccrualDay").value = acc.grant_day_of_month ?? 1;
+    document.getElementById("cfgAccrualStart").value = acc.start_date || "2026-11-23";
+    document.getElementById("cfgAccrualDay").value = acc.grant_day_of_month ?? 23;
     document.getElementById("cfgAccrualExp").value = acc.expiry_months ?? 12;
 
     document.getElementById("cfgBqEnabled").checked = Boolean(bq.enabled);
@@ -1379,13 +1341,10 @@ for (const id of [
 }
 
 function applyAutoAccrualPreset(usd, startDate, day) {
-  const now = new Date();
-  const defStart = startDate || now.toISOString().slice(0, 10);
-  const defDay = day || Math.min(28, now.getDate());
   document.getElementById("cfgAccrualEnabled").checked = true;
   document.getElementById("cfgAccrualUsd").value = usd;
-  document.getElementById("cfgAccrualStart").value = defStart;
-  document.getElementById("cfgAccrualDay").value = defDay;
+  document.getElementById("cfgAccrualStart").value = startDate;
+  document.getElementById("cfgAccrualDay").value = day;
   document.getElementById("cfgAccrualExp").value = 12;
   creditsFormDirty = true;
 }
@@ -1397,13 +1356,13 @@ function applyPreset(monthly, promo) {
 }
 
 async function saveCreditsForm() {
-  showToast("cfgToast", true, "Saving & syncing across configured peers…");
+  showToast("cfgToast", true, "Saving & syncing across win-host and mac-host…");
   try {
     const args = {
       auto_accrual_enabled: document.getElementById("cfgAccrualEnabled").checked,
       auto_accrual_monthly_usd: Number(document.getElementById("cfgAccrualUsd").value || 0),
       auto_accrual_start_date: document.getElementById("cfgAccrualStart").value.trim(),
-      auto_accrual_grant_day: Number(document.getElementById("cfgAccrualDay").value || 1),
+      auto_accrual_grant_day: Number(document.getElementById("cfgAccrualDay").value || 23),
       auto_accrual_expiry_months: Number(document.getElementById("cfgAccrualExp").value || 12),
       bq_enabled: document.getElementById("cfgBqEnabled").checked,
       bq_project_id: document.getElementById("cfgBqProject").value.trim(),
@@ -1547,7 +1506,7 @@ document.getElementById("pollSelect").addEventListener("change", schedulePoll);
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Colab & GCloud Mission Control", version: "1.1.0" },
+      appInfo: { name: "Colab & GCloud Mission Control", version: "1.0.0" },
       appCapabilities: {}
     });
     if (init && init.hostContext) applyStyles(init.hostContext);

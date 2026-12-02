@@ -6,7 +6,7 @@
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Cortex Memory, Knowledge Graph & Reports Hub",
-    "Search indexed Markdown reports and audits across all synced machines",
+    "Search indexed Markdown reports and audits across mac-host and win-host",
     "Store a standing intent and show my active persistent memories",
     "Search past conversation transcripts and Cortex memory for recent decisions"
   ],

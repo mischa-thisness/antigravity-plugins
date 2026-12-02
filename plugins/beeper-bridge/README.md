@@ -7,12 +7,12 @@
 
 # Beeper Sovereign Messaging (`beeper-bridge`)
 
-Cross-platform Antigravity MCP plugin unifying messaging across Beeper Matrix, Google Messages (RCS/SMS), WhatsApp, Signal, Telegram, and macOS iMessage on **macOS**, **Windows**, and **Linux**.
+Cross-platform Antigravity MCP plugin unifying messaging across Beeper Matrix, Google Messages (RCS/SMS), WhatsApp, Signal, Telegram, and macOS iMessage on **macOS (`mac-host`)**, **Windows (`win-host`)**, and **Linux (`linux-host`)**.
 
 ## Architecture (3-Tier Execution + Peer Mesh)
 
 1. **Tier 1 — Direct HTTP (`http://127.0.0.1:23373/v1/*`)**
-   - Prioritizes `BEEPER_ACCESS_TOKEN` env var, then optional 1Password CLI (`op://${OP_VAULT}/Beeper Desktop API/token`, where `OP_VAULT` defaults to `Bot`), or cached `@beeper/cli` desktop-db session token (~5-15ms latency).
+   - Uses `BEEPER_ACCESS_TOKEN`, 1Password service-account secret (`op://Bot/Beeper Desktop API/token`), or cached `@beeper/cli` desktop-db session token (~5-15ms latency).
 2. **Tier 2 — Official `beeper` CLI (`@beeper/cli` v0.6.4)**
    - Discovers `beeper` across macOS (`/opt/homebrew/bin/beeper`), Windows (`%APPDATA%\npm\beeper.cmd`, WinGet, `PATH`), and Linux (`/usr/local/bin/beeper`, `~/.local/bin/beeper`, `PATH`).
    - Automatically starts Beeper Desktop silently in the background when needed (`open -gj -a "Beeper Desktop"` on macOS; detached hidden `Beeper.exe` on Windows).
@@ -22,51 +22,41 @@ Cross-platform Antigravity MCP plugin unifying messaging across Beeper Matrix, G
      - **macOS:** `~/Library/Application Support/BeeperTexts/index.db`
      - **Windows:** `%APPDATA%\BeeperTexts\index.db`
      - **Linux:** `~/.config/BeeperTexts/index.db` (or `$XDG_CONFIG_HOME/BeeperTexts/index.db`)
-4. **Optional Tailscale Peer Mesh Fallback**
-   - When local Beeper Desktop (`:23373`) is not running and `~/.config/antigravity-mesh/{peers.json,token}` is configured, requests proxy seamlessly to the peer named by `BEEPER_PEER` (or the first peer in `peers.json` with `beeper: true` or `os: "darwin"`).
+4. **Tailscale Peer Mesh Fallback (Windows & Linux)**
+   - When local Beeper Desktop (`:23373`) is not running on Windows or Linux and `~/.config/antigravity-mesh/{peers.json,token}` is configured, requests proxy seamlessly to `mac-host`.
    - Mutating tools are never blindly retried over Peer Mesh after a local execution error when local Beeper was reachable (preventing duplicate sends).
 
 ## Platform Setup
 
 ### macOS
 ```bash
-brew install beeper/tap/beeper
-# Optional: brew install 1password-cli
+brew install beeper/tap/beeper 1password-cli
 beeper setup --local
 ```
 
 ### Windows
 ```powershell
 npm install -g @beeper/cli
-# Optional: winget install AgileBits.1Password.CLI
+winget install AgileBits.1Password.CLI
 beeper setup --local
 ```
 
 ### Linux
 ```bash
 npm install -g @beeper/cli
+# Install 1Password CLI (`op`) and configure ~/.config/op/bot-service-token
 beeper setup --local
 ```
 
-### Environment Variables
-
-| Variable | Required | Default | Purpose |
-|---|---|---|---|
-| `BEEPER_ACCESS_TOKEN` | No | — | Highest-priority Bearer token for Tier 1 direct HTTP (`Settings -> Integrations -> Approved connections`). |
-| `BEEPER_BASE_URL` | No | `http://127.0.0.1:23373` | Override local Beeper Desktop API base URL. |
-| `BEEPER_SELF_CHAT_ID` | No | — | Optional Note-to-Self Matrix room ID for quick personal notes. |
-| `BEEPER_PEER` | No | First `beeper: true` or `darwin` peer | Explicit Peer Mesh target name from `~/.config/antigravity-mesh/peers.json`. |
-| `OP_VAULT` | No | `Bot` | Optional 1Password vault name for `op://${OP_VAULT}/Beeper Desktop API/token`. |
-
-Optional 1Password storage:
-- Create an integration token in Beeper Desktop (`Settings -> Integrations -> Approved connections`) and either export `BEEPER_ACCESS_TOKEN` or call `beeper_configure_token` to store it securely in `op://${OP_VAULT}/Beeper Desktop API/token`.
+Optional explicit Desktop API Bearer token (recommended for fastest Tier 1 HTTP):
+- Create an integration token in Beeper Desktop (`Settings -> Integrations -> Approved connections`) and call `beeper_configure_token` to store it securely in `op://Bot/Beeper Desktop API/token`.
 
 ## Complete Tool Reference (20 Tools)
 
 | Category | Tool | Purpose |
 |---|---|---|
 | Diagnostics & Auth | `beeper_status` | Desktop API status, active auth tier, connected accounts, stuck unsent messages, CLI readiness, and offline SQLite index stats |
-| Diagnostics & Auth | `beeper_configure_token` | Verify and store a Desktop API Bearer token into `op://${OP_VAULT}/Beeper Desktop API/token` without echoing secrets |
+| Diagnostics & Auth | `beeper_configure_token` | Verify and store a Desktop API Bearer token into `op://Bot/Beeper Desktop API/token` without echoing secrets |
 | Diagnostics & Auth | `beeper_list_accounts` | List all connected bridges/accounts (Matrix, RCS/SMS, WhatsApp, Signal, Telegram, iMessage) |
 | Search | `beeper_search` | Unified instant search across chats, group participants, and messages (`GET /v1/search`) |
 | Search | `beeper_list_chats` | List recent chats with unread counts and previews |

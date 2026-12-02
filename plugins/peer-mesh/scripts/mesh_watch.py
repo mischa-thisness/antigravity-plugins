@@ -3,12 +3,12 @@
 mesh-watch: Live color-coded terminal monitor for Antigravity Peer Mesh (SSE stream + snapshot).
 
 Usage:
-  mesh-watch                       Stream live activity on this machine
-  mesh-watch --interactive         Hide background cortex-sync and health checks
-  mesh-watch --all                 Stream all configured mesh peers simultaneously
-  mesh-watch --peer mac-workstation Stream a specific peer machine
-  mesh-watch --once                Print current active jobs, SSH sessions & recent events, then exit
-  mesh-watch --hud interactive     Toggle non-activating desktop HUD alerts (off|interactive|all)
+  mesh-watch                     Stream live activity on this machine (win-host or mac-host)
+  mesh-watch --interactive       Hide background cortex-sync and health checks
+  mesh-watch --all               Stream BOTH win-host and mac-host simultaneously
+  mesh-watch --peer mac-host       Stream a specific peer machine
+  mesh-watch --once              Print current active jobs, SSH sessions & recent events, then exit
+  mesh-watch --hud interactive   Toggle non-activating desktop HUD alerts (off|interactive|all)
 """
 from __future__ import annotations
 
@@ -64,14 +64,12 @@ BLUE = "\033[34m"
 def _c_host(name: str) -> str:
     n = str(name or "?")
     low = n.lower()
-    if "pixel" in low or "android" in low or "phone" in low:
+    if "pixel" in low or "android" in low:
         return f"{GREEN}{BOLD}{n}{RESET}"
-    if "mac" in low or "darwin" in low or "osx" in low:
+    if "book" in low:
         return f"{MAGENTA}{BOLD}{n}{RESET}"
-    if "win" in low:
+    if "win" in low or "legion" in low:
         return f"{CYAN}{BOLD}{n}{RESET}"
-    if "linux" in low or "server" in low:
-        return f"{GREEN}{BOLD}{n}{RESET}"
     return f"{BOLD}{n}{RESET}"
 
 
@@ -294,7 +292,7 @@ def main() -> int:
     _enable_win_ansi()
     p = argparse.ArgumentParser(description="Live terminal monitor for Antigravity Peer Mesh")
     p.add_argument("--peer", default="", help="Target peer name (defaults to local machine)")
-    p.add_argument("--all", action="store_true", help="Watch all configured daemon peers simultaneously")
+    p.add_argument("--all", action="store_true", help="Watch all daemon peers (win-host + mac-host) simultaneously")
     p.add_argument("--interactive", "-i", action="store_true", help="Hide background cortex-sync & health checks")
     p.add_argument("--once", action="store_true", help="Print current snapshot (active jobs, SSH, recent) and exit")
     p.add_argument("--limit", type=int, default=15, help="Initial recent events to show (default 15)")

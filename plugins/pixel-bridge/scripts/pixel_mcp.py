@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Android / Pixel Sovereign Bridge MCP Server (Antigravity 2.0).
+Pixel 10 Pro XL Sovereign Bridge MCP Server (Antigravity 2.0).
 Pure Python 3.9+ stdlib. Orchestrates:
   - Tier 0 (Deterministic Zero-UI): Tasker HTTP (:1821), Termux sshd (:8022) + Termux:API, adb shell
   - Tier 1 (Fast UI Tree): Mobilerun Portal APK (ContentProvider / HTTP :8080 / WS :8081) + Google android-cli v1.1
-  - Tier 2 (Visual & Mirroring): android screen capture --annotate / resolve + scrcpy AV1/H.265/H.264 (OpenGL on macOS, native D3D11/NVDEC on Windows)
-  - Audio & Network: Bluetooth audio handoff + ADB transport switching + JSONL audit log
+  - Tier 2 (Visual & Mirroring): android screen capture --annotate / resolve + scrcpy v5.0.1 AV1/H.265 (VideoToolbox on macOS, native D3D11/NVDEC on Windows)
+  - Audio & Network: AirPods Pro bidirectional handoff + ADB transport switching + JSONL audit log
 """
 import json
 import os
@@ -100,16 +100,15 @@ SECRETS_PATH = CONFIG_DIR / "secrets.json"
 AUDIT_PATH = Path.home() / ".local/state/pixel-bridge/audit.jsonl"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "usb_serial": "",
+    "usb_serial": "<device-serial>",
     "tailscale_ip": "",
-    "lan_ip": "",
+    "lan_ip": "192.168.4.25",
     "adb_port": 5555,
     "tasker_port": 1821,
     "portal_http_port": 8080,
     "portal_ws_port": 8081,
     "termux_ssh_port": 8022,
     "termux_user": "",
-    "mac_peer": "",
     "airpods_mac": "",
     "airpods_name": "AirPods Pro",
     "studio_mic_name": "MacBook Pro Microphone",
@@ -143,15 +142,6 @@ def load_config() -> Dict[str, Any]:
             cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
         except Exception:
             pass
-    env_overrides = {
-        "usb_serial": os.environ.get("PIXEL_ADB_SERIAL", "").strip(),
-        "lan_ip": os.environ.get("PIXEL_LAN_IP", "").strip(),
-        "tailscale_ip": os.environ.get("PIXEL_TAILSCALE_IP", "").strip(),
-        "mac_peer": os.environ.get("PIXEL_MAC_PEER", "").strip(),
-    }
-    for k, v in env_overrides.items():
-        if v:
-            cfg[k] = v
     return cfg
 
 
@@ -263,14 +253,8 @@ def resolve_adb_serial(cfg: Dict[str, Any], requested: Optional[str] = None) -> 
         parts = line.strip().split()
         if len(parts) >= 2 and parts[1] == "device":
             online.append(parts[0])
-    usb_serial = str(cfg.get("usb_serial") or "").strip()
-    if usb_serial and usb_serial in online:
-        return usb_serial
-    # When usb_serial is unset, prefer the first physical USB device over wireless/mDNS/TCP devices
-    if not usb_serial:
-        for dev in online:
-            if ":" not in dev and not dev.startswith("adb-"):
-                return dev
+    if cfg.get("usb_serial") in online:
+        return cfg["usb_serial"]
     ts_ip = cfg.get("tailscale_ip")
     if ts_ip:
         for dev in online:
@@ -426,12 +410,12 @@ def parse_dumpsys_notifications(raw: str, limit: int = 40) -> List[Dict[str, Any
 TOOLS = [
     {
         "name": "pixel_status",
-        "description": "Inspect live Android/Pixel status: ADB connectivity (USB/LAN/Tailscale), battery, temperature, screen/lock state, foreground app/activity, IP addresses, and reachability of Tasker HTTP, Termux SSH, and Mobilerun Portal.",
+        "description": "Inspect live Pixel 10 Pro XL status: ADB connectivity (USB/LAN/Tailscale), battery, temperature, screen/lock state, foreground app/activity, IP addresses, and reachability of Tasker HTTP, Termux SSH, and Mobilerun Portal.",
         "inputSchema": {"type": "object", "properties": {"serial": {"type": "string"}}},
     },
     {
         "name": "pixel_notifications",
-        "description": "Read active notifications on the Android/Pixel device (tries Tasker HTTP -> Termux:API over SSH -> ADB dumpsys notification --noredact).",
+        "description": "Read UNREDACTED active notifications on Pixel 10 Pro XL (tries Tasker HTTP -> Termux:API over SSH -> ADB dumpsys notification --noredact).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -443,7 +427,7 @@ TOOLS = [
     },
     {
         "name": "pixel_notification_post",
-        "description": "Post a native notification to the Android/Pixel notification shade via adb cmd notification post.",
+        "description": "Post a native notification to the Pixel 10 Pro XL notification shade via adb cmd notification post.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -456,7 +440,7 @@ TOOLS = [
     },
     {
         "name": "pixel_sms_list",
-        "description": "List recent SMS messages from the Android/Pixel device via Tasker HTTP (:1821) or Termux:API (termux-sms-list over Tailscale SSH :8022).",
+        "description": "List recent SMS messages from Pixel 10 Pro XL via Tasker HTTP (:1821) or Termux:API (termux-sms-list over Tailscale SSH :8022).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -467,7 +451,7 @@ TOOLS = [
     },
     {
         "name": "pixel_sms_send",
-        "description": "Send an SMS message from the Android/Pixel device via Tasker HTTP (:1821) or Termux:API (termux-sms-send over SSH :8022).",
+        "description": "Send an SMS message from Pixel 10 Pro XL via Tasker HTTP (:1821) or Termux:API (termux-sms-send over SSH :8022).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -479,7 +463,7 @@ TOOLS = [
     },
     {
         "name": "pixel_clipboard",
-        "description": "Read or write the Android/Pixel clipboard (via Tasker HTTP :1821 for background reads/writes, or Termux:API / ADB fallback).",
+        "description": "Read or write the Pixel 10 Pro XL clipboard (via Tasker HTTP :1821 for background reads/writes, or Termux:API / ADB fallback).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -491,7 +475,7 @@ TOOLS = [
     },
     {
         "name": "pixel_ui_tree",
-        "description": "Fetch the fast structured UI/Accessibility tree of the Android/Pixel screen. Uses Mobilerun Portal (ContentProvider or Tailscale HTTP :8080, sub-100ms) with automatic fallback to Google android-cli (`android layout --no-idle`).",
+        "description": "Fetch the fast structured UI/Accessibility tree of the Pixel 10 Pro XL screen. Uses Mobilerun Portal (ContentProvider or Tailscale HTTP :8080, sub-100ms) with automatic fallback to Google android-cli (`android layout --no-idle`).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -503,7 +487,7 @@ TOOLS = [
     },
     {
         "name": "pixel_screen_capture",
-        "description": "Capture a PNG screenshot of the Android/Pixel device. Set annotate=true to draw numbered Set-of-Mark bounding boxes using Google android-cli (`android screen capture --annotate`) and optionally resolve '#N' labels.",
+        "description": "Capture a PNG screenshot of the Pixel 10 Pro XL. Set annotate=true to draw numbered Set-of-Mark bounding boxes using Google android-cli (`android screen capture --annotate`) and optionally resolve '#N' labels.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -516,7 +500,7 @@ TOOLS = [
     },
     {
         "name": "pixel_input",
-        "description": "Inject touch, swipe, text, or hardware key events onto the Android/Pixel device. Supports optional expected_package anti-TOCTOU check so blind taps abort if a sudden popup or app switch occurred.",
+        "description": "Inject touch, swipe, text, or hardware key events onto the Pixel 10 Pro XL. Supports optional expected_package anti-TOCTOU check so blind taps abort if a sudden popup or app switch occurred.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -549,7 +533,7 @@ TOOLS = [
     },
     {
         "name": "pixel_system_toggle",
-        "description": "Zero-UI Android/Pixel system toggles: wifi, bluetooth, media_play_pause, media_next, media_prev, brightness, dnd, hotspot (via Tasker), or list_packages.",
+        "description": "Zero-UI Pixel system toggles: wifi, bluetooth, media_play_pause, media_next, media_prev, brightness, dnd, hotspot (via Tasker), or list_packages.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -561,7 +545,7 @@ TOOLS = [
     },
     {
         "name": "pixel_file_transfer",
-        "description": "Transfer files between this host (macOS, Windows, or Linux) and the Android/Pixel device via adb push/pull, localsend-cli, or Tailscale Taildrop.",
+        "description": "Transfer files between this host (macOS, Windows, or Linux) and Pixel 10 Pro XL via adb push/pull, localsend-cli, or Tailscale Taildrop.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -575,7 +559,7 @@ TOOLS = [
     },
     {
         "name": "pixel_scrcpy_launch",
-        "description": "Launch scrcpy with platform-optimal pipeline (H.264 + --hwdec=disabled --render-driver=opengl on macOS for flicker-free high-refresh displays; AV1 + D3D11/NVDEC on Windows; H.264 on Linux). Supports flex_display, full_mirror, wan_5g, camera, or audio_beam.",
+        "description": "Launch scrcpy v5.0.1 with platform-optimal pipeline (H.264 + --hwdec=disabled --render-driver=opengl on macOS for flicker-free PG32UCDP OLED; AV1 + D3D11/NVDEC on Windows; H.264 on Linux). Supports flex_display, full_mirror, wan_5g, camera, or audio_beam.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -589,7 +573,7 @@ TOOLS = [
     },
     {
         "name": "pixel_airpods_handoff",
-        "description": "1-call deterministic Bluetooth headphone/AirPods handoff between macOS (blueutil + SwitchAudioSource pinning studio_mic_name) and Android/Pixel (Tasker HTTP :1821). direction='to_pixel' works natively from Windows, Linux, and macOS.",
+        "description": "1-call deterministic AirPods Pro handoff between MacBook Pro (blueutil + SwitchAudioSource pinning MacBook Pro Microphone) and Pixel 10 Pro XL (Tasker HTTP :1821). direction='to_pixel' works natively from Windows, Linux, and macOS.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -601,7 +585,7 @@ TOOLS = [
     },
     {
         "name": "pixel_tasker_call",
-        "description": "Call any authenticated REST endpoint on the Android/Pixel Tasker HTTP Request Event server (:1821) over Tailscale or LAN.",
+        "description": "Call any authenticated REST endpoint on Pixel 10 Pro XL's Tasker HTTP Request Event server (:1821) over Tailscale or LAN.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -614,7 +598,7 @@ TOOLS = [
     },
     {
         "name": "pixel_termux_exec",
-        "description": "Execute a shell or Termux:API command (termux-location, termux-camera-photo, termux-tts-speak, rsync, etc.) on the Android/Pixel device over Tailscale OpenSSH (:8022).",
+        "description": "Execute a shell or Termux:API command (termux-location, termux-camera-photo, termux-tts-speak, rsync, etc.) on Pixel 10 Pro XL over Tailscale OpenSSH (:8022).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -626,7 +610,7 @@ TOOLS = [
     },
     {
         "name": "pixel_adb_shell",
-        "description": "Run an arbitrary adb shell command on the Android/Pixel device (audited to ~/.local/state/pixel-bridge/audit.jsonl).",
+        "description": "Run an arbitrary adb shell command on Pixel 10 Pro XL (audited to ~/.local/state/pixel-bridge/audit.jsonl).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1128,7 +1112,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             if args.get("screen_off", True):
                 cmd.append("--turn-screen-off")
         elif mode == "full_mirror":
-            cmd.extend(["--video-bit-rate=12M", "--max-fps=60", "--stay-awake", "--power-off-on-close", "--window-title=Android Mirror"])
+            cmd.extend(["--video-bit-rate=12M", "--max-fps=60", "--stay-awake", "--power-off-on-close", "--window-title=Pixel 10 Pro XL"])
             if args.get("screen_off", True):
                 cmd.append("--turn-screen-off")
         elif mode == "wan_5g":
@@ -1180,14 +1164,9 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"Unsupported direction: {direction}")
         if direction == "to_mac":
             if not IS_MACOS:
-                mac_peer = str(cfg.get("mac_peer") or "").strip()
-                hint = (
-                    f"invoke via peer_ask(peer='{mac_peer}') from Windows or Linux."
-                    if mac_peer
-                    else "invoke via peer_ask on your macOS peer (or set PIXEL_MAC_PEER / mac_peer in ~/.config/pixel-bridge/config.json)."
-                )
                 raise RuntimeError(
-                    f"pixel_airpods_handoff(direction='to_mac') uses macOS blueutil/SwitchAudioSource; {hint}"
+                    "pixel_airpods_handoff(direction='to_mac') uses macOS blueutil/SwitchAudioSource; "
+                    "invoke via peer_ask(peer='mac-host') from Windows or Linux."
                 )
             mac = args.get("airpods_mac") or cfg.get("airpods_mac")
             if not mac:
@@ -1216,8 +1195,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 results["airpods_mac"] = mac
                 run_cmd([BLUEUTIL, "--disconnect", mac], timeout=8.0)
                 try:
-                    speaker_name = cfg.get("mac_speakers_name", "MacBook Pro Speakers")
-                    run_cmd([SWITCH_AUDIO, "-t", "output", "-s", speaker_name], timeout=5.0)
+                    run_cmd([SWITCH_AUDIO, "-t", "output", "-s", "MacBook Pro Speakers"], timeout=5.0)
                 except Exception:
                     pass
                 time.sleep(0.4)
@@ -1360,7 +1338,7 @@ def serve_stdio() -> None:
                     "protocolVersion": proto,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "pixel-bridge", "version": SERVER_VERSION},
-                    "instructions": "Full sovereign remote control of an Android/Pixel device across USB, LAN, and Tailscale WAN.",
+                    "instructions": "Full sovereign remote control of your Google Pixel 10 Pro XL (Android 17) across USB, LAN, and Tailscale WAN.",
                 }
             elif method == "ping":
                 result = {}

@@ -3,9 +3,9 @@
  * Tailscale Sovereign Control MCP Server (`tailscale-admin`).
  *
  * Unifies:
- *  1) Tailscale Control Plane REST API v2 via environment variables (`TAILSCALE_OAUTH_CLIENT_ID` +
- *     `TAILSCALE_OAUTH_CLIENT_SECRET`, or `TAILSCALE_API_KEY`, plus optional `TAILSCALE_TAILNET`)
- *     or optional 1Password CLI (`op://${OP_VAULT}/Tailscale OAuth/client_id` & `client_secret`).
+ *  1) Tailscale Control Plane REST API v2 via non-expiring OAuth Client credentials
+ *     stored in 1Password Bot vault (`op://Bot/Tailscale OAuth/client_id` & `client_secret`)
+ *     read in-memory via 1Password `op` / `op-bot` (zero secrets on disk, auto-refreshed 1h Bearer token).
  *  2) Local Tailscale CLI (macOS `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, Linux `tailscale`, or Windows `tailscale.exe`)
  *     for local node status, up/down, Mullvad/custom exit nodes, ping, netcheck, and Taildrop.
  */
@@ -19,7 +19,6 @@ const IS_WIN = process.platform === "win32";
 const SUPPORTED = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"]);
 const API_BASE = "https://api.tailscale.com/api/v2";
 const API_ORIGIN = "https://api.tailscale.com";
-const OP_VAULT = String(process.env.OP_VAULT || "Bot").trim() || "Bot";
 const OP_TOKEN_FILE = path.join(os.homedir(), ".config", "op", "bot-service-token");
 
 function findFirstExisting(candidates, fallback) {
@@ -110,35 +109,24 @@ function getTailnet() {
     cachedTailnet = envTn;
     return cachedTailnet;
   }
-  const opTn = readOpSecret(`op://${OP_VAULT}/Tailscale OAuth/tailnet`);
+  const opTn = readOpSecret("op://Bot/Tailscale OAuth/tailnet");
   cachedTailnet = opTn || "-";
   return cachedTailnet;
 }
 
 function getOAuthCredentials() {
-  const envId = (process.env.TAILSCALE_OAUTH_CLIENT_ID || "").trim();
-  const envSecret = (process.env.TAILSCALE_OAUTH_CLIENT_SECRET || "").trim();
-  const clientId = envId || readOpSecret(`op://${OP_VAULT}/Tailscale OAuth/client_id`);
-  const clientSecret = envSecret || readOpSecret(`op://${OP_VAULT}/Tailscale OAuth/client_secret`);
+  const clientId = (process.env.TAILSCALE_OAUTH_CLIENT_ID || "").trim() || readOpSecret("op://Bot/Tailscale OAuth/client_id");
+  const clientSecret = (process.env.TAILSCALE_OAUTH_CLIENT_SECRET || "").trim() || readOpSecret("op://Bot/Tailscale OAuth/client_secret");
   if (!clientId || !clientSecret) {
     const detail = lastOpError ? ` (${lastOpError})` : "";
     throw new Error(
-      `Tailscale credentials not found. Set TAILSCALE_OAUTH_CLIENT_ID & TAILSCALE_OAUTH_CLIENT_SECRET (or TAILSCALE_API_KEY), or store them in 1Password op://${OP_VAULT}/Tailscale OAuth.${detail}`
+      `Tailscale OAuth credentials not found in 1Password Bot vault ('Tailscale OAuth': client_id / client_secret) or env.${detail}`
     );
   }
   return { clientId, clientSecret };
 }
 
 async function getAccessToken(forceRefresh = false) {
-  const hasEnvOAuth = Boolean(
-    (process.env.TAILSCALE_OAUTH_CLIENT_ID || "").trim() &&
-      (process.env.TAILSCALE_OAUTH_CLIENT_SECRET || "").trim()
-  );
-  const envApiKey = (process.env.TAILSCALE_API_KEY || "").trim();
-  if (!hasEnvOAuth && envApiKey) {
-    return envApiKey;
-  }
-
   const now = Date.now();
   if (!forceRefresh && tokenCache && tokenCache.expiresAt - now > 120_000) {
     return tokenCache.accessToken;
@@ -383,7 +371,7 @@ const TOOLS = [
   {
     name: "ts_device_get",
     description:
-      "Get full control-plane details and advertised/enabled routes for a single Tailscale device by hostname (e.g. 'mac-workstation', 'win-workstation', 'linux-server'), IP, nodeId, or numeric id.",
+      "Get full control-plane details and advertised/enabled routes for a single Tailscale device by hostname (e.g. 'pixel', 'win-host', 'mac-host'), IP, nodeId, or numeric id.",
     inputSchema: {
       type: "object",
       properties: {
@@ -992,7 +980,7 @@ async function handleRpcMessage(msg, useCl) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "tailscale-admin-control", version: "1.0.0" },
         instructions:
-          "Tailscale Sovereign Control MCP server unifying Control Plane API v2 (OAuth/API key env vars or optional 1Password CLI) and local Tailscale CLI (macOS/Linux/Windows).",
+          "Tailscale Sovereign Control MCP server unifying Control Plane API v2 (non-expiring OAuth via op) and local Tailscale CLI (macOS/Linux/Windows).",
       });
     } else if (msg.method === "ping") {
       reply({});

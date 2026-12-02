@@ -9,7 +9,6 @@ and bidirectionally syncs mirrored reports across Antigravity mesh peers.
 from __future__ import annotations
 
 import argparse
-import getpass
 import hashlib
 import json
 import os
@@ -85,30 +84,29 @@ END;
 """
 
 DOMAIN_KEYWORDS: Dict[str, List[str]] = {
-    "macos": ["macos", "macbook", "apple silicon", "darwin", "homebrew"],
-    "windows": ["windows 11", "windows", "powershell", "winget", "wsl"],
-    "linux": ["linux", "ubuntu", "debian", "arch", "systemd"],
-    "android": ["android", "pixel", "adb", "scrcpy", "mobile"],
+    "mac-host": ["mac-host", "macos", "macbook", "apple silicon", "darwin"],
+    "win-host": ["win-host", "legion-win", "windows 11", "windows", "rtx 5090"],
+    "pixel": ["pixel 10", "pixel", "android 17", "android-phone", "scrcpy"],
     "security": ["security", "malware", "telemetry", "firewall", "hardening", "yubikey", "1password", "passkey"],
-    "privacy": ["privacy", "ccpa", "cpra", "data broker", "deletion", "debt", "fcra", "fdcpa", "spam"],
+    "privacy": ["privacy", "ccpa", "cpra", "data broker", "deletion", "debt", "fdic", "fcra", "fdcpa", "spam"],
     "1password": ["1password", "passkey", "op-bot"],
     "yubikey": ["yubikey", "fido2", "webauthn"],
-    "cloudflare": ["cloudflare", "dns", "workers", "pages", "r2"],
-    "mesh": ["mesh", "tailscale", "remote desktop", "peer-mesh", "ssh"],
+    "cloudflare": ["cloudflare", "example.com", "dns", "workers"],
+    "mesh": ["mesh", "tailscale", "remote desktop", "peer-mesh", "sunshine", "moonlight", "rustdesk", "ssh"],
     "network": ["home network", "router", "unifi", "lan", "wifi", "wi-fi"],
-    "fitness": ["garmin", "strava", "endurance", "athlete", "biometrics"],
-    "messaging": ["beeper", "matrix", "rcs", "imessage", "slack", "email"],
-    "media": ["media", "jellyfin", "sonarr", "radarr", "prowlarr", "plex"],
-    "photos": ["google photos", "immich", "exif", "rclone"],
-    "browser": ["chrome", "chromium", "cdp", "devtools", "playwright"],
-    "display": ["oled", "monitor", "kvm", "240hz", "hdr", "display"],
-    "gaming": ["gaming", "benchmark", "gpu", "gamedev", "unity", "unreal"],
-    "audio": ["sonos", "spdif", "audio", "coreaudio", "bluetooth"],
-    "geospatial": ["lidar", "ecology", "gis", "geospatial", "mapping"],
-    "dictation": ["push-to-talk", "ptt", "dictation", "whisper", "voice"],
-    "performance": ["debloat", "startup", "optimization", "boot", "latency"],
-    "antigravity": ["antigravity", "cortex", "mcp", "plugin", "agent"],
-    "governance": ["foia", "public records", "compliance", "regulatory", "legal"],
+    "garmin": ["garmin", "strava", "fit ", "endurance", "athlete"],
+    "beeper": ["beeper", "matrix", "rcs", "imessage"],
+    "mediahub": ["mediahub", "qbittorrent", "transmission", "prowlarr", "jellyfin", "torrent"],
+    "google-photos": ["google photos", "immich", "exif", "rclone"],
+    "chrome": ["chrome 158", "chrome", "cdp", "devtools"],
+    "pg32ucdp": ["pg32ucdp", "oled", "kvm", "240hz", "hdr"],
+    "gaming": ["gaming", "benchmark", "175 w", "rtx hdr", "gamedev"],
+    "sonos": ["sonos", "beam", "beamlink", "spdif"],
+    "port-townsend": ["port townsend", "everything_pt", "ecology", "lidar", "unreal"],
+    "dictation": ["push-to-talk", "ptt", "dictation", "whisper"],
+    "debloat": ["debloat", "startup", "reinstall", "boot speedup", "bloat"],
+    "antigravity": ["antigravity", "cortex", "super-agency", "mcp"],
+    "government": ["login.gov", "unemployment", "wa benefits", "driver license", "vallecitos", "foia", "ipra"],
 }
 
 
@@ -126,6 +124,8 @@ def detect_host() -> str:
     except Exception:
         pass
     hn = socket.gethostname().split(".")[0].strip()
+    if hn.lower() in ("legion-win", "win-host"):
+        return "win-host"
     return hn or "local"
 
 
@@ -173,7 +173,7 @@ def classify_doc_type(filename: str, title: str) -> str:
     blob = f"{filename} {title}".lower()
     if any(k in blob for k in ("dossier", "forensic court", "debt forensics")):
         return "dossier"
-    if any(k in blob for k in ("catalog", "inventory", "registry", "index")):
+    if any(k in blob for k in ("catalog", "179_verified", "179 repos")):
         return "catalog"
     if any(k in blob for k in ("briefing", "executive_briefing")):
         return "briefing"
@@ -227,7 +227,7 @@ def _extract_prose_after(lines: List[str], start_idx: int, max_chars: int = 340)
             s = s.lstrip(">").strip()
             if not s or s.startswith("[!"):
                 continue
-        # Skip short metadata key-value header lines like "Date: 2026-11-26 | Host: workstation" or "**Date:** 2026-11-26"
+        # Skip short metadata key-value header lines like "Date: 2026-11-26 | Host: mac-host" or "**Date:** 2026-11-26"
         if (
             re.match(
                 r"^(?:\*{1,2}|_{1,2})?(?:Date|Generated|Updated|Host|Machine|Scope|Status|Author|Prepared|Version|Conversation|Target|System)(?:\s*:(?:\*{1,2}|_{1,2})?|(?:\*{1,2}|_{1,2})\s*:)",
@@ -602,7 +602,7 @@ def _remote_mirror_root(peer_meta: Dict[str, Any]) -> str:
     os_name = (peer_meta.get("os") or "").lower()
     is_win = os_name == "windows"
     is_linux = os_name == "linux"
-    user = peer_meta.get("user") or getpass.getuser()
+    user = peer_meta.get("user") or ("Mischa" if is_win else "mischa")
     if is_win:
         return f"C:\\Users\\{user}\\Documents\\Antigravity-Reports"
     if is_linux:
@@ -616,7 +616,9 @@ def _remote_python_bin(peer_meta: Dict[str, Any]) -> str:
     os_name = (peer_meta.get("os") or "").lower()
     if os_name == "windows":
         return "python"
-    return "python3"
+    if os_name == "linux":
+        return "python3"
+    return "/opt/homebrew/bin/python3"
 
 
 def _ps_quote(s: str) -> str:
@@ -790,14 +792,6 @@ def sync_mirrors_with_peers(
     return out
 
 
-def _expand_path(raw: str) -> Path:
-    expanded = os.path.expandvars(os.path.expanduser(raw))
-    if "${HOME}" in expanded or "$HOME" in expanded:
-        home = os.path.expanduser("~")
-        expanded = expanded.replace("${HOME}", home).replace("$HOME", home)
-    return Path(os.path.expanduser(expanded))
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Cortex Markdown Report & Artifact Indexer + Archive Mirror")
     parser.add_argument("--cortex-dir", default=str(CORTEX_DIR))
@@ -813,9 +807,9 @@ def main() -> int:
     parser.add_argument("--hash-subdir", metavar="SUBDIR", help="Output JSON map of mirror_path -> canonical LF sha256 under Antigravity-Reports/<SUBDIR>")
     args = parser.parse_args()
 
-    cdir = _expand_path(args.cortex_dir)
-    bdir = _expand_path(args.brain_dir)
-    mdir = _expand_path(args.mirror_dir)
+    cdir = Path(args.cortex_dir)
+    bdir = Path(args.brain_dir)
+    mdir = Path(args.mirror_dir)
 
     if args.ensure_peer_dir:
         (mdir / args.ensure_peer_dir).mkdir(parents=True, exist_ok=True)

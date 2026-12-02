@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Life OS SessionStart Hook (v2.1.0 — Cross-Platform macOS, Windows & Linux, <2s budget).
-Prints a compact P0/deadline snapshot into session context when life_os.db exists.
+Life OS SessionStart Hook (v1.0.0 — Cross-Platform macOS + Windows, <2s budget).
+Runs fast local delta check (Fastmail/Beeper/Keep) if stale >15 min and prints a
+compact P0/deadline snapshot into session context.
 """
 from __future__ import annotations
 

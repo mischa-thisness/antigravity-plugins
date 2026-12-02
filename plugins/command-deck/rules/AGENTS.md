@@ -1,0 +1,4 @@
+# Command Deck Auto-Skill & JIT Plugin Rules
+- **Natural-Language First**: Proactively read and execute matching installed `SKILL.md` skills from plain English without requiring `/skill` prefixes.
+- **Budget Rescue & JIT Plugins**: For context-evicted or disabled JIT plugins (`figma`, `google_maps_platform`, `firebase`, `unity`, `notion`, `stripe`, `vercel-plugin`, `google-cloud-developer`, `scientific-literature`, `science-overview`, `gemini-api`, `google-developer-knowledge`), follow `[Command Deck Auto-Router]` / `[Command Deck JIT Plugin Loader]` cues — read on-disk `SKILL.md` directly for guidance (0 toggle), or use `command-deck/scripts/jit_plugins.py run <plugin> --prompt "..."` for live MCP API calls (atomically enables and auto-disables).
+- **Client-Only Modes**: Only ask Mischa to type harness-only commands (`/compact`, `/btw`, `/goal`, `/boost`, `/teamwork`, `/schedule`).

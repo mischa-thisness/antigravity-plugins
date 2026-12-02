@@ -17,18 +17,11 @@ import time
 from pathlib import Path
 
 IS_WINDOWS = os.name == "nt"
-BRIDGE_DIR = Path(os.environ.get("ANTIGRAVITY_BRIDGE_DIR", str(Path.home() / ".config" / "antigravity-bridge")))
+BRIDGE_DIR = Path.home() / ".config" / "antigravity-bridge"
 LOG_FILE = BRIDGE_DIR / "supervisor.log"
 PID_FILE = BRIDGE_DIR / "supervisor.pid"
 CF_TOKEN_FILE = BRIDGE_DIR / "cf_tunnel_token"
-MCP_HOST = os.environ.get("ANTIGRAVITY_MCP_HOST", "127.0.0.1").strip() or "127.0.0.1"
-MCP_PORT = os.environ.get("ANTIGRAVITY_MCP_PORT", "18791").strip() or "18791"
-_LOCAL_MCP_SCRIPT = Path(__file__).resolve().parent / "antigravity_mcp.py"
-MCP_SCRIPT = (
-    _LOCAL_MCP_SCRIPT
-    if _LOCAL_MCP_SCRIPT.exists()
-    else (Path.home() / ".gemini" / "config" / "plugins" / "grokbot-bridge" / "scripts" / "antigravity_mcp.py")
-)
+MCP_SCRIPT = Path.home() / ".gemini" / "config" / "plugins" / "grokbot-bridge" / "scripts" / "antigravity_mcp.py"
 
 
 def _log(msg: str) -> None:
@@ -87,14 +80,14 @@ def main() -> int:
                 env = os.environ.copy()
                 env["PYTHONUTF8"] = "1"
                 mcp_proc = subprocess.Popen(
-                    [_python_console(), str(MCP_SCRIPT), "--http", "--host", MCP_HOST, "--port", MCP_PORT],
+                    [_python_console(), str(MCP_SCRIPT), "--http", "--host", "127.0.0.1", "--port", "18791"],
                     stdout=mcp_log,
                     stderr=mcp_log,
                     stdin=subprocess.DEVNULL,
                     env=env,
                     **_no_win(),
                 )
-                _log(f"Started antigravity_mcp (pid={mcp_proc.pid}) on {MCP_HOST}:{MCP_PORT}")
+                _log(f"Started antigravity_mcp (pid={mcp_proc.pid}) on 127.0.0.1:18791")
 
             # 2. Ensure cloudflared tunnel is running (if token file exists)
             if CF_TOKEN_FILE.exists():

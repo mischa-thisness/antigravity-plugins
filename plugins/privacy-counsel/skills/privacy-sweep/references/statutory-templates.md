@@ -115,7 +115,7 @@ Sincerely,
 
 ## Template F: Non-Account / Public-Monitoring & Scraping Data Deletion Follow-Up (`Cal. Civ. Code § 1798.105`)
 
-*Use when a vendor replies "we found no registered user account for your email" even though their automated public-monitoring, scraping, or alerting system previously processed or emailed your identifier (e.g., automated code-scanning or public-record alert services).*
+*Use when a vendor replies "we found no registered user account for your email" even though their automated public-monitoring, scraping, or alerting system previously processed or emailed your identifier (e.g., GitGuardian Good Samaritan public-commit alerts).*
 
 **Subject:** Re: `[ORIGINAL SUBJECT]` — Deletion from Public Monitoring, Scraping & Alerting Records (`[TICKET REF]`)
 

@@ -1,14 +1,14 @@
 ---
 name: pixel-control
-description: Sovereign full remote control of an Android / Google Pixel device over USB, Home Wi-Fi, and Tailscale WAN from macOS, Windows, and Linux using the 3-tier execution ladder (Tasker HTTP :1821 / Termux SSH :8022 / ADB -> Mobilerun Portal HTTP :8080 (WS :8081) / android-cli / mobile-mcp -> Set-of-Mark vision & scrcpy H.264 flicker-free on macOS or AV1 D3D11/NVDEC on Windows).
+description: Sovereign full remote control of your Google Pixel 10 Pro XL (Android 17, serial <device-serial>) over USB, Home Wi-Fi, and Tailscale WAN from mac-host (macOS), win-host (Windows), and Linux using the 3-tier execution ladder (Tasker HTTP :1821 / Termux SSH :8022 / ADB -> Mobilerun Portal HTTP :8080 (WS :8081) / android-cli / mobile-mcp -> Set-of-Mark vision & scrcpy v5.0.1 H.264 flicker-free on macOS or AV1 D3D11/NVDEC on Windows).
 ---
 
-# Android / Pixel Sovereign Control Playbook
+# Pixel 10 Pro XL Sovereign Control Playbook
 
 ## 3-Tier Execution Ladder (Always Escalate Lowest-Latency First)
 
 1. **Tier 0 — Deterministic Zero-UI (10–80 ms, survives ADB disconnect):**
-   - Notifications: `pixel_notifications`
+   - Notifications (unredacted per your explicit posture): `pixel_notifications`
    - SMS read/send: `pixel_sms_list`, `pixel_sms_send` (uses Tasker `:1821` or Termux:API over SSH `:8022` — never raw `adb content://sms`)
    - Clipboard: `pixel_clipboard`
    - App deep links & radios: `pixel_launch` (`am start`, shell-escaped; supports `display_id` for both URIs and packages), `pixel_system_toggle` (`wifi`, `bluetooth`, `media_*`, `dnd`, `brightness`, `hotspot`)
@@ -19,8 +19,8 @@ description: Sovereign full remote control of an Android / Google Pixel device o
    - Pass `expected_package` to `pixel_input` when doing sensitive coordinate taps to defeat TOCTOU popup rebinding.
 3. **Tier 2 — Built-In Set-of-Mark Vision & Platform-Optimal Mirroring:**
    - For WebViews, Flutter canvases, or unlabeled icons: `pixel_screen_capture(annotate=true)` -> inspect PNG visually -> `pixel_screen_capture(resolve_string="tap #N")` -> `pixel_input`. When `annotate=false` and `android-cli` is unavailable, automatically falls back to `adb exec-out screencap -p`.
-   - For interactive human mirroring: `pixel_scrcpy_launch(mode="flex_display")` (automatically selects **`codec="h264"` + `--hwdec=disabled --render-driver=opengl` on macOS** to avoid AppleAVD/Metal flicker on high-refresh DSC displays, **`codec="av1"` with native D3D11/NVDEC on Windows**, and **`codec="h264"` with native SDL rendering on Linux**). Also supports `full_mirror`, `wan_5g`, `camera`, and `audio_beam`.
+   - For interactive human mirroring on your `PG32UCDP` OLED: `pixel_scrcpy_launch(mode="flex_display")` (automatically selects **`codec="h264"` + `--hwdec=disabled --render-driver=opengl` on macOS** to avoid `AppleAVD`/Metal full-screen green flicker on the 240Hz OLED, **`codec="av1"` with native D3D11/NVDEC on Windows `win-host`**, and **`codec="h264"` with native SDL rendering on Linux**). Also supports `full_mirror`, `wan_5g`, `camera`, and `audio_beam`.
 
 ## Public-Wi-Fi Safety & Audio Hygiene
 - Keep `adb tcpip 5555` OFF on untrusted public Wi-Fi (`pixel_device_control(action="lockdown_usb")`); rely on Tailscale-bound Termux `sshd` (`:8022`), Tasker HTTP (`:1821`), and Mobilerun Portal HTTP (`:8080`, WS `:8081`).
-- On macOS, keep microphone input pinned to a non-Bluetooth mic (`studio_mic_name` in `config.json`) during Bluetooth audio handoff (`pixel_airpods_handoff(direction="to_mac")` handles this on macOS — from Windows/Linux delegate `to_mac` to your macOS peer via `peer_ask` using `PIXEL_MAC_PEER`; `direction="to_pixel"` runs directly from Windows, Linux, and macOS via Tasker).
+- Keep macOS audio input pinned to `MacBook Pro Microphone` whenever `WH-1000XM4` or `AirPods Pro` are active on Mac (`pixel_airpods_handoff(direction="to_mac")` handles this automatically on `mac-host` — from Windows/Linux delegate `to_mac` to `mac-host` via `peer_ask`; `direction="to_pixel"` runs directly from Windows, Linux, and macOS via Tasker).

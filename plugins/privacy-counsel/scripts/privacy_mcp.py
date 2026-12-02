@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Sovereign Privacy Sweep, Spam Hygiene, Account Erasure, OSINT Diff, Data-Sharing &
-Debt-Collector Statutory Enforcement MCP Ledger Server + Interactive MCP App (v3.0.0).
+Sovereign Privacy Sweep, Spam Hygiene, Account Erasure, OSINT Diff, Data-Sharing,
+Debt-Collector Statutory Enforcement & 1Password Credential Hygiene MCP Ledger Server + Interactive MCP App (v3.1.0).
 
 100% Portable & Shareable (Python 3.9+ stdlib only, zero external dependencies):
 - Data directory defaults to $PRIVACY_COUNSEL_DATA_DIR or ~/.gemini/cortex.
-- Non-destructive migrations preserve all v1/v2 rows in privacy_cases.db.
+- Non-destructive migrations preserve all v1/v2/v3 rows in privacy_cases.db.
 - Auto-seeds 140+ data broker & umbrella rows from datasets/broker_umbrellas.json.
+- Tracks 1Password logins, accounts without passwords, rotation queues (P0/P1/weak/breached), and passkey readiness (ZERO plaintext secrets stored).
 - Serves SEP-1865 interactive MCP App UI at ui://privacy-counsel/app.html via open_privacy_hub.
 """
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
-SERVER_VERSION = "3.0.0"
+SERVER_VERSION = "3.1.0"
 APP_URI = "ui://privacy-counsel/app.html"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -294,8 +295,30 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
         {
             "tosdr_grade": "TEXT NOT NULL DEFAULT ''",
             "last_verified_at": "TEXT NOT NULL DEFAULT ''",
+            "in_1password": "INTEGER NOT NULL DEFAULT 0",
+            "op_item_id": "TEXT NOT NULL DEFAULT ''",
+            "op_vault": "TEXT NOT NULL DEFAULT ''",
+            "op_title": "TEXT NOT NULL DEFAULT ''",
+            "op_url": "TEXT NOT NULL DEFAULT ''",
+            "has_password": "INTEGER NOT NULL DEFAULT 0",
+            "auth_method": "TEXT NOT NULL DEFAULT 'unknown'",
+            "password_strength": "TEXT NOT NULL DEFAULT ''",
+            "is_reused_password": "INTEGER NOT NULL DEFAULT 0",
+            "has_totp": "INTEGER NOT NULL DEFAULT 0",
+            "has_passkey": "INTEGER NOT NULL DEFAULT 0",
+            "passkey_supported": "TEXT NOT NULL DEFAULT 'unknown'",
+            "passkey_setup_url": "TEXT NOT NULL DEFAULT ''",
+            "rotation_status": "TEXT NOT NULL DEFAULT 'none'",
+            "rotation_reason": "TEXT NOT NULL DEFAULT ''",
+            "rotated_at": "TEXT NOT NULL DEFAULT ''",
+            "hibp_breached": "INTEGER NOT NULL DEFAULT 0",
+            "op_tags": "TEXT NOT NULL DEFAULT ''",
+            "op_synced_at": "TEXT NOT NULL DEFAULT ''",
+            "op_item_updated_at": "TEXT NOT NULL DEFAULT ''",
         },
     )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_account_op_item_id ON account_inventory(op_item_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_account_hygiene ON account_inventory(in_1password, rotation_status, auth_method)")
 
     legacy_rows = conn.execute(
         "SELECT id, sent_date FROM ccpa_cases WHERE ack_deadline_10bd = '' AND sent_date != ''"
@@ -373,6 +396,19 @@ OSINT_STATUSES = ["active", "removed", "new", "reappeared", "false_positive", "r
 DEBT_STATUSES = [
     "evidence_gathering", "validation_sent", "cra_disputed",
     "cfpb_filed", "attorney_review", "resolved", "monitoring",
+]
+
+AUTH_METHODS = [
+    "password", "passkey", "passkey+password", "sso",
+    "missing_password", "not_in_1p", "archived_1p", "unknown",
+]
+
+ROTATION_STATUSES = [
+    "rotate_p0", "rotate_p1", "weak", "breached", "rotated", "ok", "none",
+]
+
+PASSKEY_SUPPORT_STATUSES = [
+    "saved", "available", "mfa_only", "sso_inherited", "no", "unknown",
 ]
 
 
@@ -458,6 +494,76 @@ def build_summary(conn: sqlite3.Connection, today: str) -> Dict[str, Any]:
                 "SELECT COUNT(*) FROM debt_collector_cases WHERE is_time_barred = 1"
             ).fetchone()[0],
             "by_status": group_counts("SELECT status, COUNT(*) FROM debt_collector_cases GROUP BY status"),
+        },
+        "pillar_7_password_and_1p_hygiene": {
+            "total_in_1password": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1"
+            ).fetchone()[0],
+            "with_password": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND has_password = 1"
+            ).fetchone()[0],
+            "passwordless_passkey_or_sso": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND auth_method IN ('passkey','sso')"
+            ).fetchone()[0],
+            "in_1p_missing_password": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND auth_method = 'missing_password'"
+            ).fetchone()[0],
+            "not_in_1password_active": conn.execute(
+                """
+                SELECT COUNT(*) FROM account_inventory
+                WHERE in_1password = 0 AND auth_method = 'not_in_1p'
+                  AND deletion_status NOT IN ('deleted','archived_in_1p')
+                  AND domain != '' AND domain != '.' AND instr(domain, '.') > 0
+                """
+            ).fetchone()[0],
+            "not_in_1password_email_noise": conn.execute(
+                """
+                SELECT COUNT(*) FROM account_inventory
+                WHERE in_1password = 0 AND auth_method = 'not_in_1p'
+                  AND deletion_status NOT IN ('deleted','archived_in_1p')
+                  AND (domain = '' OR domain = '.' OR instr(domain, '.') = 0)
+                """
+            ).fetchone()[0],
+            "archived_or_removed_1p": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE auth_method = 'archived_1p'"
+            ).fetchone()[0],
+            "needs_rotation_total": conn.execute(
+                """
+                SELECT COUNT(*) FROM account_inventory
+                WHERE rotation_status IN ('rotate_p0','rotate_p1','weak','breached')
+                  AND deletion_status NOT IN ('deleted','archived_in_1p')
+                """
+            ).fetchone()[0],
+            "rotate_p0": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE rotation_status = 'rotate_p0' AND deletion_status NOT IN ('deleted','archived_in_1p')"
+            ).fetchone()[0],
+            "rotate_p1": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE rotation_status = 'rotate_p1' AND deletion_status NOT IN ('deleted','archived_in_1p')"
+            ).fetchone()[0],
+            "weak_or_breached": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE rotation_status IN ('weak','breached') AND deletion_status NOT IN ('deleted','archived_in_1p')"
+            ).fetchone()[0],
+            "reused_passwords": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND is_reused_password = 1"
+            ).fetchone()[0],
+            "rotated_done": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE rotation_status = 'rotated'"
+            ).fetchone()[0],
+            "has_passkey": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND has_passkey = 1"
+            ).fetchone()[0],
+            "passkey_available": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND has_passkey = 0 AND passkey_supported IN ('available','mfa_only')"
+            ).fetchone()[0],
+            "has_totp": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND has_totp = 1"
+            ).fetchone()[0],
+            "hibp_breached_active": conn.execute(
+                "SELECT COUNT(*) FROM account_inventory WHERE hibp_breached = 1 AND deletion_status NOT IN ('deleted','archived_in_1p')"
+            ).fetchone()[0],
+            "by_auth_method": group_counts("SELECT auth_method, COUNT(*) FROM account_inventory GROUP BY auth_method"),
+            "by_rotation_status": group_counts("SELECT rotation_status, COUNT(*) FROM account_inventory GROUP BY rotation_status"),
+            "last_op_sync": conn.execute("SELECT COALESCE(MAX(op_synced_at), '') FROM account_inventory").fetchone()[0] or "",
         },
     }
 
@@ -567,7 +673,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "account_upsert",
-        "description": "Add or update a discovered online account in account_inventory with JDM/JGMD/ToS;DR metadata and blast-radius flags.",
+        "description": "Add or update a discovered online account in account_inventory with JDM/JGMD/ToS;DR, 1Password login, rotation, and passkey metadata (ZERO secrets).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -591,6 +697,14 @@ TOOLS: List[Dict[str, Any]] = [
                 "alias_to_burn": {"type": "string", "default": ""},
                 "thread_id": {"type": "string", "default": ""},
                 "notes": {"type": "string", "default": ""},
+                "in_1password": {"type": "boolean"},
+                "has_password": {"type": "boolean"},
+                "auth_method": {"type": "string", "enum": AUTH_METHODS},
+                "has_passkey": {"type": "boolean"},
+                "passkey_supported": {"type": "string", "enum": PASSKEY_SUPPORT_STATUSES},
+                "rotation_status": {"type": "string", "enum": ROTATION_STATUSES},
+                "rotation_reason": {"type": "string"},
+                "hibp_breached": {"type": "boolean"},
             },
             "required": ["service_name"],
         },
@@ -598,13 +712,22 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "account_list",
-        "description": "List discovered accounts filtered by user_decision, deletion_status, or jdm_difficulty.",
+        "description": "List discovered accounts filtered by user_decision, deletion_status, jdm_difficulty, 1Password presence, password presence, auth_method, rotation_status ('needs_rotation' for all P0/P1/weak/breached), passkey status, or substring query.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "user_decision": {"type": "string"},
                 "deletion_status": {"type": "string"},
                 "jdm_difficulty": {"type": "string"},
+                "in_1password": {"type": "boolean"},
+                "has_password": {"type": "boolean"},
+                "auth_method": {"type": "string"},
+                "rotation_status": {"type": "string", "description": "One of rotate_p0, rotate_p1, weak, breached, rotated, ok, none, or 'needs_rotation'."},
+                "passkey_supported": {"type": "string"},
+                "has_passkey": {"type": "boolean"},
+                "exclude_deleted": {"type": "boolean", "default": False},
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "default": 200},
             },
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
@@ -624,8 +747,51 @@ TOOLS: List[Dict[str, Any]] = [
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
+        "name": "account_update_security",
+        "description": "Update password rotation status (flag rotate_p0/rotate_p1/weak, mark rotated or ok), rotation reason, passkey enrollment, or password presence for one or more accounts (ZERO secrets stored).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "service_name": {"type": "string", "description": "Single service_name to update (alternative to services list)."},
+                "services": {"type": "array", "items": {"type": "string"}, "description": "One or more service_name values to update."},
+                "rotation_status": {"type": "string", "enum": ROTATION_STATUSES},
+                "rotation_reason": {"type": "string"},
+                "has_passkey": {"type": "boolean"},
+                "passkey_supported": {"type": "string", "enum": PASSKEY_SUPPORT_STATUSES},
+                "has_password": {"type": "boolean"},
+                "auth_method": {"type": "string", "enum": AUTH_METHODS},
+                "notes": {"type": "string", "description": "Optional note to append."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "sync_1password_audit",
+        "description": "Run a live metadata-only 1Password audit sync into account_inventory (tracks every 1P login, accounts without passwords, reused/weak/P0/P1 rotation flags, TOTP, SSO, and Passkey readiness — ZERO plaintext secrets stored). Defaults to quota-safe 'incremental' mode (1 op item list call + deep-inspect only new/modified items); supports auth_mode='desktop' to use 1Password Desktop App Integration (Windows Hello / Touch ID) and bypass Service Account daily limits.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "vault": {"type": "string", "default": "Bot"},
+                "mode": {
+                    "type": "string",
+                    "enum": ["incremental", "fast", "full"],
+                    "default": "incremental",
+                    "description": "incremental (default, 1 list call + deep-inspect changed/new items only), fast (1 list call only), or full (deep-inspect all items; quota-guarded on Service Account, unlimited in desktop mode).",
+                },
+                "auth_mode": {
+                    "type": "string",
+                    "enum": ["service_account", "desktop"],
+                    "default": "service_account",
+                    "description": "service_account (headless Bot token) or desktop (Option A: local 1Password Desktop App Integration via Windows Hello / Touch ID, zero Service Account quota used).",
+                },
+                "op_bin": {"type": "string", "default": ""},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
         "name": "privacy_dashboard_summary",
-        "description": "Executive 6-pillar telemetry across CCPA/DROP, Spam/CAN-SPAM, Accounts, 140+ Broker Umbrellas, Data-Sharing/OSINT, and Debt Collectors.",
+        "description": "Executive 7-pillar telemetry across CCPA/DROP, Spam/CAN-SPAM, Accounts, 140+ Broker Umbrellas, Data-Sharing/OSINT, Debt Collectors, and 1Password / Credential Hygiene.",
         "inputSchema": {"type": "object", "properties": {}},
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
@@ -729,7 +895,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "debt_case_upsert",
         "description": (
             "Create or update a credit debt collector evidence & statutory enforcement case (FDCPA 15 U.S.C. § 1692, "
-            "Reg F 12 CFR Part 1006, FCRA § 1681s-2(b)/§ 1681n, CA Rosenthal/CCRAA, and state UDAP/licensing laws). "
+            "Reg F 12 CFR Part 1006, FCRA § 1681s-2(b)/§ 1681n, NM UPA NMSA 57-12, CA Rosenthal/CCRAA). "
             "Auto-computes 30-day FCRA CRA dispute deadline and 1-year FDCPA SOL cutoff."
         ),
         "inputSchema": {
@@ -771,7 +937,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "open_privacy_hub",
-        "description": "Open the interactive Sovereign Privacy Command Center v3.0 MCP App (side panel or sidebar) showing live CCPA cases, 140+ broker umbrellas, account inventory, data-sharing risks, OSINT diffs, and debt-collector cases.",
+        "description": "Open the interactive Sovereign Privacy Command Center v3.1 MCP App (side panel or sidebar) showing live CCPA cases, 140+ broker umbrellas, account inventory, 1Password login/rotation/passkey hygiene, data-sharing risks, OSINT diffs, and debt-collector cases.",
         "inputSchema": {"type": "object", "properties": {}},
         "_meta": {
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
@@ -899,6 +1065,10 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
                     "critical_sharing_leaks": conn.execute("SELECT COUNT(*) FROM data_sharing_edges WHERE status = 'active' AND risk_level = 'critical'").fetchone()[0],
                     "osint_reappeared_alerts": conn.execute("SELECT COUNT(*) FROM osint_snapshots WHERE status = 'reappeared'").fetchone()[0],
                     "debt_cases_open": conn.execute("SELECT COUNT(*) FROM debt_collector_cases WHERE status != 'resolved'").fetchone()[0],
+                    "passwords_rotate_p0": conn.execute("SELECT COUNT(*) FROM account_inventory WHERE rotation_status = 'rotate_p0' AND deletion_status NOT IN ('deleted','archived_in_1p')").fetchone()[0],
+                    "passwords_rotate_p1": conn.execute("SELECT COUNT(*) FROM account_inventory WHERE rotation_status = 'rotate_p1' AND deletion_status NOT IN ('deleted','archived_in_1p')").fetchone()[0],
+                    "in_1p_missing_password": conn.execute("SELECT COUNT(*) FROM account_inventory WHERE in_1password = 1 AND auth_method = 'missing_password'").fetchone()[0],
+                    "accounts_not_in_1password_active": conn.execute("SELECT COUNT(*) FROM account_inventory WHERE in_1password = 0 AND auth_method = 'not_in_1p' AND deletion_status NOT IN ('deleted','archived_in_1p') AND domain != '' AND domain != '.' AND instr(domain, '.') > 0").fetchone()[0],
                 },
             }
         )
@@ -992,6 +1162,16 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
         elif not dl_45 and existing:
             dl_45 = existing["deadline_45d"]
 
+        in_1p = int(bool(args["in_1password"])) if "in_1password" in args else (existing["in_1password"] if existing else 0)
+        has_pw = int(bool(args["has_password"])) if "has_password" in args else (existing["has_password"] if existing else 0)
+        has_pk = int(bool(args["has_passkey"])) if "has_passkey" in args else (existing["has_passkey"] if existing else 0)
+        hibp_b = int(bool(args["hibp_breached"])) if "hibp_breached" in args else (existing["hibp_breached"] if existing else 0)
+        auth_m = pick_a("auth_method", "not_in_1p" if not in_1p else ("password" if has_pw else "unknown"))
+        pk_sup = pick_a("passkey_supported", "saved" if has_pk else "unknown")
+        rot_st = pick_a("rotation_status", "none")
+        rot_rs = pick_a("rotation_reason")
+        rot_at = (today if rot_st == "rotated" and (not existing or existing["rotation_status"] != "rotated") else (existing["rotated_at"] if existing else ""))
+
         conn.execute(
             """
             INSERT INTO account_inventory(
@@ -999,9 +1179,11 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
                 oauth_provider, sso_dependents, has_financial_or_tax_data,
                 jdm_difficulty, jdm_delete_url, jgmd_export_url, dpo_email,
                 user_decision, deletion_status, grace_period_end, deadline_45d,
-                alias_to_burn, thread_id, notes, updated_at, tosdr_grade
+                alias_to_burn, thread_id, notes, updated_at, tosdr_grade,
+                in_1password, has_password, auth_method, has_passkey, passkey_supported,
+                rotation_status, rotation_reason, rotated_at, hibp_breached
             )
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(service_name) DO UPDATE SET
                 domain=excluded.domain, account_email=excluded.account_email,
                 username=excluded.username, discovery_sources=excluded.discovery_sources,
@@ -1012,7 +1194,12 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
                 user_decision=excluded.user_decision, deletion_status=excluded.deletion_status,
                 grace_period_end=excluded.grace_period_end, deadline_45d=excluded.deadline_45d,
                 alias_to_burn=excluded.alias_to_burn, thread_id=excluded.thread_id,
-                notes=excluded.notes, updated_at=excluded.updated_at, tosdr_grade=excluded.tosdr_grade
+                notes=excluded.notes, updated_at=excluded.updated_at, tosdr_grade=excluded.tosdr_grade,
+                in_1password=excluded.in_1password, has_password=excluded.has_password,
+                auth_method=excluded.auth_method, has_passkey=excluded.has_passkey,
+                passkey_supported=excluded.passkey_supported, rotation_status=excluded.rotation_status,
+                rotation_reason=excluded.rotation_reason, rotated_at=excluded.rotated_at,
+                hibp_breached=excluded.hibp_breached
             """,
             (
                 service, pick_a("domain").lower(), pick_a("account_email"), pick_a("username"),
@@ -1021,6 +1208,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
                 pick_a("dpo_email"), pick_a("user_decision", "unreviewed"), del_status,
                 pick_a("grace_period_end"), dl_45, pick_a("alias_to_burn"), pick_a("thread_id"),
                 pick_a("notes"), now_ts, pick_a("tosdr_grade"),
+                in_1p, has_pw, auth_m, has_pk, pk_sup, rot_st, rot_rs, rot_at, hibp_b,
             ),
         )
         conn.commit()
@@ -1028,14 +1216,45 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
 
     if name == "account_list":
         clauses, params = [], []
-        for col in ("user_decision", "deletion_status", "jdm_difficulty"):
+        for col in ("user_decision", "deletion_status", "jdm_difficulty", "auth_method", "passkey_supported"):
             val = (args.get(col) or "").strip()
             if val:
                 clauses.append(f"{col} = ?")
                 params.append(val)
+        rot = (args.get("rotation_status") or "").strip()
+        if rot == "needs_rotation":
+            clauses.append("rotation_status IN ('rotate_p0','rotate_p1','weak','breached')")
+        elif rot:
+            clauses.append("rotation_status = ?")
+            params.append(rot)
+        for bcol in ("in_1password", "has_password", "has_passkey"):
+            if bcol in args and args[bcol] is not None:
+                clauses.append(f"{bcol} = ?")
+                params.append(1 if args[bcol] else 0)
+        if args.get("exclude_deleted"):
+            clauses.append("deletion_status NOT IN ('deleted','archived_in_1p')")
+        q = (args.get("query") or "").strip()
+        if q:
+            like = f"%{q}%"
+            clauses.append("(service_name LIKE ? OR domain LIKE ? OR op_title LIKE ? OR account_email LIKE ? OR rotation_reason LIKE ? OR notes LIKE ?)")
+            params.extend([like, like, like, like, like, like])
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = [dict(r) for r in conn.execute(f"SELECT * FROM account_inventory {where} ORDER BY user_decision ASC, jdm_difficulty ASC, service_name ASC", params).fetchall()]
-        return _text_result(rows)
+        limit = max(1, min(int(args.get("limit") or 200), 1000))
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT * FROM account_inventory {where}
+                ORDER BY
+                    CASE rotation_status WHEN 'rotate_p0' THEN 1 WHEN 'breached' THEN 2 WHEN 'rotate_p1' THEN 3 WHEN 'weak' THEN 4 ELSE 5 END,
+                    in_1password DESC,
+                    service_name ASC
+                LIMIT ?
+                """,
+                params + [limit],
+            ).fetchall()
+        ]
+        return _text_result({"count": len(rows), "accounts": rows})
 
     if name == "account_select_for_deletion":
         services = [str(s).strip() for s in (args.get("services") or []) if str(s).strip()]
@@ -1057,6 +1276,77 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
             updated.append(svc)
         conn.commit()
         return _text_result({"decision_applied": decision, "updated_services": updated, "not_found": not_found, "blast_radius_warnings": warnings})
+
+    if name == "account_update_security":
+        raw_services = list(args.get("services") or [])
+        if args.get("service_name"):
+            raw_services.append(args["service_name"])
+        services = [str(s).strip() for s in raw_services if str(s).strip()]
+        if not services:
+            raise ValueError("Provide service_name or services array.")
+        extra_notes = (args.get("notes") or "").strip()
+        updated_rows, not_found = [], []
+        for svc in services:
+            row = conn.execute(
+                "SELECT * FROM account_inventory WHERE service_name = ? OR op_title = ?",
+                (svc, svc),
+            ).fetchone()
+            if not row:
+                not_found.append(svc)
+                continue
+            rot_status = args.get("rotation_status") if args.get("rotation_status") is not None else row["rotation_status"]
+            rot_reason = args.get("rotation_reason") if args.get("rotation_reason") is not None else row["rotation_reason"]
+            rot_at = today if rot_status == "rotated" else row["rotated_at"]
+            has_pk = int(bool(args["has_passkey"])) if "has_passkey" in args and args["has_passkey"] is not None else row["has_passkey"]
+            has_pw = int(bool(args["has_password"])) if "has_password" in args and args["has_password"] is not None else row["has_password"]
+            pk_sup = args.get("passkey_supported") if args.get("passkey_supported") is not None else ("saved" if has_pk else row["passkey_supported"])
+            auth_m = args.get("auth_method") if args.get("auth_method") is not None else row["auth_method"]
+            if has_pk and auth_m in ("password", "missing_password", "unknown"):
+                auth_m = "passkey+password" if has_pw else "passkey"
+            new_notes = f"{row['notes']} | {extra_notes}".strip(" |") if extra_notes else row["notes"]
+            conn.execute(
+                """
+                UPDATE account_inventory
+                SET rotation_status = ?, rotation_reason = ?, rotated_at = ?,
+                    has_passkey = ?, passkey_supported = ?, has_password = ?,
+                    auth_method = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (rot_status, rot_reason, rot_at, has_pk, pk_sup, has_pw, auth_m, new_notes, now_ts, row["id"]),
+            )
+            updated_rows.append(dict(conn.execute("SELECT * FROM account_inventory WHERE id = ?", (row["id"],)).fetchone()))
+        conn.commit()
+        return _text_result({
+            "updated_count": len(updated_rows),
+            "not_found": not_found,
+            "updated": updated_rows,
+            "hygiene_summary": build_summary(conn, today)["pillar_7_password_and_1p_hygiene"],
+        })
+
+    if name == "sync_1password_audit":
+        if str(SCRIPT_DIR) not in sys.path:
+            sys.path.insert(0, str(SCRIPT_DIR))
+        import privacy_importer  # type: ignore
+
+        vault = (args.get("vault") or "Bot").strip() or None
+        op_bin = (args.get("op_bin") or "").strip() or None
+        mode = (args.get("mode") or "incremental").strip().lower()
+        if mode not in ("incremental", "fast", "full"):
+            mode = "incremental"
+        auth_mode = (args.get("auth_mode") or "service_account").strip().lower()
+        if auth_mode not in ("service_account", "desktop"):
+            auth_mode = "service_account"
+        sync_res = privacy_importer.import_1password(
+            conn,
+            op_bin=op_bin,
+            vault=vault,
+            mode=mode,
+            auth_mode=auth_mode,
+        )
+        return _text_result({
+            "sync_result": sync_res,
+            "hygiene_summary": build_summary(conn, today)["pillar_7_password_and_1p_hygiene"],
+        })
 
     if name == "privacy_dashboard_summary":
         return _text_result(build_summary(conn, today))
@@ -1347,12 +1637,45 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
 
     if name == "open_privacy_hub":
         summary = build_summary(conn, today)
+
+        def _compact(row: sqlite3.Row, keep_keys: tuple = ()) -> Dict[str, Any]:
+            d = dict(row)
+            return {
+                k: v for k, v in d.items()
+                if k in keep_keys or (v is not None and v != "" and v != 0 and v != "none" and v != "unknown")
+            }
+
+        raw_accounts = [
+            _compact(r, ("id", "service_name", "user_decision", "deletion_status", "auth_method", "rotation_status"))
+            for r in conn.execute(
+                """
+                SELECT
+                    id, service_name, domain, account_email, username, discovery_sources,
+                    oauth_provider, sso_dependents, has_financial_or_tax_data,
+                    jdm_difficulty, jdm_delete_url, jgmd_export_url, dpo_email,
+                    user_decision, deletion_status, grace_period_end, deadline_45d,
+                    alias_to_burn, tosdr_grade,
+                    in_1password, op_item_id, op_vault, op_title, op_url,
+                    has_password, auth_method, password_strength, is_reused_password,
+                    has_totp, has_passkey, passkey_supported, passkey_setup_url,
+                    rotation_status, rotation_reason, rotated_at, hibp_breached,
+                    op_tags,
+                    CASE WHEN length(notes) > 220 THEN substr(notes, 1, 217) || '...' ELSE notes END AS notes
+                FROM account_inventory
+                ORDER BY
+                    CASE rotation_status WHEN 'rotate_p0' THEN 1 WHEN 'breached' THEN 2 WHEN 'rotate_p1' THEN 3 WHEN 'weak' THEN 4 ELSE 5 END,
+                    CASE user_decision WHEN 'delete_selected' THEN 1 WHEN 'export_first' THEN 2 WHEN 'unreviewed' THEN 3 ELSE 4 END,
+                    service_name ASC
+                LIMIT 1500
+                """
+            ).fetchall()
+        ]
         snap = {
             "summary": summary,
             "unified_cascade_umbrellas": sorted(UNIFIED_CASCADE_UMBRELLAS),
             "urgent_cases": [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed') ORDER BY deadline_45d ASC LIMIT 40").fetchall()],
-            "brokers": [dict(r) for r in conn.execute("SELECT * FROM broker_registry ORDER BY CASE priority WHEN 'crucial' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, parent_umbrella ASC, name ASC").fetchall()],
-            "accounts": [dict(r) for r in conn.execute("SELECT * FROM account_inventory ORDER BY CASE user_decision WHEN 'delete_selected' THEN 1 WHEN 'export_first' THEN 2 WHEN 'unreviewed' THEN 3 ELSE 4 END, service_name ASC LIMIT 1000").fetchall()],
+            "brokers": [_compact(r, ("id", "name", "status", "priority", "parent_umbrella")) for r in conn.execute("SELECT * FROM broker_registry ORDER BY CASE priority WHEN 'crucial' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, parent_umbrella ASC, name ASC").fetchall()],
+            "accounts": raw_accounts,
             "sharing": [dict(r) for r in conn.execute("SELECT * FROM data_sharing_edges ORDER BY CASE risk_level WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, updated_at DESC LIMIT 100").fetchall()],
             "osint": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots ORDER BY last_seen DESC LIMIT 100").fetchall()],
             "debt_cases": [dict(r) for r in conn.execute("SELECT * FROM debt_collector_cases ORDER BY is_time_barred DESC, latest_contact_date DESC").fetchall()],
@@ -1360,11 +1683,16 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
         p4 = summary["pillar_4_broker_umbrella_coverage"]
         p3 = summary["pillar_3_selective_account_removal"]
         p6 = summary["pillar_6_debt_collector_enforcement"]
+        p7 = summary["pillar_7_password_and_1p_hygiene"]
         text = (
-            f"Privacy Command Center v3.0 opened: {summary['pillar_1_internet_erasure']['total_cases']} CCPA cases, "
+            f"Privacy Command Center v{SERVER_VERSION} opened: {summary['pillar_1_internet_erasure']['total_cases']} CCPA cases, "
             f"{p4['total_brokers']} brokers ({p4['suppressed_or_removed']} cleared), "
-            f"{p3['total_discovered']} accounts, {len(snap['sharing'])} data-sharing edges, "
-            f"{len(snap['osint'])} OSINT findings, and {p6['total_cases']} debt-collector cases."
+            f"{p3['total_discovered']} accounts ({p7['total_in_1password']} in 1Password, "
+            f"{p7['not_in_1password_active'] + p7['in_1p_missing_password']} without saved password, "
+            f"{p7['needs_rotation_total']} needing rotation [{p7['rotate_p0']} P0 / {p7['rotate_p1']} P1], "
+            f"{p7['has_passkey']} passkeys saved / {p7['passkey_available']} ready), "
+            f"{len(snap['sharing'])} data-sharing edges, {len(snap['osint'])} OSINT findings, "
+            f"and {p6['total_cases']} debt-collector cases."
         )
         return {"content": [{"type": "text", "text": text}], "structuredContent": snap}
 
@@ -1462,10 +1790,11 @@ def serve_stdio(data_dir: Path) -> None:
                     },
                     "serverInfo": {"name": "privacy-counsel-ledger", "version": SERVER_VERSION},
                     "instructions": (
-                        "Sovereign Privacy Suite v3.0 SQLite ledger & Interactive Command Center covering "
+                        "Sovereign Privacy Suite v3.1 SQLite ledger & Interactive Command Center covering "
                         "(1) CCPA/CPRA/DROP/GDPR cases, (2) Spam/CAN-SPAM hygiene, (3) Account inventory, "
-                        "(4) 140+ Broker Umbrella Registry, (5) Data-Sharing & Weekly OSINT diffs, and "
-                        "(6) FDCPA/FCRA/CA-Rosenthal/State-UDAP Debt Collector evidence & deadlines."
+                        "(4) 140+ Broker Umbrella Registry, (5) Data-Sharing & Weekly OSINT diffs, "
+                        "(6) FDCPA/FCRA/NM-UPA/CA-Rosenthal Debt Collector evidence & deadlines, and "
+                        "(7) 1Password Login Audit, Missing-Password Tracking, Rotation Queue & Passkey Readiness (ZERO secrets stored)."
                     ),
                 }
             elif method == "ping":
@@ -1515,16 +1844,8 @@ def serve_stdio(data_dir: Path) -> None:
             _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
 
 
-def _expand_path(raw: str) -> Path:
-    expanded = os.path.expandvars(os.path.expanduser(raw))
-    if "${HOME}" in expanded or "$HOME" in expanded:
-        home = os.path.expanduser("~")
-        expanded = expanded.replace("${HOME}", home).replace("$HOME", home)
-    return Path(os.path.expanduser(expanded))
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     ns = parser.parse_args()
-    serve_stdio(_expand_path(ns.data_dir))
+    serve_stdio(Path(ns.data_dir))

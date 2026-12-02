@@ -248,7 +248,7 @@ HUB_HTML = r"""<!DOCTYPE html>
     <div class="card">
       <div style="font-weight:600;margin-bottom:8px;">+ Link Knowledge Graph Entities</div>
       <div class="grid3">
-        <input id="kgSub" placeholder="Subject (e.g., project-name)" />
+        <input id="kgSub" placeholder="Subject (e.g., mac-host)" />
         <input id="kgPred" placeholder="Predicate (e.g., audited_by)" />
         <input id="kgObj" placeholder="Object (e.g., Report or System)" />
       </div>
@@ -453,7 +453,7 @@ function switchTab(name, btn) {
 function hostPillClass(h) {
   const low = (h || "").toLowerCase();
   if (low.includes("win")) return "pill pill-host-win";
-  if (low.includes("linux") || low.includes("ubuntu") || low.includes("debian") || low.includes("arch")) return "pill pill-host-linux";
+  if (low.includes("cachy") || low.includes("linux")) return "pill pill-host-linux";
   return "pill pill-host-mac";
 }
 
@@ -767,12 +767,12 @@ TOOLS = [
     },
     {
         "name": "artifact_search",
-        "description": "Search indexed Antigravity Markdown reports, audits, blueprints, research dossiers, and walkthroughs across all synced machines using SQLite FTS5 BM25.",
+        "description": "Search indexed Antigravity Markdown reports, audits, blueprints, research dossiers, and walkthroughs across all synced machines (mac-host + win-host) using SQLite FTS5 BM25.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "FTS5 search keywords (omit to list most recent reports)."},
-                "host": {"type": "string", "description": "Optional host filter (e.g., workstation, laptop)."},
+                "host": {"type": "string", "description": "Optional host filter (e.g., mac-host, win-host)."},
                 "doc_type": {"type": "string", "description": "Optional doc_type filter (audit, blueprint, research, dossier, briefing, catalog, plan, walkthrough, log, report)."},
                 "limit": {"type": "integer", "default": 20},
             },
@@ -793,7 +793,7 @@ TOOLS = [
                 "tags": {"type": "string", "description": "Optional comma-separated tags."},
                 "conversation_id": {"type": "string", "description": "Optional Antigravity conversation ID."},
                 "source": {"type": "string", "default": "brain", "description": "'brain' or 'workspace'."},
-                "link_entity": {"type": "string", "description": "Optional core entity name to link in Knowledge Graph (e.g., 'workstation', 'example.com')."},
+                "link_entity": {"type": "string", "description": "Optional core entity name to link in Knowledge Graph (e.g., 'mac-host', 'example.com')."},
                 "link_predicate": {"type": "string", "default": "documented_in", "description": "KG predicate when link_entity is provided (e.g., audited_by, blueprinted_in, researched_in, documented_in)."},
             },
             "required": ["file_path"],
@@ -807,7 +807,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "mirror": {"type": "boolean", "default": True, "description": "Mirror local top-level .md reports to ~/Documents/Antigravity-Reports/<host>/."},
-                "sync_peers": {"type": "boolean", "default": False, "description": "Also scan & mirror reports bidirectionally with configured mesh peers."},
+                "sync_peers": {"type": "boolean", "default": False, "description": "Also scan & mirror reports bidirectionally with mesh peers (e.g., win-host)."},
             },
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
@@ -886,7 +886,7 @@ TOOLS = [
     },
     {
         "name": "cortex_sync",
-        "description": "Bidirectionally merge Cortex Memory (memories, entities, relations, artifacts, standing_intents) and profile docs (SOUL.md, USER.md, HEARTBEAT.md) with configured Antigravity mesh peers.",
+        "description": "Bidirectionally merge Cortex Memory (memories, entities, relations, artifacts, standing_intents) and profile docs (SOUL.md, USER.md, HEARTBEAT.md) with configured Antigravity mesh peers (e.g. mac-host <-> win-host).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1389,16 +1389,8 @@ def _write_msg(payload: dict, use_cl: bool) -> None:
     sys.stdout.buffer.flush()
 
 
-def _expand_path(raw: str) -> Path:
-    expanded = os.path.expandvars(os.path.expanduser(raw))
-    if "${HOME}" in expanded or "$HOME" in expanded:
-        home = os.path.expanduser("~")
-        expanded = expanded.replace("${HOME}", home).replace("$HOME", home)
-    return Path(os.path.expanduser(expanded))
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cortex-dir", default=os.path.expanduser("~/.gemini/cortex"))
     ns = parser.parse_args()
-    serve_stdio(_expand_path(ns.cortex_dir))
+    serve_stdio(Path(ns.cortex_dir))

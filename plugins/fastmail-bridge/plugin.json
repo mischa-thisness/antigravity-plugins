@@ -2,7 +2,7 @@
   "name": "fastmail-bridge",
   "displayName": "Fastmail JMAP Mail",
   "version": "1.0.0",
-  "description": "RFC 8620/8621 Fastmail JMAP MCP server for instant mailbox search, thread reading, batch triage, and safe draft creation via FASTMAIL_API_TOKEN or optional 1Password CLI.",
+  "description": "RFC 8620/8621 Fastmail JMAP MCP server unifying you@example.com with Gmail for instant search, mailbox triage, thread reading, and safe draft creation via 1Password op-bot.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Check my Fastmail JMAP connection status and mailbox unread counts",

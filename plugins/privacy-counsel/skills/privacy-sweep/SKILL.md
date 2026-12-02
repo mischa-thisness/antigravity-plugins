@@ -10,8 +10,8 @@ description: >-
   (4) closed-loop verification & reply reconciliation (Gmail/Fastmail replies, bounces, retention
   challenges, live HTTP 404/WHOIS checks); (5) deep data-sharing & public-record audit (WHOIS leaks,
   OAuth/Plaid, ToS;DR grades, CPNI, connected cars, voter/property records); and (6) malicious credit
-  debt collector statutory evidence & enforcement (FDCPA, Reg F, FCRA § 1681s-2(b)/§ 1681n,
-  CA Rosenthal/CCRAA, and state UDAP/licensing laws).
+  debt collector statutory evidence & enforcement (FDCPA, Reg F, FCRA § 1681s-2(b)/§ 1681n, NM UPA,
+  CA Rosenthal/CCRAA).
 ---
 
 # Sovereign Privacy Suite (`/privacy-sweep` v3.0)
@@ -39,7 +39,7 @@ description: >-
   - `privacy_toolkit.py`: `sync-datasets` (JustDeleteMe, JustGetMyData, CA CPPA Data Broker Registry CSV), `lookup <query> --live-cdb`, `check-rfc8058`, `audit-1password`.
 - **Reference Playbooks**:
   - [statutory-templates.md](references/statutory-templates.md) — CCPA/CPRA, `11 CCR § 7060` *Todd Snyder* pushback, CPPA non-compliance, CAN-SPAM, GDPR Art. 17, non-account scraper deletion.
-  - [debt-collector-litigation-playbook.md](references/debt-collector-litigation-playbook.md) — FDCPA, Reg F, FCRA `§ 1681s-2(b)` & `§ 1681n`, CA Rosenthal/CCRAA, state UDAP/licensing statutes, certified-mail dispute trap, and Templates G & H.
+  - [debt-collector-litigation-playbook.md](references/debt-collector-litigation-playbook.md) — FDCPA, Reg F, FCRA `§ 1681s-2(b)` & `§ 1681n`, NM UPA/CARA, CA Rosenthal/CCRAA, certified-mail dispute trap, and Templates G & H.
   - [budget-osint-stack.md](references/budget-osint-stack.md) — Vetted under-\$50/yr OSINT & broker-discovery stack.
   - [github-toolkit-recipes.md](references/github-toolkit-recipes.md) — Open-source CLI recipes (`maigret`, `cyd`, `shreddit`, `discrub`, `git-filter-repo`, `mat2`, `gmailctl`).
 

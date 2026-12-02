@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Colab & GCloud Mission Control MCP Server + SEP-1865 Live App (`colab-cloud-hub_cloud` v1.1.0).
+Colab & GCloud Mission Control MCP Server + SEP-1865 Live App (`colab-cloud-hub_cloud` v1.0.0).
 
 Pure Python 3.9+ stdlib stdio MCP server supporting both newline-delimited JSON-RPC
 and Content-Length framed transport. Exposes:
@@ -61,7 +61,7 @@ TOOLS: List[Dict[str, Any]] = [
         "description": (
             "Open the interactive Colab & GCloud Mission Control dashboard in the side pane or sidebar: "
             "live streaming feed of active Colab GPU/CPU sessions and project run progress bars across "
-            "your local host and configured Peer Mesh workstations, live log tail viewer, GCloud VM/Cloud Run fleet status, and "
+            "win-host and mac-host, live log tail viewer, GCloud VM/Cloud Run fleet status, and "
             "combined Colab Compute Units + Google Cloud credits treasury."
         ),
         "inputSchema": {
@@ -74,7 +74,7 @@ TOOLS: List[Dict[str, Any]] = [
                 },
                 "host": {
                     "type": "string",
-                    "description": "Optional host filter: 'all' or a specific Peer Mesh hostname.",
+                    "description": "Optional host filter: all, win-host, or mac-host.",
                 },
                 "force": {
                     "type": "boolean",
@@ -88,7 +88,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "cloud_status",
         "description": (
             "Return a concise live operational status across Google Colab and Google Cloud (gcloud) "
-            "across all configured hosts: active Colab sessions with resolved human names, "
+            "on both win-host and mac-host: active Colab sessions with resolved human names, "
             "in-flight project runs with parsed progress bars, active GCE VMs/Cloud Run jobs, and "
             "combined Colab + GCloud credit balance & burn rate."
         ),
@@ -96,7 +96,7 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "force": {"type": "boolean", "description": "Force fresh CLI/mesh telemetry probes."},
-                "include_peers": {"type": "boolean", "description": "Query Peer Mesh hosts for remote runs/logs (default true)."},
+                "include_peers": {"type": "boolean", "description": "Query Peer Mesh host for remote runs/logs (default true)."},
             },
         },
         "_meta": MODEL_AND_APP,
@@ -133,12 +133,12 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "cloud_run_log",
         "description": (
             "Fetch the live ANSI-stripped, secret-redacted log tail of any Colab or GCloud project run "
-            "on the local host or any configured Peer Mesh host."
+            "on win-host or mac-host."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "host": {"type": "string", "description": "Host where the log file resides (omit for local host, or specify a Peer Mesh hostname)."},
+                "host": {"type": "string", "description": "Host where the log file resides (e.g. mac-host or win-host)."},
                 "path": {"type": "string", "description": "Absolute path to the .log or .jsonl file."},
                 "lines": {"type": "integer", "description": "Number of tail lines to return (default 120, max 400)."},
             },
@@ -155,7 +155,7 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name (e.g. my-ml-project, lean-formalization)."},
+                "project": {"type": "string", "description": "Project name (e.g. everything-port-townsend, PhysProof)."},
                 "title": {"type": "string", "description": "Concise event headline."},
                 "status": {
                     "type": "string",
@@ -180,7 +180,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "cloud_configure_credits",
         "description": (
             "Update the unified Colab + GCloud credit ledger (~/.config/colab-cloud-hub/credits.json) "
-            "and mirror it automatically to configured peer machines over Peer Mesh. Supports manual credits, "
+            "and mirror it automatically to the peer machine over Peer Mesh. Supports manual credits, "
             "recurring monthly auto-accrual (with 12-month stacking/expiry), live BigQuery Cloud Billing "
             "Export auto-polling, console-verified credit line items, Colab $/CU rate, and watched dirs."
         ),
@@ -195,7 +195,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "auto_accrual_enabled": {"type": "boolean", "description": "Enable automatic monthly credit accrual (e.g. Google AI Ultra $100/mo)."},
                 "auto_accrual_label": {"type": "string", "description": "Label for recurring credit tranche."},
                 "auto_accrual_monthly_usd": {"type": "number", "description": "Monthly recurring credit amount in USD (e.g. 100)."},
-                "auto_accrual_start_date": {"type": "string", "description": "First accrual date in YYYY-MM-DD format (e.g. 2026-01-01)."},
+                "auto_accrual_start_date": {"type": "string", "description": "First accrual date in YYYY-MM-DD format (e.g. 2026-11-23)."},
                 "auto_accrual_grant_day": {"type": "integer", "description": "Day of month (1-28) new monthly tranche accrues."},
                 "auto_accrual_expiry_months": {"type": "integer", "description": "Months before each accrued tranche expires (default 12)."},
                 "bq_enabled": {"type": "boolean", "description": "Enable native BigQuery Cloud Billing Export live auto-polling."},
@@ -233,14 +233,14 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "cloud_stop_session",
         "description": (
-            "Safely terminate an active Google Colab runtime session on the local host or a Peer Mesh host "
+            "Safely terminate an active Google Colab runtime session on win-host or mac-host "
             "to stop CU burn immediately (supports isolated --config state files)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session": {"type": "string", "description": "Colab session name (e.g. gpu-train)."},
-                "host": {"type": "string", "description": "Host that owns the session config (omit for local host, or specify a Peer Mesh hostname)."},
+                "session": {"type": "string", "description": "Colab session name (e.g. pt-nb09-optix)."},
+                "host": {"type": "string", "description": "Host that owns the session config (e.g. mac-host or win-host)."},
                 "config_path": {"type": "string", "description": "Optional isolated *_colab_state.json path for the session."},
             },
             "required": ["session"],
@@ -557,7 +557,7 @@ def main() -> int:
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                     "instructions": (
                         "Colab & GCloud Mission Control MCP App: live Colab GPU/CPU sessions, project run progress "
-                        "feed across local and Peer Mesh workstations, GCloud fleet telemetry, and combined Colab CU + GCloud credits."
+                        "feed across win-host and mac-host, GCloud fleet telemetry, and combined Colab CU + GCloud credits."
                     ),
                 }
             elif method == "ping":

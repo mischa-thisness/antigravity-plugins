@@ -9,20 +9,10 @@
 </p>
 <!-- sovereign-studio:plugin-header:end -->
 
-# Colab & GCloud Mission Control (`colab-cloud-hub` v1.1.0)
+# Colab Cloud Hub (`colab-cloud-hub`)
 
-Real-time Google Colab and Google Cloud (`gcloud`) live telemetry dashboard, project run progress parser, remote log tail viewer, and unified Colab Compute Units + GCloud credit treasury — pure Python 3.9+ stdlib MCP server & SEP-1865 interactive UI.
+Real-time Google Colab and Google Cloud (gcloud) live feed, project run progress tracker, remote log tail viewer, and unified Colab Compute Units + GCloud credit treasury across win-host and mac-host.
 
-## Features
-- **Combined Compute Treasury**: Live Google Colab Compute Unit balance (`colab usage`) combined with GCloud credits (manual ledger, recurring monthly auto-accrual with 12-month stacking/expiry, BigQuery Cloud Billing Export live auto-sync, or Cloud Billing Console verified snapshots) and per-GPU/TPU runway hours.
-- **Active Colab Runtimes & Run Progress**: Resolves isolated Colab endpoints back to session names and parses live progress for notebooks (`Executing cell X/Y`), chunked transfers, batch passes, Cycles/GPU renders, and `lake build` (`[X/N] Built ...`) logs across local and Peer Mesh hosts.
-- **GCloud Fleet Monitoring**: Streams active Compute Engine Standard/Spot VMs with estimated `$/hr` burn, Cloud Run Jobs, and open billing accounts via `gcloud`.
-- **Safe Remote Controls**: ANSI-stripped, secret-redacted live log tails (`cloud_run_log`) and confirmed Colab session teardown (`cloud_stop_session`).
-
-## Configuration
-- **Prerequisites**: Python 3.9+, optional [`colab` CLI](https://github.com/googlecolab/colab-cli) (`colab auth login`), and optional `gcloud` CLI (`gcloud auth login --no-launch-browser`).
-- **Ledger & Events**: Stored locally at `~/.config/colab-cloud-hub/credits.json` and `~/.config/colab-cloud-hub/events.jsonl`. When [Peer Mesh](../peer-mesh) is configured (`~/.config/antigravity-mesh/peers.json`), `credits.json` mirrors automatically to peers and multi-host telemetry aggregates silently.
-- **Environment Variables**:
-  - `COLAB_HUB_HOST`: Override the local host identifier (defaults to Peer Mesh `self` or `socket.gethostname()`).
-  - `COLAB_HUB_SCAN_DIRS`: `os.pathsep`-delimited (`;` on Windows, `:` on macOS/Linux) extra directories to scan for project logs and `*_colab_state.json` files (in addition to `~/Projects`, `~/Documents`, and `watch_dirs` in `credits.json`).
-  - `COLAB_HUB_PROJECT_RULES`: Optional JSON object (`{"prefix": "project-name"}`) or comma-separated `substring=project` rules for mapping session and log filenames to project labels.
+- **Category:** Cloud Compute
+- **Version:** `1.1.0`
+- **License:** MIT

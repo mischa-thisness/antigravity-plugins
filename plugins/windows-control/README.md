@@ -7,7 +7,7 @@
 
 # Windows Control (`windows-control`)
 
-Full-spectrum Windows 11 workstation control (Win32 displays & windows, CoreAudio & Bluetooth A2DP AudioGuard, clipboard, toast/HUD alerts, Everything/fd search, and optional 1Password CLI hygiene) with a deterministic PreToolUse catastrophic circuit breaker.
+Full-spectrum Windows 11 workstation control on win-host (Win32 displays & windows, CoreAudio & Bluetooth A2DP AudioGuard, clipboard, toast/HUD alerts, Everything/fd search, and 1Password Bot vault) with a deterministic PreToolUse catastrophic circuit breaker.
 
 - **Category:** Native OS
 - **Version:** `1.1.0`

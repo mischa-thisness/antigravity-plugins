@@ -115,6 +115,8 @@
       <span id="summaryPill" class="pill p-win">Connecting...</span>
     </div>
     <div class="controls">
+      <button id="displaysOffBtn" class="btn-ghost" style="border-color:rgba(192,132,252,0.45);color:#e9d5ff;" onclick="triggerDisplaysOff()" title="Turn off all mesh displays (ASUS PG32UCDP, MacBook XDR, Legion OLED) while keeping both machines awake (audio stays on)">☾ Displays Off (Awake)</button>
+      <button id="displaysWakeBtn" class="btn-ghost" onclick="triggerDisplaysWake()" title="Wake all mesh displays and release keep-awake guards">☀ Wake</button>
       <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;">
         HUD Alerts:
         <select id="hudSelect" onchange="updateHudSetting()" title="Non-activating desktop notification on incoming remote commands">
@@ -123,7 +125,7 @@
           <option value="all">All Remote</option>
         </select>
       </label>
-      <button id="autoBtn" class="btn-ghost active" onclick="toggleAuto()">Live 2s/8s</button>
+      <button id="autoBtn" class="btn-ghost active" onclick="toggleAuto()">Live 1.5s</button>
       <button class="btn-ghost" onclick="refreshNow(true)">Refresh</button>
     </div>
   </div>
@@ -157,11 +159,12 @@
         <option value="agent-ask">agent-ask</option>
         <option value="pixel-bridge">pixel-bridge</option>
         <option value="plugin-sync">plugin-sync</option>
-        <option value="utility">utility</option>
+        <option value="display-desk">display-desk</option>
         <option value="file-io">file-io</option>
         <option value="cortex-sync">cortex-sync</option>
         <option value="cortex-artifacts">cortex-artifacts</option>
         <option value="beeper">beeper</option>
+        <option value="media-arr">media-arr</option>
         <option value="handoff">handoff</option>
         <option value="health">health</option>
       </select>
@@ -204,8 +207,8 @@
         <button class="btn-ghost" data-copy="mesh-watch --all">Copy</button>
       </div>
       <div class="code-row">
-        <span>mesh-watch --peer mac-workstation</span>
-        <button class="btn-ghost" data-copy="mesh-watch --peer mac-workstation">Copy</button>
+        <span>mesh-watch --peer mac-host</span>
+        <button class="btn-ghost" data-copy="mesh-watch --peer mac-host">Copy</button>
       </div>
       <div class="code-row">
         <span>mesh-watch --once</span>
@@ -370,10 +373,10 @@ function fmtUptime(sec) {
 function hostPill(name) {
   const n = String(name || "");
   const low = n.toLowerCase();
-  if (low.includes("pixel") || low.includes("android") || low.includes("phone")) return `<span class="pill p-pixel">${esc(n)}</span>`;
-  if (low.includes("mac") || low.includes("darwin") || low.includes("osx")) return `<span class="pill p-mac">${esc(n)}</span>`;
-  if (low.includes("linux") || low.includes("server")) return `<span class="pill p-ok">${esc(n)}</span>`;
-  if (low.includes("win")) return `<span class="pill p-win">${esc(n)}</span>`;
+  if (low.includes("pixel") || low.includes("android")) return `<span class="pill p-pixel">${esc(n)}</span>`;
+  if (low.includes("book")) return `<span class="pill p-mac">${esc(n)}</span>`;
+  if (low.includes("cachy") || low.includes("linux")) return `<span class="pill p-ok">${esc(n)}</span>`;
+  if (low.includes("win") || low.includes("legion")) return `<span class="pill p-win">${esc(n)}</span>`;
   return `<span class="pill">${esc(n)}</span>`;
 }
 
@@ -382,7 +385,7 @@ function catPill(cat) {
   if (c === "pixel-bridge") return `<span class="pill p-pixel">${esc(c)}</span>`;
   if (c === "agent-exec") return `<span class="pill p-win">${esc(c)}</span>`;
   if (c === "agent-ask") return `<span class="pill p-purple">${esc(c)}</span>`;
-  if (c === "plugin-sync" || c === "utility") return `<span class="pill p-warn">${esc(c)}</span>`;
+  if (c === "plugin-sync" || c === "display-desk") return `<span class="pill p-warn">${esc(c)}</span>`;
   if (c === "cortex-sync" || c === "cortex-artifacts" || c === "health") return `<span class="pill p-dim">${esc(c)}</span>`;
   return `<span class="pill">${esc(c)}</span>`;
 }
@@ -427,7 +430,7 @@ function toggleAuto() {
   autoRefresh = !autoRefresh;
   const btn = document.getElementById("autoBtn");
   btn.classList.toggle("active", autoRefresh);
-  btn.textContent = autoRefresh ? "Live 2s/8s" : "Paused";
+  btn.textContent = autoRefresh ? "Live 1.5s" : "Paused";
   schedulePoll();
 }
 
@@ -587,20 +590,43 @@ function renderMobilePanel() {
 
   const tel = chosen.telemetry || {};
   const tr = chosen.transports || {};
+  const db = tel.deskbeacon || {};
+  const bleBits = [];
+  if (db.ble && typeof db.ble === "object") {
+    for (const [k, v] of Object.entries(db.ble)) {
+      if (v && v.ema_rssi != null) {
+        bleBits.push(`${k.replace(/_/g, "-")}: ${Math.round(v.ema_rssi)}dBm${v.proximal ? "✓" : ""}`);
+      }
+    }
+  }
+
   const telItems = [];
   if (tel.battery_level != null) {
     const ch = tel.plugged ? ` (${tel.plugged})` : (tel.charging ? " (Charging)" : "");
     const tmp = tel.temp_c != null ? ` · ${tel.temp_c}°C` : "";
     telItems.push(`<span>Battery: <strong>${esc(tel.battery_level)}%${esc(ch)}${esc(tmp)}</strong></span>`);
   }
-  if (tel.wakefulness) telItems.push(`<span>Power: <strong>${esc(tel.wakefulness)}</strong></span>`);
-  if (tel.wifi_ssid) telItems.push(`<span>Wi-Fi: <strong>${esc(tel.wifi_ssid)}</strong>${tel.wifi_rssi != null ? ` (${esc(tel.wifi_rssi)}dBm)` : ""}</span>`);
-  if (chosen.tailscale_ip) telItems.push(`<span>Tailscale: <code>${esc(chosen.tailscale_ip)}</code></span>`);
-  if (tel.foreground) telItems.push(`<span>App: <code>${esc(tel.foreground)}</code></span>`);
+  if (db.wireless_docked != null) {
+    telItems.push(`<span>DeskBeacon: <strong>${db.wireless_docked ? "Docked" : "Undocked"}</strong>${db.screen_on ? " · Screen ON" : " · Screen Off"}</span>`);
+  } else if (tel.wakefulness) {
+    telItems.push(`<span>Power: <strong>${esc(tel.wakefulness)}</strong></span>`);
+  }
+  if (tel.wifi_ssid) {
+    telItems.push(`<span>Wi-Fi: <strong>${esc(tel.wifi_ssid)}</strong>${tel.wifi_rssi != null ? ` (${esc(tel.wifi_rssi)}dBm)` : ""}</span>`);
+  }
+  if (chosen.tailscale_ip) {
+    telItems.push(`<span>Tailscale: <code>${esc(chosen.tailscale_ip)}</code></span>`);
+  }
+  if (tel.foreground) {
+    telItems.push(`<span>App: <code>${esc(tel.foreground)}</code></span>`);
+  }
+  if (bleBits.length) {
+    telItems.push(`<span>BLE: ${esc(bleBits.join(" · "))}</span>`);
+  }
   if (tel.probed_at) {
     telItems.push(`<span>Probed ${fmtTime(tel.probed_at)}${tel.source ? " via " + esc(tel.source) : ""}</span>`);
   } else {
-    telItems.push(`<span>Passive mode (click <strong>Deep Probe</strong> for battery, Wi-Fi &amp; foreground app telemetry)</span>`);
+    telItems.push(`<span>Passive mode (click <strong>Deep Probe</strong> for battery, foreground app &amp; DeskBeacon BLE telemetry)</span>`);
   }
 
   const sshAlias = chosen.ssh_alias || chosen.peer;
@@ -623,6 +649,7 @@ function renderMobilePanel() {
         <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="flex_display">▣ Flex Display</button>
         <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="full_mirror">Full Mirror</button>
         <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="ping_notify">Ping Shade</button>
+        <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="airpods_to_mac">AirPods → Mac</button>
         <button class="btn-ghost" data-mobile-peer="${esc(chosen.peer)}" data-mobile-action="adb_usb_lockdown" title="Public Wi-Fi kill-switch (adb usb)">ADB USB Lockdown</button>
         <button class="btn-ghost" data-copy="ssh ${esc(sshAlias)}">Copy ssh ${esc(sshAlias)}</button>
       </div>
@@ -868,18 +895,30 @@ async function runMobileAction(peer, action, btn) {
   renderMobilePanel();
   try {
     if (action === "probe") {
-      const res = await rpcSend("tools/call", { name: "peer_mobile_probe", arguments: { peer, force: true } });
+      const res = await rpcSend("tools/call", {
+        name: "peer_mobile_probe",
+        arguments: { peer, force: true }
+      });
       mobileStatusNote = "Deep probe complete ✓";
       if (res && res.structuredContent) hydrate(res.structuredContent);
     } else {
-      const res = await rpcSend("tools/call", { name: "peer_mobile_action", arguments: { peer, action } });
+      const res = await rpcSend("tools/call", {
+        name: "peer_mobile_action",
+        arguments: { peer, action }
+      });
       let summary = `${action} sent ✓`;
       try {
         const txt = res && res.content && res.content[0] && res.content[0].text;
         const parsed = txt ? JSON.parse(txt) : null;
-        if (parsed && parsed.ok === false) summary = `Error: ${parsed.error || "failed"}`;
-        else if (parsed && parsed.transport) summary = `${action} ✓ (${parsed.transport})`;
-        else if (parsed && parsed.pid) summary = `${action} launched (PID ${parsed.pid})`;
+        if (parsed && parsed.ok === false) {
+          summary = `Error: ${parsed.error || "failed"}`;
+        } else if (parsed && parsed.transport) {
+          summary = `${action} ✓ (${parsed.transport})`;
+        } else if (parsed && parsed.pid) {
+          summary = `${action} launched (PID ${parsed.pid})`;
+        } else if (parsed && parsed.output) {
+          summary = String(parsed.output).slice(0, 60);
+        }
       } catch (e) {}
       mobileStatusNote = summary;
       await refreshNow(false);
@@ -907,6 +946,46 @@ async function updateHudSetting() {
     await rpcSend("tools/call", { name: "peer_monitor_settings", arguments: { peer: target, notify_mode: mode } });
     await refreshNow();
   } catch (e) {}
+}
+
+async function triggerDisplaysOff() {
+  const btn = document.getElementById("displaysOffBtn");
+  const orig = btn.textContent;
+  btn.textContent = "Sleeping displays…";
+  btn.disabled = true;
+  try {
+    const selObj = selectedPeer !== "all" ? (snapData.peers || {})[selectedPeer] : null;
+    const target = (selObj && !isMobilePeer(selObj)) ? selectedPeer : "all";
+    await rpcSend("tools/call", {
+      name: "peer_displays",
+      arguments: { action: "off", target, keep_awake: true, mute: false }
+    });
+    btn.textContent = "☾ Displays Off ✓";
+  } catch (e) {
+    btn.textContent = "Failed";
+  } finally {
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1800);
+  }
+}
+
+async function triggerDisplaysWake() {
+  const btn = document.getElementById("displaysWakeBtn");
+  const orig = btn.textContent;
+  btn.textContent = "Waking…";
+  btn.disabled = true;
+  try {
+    const selObj = selectedPeer !== "all" ? (snapData.peers || {})[selectedPeer] : null;
+    const target = (selObj && !isMobilePeer(selObj)) ? selectedPeer : "all";
+    await rpcSend("tools/call", {
+      name: "peer_displays",
+      arguments: { action: "wake", target }
+    });
+    btn.textContent = "☀ Woken ✓";
+  } catch (e) {
+    btn.textContent = "Failed";
+  } finally {
+    setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1500);
+  }
 }
 
 function hasActiveJobs() {

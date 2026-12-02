@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 /**
  * Fastmail JMAP (RFC 8620 / RFC 8621) MCP Server (macOS / Windows / Linux).
- * Prioritizes `FASTMAIL_API_TOKEN` env var, with optional 1Password CLI fallback
- * (`op://${OP_VAULT}/Fastmail/jmap_token`, default `OP_VAULT="Bot"`).
+ * Reads `op://Bot/Fastmail/jmap_token` in-memory via 1Password `op` (never logs or stores tokens on disk).
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,9 +11,9 @@ import path from "node:path";
 const IS_WIN = process.platform === "win32";
 const SUPPORTED = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"]);
 const SESSION_URL = (process.env.FASTMAIL_SESSION_URL || "https://api.fastmail.com/jmap/session").trim();
-const OP_VAULT = (process.env.OP_VAULT || "Bot").trim() || "Bot";
-const OP_FASTMAIL_REF = `op://${OP_VAULT}/Fastmail/jmap_token`;
 const OP_TOKEN_FILE = path.join(os.homedir(), ".config", "op", "bot-service-token");
+const BOT_VAULT_ID = (process.env.OP_BOT_VAULT_ID || "").trim();
+const LOCAL_TOKEN_FILE = path.join(os.homedir(), ".config", "fastmail-bridge", "jmap_token");
 const FETCH_TIMEOUT_MS = 20000;
 const OP_TIMEOUT_MS = 15000;
 
@@ -60,6 +59,53 @@ const OP_BIN = resolveOpBin();
 let explicitTokenOverride = "";
 let cachedToken = "";
 let cachedSession = null;
+let opCooldownUntilMs = 0;
+let lastOpError = "";
+
+function readLocalToken() {
+  try {
+    if (fs.existsSync(LOCAL_TOKEN_FILE)) {
+      return fs.readFileSync(LOCAL_TOKEN_FILE, "utf8").trim();
+    }
+  } catch {
+    // ignore unreadable local cache
+  }
+  return "";
+}
+
+function writeLocalToken(tok) {
+  const clean = String(tok || "").trim();
+  if (!clean) return;
+  try {
+    const dir = path.dirname(LOCAL_TOKEN_FILE);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${LOCAL_TOKEN_FILE}.tmp`;
+    fs.writeFileSync(tmp, `${clean}\n`, { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmp, LOCAL_TOKEN_FILE);
+    if (IS_WIN) {
+      const user = (process.env.USERNAME || "").trim();
+      if (user) {
+        try {
+          execFileSync("icacls", [LOCAL_TOKEN_FILE, "/inheritance:r", "/grant:r", `${user}:(R,W)`], {
+            windowsHide: true,
+            stdio: "ignore",
+            timeout: 8000,
+          });
+        } catch {
+          // best effort ACL tightening
+        }
+      }
+    } else {
+      try {
+        fs.chmodSync(LOCAL_TOKEN_FILE, 0o600);
+      } catch {
+        // ignore chmod error
+      }
+    }
+  } catch {
+    // non-fatal cache write error
+  }
+}
 
 function opBotEnv() {
   const env = { ...process.env };
@@ -85,15 +131,28 @@ function redactSecret(text, secret) {
 }
 
 function readOpSecret(ref) {
+  if (Date.now() < opCooldownUntilMs) {
+    return "";
+  }
   try {
-    return execFileSync(OP_BIN, ["read", ref], {
+    const out = execFileSync(OP_BIN, ["read", ref], {
       encoding: "utf8",
       env: opBotEnv(),
       timeout: OP_TIMEOUT_MS,
       windowsHide: true,
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
     }).trim();
-  } catch {
+    lastOpError = "";
+    return out;
+  } catch (err) {
+    const msg = `${err?.stderr || ""} ${err?.message || ""}`.trim();
+    const low = msg.toLowerCase();
+    if (low.includes("429") || low.includes("too many requests") || low.includes("rate limit") || low.includes("maximum number")) {
+      opCooldownUntilMs = Date.now() + 3600 * 1000;
+      lastOpError = "1Password Service Account rate-limited (HTTP 429 / daily 1,000-request cap)";
+    } else if (msg) {
+      lastOpError = redactSecret(msg, "").slice(0, 240);
+    }
     return "";
   }
 }
@@ -106,13 +165,21 @@ function getToken(forceRefresh = false) {
     return cachedToken;
   }
   const envTok = (process.env.FASTMAIL_API_TOKEN || "").trim();
-  if (envTok && !explicitTokenOverride) {
+  if (envTok && !explicitTokenOverride && !forceRefresh) {
     cachedToken = envTok;
     return envTok;
   }
-  const opTok = readOpSecret(OP_FASTMAIL_REF);
+  if (!forceRefresh) {
+    const localTok = readLocalToken();
+    if (localTok) {
+      cachedToken = localTok;
+      return localTok;
+    }
+  }
+  const opTok = readOpSecret(`op://${BOT_VAULT_ID}/Fastmail/jmap_token`);
   if (opTok) {
     cachedToken = opTok;
+    writeLocalToken(opTok);
     return opTok;
   }
   if (explicitTokenOverride) {
@@ -154,11 +221,16 @@ async function getJmapSession(forceRefresh = false) {
   }
   let token = getToken(forceRefresh);
   if (!token) {
+    if (Date.now() < opCooldownUntilMs || /429|rate.?limit/i.test(lastOpError)) {
+      throw new Error(
+        `Fastmail local token cache (${LOCAL_TOKEN_FILE}) is missing and 1Password Service Account is currently rate-limited (HTTP 429). ` +
+          "Populate the local token cache (via `op-desktop read op://Bot/Fastmail/jmap_token` or `fastmail_configure_token`) or retry once the 1Password 24h quota resets."
+      );
+    }
     throw new Error(
-      `Fastmail JMAP API token (starting with 'fmu1-') is not configured. ` +
-        `Export FASTMAIL_API_TOKEN in your environment, or generate a Mail-scoped API token in Fastmail ` +
-        `(Settings -> Privacy & Security -> Integrations -> API tokens -> New API token) and call ` +
-        `\`fastmail_configure_token\` (or store as \`jmap_token\` in 1Password at \`${OP_FASTMAIL_REF}\`).`
+      "Fastmail JMAP API token (`jmap_token` starting with `fmu1-`) is not yet stored in 1Password Bot vault item 'Fastmail'. " +
+        "Generate a Mail-scoped API token in Fastmail (Settings -> Privacy & Security -> Integrations -> API tokens -> New API token) " +
+        "and call `fastmail_configure_token` (or store as `jmap_token` on item `Fastmail` in vault `Bot`)."
     );
   }
   try {
@@ -285,12 +357,12 @@ function formatAddressList(arr) {
 const TOOLS = [
   {
     name: "fastmail_status",
-    description: "Check Fastmail JMAP connection status, primary account ID, username, and active JMAP capabilities.",
+    description: "Check Fastmail JMAP connection status, primary account ID, username (you@example.com), and active JMAP capabilities.",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "fastmail_configure_token",
-    description: "Verify a Fastmail JMAP API token (fmu1-...) against Fastmail first, then save it into 1Password (`op://${OP_VAULT}/Fastmail/jmap_token`, default vault `Bot`) without echoing the secret.",
+    description: "Verify a Fastmail JMAP API token (fmu1-...) against Fastmail first, then save it into 1Password Bot vault (`op://Bot/Fastmail/jmap_token`) without echoing the secret.",
     inputSchema: {
       type: "object",
       properties: {
@@ -397,7 +469,7 @@ async function handleTool(name, args) {
     };
     let itemExists = false;
     try {
-      execFileSync(OP_BIN, ["item", "get", "Fastmail", "--vault", OP_VAULT, "--format", "json"], opOpts);
+      execFileSync(OP_BIN, ["item", "get", "Fastmail", "--vault", BOT_VAULT_ID, "--format", "json"], opOpts);
       itemExists = true;
     } catch {
       itemExists = false;
@@ -406,7 +478,7 @@ async function handleTool(name, args) {
       if (itemExists) {
         execFileSync(
           OP_BIN,
-          ["item", "edit", "Fastmail", "--vault", OP_VAULT, `jmap_token[password]=${tok}`],
+          ["item", "edit", "Fastmail", "--vault", BOT_VAULT_ID, `jmap_token[password]=${tok}`],
           opOpts
         );
       } else {
@@ -416,7 +488,7 @@ async function handleTool(name, args) {
             "item",
             "create",
             "--vault",
-            OP_VAULT,
+            BOT_VAULT_ID,
             "--category",
             "API Credential",
             "--title",
@@ -434,6 +506,9 @@ async function handleTool(name, args) {
       );
     }
 
+    // Persist owner-only local token cache so background syncs (LifeOS-AutoSync) make 0 1Password calls
+    writeLocalToken(tok);
+
     // Update in-memory token/session override so stale FASTMAIL_API_TOKEN env var does not mask the new token
     explicitTokenOverride = tok;
     cachedToken = tok;
@@ -446,7 +521,7 @@ async function handleTool(name, args) {
             {
               configured: true,
               onepasswordAction: itemExists ? "updated" : "created",
-              vaultRef: OP_FASTMAIL_REF,
+              vaultRef: "op://Bot/Fastmail/jmap_token",
               username: verifiedSession.username,
               accountId: verifiedSession.accountId,
             },
@@ -788,7 +863,7 @@ async function processPayload(raw) {
         protocolVersion: SUPPORTED.has(cp) ? cp : "2025-03-26",
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "fastmail-jmap", version: "1.0.0" },
-        instructions: "Fastmail JMAP server (search, read threads, list mailboxes, triage, stage drafts).",
+        instructions: "Fastmail JMAP server for you@example.com (search, read threads, list mailboxes, triage, stage drafts).",
       });
     } else if (msg.method === "ping") {
       reply({});

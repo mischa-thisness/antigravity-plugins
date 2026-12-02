@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sovereign Privacy Command Center v3.0.0</title>
+<title>Sovereign Privacy Command Center v3.1.0</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #0b0f17);
@@ -247,16 +247,33 @@
     margin-bottom: 12px;
     font-size: 12.5px;
   }
+  .chk-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 9px;
+  }
+  .chk-lbl input { width: auto; min-width: auto; margin: 0; padding: 0; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  .pill.purple { background: rgba(168,85,247,0.18); color: #d8b4fe; }
 </style>
 </head>
 <body>
   <div class="hdr">
     <div class="title-wrap">
       <div class="title"><span class="dot"></span> Sovereign Privacy Command Center</div>
-      <span class="badge">v3.0.0</span>
+      <span class="badge">v3.1.0</span>
       <span id="asOfBadge" class="meta" style="margin:0;">Loading...</span>
     </div>
     <div style="display:flex;gap:8px;align-items:center;">
+      <button id="syncOpBtn" class="btn-ok" title="Incremental 1Password Bot audit (1 list call + changed items only). Shift+Click to use 1Password Desktop App (Option A: Windows Hello / Touch ID, zero SA quota)." onclick="sync1PasswordNow(event)">🔐 Sync 1Password</button>
       <button class="btn-ghost" title="Reload latest database numbers without running an email or web scan" onclick="refreshAll()">↻ Reload Ledger</button>
     </div>
   </div>
@@ -271,12 +288,17 @@
       <button class="btn-ghost" title="Scans Gmail and Fastmail for new deletion confirmations, verification links, bounces, and portal redirects" onclick="triggerChat('Scan all Gmail and Fastmail emails for privacy replies, verification links, and deletion confirmations, and update the sweep ledger.')">✉ Scan Email Replies</button>
       <button class="btn-ghost" title="Opens and submits opt-outs for your highest-priority remaining data broker umbrellas" onclick="triggerChat('Work through my next batch of highest-priority unchecked data broker umbrellas (pausing cleanly only at CAPTCHAs).')">🛡 Run Top Broker Umbrellas</button>
       <button class="btn-warn" title="Executes deletions for accounts you queued via Queue Delete (draft-first / browser-assisted)" onclick="triggerChat('Review my accounts marked Queue Delete (delete_selected & not_started) and draft or execute the next removal batch.')">🗑 Execute Queued Deletions</button>
+      <button class="btn-ghost" title="Work through top P0 password rotations and passkey enrollments with Antigravity" onclick="triggerChat('Help me work through my next batch of Rotate P0 passwords and Tier-1 Passkey upgrades tracked in the Privacy Command Center.')">🔑 Rotate P0 / Enroll Passkeys</button>
     </div>
     <div id="helpBox" class="help-box">
       <div class="help-grid">
         <div class="help-item">
           <strong>▶ Top Bar Actions = Live Agent Runs</strong>
-          Buttons in this top bar message Antigravity directly to scan inboxes, run OSINT, open portals, or draft emails.
+          Buttons in this top bar message Antigravity directly to scan inboxes, run OSINT, open portals, or draft emails. <em>Sync 1Password</em> runs a live metadata-only scan (zero passwords stored).
+        </div>
+        <div class="help-item">
+          <strong>Passwords &amp; 1P: Track Logins, Missing Passwords &amp; Rotations</strong>
+          Track every active 1Password login, every account/website without a saved password, and your P0/P1 rotation queue. <em>Mark Rotated</em> / <em>Flag P0</em> / <em>Flag P1</em> update your ledger immediately.
         </div>
         <div class="help-item">
           <strong>Accounts: Keep vs. Queue Delete</strong>
@@ -292,8 +314,9 @@
 
   <div class="tabs">
     <button class="tab active" id="tab-overview" onclick="switchTab('overview', this)">Overview</button>
-    <button class="tab" id="tab-brokers" onclick="switchTab('brokers', this)">Brokers (<span id="cntBrokers">0</span>)</button>
+    <button class="tab" id="tab-passwords" onclick="switchTab('passwords', this)">Passwords &amp; 1P (<span id="cntPasswords">0</span>)</button>
     <button class="tab" id="tab-accounts" onclick="switchTab('accounts', this)">Accounts (<span id="cntAccounts">0</span>)</button>
+    <button class="tab" id="tab-brokers" onclick="switchTab('brokers', this)">Brokers (<span id="cntBrokers">0</span>)</button>
     <button class="tab" id="tab-sharing" onclick="switchTab('sharing', this)">Data Leaks (<span id="cntSharing">0</span>)</button>
     <button class="tab" id="tab-osint" onclick="switchTab('osint', this)">OSINT Diff (<span id="cntOsint">0</span>)</button>
     <button class="tab" id="tab-debt" onclick="switchTab('debt', this)">Debt Cases (<span id="cntDebt">0</span>)</button>
@@ -313,6 +336,57 @@
       </div>
       <div id="urgentList"></div>
     </div>
+  </div>
+
+  <!-- PASSWORDS & 1PASSWORD AUDIT -->
+  <div id="pane-passwords" style="display:none;">
+    <div id="pwdSummaryStrip" class="kpis" style="margin-bottom:10px;"></div>
+    <div class="chips" id="pwdChips">
+      <button class="chip active" data-chip="all" onclick="setPwdChip('all', this)">All Active</button>
+      <button class="chip" data-chip="in_1p" onclick="setPwdChip('in_1p', this)">🔐 In 1Password</button>
+      <button class="chip" data-chip="no_password" onclick="setPwdChip('no_password', this)">❌ No Password Saved</button>
+      <button class="chip" data-chip="in_1p_missing_pw" onclick="setPwdChip('in_1p_missing_pw', this)">⚠ 1P Stubs (Missing PW)</button>
+      <button class="chip" data-chip="passwordless" onclick="setPwdChip('passwordless', this)">🔑 Passwordless (Passkey/SSO)</button>
+      <button class="chip" data-chip="needs_rotation" onclick="setPwdChip('needs_rotation', this)">🚨 All Needs Rotation</button>
+      <button class="chip" data-chip="rotate_p0" onclick="setPwdChip('rotate_p0', this)">🔥 Rotate P0</button>
+      <button class="chip" data-chip="rotate_p1" onclick="setPwdChip('rotate_p1', this)">🔄 Rotate P1 (Reused)</button>
+      <button class="chip" data-chip="weak_breached" onclick="setPwdChip('weak_breached', this)">⚡ Weak / Breached</button>
+      <button class="chip" data-chip="passkey_ready" onclick="setPwdChip('passkey_ready', this)">🛡 Passkey Ready</button>
+      <button class="chip" data-chip="has_passkey" onclick="setPwdChip('has_passkey', this)">✓ Passkey Saved</button>
+      <button class="chip" data-chip="rotated_ok" onclick="setPwdChip('rotated_ok', this)">✅ Rotated / Strong</button>
+    </div>
+    <div class="toolbar">
+      <input id="pwdQ" type="text" placeholder="Search logins, websites, emails, tags, or rotation notes..." oninput="pwdPage=50;renderPasswords()" />
+      <select id="pwdAuth" onchange="onPwdFilterChange()">
+        <option value="">All Auth Methods</option>
+        <option value="password">Password (1P)</option>
+        <option value="passkey+password">Passkey + Password (1P)</option>
+        <option value="passkey">Passkey Only (1P)</option>
+        <option value="sso">SSO Only (1P)</option>
+        <option value="missing_password">Missing Password (1P Stub)</option>
+        <option value="not_in_1p">Not in 1Password</option>
+        <option value="archived_1p">Archived / Consolidated 1P</option>
+      </select>
+      <select id="pwdRot" onchange="onPwdFilterChange()">
+        <option value="">All Rotation States</option>
+        <option value="needs_rotation">All Needs Rotation</option>
+        <option value="rotate_p0">Rotate P0 (Critical)</option>
+        <option value="rotate_p1">Rotate P1 (Reused)</option>
+        <option value="weak">Weak / Short</option>
+        <option value="breached">HIBP Breached</option>
+        <option value="rotated">Marked Rotated</option>
+        <option value="ok">Strong / Passwordless OK</option>
+        <option value="none">Unflagged</option>
+      </select>
+      <label class="chk-lbl" title="Hide confirmed deleted or archived accounts">
+        <input type="checkbox" id="pwdHideDeleted" checked onchange="pwdPage=50;renderPasswords()" /> Hide Deleted
+      </label>
+      <label class="chk-lbl" title="Hide raw unparsed Gmail sender entries with missing/dot domains">
+        <input type="checkbox" id="pwdHideNoise" checked onchange="pwdPage=50;renderPasswords()" /> Hide Email Noise
+      </label>
+    </div>
+    <div id="pwdCountBar" class="count-bar"></div>
+    <div id="pwdList"></div>
   </div>
 
   <!-- BROKERS -->
@@ -435,8 +509,12 @@ let hostCaps = {};
 let state = { summary: {}, urgent_cases: [], brokers: [], accounts: [], sharing: [], osint: [], debt_cases: [] };
 let brokerPage = 50;
 let accPage = 50;
+let pwdPage = 50;
 let brokerChipMode = "";
 let accChipMode = "all";
+let pwdChipMode = "all";
+
+const NEEDS_ROTATION_SET = new Set(["rotate_p0", "rotate_p1", "weak", "breached"]);
 
 const LABELS = {
   not_checked: "Not Checked Yet",
@@ -496,7 +574,24 @@ const LABELS = {
   medium_jdm: "Medium Delete",
   hard: "Hard Delete",
   impossible: "No Self-Delete",
-  limited: "Limited Delete"
+  limited: "Limited Delete",
+  rotate_p0: "Rotate P0 (Critical)",
+  rotate_p1: "Rotate P1 (Reused)",
+  weak: "Weak Password",
+  breached: "HIBP Breached",
+  rotated: "Rotated",
+  ok: "Strong / OK",
+  password: "Password",
+  passkey: "Passkey Only",
+  "passkey+password": "Passkey + Password",
+  sso: "SSO Only",
+  missing_password: "Missing Password (1P)",
+  not_in_1p: "Not in 1Password",
+  archived_1p: "Archived / Old 1P",
+  saved: "Passkey Saved",
+  available: "Passkey Ready",
+  mfa_only: "WebAuthn 2FA",
+  sso_inherited: "SSO Passkey"
 };
 
 function labelOf(v) {
@@ -510,12 +605,12 @@ function jdmLabel(v) {
   return LABELS[k] || (v ? "Delete: " + v : "");
 }
 
-function rpcSend(method, params) {
+function rpcSend(method, params, timeoutMs = 20000) {
   const id = rpcId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
     window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
-    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, 15000);
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, timeoutMs);
   });
 }
 
@@ -609,7 +704,7 @@ function toggleHelp() {
 }
 
 function switchTab(name, btn) {
-  for (const id of ["overview", "brokers", "accounts", "sharing", "osint", "debt"]) {
+  for (const id of ["overview", "passwords", "accounts", "brokers", "sharing", "osint", "debt"]) {
     document.getElementById("pane-" + id).style.display = id === name ? "block" : "none";
   }
   document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
@@ -628,6 +723,42 @@ function syncAccChips() {
   document.querySelectorAll("#accChips .chip").forEach(c => {
     c.classList.toggle("active", (c.dataset.chip || "all") === accChipMode);
   });
+}
+
+function syncPwdChips() {
+  document.querySelectorAll("#pwdChips .chip").forEach(c => {
+    c.classList.toggle("active", (c.dataset.chip || "all") === pwdChipMode);
+  });
+}
+
+function onPwdFilterChange() {
+  const auth = document.getElementById("pwdAuth").value;
+  const rot = document.getElementById("pwdRot").value;
+  if (!auth && !rot) pwdChipMode = "all";
+  else if (!auth && rot === "needs_rotation") pwdChipMode = "needs_rotation";
+  else if (!auth && rot === "rotate_p0") pwdChipMode = "rotate_p0";
+  else if (!auth && rot === "rotate_p1") pwdChipMode = "rotate_p1";
+  else if (auth === "missing_password" && !rot) pwdChipMode = "in_1p_missing_pw";
+  else pwdChipMode = "";
+  syncPwdChips();
+  pwdPage = 50;
+  renderPasswords();
+}
+
+function setPwdChip(mode, btn) {
+  pwdChipMode = mode;
+  pwdPage = 50;
+  syncPwdChips();
+  if (btn) btn.classList.add("active");
+  const authEl = document.getElementById("pwdAuth");
+  const rotEl = document.getElementById("pwdRot");
+  authEl.value = "";
+  rotEl.value = "";
+  if (mode === "in_1p_missing_pw") authEl.value = "missing_password";
+  else if (mode === "needs_rotation") rotEl.value = "needs_rotation";
+  else if (mode === "rotate_p0") rotEl.value = "rotate_p0";
+  else if (mode === "rotate_p1") rotEl.value = "rotate_p1";
+  renderPasswords();
 }
 
 function onBrokerStatusChange() {
@@ -670,6 +801,14 @@ function jumpToTab(tabName, opts) {
     accPage = 50;
     renderAccounts();
   }
+  if (tabName === "passwords" && opts) {
+    pwdChipMode = opts.chip || "all";
+    document.getElementById("pwdAuth").value = opts.auth || "";
+    document.getElementById("pwdRot").value = opts.rot || "";
+    syncPwdChips();
+    pwdPage = 50;
+    renderPasswords();
+  }
 }
 
 async function triggerChat(promptText) {
@@ -704,9 +843,10 @@ async function openExtUrl(url) {
 
 function pillClass(v) {
   v = String(v || "").toLowerCase();
-  if (["critical","crucial","relisted","reappeared","blocked","blocked_captcha","bounced","escalated","escalated_cppa","action_required","impossible"].includes(v)) return "crit";
-  if (["high","needs_reply","portal_required","requested_email","requested_portal","awaiting_grace_period","active","listed","delete_selected","hard","attorney_review"].includes(v)) return "high";
-  if (["completed","verified_removed","suppressed","deleted","archived_in_1p","mitigated","revoked","resolved","keep","not_listed","defunct","easy","removed"].includes(v)) return "ok";
+  if (["critical","crucial","relisted","reappeared","blocked","blocked_captcha","bounced","escalated","escalated_cppa","action_required","impossible","rotate_p0","breached","missing_password"].includes(v)) return "crit";
+  if (["high","needs_reply","portal_required","requested_email","requested_portal","awaiting_grace_period","active","listed","delete_selected","hard","attorney_review","rotate_p1","weak","not_in_1p"].includes(v)) return "high";
+  if (["completed","verified_removed","suppressed","deleted","archived_in_1p","mitigated","revoked","resolved","keep","not_listed","defunct","easy","removed","rotated","ok","saved","passkey","passkey+password"].includes(v)) return "ok";
+  if (["available","mfa_only","sso","sso_inherited"].includes(v)) return "purple";
   return "info";
 }
 
@@ -723,9 +863,12 @@ function hydrate(data) {
   const p4 = s.pillar_4_broker_umbrella_coverage || {};
   const p5 = s.pillar_5_data_sharing_and_osint || {};
   const p6 = s.pillar_6_debt_collector_enforcement || {};
+  const p7 = s.pillar_7_password_and_1p_hygiene || {};
 
   const totalBrokers = p4.total_brokers || (state.brokers || []).length;
-  document.getElementById("asOfBadge").textContent = "Updated " + (s.as_of_local || "today");
+  const syncStamp = p7.last_op_sync ? ` · 1P synced ${p7.last_op_sync.slice(0, 16)}` : "";
+  document.getElementById("asOfBadge").textContent = "Updated " + (s.as_of_local || "today") + syncStamp;
+  document.getElementById("cntPasswords").textContent = p7.total_in_1password || 0;
   document.getElementById("cntBrokers").textContent = totalBrokers;
   document.getElementById("cntAccounts").textContent = p3.total_discovered || (state.accounts || []).length;
   document.getElementById("cntSharing").textContent = (state.sharing || []).length;
@@ -738,14 +881,18 @@ function hydrate(data) {
   const bCounts = p4.by_status || {};
   const closedCases = ((p1.by_status && ((p1.by_status.completed || 0) + (p1.by_status.verified_removed || 0))) || 0);
   const deletedAccts = (delCounts.deleted || 0) + (delCounts.archived_in_1p || 0);
+  const missingPwTotal = (p7.in_1p_missing_password || 0) + (p7.not_in_1password_active || 0);
 
   document.getElementById("kpiGrid").innerHTML = [
+    ["1Password Logins", `${p7.total_in_1password || 0}`, `${p7.with_password || 0} pw · ${p7.has_passkey || 0} passkeys · ${p7.has_totp || 0} TOTP`, "passwords", { chip: "in_1p" }],
+    ["Passwords to Rotate", `${p7.needs_rotation_total || 0}`, `${p7.rotate_p0 || 0} P0 · ${p7.rotate_p1 || 0} P1 · ${p7.weak_or_breached || 0} weak/breached`, "passwords", { chip: "needs_rotation", rot: "needs_rotation" }],
+    ["No Password Saved", `${missingPwTotal}`, `${p7.in_1p_missing_password || 0} 1P stubs · ${p7.not_in_1password_active || 0} not in 1P`, "passwords", { chip: "no_password" }],
+    ["Passkey Readiness", `${p7.has_passkey || 0} / ${(p7.has_passkey || 0) + (p7.passkey_available || 0)}`, `${p7.passkey_available || 0} ready to enroll · ${p7.passwordless_passkey_or_sso || 0} passwordless`, "passwords", { chip: "passkey_ready" }],
     ["Brokers Cleared", `${p4.suppressed_or_removed || 0} / ${totalBrokers}`, `${bCounts.not_checked || 0} unchecked · ${bCounts.portal_required || 0} web forms`, "brokers", { chip: "cleared" }],
     ["Accounts Deleted", `${deletedAccts} / ${decCounts.delete_selected || 0}`, `${delCounts.requested_email || 0} emailed · ${delCounts.requested_portal || 0} portals`, "accounts", { chip: "deleted" }],
     ["Needs Your Decision", `${decCounts.unreviewed || 0}`, `${decCounts.keep || 0} locked Keep · ${p3.total_discovered || 0} total`, "accounts", { dec: "unreviewed", chip: "unreviewed" }],
     ["CCPA / DSAR Cases", `${p1.total_cases || 0}`, `${closedCases} closed · ${p1.overdue_45d || 0} overdue`, "overview", null],
-    ["Data Leaks & OSINT", `${p5.active_sharing_edges || 0} leaks`, `${p5.critical_or_high_risks || 0} high/crit · ${p5.osint_active_findings || 0} OSINT`, "sharing", {}],
-    ["Debt Cases", `${p6.total_cases || 0}`, `${p6.time_barred_cases || 0} time-barred · ${p2.can_spam_violation_senders || 0} CAN-SPAM`, "debt", {}],
+    ["Leaks, OSINT & Debt", `${p5.active_sharing_edges || 0} leaks · ${p6.total_cases || 0} debt`, `${p5.osint_active_findings || 0} OSINT · ${p6.time_barred_cases || 0} time-barred`, "sharing", {}],
   ].map(([lbl, val, sub, tab, opts]) => `
     <div class="kpi" ${tab === "overview" ? "" : `data-action="jump-tab" data-tab="${esc(tab)}" data-opts="${esc(JSON.stringify(opts || {}))}"`}>
       <div class="kpi-lbl">${esc(lbl)}</div>
@@ -760,6 +907,26 @@ function hydrate(data) {
   const activeLeaks = p5.active_sharing_edges || 0;
 
   document.getElementById("actionableGrid").innerHTML = `
+    <div class="todo-card ${(p7.rotate_p0 || 0) > 0 ? 'crit' : ((p7.needs_rotation_total || 0) > 0 ? 'warn' : 'ok')}">
+      <div>
+        <div class="todo-head">🔥 ${p7.rotate_p0 || 0} P0 + ${p7.rotate_p1 || 0} P1 Passwords to Rotate (${p7.needs_rotation_total || 0} total)</div>
+        <div class="todo-desc">${p7.reused_passwords || 0} reused across 1P · ${p7.weak_or_breached || 0} weak/breached · ${p7.passkey_available || 0} can upgrade directly to Passkeys.</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn" data-action="jump-tab" data-tab="passwords" data-opts="${esc(JSON.stringify({ chip: "rotate_p0", rot: "rotate_p0" }))}">Rotate P0 (${p7.rotate_p0 || 0})</button>
+        <button class="btn-ghost" data-action="jump-tab" data-tab="passwords" data-opts="${esc(JSON.stringify({ chip: "passkey_ready" }))}">Passkey Ready (${p7.passkey_available || 0})</button>
+      </div>
+    </div>
+    <div class="todo-card ${missingPwTotal > 0 ? 'warn' : 'ok'}">
+      <div>
+        <div class="todo-head">❓ ${p7.in_1p_missing_password || 0} 1P Stubs + ${p7.not_in_1password_active || 0} Websites Without Passwords</div>
+        <div class="todo-desc">Active accounts discovered in Fastmail/Gmail/HIBP not saved in 1Password, plus 1P entries missing passwords.</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn-ghost" data-action="jump-tab" data-tab="passwords" data-opts="${esc(JSON.stringify({ chip: "no_password" }))}">View Missing Passwords</button>
+        <button class="btn-ghost" data-action="jump-tab" data-tab="passwords" data-opts="${esc(JSON.stringify({ chip: "in_1p_missing_pw", auth: "missing_password" }))}">1P Stubs (${p7.in_1p_missing_password || 0})</button>
+      </div>
+    </div>
     <div class="todo-card warn">
       <div>
         <div class="todo-head">🛡 ${crucialBrokersLeft} Crucial Brokers Remaining</div>
@@ -772,32 +939,12 @@ function hydrate(data) {
     </div>
     <div class="todo-card ${portalAccts > 0 ? 'warn' : 'ok'}">
       <div>
-        <div class="todo-head">🌐 ${portalAccts} Accounts Need Portal Forms</div>
-        <div class="todo-desc">Services that refused email and require a webform or in-app deletion click.</div>
+        <div class="todo-head">🌐 ${portalAccts} Accounts Need Portal Forms · ${queuedNotStarted} Queued</div>
+        <div class="todo-desc">${decCounts.unreviewed || 0} accounts still unreviewed · ${activeLeaks} active data-sharing leaks · ${p6.total_cases || 0} debt cases.</div>
       </div>
       <div class="row-actions">
-        <button class="btn" data-action="trigger-chat" data-prompt="${esc("Tackle my accounts currently marked Needs Portal Form (requested_portal).")}">Run in Chat</button>
-        <button class="btn-ghost" data-action="jump-tab" data-tab="accounts" data-opts="${esc(JSON.stringify({ del: "requested_portal", chip: "portal" }))}">View List</button>
-      </div>
-    </div>
-    <div class="todo-card ${queuedNotStarted > 0 ? 'crit' : 'ok'}">
-      <div>
-        <div class="todo-head">🗑 ${queuedNotStarted} Queued Accounts Ready · ${decCounts.unreviewed || 0} Unreviewed</div>
-        <div class="todo-desc">Mark Keep / Queue Delete in Accounts, then click Execute when ready.</div>
-      </div>
-      <div class="row-actions">
-        <button class="btn-ghost" data-action="jump-tab" data-tab="accounts" data-opts="${esc(JSON.stringify({ dec: "unreviewed", chip: "unreviewed" }))}">Triage Accounts</button>
-        ${queuedNotStarted > 0 ? `<button class="btn-warn" data-action="trigger-chat" data-prompt="${esc(`Execute deletions for my ${queuedNotStarted} queued not_started accounts.`)}">Execute Queue</button>` : ""}
-      </div>
-    </div>
-    <div class="todo-card ${activeLeaks > 0 ? 'crit' : 'ok'}">
-      <div>
-        <div class="todo-head">🔍 ${activeLeaks} Active Data-Sharing Leaks</div>
-        <div class="todo-desc">WHOIS contact leaks, ToS;DR Grade D/E services, Plaid/OAuth links, and carrier CPNI.</div>
-      </div>
-      <div class="row-actions">
-        <button class="btn-ghost" data-action="jump-tab" data-tab="sharing" data-opts="{}">Review Leaks</button>
-        <button class="btn-ghost" data-action="jump-tab" data-tab="debt" data-opts="{}">Debt Cases (${p6.total_cases || 0})</button>
+        <button class="btn-ghost" data-action="jump-tab" data-tab="accounts" data-opts="${esc(JSON.stringify({ del: "requested_portal", chip: "portal" }))}">Portal Forms</button>
+        <button class="btn-ghost" data-action="jump-tab" data-tab="sharing" data-opts="{}">Leaks (${activeLeaks})</button>
       </div>
     </div>
   `;
@@ -823,11 +970,125 @@ function hydrate(data) {
     umbrellas.map(u => `<option value="${esc(u)}">${esc(u)} (${umbrellaCount(u)})</option>`).join("");
   umbSel.value = curUmb;
 
+  renderPasswords();
   renderBrokers();
   renderAccounts();
   renderSharing();
   renderOsint();
   renderDebt();
+  reportSize();
+}
+
+function isEmailNoiseRow(a) {
+  if (a.in_1password) return false;
+  const d = String(a.domain || "").trim();
+  return !d || d === "." || !d.includes(".");
+}
+
+function renderPasswords() {
+  const s = (state.summary && state.summary.pillar_7_password_and_1p_hygiene) || {};
+  const q = (document.getElementById("pwdQ").value || "").toLowerCase();
+  const authF = document.getElementById("pwdAuth").value;
+  const rotF = document.getElementById("pwdRot").value;
+  const hideDeleted = document.getElementById("pwdHideDeleted").checked;
+  const hideNoise = document.getElementById("pwdHideNoise").checked;
+
+  document.getElementById("pwdSummaryStrip").innerHTML = [
+    ["In 1Password", `${s.total_in_1password || 0}`, `${s.with_password || 0} password · ${s.passwordless_passkey_or_sso || 0} passkey/SSO`, "in_1p"],
+    ["No Password Saved", `${(s.in_1p_missing_password || 0) + (s.not_in_1password_active || 0)}`, `${s.in_1p_missing_password || 0} 1P stubs · ${s.not_in_1password_active || 0} external sites`, "no_password"],
+    ["Rotate P0 / P1", `${s.rotate_p0 || 0} P0 · ${s.rotate_p1 || 0} P1`, `${s.weak_or_breached || 0} weak/breached · ${s.rotated_done || 0} rotated`, "needs_rotation"],
+    ["Passkeys & TOTP", `${s.has_passkey || 0} saved · ${s.has_totp || 0} TOTP`, `${s.passkey_available || 0} accounts ready for Passkeys`, "passkey_ready"],
+  ].map(([lbl, val, sub, chip]) => `
+    <div class="kpi" data-action="pwd-chip" data-chip="${esc(chip)}">
+      <div class="kpi-lbl">${esc(lbl)}</div>
+      <div class="kpi-val">${esc(val)}</div>
+      <div class="kpi-sub">${esc(sub)}</div>
+    </div>
+  `).join("");
+
+  const rows = (state.accounts || []).filter(a => {
+    const auth = a.auth_method || "unknown";
+    const rot = a.rotation_status || "none";
+    const del = a.deletion_status || "not_started";
+    if (hideDeleted && DELETED_ACCOUNT_STATUSES.has(del)) return false;
+    if (hideNoise && isEmailNoiseRow(a)) return false;
+    // Hide archived/consolidated old 1P rows unless explicitly selected in dropdown
+    if (auth === "archived_1p" && authF !== "archived_1p") return false;
+
+    if (pwdChipMode === "in_1p" && !a.in_1password) return false;
+    if (pwdChipMode === "no_password" && !(auth === "missing_password" || (!a.in_1password && auth === "not_in_1p"))) return false;
+    if (pwdChipMode === "in_1p_missing_pw" && !(a.in_1password && auth === "missing_password")) return false;
+    if (pwdChipMode === "passwordless" && !(a.in_1password && (auth === "passkey" || auth === "sso"))) return false;
+    if (pwdChipMode === "needs_rotation" && !NEEDS_ROTATION_SET.has(rot)) return false;
+    if (pwdChipMode === "rotate_p0" && rot !== "rotate_p0") return false;
+    if (pwdChipMode === "rotate_p1" && rot !== "rotate_p1") return false;
+    if (pwdChipMode === "weak_breached" && !(rot === "weak" || rot === "breached")) return false;
+    if (pwdChipMode === "passkey_ready" && !(a.in_1password && !a.has_passkey && (a.passkey_supported === "available" || a.passkey_supported === "mfa_only"))) return false;
+    if (pwdChipMode === "has_passkey" && !a.has_passkey) return false;
+    if (pwdChipMode === "rotated_ok" && !(rot === "rotated" || rot === "ok")) return false;
+
+    if (authF && auth !== authF) return false;
+    if (rotF === "needs_rotation" && !NEEDS_ROTATION_SET.has(rot)) return false;
+    else if (rotF && rotF !== "needs_rotation" && rot !== rotF) return false;
+
+    if (q) {
+      const hay = [a.service_name, a.op_title, a.domain, a.account_email, a.username, a.op_tags, a.rotation_reason, a.discovery_sources, a.notes].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const shown = rows.slice(0, pwdPage);
+  document.getElementById("pwdCountBar").innerHTML = `<span>Showing <strong>${shown.length}</strong> of <strong>${rows.length}</strong> matching accounts (ZERO plaintext secrets stored)</span><span>Click <strong>Mark Rotated</strong> or <strong>Flag P0 / P1</strong> to update your rotation ledger instantly.</span>`;
+
+  document.getElementById("pwdList").innerHTML = shown.map(a => {
+    const auth = a.auth_method || "unknown";
+    const rot = a.rotation_status || "none";
+    const needsRot = NEEDS_ROTATION_SET.has(rot);
+    const siteUrl = a.op_url || (a.domain && a.domain.includes(".") ? "https://" + a.domain : "");
+    const askPrompt = needsRot
+      ? `Help me rotate my password (or enroll a passkey) for ${a.service_name} (${a.domain || a.account_email || "1Password"}) — current status: ${rot}${a.rotation_reason ? " (" + a.rotation_reason + ")" : ""}.`
+      : (!a.in_1password || auth === "missing_password")
+        ? `Check my ${a.service_name} (${a.domain || a.account_email || ""}) account — it currently has no saved password in 1Password (${auth}). Should we save/recover a login in 1Password or delete this account?`
+        : `Help me enroll a Passkey or 1Password TOTP for ${a.service_name} (${a.domain || ""}).`;
+    const subParts = [a.domain, a.account_email || a.username].filter(Boolean);
+    const authBadge = auth === "sso" && a.oauth_provider && a.oauth_provider !== "none"
+      ? `SSO: ${a.oauth_provider.charAt(0).toUpperCase() + a.oauth_provider.slice(1)}`
+      : labelOf(auth);
+    return `
+    <div class="card">
+      <div class="row">
+        <div class="row-main">
+          <div>
+            <span class="item-title">${esc(a.service_name)}</span>
+            ${subParts.length ? `<span class="item-sub">${esc(subParts.join(" · "))}</span>` : ""}
+          </div>
+          <div class="pills">
+            ${a.in_1password ? '<span class="pill ok">🔐 In 1Password</span>' : '<span class="pill high">❌ Not in 1Password</span>'}
+            <span class="pill ${pillClass(auth)}">${esc(authBadge)}</span>
+            ${rot !== "none" ? `<span class="pill ${pillClass(rot)}">${esc(labelOf(rot))}${rot === "rotated" && a.rotated_at ? " (" + esc(a.rotated_at) + ")" : ""}</span>` : ""}
+            ${a.has_passkey ? '<span class="pill ok">🔑 Passkey Saved</span>' : (a.passkey_supported === "available" ? '<span class="pill purple">🛡 Passkey Ready</span>' : (a.passkey_supported === "mfa_only" ? '<span class="pill purple">🛡 WebAuthn 2FA</span>' : (a.passkey_supported === "sso_inherited" ? '<span class="pill info">SSO Passkey</span>' : "")))}
+            ${a.has_totp ? '<span class="pill ok">TOTP Active</span>' : ""}
+            ${a.is_reused_password ? '<span class="pill high">Reused PW</span>' : ""}
+            ${a.hibp_breached ? '<span class="pill crit">HIBP Breached</span>' : ""}
+            ${a.password_strength && a.has_password ? `<span class="pill">Strength: ${esc(a.password_strength)}</span>` : ""}
+            ${a.deletion_status && a.deletion_status !== "not_started" ? `<span class="pill ${pillClass(a.deletion_status)}">${esc(labelOf(a.deletion_status))}</span>` : ""}
+          </div>
+          ${a.rotation_reason ? `<div class="meta">${needsRot ? "<strong>Action:</strong> " : ""}${esc(a.rotation_reason)}</div>` : ""}
+          ${(a.op_tags || a.discovery_sources) ? `<div class="meta">${a.op_tags ? `1P Tags: <code>${esc(a.op_tags)}</code>` : ""}${a.op_tags && a.discovery_sources ? " · " : ""}${a.discovery_sources ? `Sources: ${esc(a.discovery_sources)}` : ""}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          ${siteUrl && isSafeHttpUrl(siteUrl) ? `<button class="btn-ghost" title="Open website" data-action="open-url" data-url="${esc(siteUrl)}">Open ↗</button>` : ""}
+          ${(!a.has_passkey && a.passkey_setup_url && isSafeHttpUrl(a.passkey_setup_url)) ? `<button class="btn-ghost" title="Open Passkey security setup guide" data-action="open-url" data-url="${esc(a.passkey_setup_url)}">Passkey Docs ↗</button>` : ""}
+          ${needsRot ? `<button class="btn-ok" title="Mark this password as rotated today in your tracker" data-action="update-sec" data-service="${esc(a.service_name)}" data-rot="rotated">✓ Mark Rotated</button>` : ""}
+          ${rot !== "rotate_p0" ? `<button class="btn-danger" title="Flag this account as P0 Critical Password Rotation" data-action="update-sec" data-service="${esc(a.service_name)}" data-rot="rotate_p0">Flag P0</button>` : ""}
+          ${(rot !== "rotate_p1" && rot !== "rotate_p0") ? `<button class="btn-warn" title="Flag this account as P1 Password Rotation" data-action="update-sec" data-service="${esc(a.service_name)}" data-rot="rotate_p1">Flag P1</button>` : ""}
+          ${(!a.has_passkey && a.in_1password && (a.passkey_supported === "available" || a.passkey_supported === "mfa_only")) ? `<button class="btn-ok" title="Record that you enrolled a Passkey in 1Password" data-action="mark-passkey" data-service="${esc(a.service_name)}">✓ Passkey Saved</button>` : ""}
+          <button class="btn" title="Ask Antigravity to help with this account" data-action="trigger-chat" data-prompt="${esc(askPrompt)}">Ask Agent</button>
+        </div>
+      </div>
+    </div>`;
+  }).join("") + (rows.length > pwdPage ? `<div class="load-more-wrap"><button class="btn-ghost" data-action="pwd-load-more">Load More Accounts (${rows.length - pwdPage} remaining)</button></div>` : "") || `<div class="empty">No accounts match this password / 1Password filter.</div>`;
   reportSize();
 }
 
@@ -939,6 +1200,9 @@ function renderAccounts() {
           <div class="pills">
             <span class="pill ${pillClass(a.user_decision)}">${esc(labelOf(a.user_decision))}</span>
             <span class="pill ${pillClass(a.deletion_status)}">${esc(labelOf(a.deletion_status))}</span>
+            ${a.in_1password ? '<span class="pill ok">🔐 1P Login</span>' : '<span class="pill high">No 1P Login</span>'}
+            ${a.rotation_status && NEEDS_ROTATION_SET.has(a.rotation_status) ? `<span class="pill ${pillClass(a.rotation_status)}">${esc(labelOf(a.rotation_status))}</span>` : ""}
+            ${a.has_passkey ? '<span class="pill ok">🔑 Passkey</span>' : ""}
             ${a.jdm_difficulty ? `<span class="pill ${pillClass(a.jdm_difficulty)}">${esc(jdmLabel(a.jdm_difficulty))}</span>` : ""}
             ${a.tosdr_grade ? `<span class="pill ${['D','E'].includes(a.tosdr_grade) ? 'crit' : 'info'}">ToS;DR Grade ${esc(a.tosdr_grade)}</span>` : ""}
             ${a.has_financial_or_tax_data ? '<span class="pill crit">⚠ Financial / Tax Data</span>' : ''}
@@ -1096,6 +1360,84 @@ async function mitigateEdge(source_service, target_entity, edge_type) {
   }
 }
 
+async function updateAccountSecurity(service_name, payload, labelMsg) {
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "account_update_security",
+      arguments: Object.assign({ service_name }, payload)
+    });
+    if (res && res.isError) {
+      toast(extractRpcError(res, "Failed updating password security status."));
+      return;
+    }
+    toast(`${service_name} → ${labelMsg}`);
+    await refreshAll();
+  } catch (e) {
+    toast("Error updating security status: " + (e && e.message ? e.message : String(e)));
+  }
+}
+
+async function sync1PasswordNow(ev) {
+  const useDesktop = Boolean(ev && ev.shiftKey);
+  const btn = document.getElementById("syncOpBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = useDesktop ? "⏳ Syncing (Desktop)..." : "⏳ Syncing 1P...";
+  }
+  toast(
+    useDesktop
+      ? "Syncing 1Password via Desktop App (Windows Hello / Touch ID — zero SA quota)..."
+      : "Running incremental 1Password audit (only changed logins fetched)..."
+  );
+  try {
+    const res = await rpcSend(
+      "tools/call",
+      {
+        name: "sync_1password_audit",
+        arguments: {
+          vault: "Bot",
+          mode: "incremental",
+          auth_mode: useDesktop ? "desktop" : "service_account",
+        },
+      },
+      75000
+    );
+    if (res && res.isError) {
+      toast(extractRpcError(res, "1Password sync failed."));
+      return;
+    }
+    let sr = null;
+    try {
+      const txt = (res && res.content && res.content[0] && res.content[0].text) || "";
+      sr = (JSON.parse(txt) || {}).sync_result || null;
+    } catch (_) {}
+    if (sr && sr.rate_limited) {
+      toast("1P Service Account daily limit reached — Shift+Click 🔐 Sync 1Password to use Desktop App (Option A).");
+      return;
+    }
+    if (sr && sr.status === "error") {
+      toast("1Password sync error: " + (sr.error || sr.stderr || "unknown error"));
+      return;
+    }
+    if (sr && sr.status === "ok") {
+      const df = sr.deep_fetched ?? 0;
+      const cu = sr.cached_unchanged ?? 0;
+      const note = sr.quota_note ? ` (${sr.quota_note})` : "";
+      toast(`1P synced: ${sr.live_1p_logins} logins (${df} deep, ${cu} unchanged cached)${note}`);
+    } else {
+      toast("1Password audit synced cleanly!");
+    }
+    await refreshAll();
+  } catch (e) {
+    toast("1Password sync error: " + (e && e.message ? e.message : String(e)));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🔐 Sync 1Password";
+    }
+  }
+}
+
 async function refreshAll() {
   try {
     const res = await rpcSend("tools/call", { name: "open_privacy_hub", arguments: {} });
@@ -1121,6 +1463,13 @@ document.addEventListener("click", (ev) => {
     let opts = {};
     try { opts = JSON.parse(target.dataset.opts || "{}"); } catch (_) {}
     jumpToTab(target.dataset.tab || "overview", opts);
+  } else if (action === "pwd-chip") {
+    setPwdChip(target.dataset.chip || "all", null);
+  } else if (action === "update-sec") {
+    const rot = target.dataset.rot || "rotated";
+    updateAccountSecurity(target.dataset.service || "", { rotation_status: rot }, labelOf(rot));
+  } else if (action === "mark-passkey") {
+    updateAccountSecurity(target.dataset.service || "", { has_passkey: true, passkey_supported: "saved" }, "Passkey Saved");
   } else if (action === "mark-broker") {
     markBroker(target.dataset.name || "", target.dataset.status || "suppressed", target.dataset.cascade === "1");
   } else if (action === "set-acc-decision") {
@@ -1133,6 +1482,9 @@ document.addEventListener("click", (ev) => {
   } else if (action === "acc-load-more") {
     accPage += 50;
     renderAccounts();
+  } else if (action === "pwd-load-more") {
+    pwdPage += 50;
+    renderPasswords();
   }
 });
 
@@ -1144,7 +1496,7 @@ function reportSize() {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Privacy Command Center", version: "3.0.0" },
+      appInfo: { name: "Privacy Command Center", version: "3.1.0" },
       appCapabilities: {}
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;

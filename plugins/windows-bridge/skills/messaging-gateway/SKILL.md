@@ -16,4 +16,4 @@ Give the user three complementary ways to reach Antigravity from anywhere:
    - Create a **New Remote Project** in the left sidebar or at `https://antigravity.google.com` so tasks keep running even when the workstation is asleep.
 3. **OpenClaw-Style Telegram Bot Sidecar (`telegram_gateway.py`)**:
    - Ask the user for their `@BotFather` token and numeric Telegram User ID (for strict allowlist security).
-   - Write `%USERPROFILE%\.gemini\config\sidecars\telegram-gateway\sidecar.json` invoking `python3 -X utf8 %USERPROFILE%\.gemini\config\plugins\windows-bridge\scripts\telegram_gateway.py` (using your resolved `python3`/`python.exe` and expanded profile path) with `"restart_policy": "always"`, and direct the user to enable it in `[Open Automations Dashboard](sidecar://dashboard)`.
+   - Write `%USERPROFILE%\.gemini\config\sidecars\telegram-gateway\sidecar.json` invoking `python -X utf8 %USERPROFILE%\.gemini\config\plugins\windows-bridge\scripts\telegram_gateway.py` (using your resolved `python.exe` and expanded profile path) with `"restart_policy": "always"`, and direct the user to enable it in `[Open Automations Dashboard](sidecar://dashboard)`.

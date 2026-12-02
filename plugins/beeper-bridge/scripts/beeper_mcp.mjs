@@ -3,11 +3,11 @@
  * Beeper Sovereign MCP Server (macOS / Windows / Linux).
  *
  * 3-Tier Execution Architecture:
- *  1. Direct HTTP (`127.0.0.1:23373/v1/*`) when `BEEPER_ACCESS_TOKEN` or optional `op://${OP_VAULT}/Beeper Desktop API/token` is present.
+ *  1. Direct HTTP (`127.0.0.1:23373/v1/*`) when `BEEPER_ACCESS_TOKEN` or `op://Bot/Beeper Desktop API/token` is present.
  *  2. Zero-prompt Official `beeper` CLI (`@beeper/cli` v0.6.4 `authSource: desktop-db`) against `127.0.0.1:23373`.
  *     Auto-launches Beeper Desktop silently in the background (macOS `open -gj`, Windows detached `Beeper.exe`) when needed.
  *  3. Offline SQLite FTS5 (`BeeperTexts/index.db?mode=ro&immutable=1` / `?mode=ro`) sub-5ms fallback when Beeper is quit.
- *  + Optional Tailscale Peer Mesh fallback to a configured remote peer when local Beeper Desktop is offline.
+ *  + Optional Tailscale Peer Mesh fallback to `mac-host` on non-macOS hosts when local Beeper Desktop is offline.
  */
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -26,8 +26,6 @@ const SUPPORTED_PROTOCOLS = new Set([
 const IS_WIN = process.platform === "win32";
 const IS_MAC = process.platform === "darwin";
 const BASE_URL = (process.env.BEEPER_BASE_URL || "http://127.0.0.1:23373").replace(/\/+$/, "");
-const OP_VAULT = (process.env.OP_VAULT || "Bot").trim() || "Bot";
-const OP_BEEPER_REF = `op://${OP_VAULT}/Beeper Desktop API/token`;
 const OP_TOKEN_FILE = path.join(os.homedir(), ".config", "op", "bot-service-token");
 const MESH_DIR = path.join(os.homedir(), ".config", "antigravity-mesh");
 
@@ -299,50 +297,17 @@ function isLocalOnlyFilePath(filePath) {
   return false;
 }
 
-function resolveBeeperPeer() {
-  if (!hasMeshConfig()) return null;
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(path.join(MESH_DIR, "peers.json"), "utf8"));
-  } catch {
-    return null;
-  }
-  const peerMap = parsed && typeof parsed.peers === "object" && parsed.peers ? parsed.peers : {};
-  const preferredName = (process.env.BEEPER_PEER || "").trim();
-  if (preferredName) {
-    const entry = peerMap[preferredName];
-    const url = typeof entry?.url === "string" ? entry.url.trim().replace(/\/+$/, "") : "";
-    return url ? { name: preferredName, url } : null;
-  }
-  const entries = Object.entries(peerMap);
-  const byFlag = entries.find(([, v]) => v && v.beeper === true && typeof v.url === "string" && v.url.trim());
-  if (byFlag) {
-    return { name: byFlag[0], url: byFlag[1].url.trim().replace(/\/+$/, "") };
-  }
-  const byDarwin = entries.find(
-    ([, v]) => v && String(v.os || "").toLowerCase() === "darwin" && typeof v.url === "string" && v.url.trim()
-  );
-  if (byDarwin) {
-    return { name: byDarwin[0], url: byDarwin[1].url.trim().replace(/\/+$/, "") };
-  }
-  return null;
-}
-
-async function proxyBeeperToPeer(toolName, toolArgs, peer = resolveBeeperPeer()) {
-  if (!peer || !peer.url) {
-    throw new Error(
-      "No Peer Mesh target configured for Beeper proxy. Set BEEPER_PEER or configure a peer with " +
-        '`beeper: true` (or `os: "darwin"`) and a `url` in ~/.config/antigravity-mesh/peers.json.'
-    );
-  }
+async function proxyBeeperToMac(toolName, toolArgs) {
   if (toolArgs?.filePath && isLocalOnlyFilePath(toolArgs.filePath)) {
     throw new Error(
-      `Cannot proxy '${toolName}' to remote peer '${peer.name}' with local filePath '${toolArgs.filePath}': ` +
-        `that file path does not exist on the remote host. Start local Beeper Desktop on this machine, ` +
-        `or transfer the file to '${peer.name}' first and pass its remote path.`
+      `Cannot proxy '${toolName}' to remote mac-host with local filePath '${toolArgs.filePath}': ` +
+        `that file path does not exist on the remote macOS host. Start local Beeper Desktop on this machine, ` +
+        `or transfer the file to mac-host first and pass its macOS path.`
     );
   }
+  const peers = JSON.parse(fs.readFileSync(path.join(MESH_DIR, "peers.json"), "utf8"));
   const token = fs.readFileSync(path.join(MESH_DIR, "token"), "utf8").trim();
+  const peerUrl = (peers?.peers?.["mac-host"]?.url || "https://mac-host.your-tailnet.ts.net:8443").replace(/\/+$/, "");
   const reqPayload = JSON.stringify({
     jsonrpc: "2.0",
     id: 1,
@@ -350,16 +315,14 @@ async function proxyBeeperToPeer(toolName, toolArgs, peer = resolveBeeperPeer())
     params: { name: toolName, arguments: toolArgs || {} },
   });
   const b64 = Buffer.from(reqPayload, "utf8").toString("base64");
-  const cmd =
-    `export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"; ` +
-    `printf '%s\\n' "$(printf '%s' '${b64}' | base64 --decode)" | node "$HOME/.gemini/config/plugins/beeper-bridge/scripts/beeper_mcp.mjs"`;
-  const res = await fetch(`${peer.url}/v1/exec`, {
+  const cmd = `printf '%s\\n' "$(printf '%s' '${b64}' | base64 --decode)" | /opt/homebrew/bin/node /Users/<user>/.gemini/config/plugins/beeper-bridge/scripts/beeper_mcp.mjs`;
+  const res = await fetch(`${peerUrl}/v1/exec`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ command: cmd, shell: "bash", timeout: 30 }),
     signal: AbortSignal.timeout(32000),
   });
-  if (!res.ok) throw new Error(`Peer '${peer.name}' beeper proxy HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`mac-host beeper proxy HTTP ${res.status}`);
   const execRes = await res.json();
   const lines = String(execRes.stdout || "").trim().split(/\r?\n/).filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -368,19 +331,17 @@ async function proxyBeeperToPeer(toolName, toolArgs, peer = resolveBeeperPeer())
       if (p && p.result) return p.result;
     } catch {}
   }
-  throw new Error(
-    `Peer '${peer.name}' beeper proxy returned no JSON-RPC result: ${(execRes.stderr || execRes.stdout || "").slice(0, 250)}`
-  );
+  throw new Error(`mac-host beeper proxy returned no JSON-RPC result: ${(execRes.stderr || execRes.stdout || "").slice(0, 250)}`);
 }
 
 function getBearerToken(forceRefresh = false) {
   const envTok = (process.env.BEEPER_ACCESS_TOKEN || "").trim();
   if (envTok) return { token: envTok, source: "env" };
   if (forceRefresh || cachedOpToken === undefined) {
-    const tok = readOpSecret(OP_BEEPER_REF);
+    const tok = readOpSecret("op://Bot/Beeper Desktop API/token");
     cachedOpToken = tok && !tok.startsWith("PLACEHOLDER") ? tok : "";
   }
-  if (cachedOpToken) return { token: cachedOpToken, source: "1password-bearer" };
+  if (cachedOpToken) return { token: cachedOpToken, source: "1password-op-bot-bearer" };
   if (forceRefresh || !cachedDesktopToken) {
     try {
       const st = runBeeperCli(["status", "--read-only"], 8000);
@@ -639,13 +600,13 @@ const TOOLS = [
   {
     name: "beeper_status",
     description:
-      "Check Beeper Desktop API (:23373) status, active authentication tier (BEEPER_ACCESS_TOKEN env var, optional 1Password Bearer token, or official beeper CLI desktop-db session), connected chat accounts/bridges, E2EE status, and local SQLite index.db stats.",
+      "Check Beeper Desktop API (:23373) status, active authentication tier (op-bot Bearer token vs official beeper CLI desktop-db session), connected chat accounts/bridges, E2EE status, and local SQLite index.db stats.",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "beeper_configure_token",
     description:
-      "Store an explicit Beeper Desktop API Bearer token into 1Password (`op://${OP_VAULT}/Beeper Desktop API/token`, default vault `Bot`) without echoing it and verify live connectivity.",
+      "Store an explicit Beeper Desktop API Bearer token into 1Password Bot vault (`op://Bot/Beeper Desktop API/token`) without echoing it and verify live connectivity.",
     inputSchema: {
       type: "object",
       properties: {
@@ -715,7 +676,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        chatID: { type: "string", description: "Beeper chat ID (e.g. `!exampleRoomId:beeper.local`)." },
+        chatID: { type: "string", description: "Beeper chat ID (e.g. `!teYqrMvBzRIkposUflcx:beeper.local`)." },
         maxParticipantCount: { type: "integer", default: 100 },
       },
       required: ["chatID"],
@@ -765,7 +726,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        chatID: { type: "string", description: "Target Beeper chat ID (or your Note-to-Self room ID / `BEEPER_SELF_CHAT_ID`)." },
+        chatID: { type: "string", description: "Target Beeper chat ID (or Note-to-Self `!<note-to-self-room-id>`)." },
         text: { type: "string", description: "Message body (Markdown supported)." },
         replyToMessageID: { type: "string", description: "Optional message ID to reply to." },
         filePath: { type: "string", description: "Optional absolute local file path to send as an attachment." },
@@ -777,7 +738,7 @@ const TOOLS = [
   {
     name: "beeper_stage_draft",
     description:
-      "Zero-Hijack silent draft stager: writes or clears a draft in a Beeper chat composer (`PATCH /v1/chats/{chatID}`) without raising the Beeper window or stealing window focus. Preserves existing human-typed text unless `overwrite: true`.",
+      "Zero-Hijack silent draft stager: writes or clears a draft in a Beeper chat composer (`PATCH /v1/chats/{chatID}`) without raising the Beeper window or stealing macOS focus. Preserves existing human-typed text unless `overwrite: true`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -999,7 +960,7 @@ async function handleToolCall(name, args = {}) {
       };
       let itemExists = false;
       try {
-        execFileSync(OP_BIN, ["item", "get", "Beeper Desktop API", "--vault", OP_VAULT, "--format", "json"], opOpts);
+        execFileSync(OP_BIN, ["item", "get", "Beeper Desktop API", "--vault", "Bot", "--format", "json"], opOpts);
         itemExists = true;
       } catch {
         itemExists = false;
@@ -1008,7 +969,7 @@ async function handleToolCall(name, args = {}) {
         if (itemExists) {
           execFileSync(
             OP_BIN,
-            ["item", "edit", "Beeper Desktop API", "--vault", OP_VAULT, `token[password]=${tok}`],
+            ["item", "edit", "Beeper Desktop API", "--vault", "Bot", `token[password]=${tok}`],
             opOpts
           );
         } else {
@@ -1018,7 +979,7 @@ async function handleToolCall(name, args = {}) {
               "item",
               "create",
               "--vault",
-              OP_VAULT,
+              "Bot",
               "--category",
               "API Credential",
               "--title",
@@ -1039,7 +1000,7 @@ async function handleToolCall(name, args = {}) {
       cachedOpToken = tok;
       return {
         configured: true,
-        vaultRef: OP_BEEPER_REF,
+        vaultRef: "op://Bot/Beeper Desktop API/token",
         onepasswordAction: itemExists ? "updated" : "created",
         verifiedAccountCount: Array.isArray(accounts) ? accounts.length : 1,
       };
@@ -1344,15 +1305,11 @@ async function processPayload(raw) {
     } else if (req.method === "tools/call") {
       const toolName = req.params?.name;
       const toolArgs = req.params?.arguments || {};
-      const beeperPeer =
-        (!IS_MAC || Boolean((process.env.BEEPER_PEER || "").trim())) && toolName !== "beeper_configure_token"
-          ? resolveBeeperPeer()
-          : null;
-      const canProxy = Boolean(beeperPeer);
+      const canProxy = !IS_MAC && toolName !== "beeper_configure_token" && hasMeshConfig();
       let localWasReachable = false;
       try {
-        // On non-macOS hosts (or when BEEPER_PEER is set), if local Beeper Desktop (:23373) is not running/signed in,
-        // seamlessly proxy to the configured remote peer over Tailscale Peer Mesh (unless running offline FTS on a populated local DB).
+        // On non-macOS hosts (Windows / Linux), if local Beeper Desktop (:23373) is not running/signed in,
+        // seamlessly proxy to mac-host over Tailscale Peer Mesh (unless running offline FTS on a populated local DB).
         if (canProxy) {
           const localInfo = await pingDesktopServer();
           localWasReachable = Boolean(localInfo);
@@ -1365,7 +1322,7 @@ async function processPayload(raw) {
               } catch {}
             }
             if (!useLocalOffline) {
-              const proxied = await proxyBeeperToPeer(toolName, toolArgs, beeperPeer);
+              const proxied = await proxyBeeperToMac(toolName, toolArgs);
               sendJsonRpc({ jsonrpc: "2.0", id: req.id, result: proxied });
               return;
             }
@@ -1388,7 +1345,7 @@ async function processPayload(raw) {
           (!localWasReachable || (isTransportConnectError(toolErr) && !(await pingDesktopServer())));
         if (safeToFallbackProxy) {
           try {
-            const proxied = await proxyBeeperToPeer(toolName, toolArgs, beeperPeer);
+            const proxied = await proxyBeeperToMac(toolName, toolArgs);
             sendJsonRpc({ jsonrpc: "2.0", id: req.id, result: proxied });
             return;
           } catch {}

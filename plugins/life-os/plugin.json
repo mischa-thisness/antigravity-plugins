@@ -1,14 +1,14 @@
 {
   "name": "life-os",
   "displayName": "Life OS — Real-Life Command Center",
-  "version": "2.1.0",
-  "description": "Cross-platform (macOS, Windows & Linux) personal Life OS, Autonomous Agent Action Engine & Multi-Channel Inbox Zero Auto-Cleaner. Interactive 8-tab sidebar MCP App where every real-life to-do is 1-click actionable by live streaming agents, plus lossless Action-Only Inbox Auto-Clean across Gmail, Fastmail & Beeper Texts with 1-click Undo, VIP Whitelists, FTS5 archive, Life Vault, and lossless peer-to-peer CRDT sync.",
+  "version": "2.2.0",
+  "description": "Cross-platform (macOS + Windows) personal Life OS, Sovereign Money Manager (Plaid Production/Trial + Robinhood Investing/Banking/Gold Card, Chime, Venmo, PayPal), Autonomous Agent Action Engine & Multi-Channel Inbox Zero Auto-Cleaner. Interactive 9-tab sidebar MCP App with live Net Worth, portfolio holdings/P&L/dividends, 24-month transactions, recurring bills, budgets, 1-click autonomous to-dos, lossless Inbox Auto-Clean, FTS5 search, Life Vault, and lossless Mac <-> Windows CRDT sync.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open my Life OS dashboard and show what needs attention right now",
+    "Open my Life OS Money Manager dashboard and show my net worth, Robinhood portfolio, and recent transactions",
+    "Sync all my connected Plaid accounts and refresh live Robinhood stock & crypto quotes",
     "Run a full delta sync across Gmail, Fastmail, Google Drive, Beeper texts, and Calendar and update my Life OS action items",
-    "Search across all my ingested emails, texts, and Google Drive files for ...",
-    "Add a real-life action item to Life OS and sync it to my other machine"
+    "Search across all my ingested emails, texts, transactions, and Google Drive files for ..."
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",

@@ -317,7 +317,7 @@ def _window_manage(args: Dict[str, Any]) -> Dict[str, Any]:
             if (string.find(low, "builtin", 1, true) or string.find(low, "built-in", 1, true) or string.find(low, "internal", 1, true) or string.find(low, "retina", 1, true)) and (string.find(nm, "built-in", 1, true) or string.find(nm, "color lcd", 1, true)) then
               return s
             end
-            if low == "external" and not (string.find(nm, "built-in", 1, true) or string.find(nm, "color lcd", 1, true)) then
+            if (string.find(low, "swift", 1, true) or string.find(low, "pg32", 1, true) or string.find(low, "asus", 1, true)) and (string.find(nm, "pg32", 1, true) or string.find(nm, "asus", 1, true)) then
               return s
             end
           end
@@ -616,10 +616,6 @@ def _capture_screen(args: Dict[str, Any]) -> Dict[str, Any]:
                     disp_idx = int(m["index"])
                     meta["monitor"] = m.get("name")
                     break
-                if low == "external" and not (m.get("is_internal") or "built-in" in nm or "color lcd" in nm):
-                    disp_idx = int(m["index"])
-                    meta["monitor"] = m.get("name")
-                    break
         cmd.extend(["-D", str(disp_idx)])
         meta["display"] = disp_idx
     elif target == "window":
@@ -692,10 +688,9 @@ def _audio_guard(args: Dict[str, Any]) -> Dict[str, Any]:
                 chosen = dev
                 break
         if not chosen and not mic_match:
-            # Prefer built-in Mac microphone, else first non-BT input
+            # Prefer MacBook Pro Microphone, else first non-BT input
             for dev in st.get("active_inputs", []):
-                dl = dev.lower()
-                if ("built-in" in dl or "macbook" in dl or "imac" in dl) and "microphone" in dl and not bt_pat.search(dev):
+                if "macbook" in dev.lower() and "microphone" in dev.lower():
                     chosen = dev
                     break
             if not chosen:
@@ -751,7 +746,7 @@ TOOLS = [
     },
     {
         "name": "macos_window_manage",
-        "description": "List visible macOS windows, focus/activate, snap (left, right, top, bottom, max, center, quadrants), minimize/maximize/restore, or move a window to a target display (e.g. 'External', 'Built-in', 'primary', 'secondary', '1', '2', or monitor name substring) via Hammerspoon AX IPC with JXA fallback.",
+        "description": "List visible macOS windows, focus/activate, snap (left, right, top, bottom, max, center, quadrants), minimize/maximize/restore, or move a window to a target display (e.g. 'PG32UCDP', 'Built-in', 'primary', 'secondary', '1', '2') via Hammerspoon AX IPC with JXA fallback.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -767,7 +762,7 @@ TOOLS = [
                     "type": "string",
                     "enum": ["left", "right", "top", "bottom", "max", "center", "top_left", "top_right", "bottom_left", "bottom_right"],
                 },
-                "display": {"type": "string", "description": "Target display alias/name/index (e.g. 'External', 'Built-in', 'primary', 'secondary', '1', '2')."},
+                "display": {"type": "string", "description": "Target display alias/name/index (e.g. 'PG32UCDP', 'Built-in', 'primary', '1', '2')."},
                 "limit": {"type": "integer", "default": 50},
             },
             "required": ["action"],
@@ -822,12 +817,12 @@ TOOLS = [
     },
     {
         "name": "macos_audio_guard",
-        "description": "macOS AudioGuard (parity with win_audio_guard): inspect CoreAudio playback/input devices & Bluetooth headphones (WH-1000XM4, AirPods, Bose, Beats), pin a non-Bluetooth built-in microphone to prevent 16 kHz mono HFP degradation, switch playback output, or set volume.",
+        "description": "macOS AudioGuard (parity with win_audio_guard): inspect CoreAudio playback/input devices & Bluetooth headphones (WH-1000XM4, AirPods), pin MacBook Pro Microphone to prevent 16 kHz mono HFP degradation, switch playback output, or set volume.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["status", "pin_mic", "disable_hfp", "set_output", "set_volume"], "default": "status"},
-                "mic_match": {"type": "string", "description": "Optional microphone substring to pin (auto-selects built-in non-Bluetooth microphone if omitted)."},
+                "mic_match": {"type": "string", "description": "Optional microphone substring to pin (auto-selects MacBook Pro Microphone if omitted)."},
                 "out_match": {"type": "string", "description": "Output playback device substring when action='set_output'."},
                 "volume_pct": {"type": "integer", "description": "Output volume 0-100 when action='set_volume'."},
                 "device_pattern": {"type": "string", "default": "WH-1000XM4|AirPods|Bose|Beats|Hands-Free|HFP"},
@@ -882,7 +877,7 @@ TOOLS = [
             "properties": {
                 "output_path": {"type": "string", "description": "Optional destination .png path (auto-generated in /tmp if omitted)."},
                 "target": {"type": "string", "enum": ["primary", "monitor", "all", "window"], "default": "primary"},
-                "display": {"type": "string", "description": "Monitor name/alias/index when target='monitor' (e.g. 'External', 'Built-in', 'primary', '1', '2')."},
+                "display": {"type": "string", "description": "Monitor name/alias/index when target='monitor' (e.g. 'PG32UCDP', 'Built-in', '1', '2')."},
                 "window_id": {"type": "integer", "description": "Window ID when target='window'."},
                 "app": {"type": "string", "description": "Application name substring when target='window'."},
                 "title": {"type": "string", "description": "Window title substring when target='window'."},

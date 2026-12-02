@@ -29,7 +29,7 @@ A **portable, local-first, shareable Antigravity plugin & interactive MCP App** 
 5. **Weekly Deep OSINT Diff Engine (`scripts/weekly_osint_sweep.py`)**:
    - Combines zero-cost local OSINT (`maigret`, `XposedOrNot`, `Hudson Rock`, `WHOIS/RDAP`) with optional **under-\$50/yr paid API hooks** (`SERPER_API_KEY` Google broker dorking, `HIBP_API_KEY`, `LEAKCHECK_API_KEY`) and flags newly discovered or **reappeared** exposures week over week.
 6. **Malicious Credit Debt Collector Statutory Playbook (`statutory-counsel` v3.0)**:
-   - Tracks collectors, balances, time-barred status, 1-year FDCPA SOL cutoffs (*Rotkiske v. Klemm*), and 30-day certified-mail FCRA CRA dispute clocks (`15 U.S.C. § 1681s-2(b)` & `§ 1681n` willful punitive damages), plus CA Rosenthal/CCRAA & state UDAP/licensing playbooks.
+   - Tracks collectors, balances, time-barred status, 1-year FDCPA SOL cutoffs (*Rotkiske v. Klemm*), and 30-day certified-mail FCRA CRA dispute clocks (`15 U.S.C. § 1681s-2(b)` & `§ 1681n` willful punitive damages), plus NM UPA treble damages (`NMSA 57-12`) & CA Rosenthal/CCRAA playbooks.
 
 ---
 

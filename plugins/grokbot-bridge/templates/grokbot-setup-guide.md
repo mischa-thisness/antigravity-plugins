@@ -1,6 +1,6 @@
 # Grok Bot <-> Antigravity Bridge — Setup Guide
 
-Follow these quick steps after running `python3 install.py install --plugins grokbot-bridge` to connect Grok Bot to your Antigravity workstation.
+Follow these quick steps after running `python install.py --verify` to connect Grok Bot to your Antigravity workstation.
 
 ---
 
@@ -24,8 +24,8 @@ Follow these quick steps after running `python3 install.py install --plugins gro
 Add a Custom MCP Server in Grok Bot:
 - **Name**: `antigravity-funnel`
 - **Transport**: Streamable HTTP (or SSE fallback at `/sse`)
-- **Primary URL (Direct Tailscale Funnel — lowest latency)**: `https://your-host.your-tailnet.ts.net/mcp`
-- **Secondary URL (Optional Cloudflare Worker custom domain)**: `https://agy-mcp.example.com/mcp`
+- **Primary URL (Direct Tailscale Funnel — lowest latency)**: `https://<your-host>.<your-tailnet>.ts.net/mcp`
+- **Secondary URL (Optional Cloudflare Worker custom domain)**: `https://<your-mcp-domain>/mcp`
 - **Header**: `Authorization: Bearer <TOKEN>` (from `~/.config/antigravity-bridge/token`)
 
 ---
@@ -33,7 +33,7 @@ Add a Custom MCP Server in Grok Bot:
 ## 3. Add the Grok Bot Routing Skill
 
 Create a Skill in Grok Bot (or paste into your primary bot's instructions) using:
-- `plugins/grokbot-bridge/templates/grokbot-antigravity-skill.md`
+- `plugin/templates/grokbot-antigravity-skill.md`
 
 ---
 

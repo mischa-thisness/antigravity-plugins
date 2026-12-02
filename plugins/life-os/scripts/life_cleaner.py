@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Life OS Inbox Zero & Auto-Clean Engine (v2.1.0) — Cross-Platform (Windows, macOS & Linux, stdlib-only).
+Life OS Inbox Zero & Auto-Clean Engine (v2.1.0) — Cross-Platform (Windows + macOS, stdlib-only).
 
 Lossless, 100%-undoable Inbox Auto-Cleaner across:
-  1. Fastmail (via JMAP Inbox -> Archive using FASTMAIL_API_TOKEN or optional op://${OP_VAULT}/Fastmail/jmap_token)
-  2. Text Messages / Beeper (SMS/RCS & Matrix via Beeper CLI archive/unarchive;
-     runs locally when `beeper` CLI is available or transparently over Tailscale Peer Mesh)
-  3. Gmail (via `gmail` OAuth CLI when inside an Antigravity agent shell,
+  1. Fastmail (`you@example.com` via JMAP Inbox -> Archive)
+  2. Text Messages / Beeper (Google Messages SMS/RCS & Matrix via Beeper API archive/unarchive;
+     runs locally on mac-host or transparently over Tailscale Peer Mesh from win-host)
+  3. Gmail (authenticated via `gmail` OAuth CLI when inside an Antigravity agent shell,
      or seamlessly dispatched to a fast autonomous cleaner agent from the UI)
 
 Safety Invariants:
@@ -22,7 +22,6 @@ import base64
 import json
 import os
 import re
-import shlex
 import shutil
 import sqlite3
 import ssl
@@ -45,14 +44,15 @@ if str(SCRIPT_DIR) not in sys.path:
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
-BEEPER_SELF_CHAT = (os.environ.get("BEEPER_SELF_CHAT") or "").strip()
+BEEPER_SELF_CHAT = os.environ.get("BEEPER_SELF_CHAT", "")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_clean_enabled": True,
     "mode": "action_only",  # conservative | action_only | aggressive
     "channels": {"gmail": True, "fastmail": True, "beeper": True},
     "mark_read_on_archive": True,
-    "interval_minutes": 60,
+    "interval_minutes": 720,  # Twice daily (every 12h) for Fastmail, Beeper & Gmail
+    "gmail_ai_interval_minutes": 720,  # Twice daily (every 12h) for background Gmail AI sweeps
     "min_age_minutes": 10,
     "last_auto_clean_at": "",
     "last_gmail_clean_at": "",
@@ -60,6 +60,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 
 DEFAULT_WHITELIST: List[Tuple[str, str, str]] = [
     ("beeper", "Note to self", "Personal scratch chat"),
+    ("all", "dws.nm.gov", "NM Unemployment (NMUI)"),
+    ("all", "wahealthplanfinder.org", "WA Apple Health"),
+    ("all", "washingtonconnection.org", "WA DSHS / SNAP"),
+    ("all", "dol.wa.gov", "WA DOL / EDL"),
+    ("all", "sjconsumerlaw.com", "Consumer Law Center counsel"),
+    ("all", "atg.wa.gov", "Washington Attorney General"),
+    ("all", "oag.ca.gov", "California Attorney General"),
+    ("all", "bbb.org", "Better Business Bureau active case"),
 ]
 
 # ---------- Actionability Classification Patterns ----------
@@ -71,10 +79,10 @@ STRONG_KEEP_RE = re.compile(
     r"verify your (email|request|identity|opt-out)|verification link|confirm your (email|opt-out|request)|"
     r"you must (fill out|complete|respond|verify|submit)|please (complete|fill out|reply|respond|sign|return)|"
     r"final notice|past due|overdue|payment failed|insufficient funds|shortfall|"
-    r"rfi|determination|appeal deadline|hearing notice|summons|"
+    r"new message from bbb|rfi|determination|appeal deadline|hearing notice|summons|"
     r"two-factor authentication has been turned off|2fa has been disabled|"
     r"unrecognized device|suspicious sign-?in|unauthorized access|"
-    r"new lab results are ready|"
+    r"new lab results are ready|declaration of commercial purpose|"
     r"your records are ready|ready for download"
     r")\b",
     re.I,
@@ -96,7 +104,7 @@ PROMO_SURVEY_RE = re.compile(
     r"save and share on|weekly digest|daily digest|top stories|recommended for you|"
     r"limited time|% off|promo code|black friday|cyber monday|sale ends|"
     r"special offer|newsletter|we appreciate your business|unsubscribe request sent|"
-    r"thanks for visiting|leave us a review|g\.page/r/"
+    r"you['’]re on t-satellite|thanks for visiting|leave us a review|g\.page/r/"
     r")\b",
     re.I,
 )
@@ -106,7 +114,7 @@ RECEIPT_SHIPPING_RE = re.compile(
     r"thank you for your .*purchase|order confirmed|order confirmation|"
     r"shipped \d+ item|has shipped|out for delivery|item delivered|package delivered|"
     r"your parking session .* ended|thanks for parking|reservation .* is confirmed|"
-    r"statement is (now )?available|"
+    r"statement is (now )?available|your daily futures and event contract|"
     r"your .* statement is ready|e-?statement|monthly statement|"
     r"payment received|receipt for your|invoice paid|card ending in \d{4} is ready"
     r")\b",
@@ -120,11 +128,12 @@ AUTO_ACK_RESOLVED_RE = re.compile(
     r"thank you for (reaching out|contacting|submitting|filing)|"
     r"report has been submitted|complaint submitted|inquiry has been processed|"
     r"we have deleted your .*account|your data has been deleted|deletion request .* complete|"
+    r"there['’]s no separate .* account to delete|haven['’]t touched your active account|"
     r"a passkey was added|password for your .* has been changed|"
     r"two-step verification has been enabled|2-factor authentication method was updated|"
     r"was granted access to your linked google account|"
     r"your subscription has changed|please download your two-factor|please set your password|"
-    r"you will no longer be able to use|new case\b"
+    r"you will no longer be able to use|new case\b|informal dispute resolution web form"
     r")\b",
     re.I,
 )
@@ -132,7 +141,7 @@ AUTO_ACK_RESOLVED_RE = re.compile(
 AUTOMATED_SENDER_RE = re.compile(
     r"(no-?reply|noreply|donotreply|auto-?reply|notifications?@|alerts?@|updates?@|"
     r"shipment-tracking@|newsletter@|marketing@|promo@|digest@|mailer@|billing@|"
-    r"feedback@|survey@)",
+    r"feedback@|survey@|team@mobbin\.com|hello@1password\.com)",
     re.I,
 )
 
@@ -147,17 +156,12 @@ def utc_now_iso() -> str:
 
 def hostname_id() -> str:
     import socket
-    override = (os.environ.get("LIFE_OS_HOST") or "").strip()
-    if override:
-        return override
-    try:
-        if PEERS_FILE.exists():
-            self_name = (json.loads(PEERS_FILE.read_text(encoding="utf-8")).get("self") or "").strip()
-            if self_name:
-                return self_name
-    except Exception:
-        pass
-    return socket.gethostname().split(".")[0].lower() or "local"
+    raw = socket.gethostname().split(".")[0].lower()
+    if "legion" in raw:
+        return "win-host"
+    if "mac-host" in raw or "macbook" in raw or IS_MAC:
+        return "mac-host"
+    return raw
 
 
 # ---------- Schema & Config Persistence ----------
@@ -256,7 +260,7 @@ def get_cleaner_config(conn: sqlite3.Connection) -> Dict[str, Any]:
 
 def save_cleaner_config(conn: sqlite3.Connection, patch: Dict[str, Any]) -> Dict[str, Any]:
     cfg = get_cleaner_config(conn)
-    for k in ("auto_clean_enabled", "mode", "mark_read_on_archive", "interval_minutes", "min_age_minutes", "last_auto_clean_at", "last_gmail_clean_at"):
+    for k in ("auto_clean_enabled", "mode", "mark_read_on_archive", "interval_minutes", "gmail_ai_interval_minutes", "min_age_minutes", "last_auto_clean_at", "last_gmail_clean_at"):
         if k in patch and patch[k] is not None:
             cfg[k] = patch[k]
     if isinstance(patch.get("channels"), dict):
@@ -267,7 +271,8 @@ def save_cleaner_config(conn: sqlite3.Connection, patch: Dict[str, Any]) -> Dict
         cfg["channels"] = ch
     if cfg.get("mode") not in ("conservative", "action_only", "aggressive"):
         cfg["mode"] = "action_only"
-    cfg["interval_minutes"] = max(15, min(int(cfg.get("interval_minutes") or 60), 1440))
+    cfg["interval_minutes"] = max(15, min(int(cfg.get("interval_minutes") or 720), 1440))
+    cfg["gmail_ai_interval_minutes"] = max(60, min(int(cfg.get("gmail_ai_interval_minutes") or 720), 1440))
     cfg["min_age_minutes"] = max(0, min(int(cfg.get("min_age_minutes") or 10), 1440))
     conn.execute(
         "INSERT INTO cleaner_config(key, value_json, updated_at) VALUES('settings', ?, ?) "
@@ -305,14 +310,90 @@ def add_cleaner_rule(conn: sqlite3.Connection, rule_type: str, pattern: str, cha
 
 def delete_cleaner_rule(conn: sqlite3.Connection, rule_id: int) -> Dict[str, Any]:
     ensure_cleaner_schema(conn)
+    row = conn.execute(
+        "SELECT rule_type, channel, pattern FROM cleaner_rules WHERE id = ?",
+        (int(rule_id),),
+    ).fetchone()
     conn.execute("DELETE FROM cleaner_rules WHERE id = ?", (int(rule_id),))
+    if row:
+        try:
+            conn.execute(
+                "INSERT INTO sync_tombstones(entity_type, entity_key, deleted_at) VALUES('cleaner_rule', ?, ?) "
+                "ON CONFLICT(entity_type, entity_key) DO UPDATE SET deleted_at=excluded.deleted_at",
+                (f"{row['rule_type']}|{row['channel']}|{row['pattern']}", utc_now_iso()),
+            )
+        except Exception:
+            pass
     conn.commit()
     return {"ok": True, "deleted_id": int(rule_id), "rules": list_cleaner_rules(conn)}
 
 
 # ---------- Fastmail JMAP Helpers ----------
 
+OP_BOT_VAULT_ID = (os.environ.get("OP_BOT_VAULT_ID") or "").strip()
+FASTMAIL_LOCAL_TOKEN_FILE = Path.home() / ".config" / "fastmail-bridge" / "jmap_token"
+OP_COOLDOWN_FILE = Path.home() / ".cache" / "life-os" / "op_ratelimit_until.txt"
+
+
+def _op_in_cooldown() -> float:
+    try:
+        if OP_COOLDOWN_FILE.is_file():
+            until = float(OP_COOLDOWN_FILE.read_text(encoding="utf-8").strip())
+            rem = until - datetime.now(timezone.utc).timestamp()
+            if rem > 0:
+                return rem
+    except Exception:
+        pass
+    return 0.0
+
+
+def _set_op_cooldown(seconds: int = 3600) -> None:
+    try:
+        OP_COOLDOWN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        OP_COOLDOWN_FILE.write_text(str(datetime.now(timezone.utc).timestamp() + max(60, int(seconds))), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _read_local_fastmail_token() -> str:
+    try:
+        if FASTMAIL_LOCAL_TOKEN_FILE.is_file():
+            return FASTMAIL_LOCAL_TOKEN_FILE.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        pass
+    return ""
+
+
+def _write_local_fastmail_token(token: str) -> None:
+    tok = (token or "").strip()
+    if not tok:
+        return
+    try:
+        FASTMAIL_LOCAL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if not IS_WINDOWS:
+            try:
+                os.chmod(FASTMAIL_LOCAL_TOKEN_FILE.parent, 0o700)
+            except OSError:
+                pass
+        tmp = FASTMAIL_LOCAL_TOKEN_FILE.with_suffix(".tmp")
+        tmp.write_text(tok + "\n", encoding="utf-8")
+        if IS_WINDOWS:
+            user = (os.environ.get("USERNAME") or "").strip()
+            if user:
+                subprocess.run(
+                    ["icacls", str(tmp), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                    stdin=subprocess.DEVNULL, capture_output=True, timeout=8, creationflags=NO_WIN,
+                )
+        else:
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, FASTMAIL_LOCAL_TOKEN_FILE)
+    except Exception:
+        pass
+
+
 def _get_op_secret(ref: str) -> str:
+    if _op_in_cooldown() > 0:
+        return ""
     env = dict(os.environ)
     tok_file = Path.home() / ".config" / "op" / "bot-service-token"
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
@@ -340,17 +421,34 @@ def _get_op_secret(ref: str) -> str:
             timeout=10,
             creationflags=NO_WIN,
         )
-        return proc.stdout.strip() if proc.returncode == 0 else ""
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+        err_low = (proc.stderr or proc.stdout or "").lower()
+        if "429" in err_low or "too many requests" in err_low or "rate limit" in err_low or "maximum number" in err_low:
+            _set_op_cooldown(3600)
+        return ""
     except Exception:
         return ""
 
 
+def _get_fastmail_jmap_token() -> str:
+    env_tok = (os.environ.get("FASTMAIL_API_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    local_tok = _read_local_fastmail_token()
+    if local_tok:
+        return local_tok
+    op_tok = _get_op_secret(f"op://{OP_BOT_VAULT_ID}/Fastmail/jmap_token")
+    if op_tok:
+        _write_local_fastmail_token(op_tok)
+        return op_tok
+    return ""
+
+
 def _fastmail_session() -> Tuple[str, str, str, Dict[str, Dict[str, Any]]]:
-    op_vault = (os.environ.get("OP_VAULT") or "Bot").strip() or "Bot"
-    op_ref = f"op://{op_vault}/Fastmail/jmap_token"
-    token = (os.environ.get("FASTMAIL_API_TOKEN") or "").strip() or _get_op_secret(op_ref)
+    token = _get_fastmail_jmap_token()
     if not token:
-        raise RuntimeError(f"Fastmail JMAP token unavailable (set FASTMAIL_API_TOKEN or {op_ref})")
+        raise RuntimeError("Fastmail JMAP token unavailable (~/.config/fastmail-bridge/jmap_token or 1Password Bot/Fastmail)")
     req = urllib.request.Request(
         "https://api.fastmail.com/jmap/session",
         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
@@ -482,45 +580,17 @@ def restore_fastmail_ids(ids: List[str]) -> Dict[str, Any]:
     return {"ok": True, "restored": list((resp_obj.get("updated") or {}).keys()), "failed": resp_obj.get("notUpdated") or {}}
 
 
-# ---------- Beeper Texts Helpers (Local CLI + Peer Mesh fallback) ----------
+# ---------- Beeper Texts Helpers (Mac local + Win Peer Mesh to mac-host) ----------
 
-def _local_beeper_bin() -> Optional[str]:
-    explicit = (os.environ.get("BEEPER_BIN") or "").strip()
-    if explicit and Path(explicit).exists():
-        return explicit
-    return shutil.which("beeper")
-
-
-def _resolve_beeper_peer() -> Tuple[str, Dict[str, Any], str]:
-    env_token = (os.environ.get("PEER_MESH_TOKEN") or "").strip()
-    if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
-        raise RuntimeError("Beeper CLI not found locally and Peer Mesh config (~/.config/antigravity-mesh) is missing")
-    peers_cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    token = env_token or TOKEN_FILE.read_text(encoding="utf-8").strip()
-    self_peer = (peers_cfg.get("self") or hostname_id()).strip()
-    peers_map = peers_cfg.get("peers") or {}
-
-    preferred = (os.environ.get("LIFE_OS_PEER") or "").strip()
-    if preferred and preferred in peers_map and preferred != self_peer:
-        info = peers_map[preferred]
-        if isinstance(info, dict) and info.get("url"):
-            return preferred, info, token
-
-    for name, info in peers_map.items():
-        if name != self_peer and isinstance(info, dict) and info.get("url"):
-            return name, info, token
-    raise RuntimeError(f"No remote peer with url configured in {PEERS_FILE}")
-
-
-def _mesh_exec_peer(peer_info: Dict[str, Any], token: str, cmd: str, timeout: int = 28) -> Dict[str, Any]:
-    peer_url = str(peer_info["url"]).rstrip("/")
-    remote_os = (peer_info.get("os") or "").strip().lower()
-    payload: Dict[str, Any] = {"command": cmd, "timeout": timeout}
-    if remote_os != "windows":
-        payload["shell"] = "bash"
+def _mesh_exec_mac(cmd: str, timeout: int = 28) -> Dict[str, Any]:
+    if not PEERS_FILE.exists() or not TOKEN_FILE.exists():
+        raise RuntimeError("Peer Mesh config missing for mac-host Beeper bridge")
+    peers = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
+    token = (os.environ.get("PEER_MESH_TOKEN") or "").strip() or TOKEN_FILE.read_text(encoding="utf-8").strip()
+    peer_url = ((peers.get("peers") or {}).get("mac-host") or {}).get("url") or "https://mac-host.your-tailnet.ts.net:8443"
     req = urllib.request.Request(
-        f"{peer_url}/v1/exec",
-        data=json.dumps(payload).encode("utf-8"),
+        f"{peer_url.rstrip('/')}/v1/exec",
+        data=json.dumps({"command": cmd, "shell": "bash", "timeout": timeout}).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
@@ -534,54 +604,66 @@ def _mesh_exec_peer(peer_info: Dict[str, Any], token: str, cmd: str, timeout: in
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
-def _run_beeper_py(script_src: str, timeout: int = 30) -> Dict[str, Any]:
-    """Execute a small Beeper helper natively if local `beeper` CLI exists, else via Peer Mesh."""
-    local_bin = _local_beeper_bin()
-    if local_bin:
-        env = dict(os.environ)
-        env["BEEPER_BIN"] = local_bin
+def _run_beeper_cli(args: List[str], timeout: int = 25) -> Dict[str, Any]:
+    if IS_MAC and Path("/opt/homebrew/bin/beeper").exists():
         proc = subprocess.run(
-            [sys.executable, "-X", "utf8", "-c", script_src],
+            ["/opt/homebrew/bin/beeper"] + args,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=env,
             timeout=timeout,
-            creationflags=NO_WIN,
+        )
+        out = (proc.stdout or "").strip()
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or out or f"beeper rc={proc.returncode}")[:300])
+        return json.loads(out) if out.startswith("{") else {"ok": True, "raw": out}
+    # On Windows, execute via Peer Mesh on mac-host cleanly (base64-safe args)
+    b64 = base64.b64encode(json.dumps(args).encode("utf-8")).decode("ascii")
+    py_one = (
+        "import base64,json,subprocess;"
+        f"a=json.loads(base64.b64decode('{b64}'));"
+        "p=subprocess.run(['/opt/homebrew/bin/beeper']+a,capture_output=True,text=True);"
+        "print(p.stdout if p.returncode==0 else json.dumps({'success':False,'error':(p.stderr or p.stdout)[:300]}))"
+    )
+    res = _mesh_exec_mac(f'/opt/homebrew/bin/python3 -c "{py_one}"', timeout=timeout)
+    if not res.get("ok"):
+        raise RuntimeError(str(res.get("error") or res.get("stderr") or "mac-host peer_exec failed")[:300])
+    out = (res.get("stdout") or "").strip()
+    return json.loads(out) if out.startswith("{") else {"success": False, "error": out[:300]}
+
+
+def _run_mac_py(script_src: str, timeout: int = 30) -> Dict[str, Any]:
+    """Execute a small Python helper natively on mac-host (or over Peer Mesh via base64-safe exec)."""
+    if IS_MAC and Path("/opt/homebrew/bin/beeper").exists():
+        proc = subprocess.run(
+            ["/opt/homebrew/bin/python3", "-c", script_src],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
         )
         raw = (proc.stdout or "").strip()
         if proc.returncode != 0 and not raw.startswith("{"):
             raise RuntimeError((proc.stderr or raw or f"python rc={proc.returncode}")[:300])
         return json.loads(raw) if raw.startswith("{") else {"ok": False, "error": raw[:300]}
-
-    peer_name, peer_info, token = _resolve_beeper_peer()
-    remote_os = (peer_info.get("os") or "").strip().lower()
-    is_remote_win = remote_os == "windows"
-    remote_py = (peer_info.get("python") or "").strip() or ("python" if is_remote_win else "python3")
-    remote_beeper = (peer_info.get("beeper_bin") or "").strip()
-    injected = f"import os; os.environ.setdefault('BEEPER_BIN', {remote_beeper!r})\n" + script_src if remote_beeper else script_src
-    b64 = base64.b64encode(injected.encode("utf-8")).decode("ascii")
-    runner_expr = f"import base64; exec(base64.b64decode('{b64}').decode('utf-8'))"
-    if is_remote_win:
-        ps_q = "'" + remote_py.replace("'", "''") + "'"
-        cmd = f'& {ps_q} -X utf8 -c "{runner_expr}"'
-    else:
-        cmd = f"{shlex.quote(remote_py)} -X utf8 -c {shlex.quote(runner_expr)}"
-    res = _mesh_exec_peer(peer_info, token, cmd, timeout=timeout)
+    b64 = base64.b64encode(script_src.encode("utf-8")).decode("ascii")
+    cmd = f"/opt/homebrew/bin/python3 -c \"import base64; exec(base64.b64decode('{b64}').decode('utf-8'))\""
+    res = _mesh_exec_mac(cmd, timeout=timeout)
     if not res.get("ok"):
-        raise RuntimeError(str(res.get("error") or res.get("stderr") or f"{peer_name} peer_exec failed")[:300])
+        raise RuntimeError(str(res.get("error") or res.get("stderr") or "mac-host peer_exec failed")[:300])
     raw = (res.get("stdout") or "").strip()
     return json.loads(raw) if raw.startswith("{") else {"ok": False, "error": raw[:300]}
 
 
 def fetch_beeper_unarchived(limit: int = 60) -> List[Dict[str, Any]]:
     lim = min(max(int(limit), 1), 100)
-    # Project ONLY the compact fields needed so stdout stays small over Peer Mesh
-    proj_script = f"""import json, os, shutil, subprocess
-beeper_bin = (os.environ.get('BEEPER_BIN') or '').strip() or shutil.which('beeper') or 'beeper'
-p = subprocess.run([beeper_bin, 'chats', 'list', '--no-archived', '--limit', '{lim}', '--json'], capture_output=True, text=True)
+    # Project ONLY the compact fields needed inside mac-host so stdout is ~5-8KB (never hits 100KB mesh cap)
+    proj_script = f"""import json, subprocess
+p = subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'list', '--no-archived', '--limit', '{lim}', '--json'], capture_output=True, text=True)
 d = json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip().startswith('{{') else {{'success': False, 'error': (p.stderr or p.stdout)[:300]}}
 out = []
 for c in (d.get('data') or []):
@@ -606,7 +688,7 @@ for c in (d.get('data') or []):
     }})
 print(json.dumps({{'success': d.get('success', True), 'error': d.get('error', ''), 'chats': out}}))
 """
-    data = _run_beeper_py(proj_script, timeout=28)
+    data = _run_mac_py(proj_script, timeout=28)
     if data.get("success") is False:
         raise RuntimeError(str(data.get("error") or "Beeper chats list failed"))
 
@@ -634,7 +716,7 @@ print(json.dumps({{'success': d.get('success', True), 'error': d.get('error', ''
             "unread_count": int(c.get("unreadCount") or 0),
             "is_group": c.get("type") == "group",
             "is_bot": bool(c.get("isBot")),
-            "is_self_chat": (bool(BEEPER_SELF_CHAT) and cid == BEEPER_SELF_CHAT) or title.lower() == "note to self",
+            "is_self_chat": cid == BEEPER_SELF_CHAT or title.lower() == "note to self",
             "live": True,
         })
     return out
@@ -644,40 +726,38 @@ def archive_beeper_ids(ids: List[str], mark_read: bool = True) -> Dict[str, Any]
     if not ids:
         return {"ok": True, "archived": [], "failed": {}}
     b64 = base64.b64encode(json.dumps({"ids": ids, "mark_read": bool(mark_read)}).encode("utf-8")).decode("ascii")
-    runner = f"""import base64, json, os, shutil, subprocess
-beeper_bin = (os.environ.get('BEEPER_BIN') or '').strip() or shutil.which('beeper') or 'beeper'
+    runner = f"""import base64, json, subprocess
 cfg = json.loads(base64.b64decode('{b64}'))
 ok, fail = [], {{}}
 for cid in cfg['ids']:
     if cfg.get('mark_read'):
-        subprocess.run([beeper_bin, 'chats', 'mark-read', '--chat', cid, '-q'], capture_output=True)
-    p = subprocess.run([beeper_bin, 'chats', 'archive', '--chat', cid, '--json'], capture_output=True, text=True)
+        subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'mark-read', '--chat', cid, '-q'], capture_output=True)
+    p = subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'archive', '--chat', cid, '--json'], capture_output=True, text=True)
     if p.returncode == 0:
         ok.append(cid)
     else:
         fail[cid] = (p.stderr or p.stdout)[:200]
 print(json.dumps({{'ok': True, 'archived': ok, 'failed': fail}}))
 """
-    return _run_beeper_py(runner, timeout=55)
+    return _run_mac_py(runner, timeout=55)
 
 
 def restore_beeper_ids(ids: List[str]) -> Dict[str, Any]:
     if not ids:
         return {"ok": True, "restored": [], "failed": {}}
     b64 = base64.b64encode(json.dumps({"ids": ids}).encode("utf-8")).decode("ascii")
-    runner = f"""import base64, json, os, shutil, subprocess
-beeper_bin = (os.environ.get('BEEPER_BIN') or '').strip() or shutil.which('beeper') or 'beeper'
+    runner = f"""import base64, json, subprocess
 cfg = json.loads(base64.b64decode('{b64}'))
 ok, fail = [], {{}}
 for cid in cfg['ids']:
-    p = subprocess.run([beeper_bin, 'chats', 'unarchive', '--chat', cid, '--json'], capture_output=True, text=True)
+    p = subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'unarchive', '--chat', cid, '--json'], capture_output=True, text=True)
     if p.returncode == 0:
         ok.append(cid)
     else:
         fail[cid] = (p.stderr or p.stdout)[:200]
 print(json.dumps({{'ok': True, 'restored': ok, 'failed': fail}}))
 """
-    return _run_beeper_py(runner, timeout=45)
+    return _run_mac_py(runner, timeout=45)
 
 
 # ---------- Gmail Helpers (Direct CLI when in agent shell, Cached Index fallback otherwise) ----------
@@ -914,8 +994,8 @@ def classify_inbox_item(
 
     # 4. Strong Action-Required Shield
     if STRONG_KEEP_RE.search(hay):
-        # Exception: explicitly confirmed completed deletion
-        if not re.search(r"(we have deleted your|deletion request .* complete)", hay, re.I):
+        # Exception: explicitly confirmed completed deletion or authorized Antigravity OAuth alert
+        if not re.search(r"(we have deleted your|no separate .* account to delete|antigravity for google drive was granted)", hay, re.I):
             return result("keep", "action_needed", 95, "Contains active action/reply/verification/security requirement")
 
     # 5. Beeper Text Messages — strict human-conversation protection!
@@ -947,7 +1027,7 @@ def classify_inbox_item(
         if is_raw_phone:
             if OTP_RE.search(preview):
                 return result("archive", "otp_2fa", 94, "Automated OTP / security code SMS")
-            if PROMO_SURVEY_RE.search(preview) or re.search(r"\b(g\.page/r/|reply stop to opt out|text stop to unsubscribe)\b", preview, re.I):
+            if PROMO_SURVEY_RE.search(preview) or re.search(r"\b(g\.page/r/|aura alerts|alamo:|cashforcars|besthoteldeals)\b", preview, re.I):
                 return result("archive", "promo_newsletter", 91, "Automated commercial/review/marketing SMS")
             if AUTO_ACK_RESOLVED_RE.search(preview) and mode in ("action_only", "aggressive"):
                 return result("archive", "auto_ack_resolved", 86, "Automated confirmation alert — no action needed")
@@ -1326,6 +1406,7 @@ def undo_cleanup_item(
     sender = row["sender"]
     agent_run = None
 
+    next_status = "restored"
     if ch == "fastmail":
         restore_fastmail_ids([eid])
     elif ch == "beeper":
@@ -1336,8 +1417,8 @@ def undo_cleanup_item(
             import life_agent_runner as lar
             inst = (
                 f"Restore Gmail message `{eid}` back to INBOX immediately:\n"
-                f"Run: `gmail mutate add-label {eid} INBOX`\n"
-                "Then confirm restoration cleanly."
+                f"1. Run: `gmail mutate add-label {eid} INBOX`\n"
+                f"2. Confirm restoration cleanly (Life OS cleanup item #{int(item_id)})."
             )
             agent_run = lar.spawn_run(
                 conn,
@@ -1348,10 +1429,11 @@ def undo_cleanup_item(
                 effort="low",
                 timeout_sec=120,
             )
+            next_status = "restoring"
 
     conn.execute(
-        "UPDATE cleanup_items SET status = 'restored', actioned_at = ? WHERE id = ?",
-        (utc_now_iso(), int(item_id)),
+        "UPDATE cleanup_items SET status = ?, actioned_at = ? WHERE id = ?",
+        (next_status, utc_now_iso(), int(item_id)),
     )
     conn.commit()
 
@@ -1368,7 +1450,7 @@ def undo_cleanup_item(
         "item_id": int(item_id),
         "channel": ch,
         "external_id": eid,
-        "status": "restored",
+        "status": next_status,
         "gmail_agent_run": agent_run,
         "whitelisted": bool(rule_added),
     }
@@ -1418,7 +1500,7 @@ def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
         if not force and not cfg.get("auto_clean_enabled"):
             return {"ok": True, "skipped": True, "reason": "auto_clean_enabled is false"}
 
-        interval = int(cfg.get("interval_minutes") or 60)
+        interval = int(cfg.get("interval_minutes") or 720)
         last_ts = cfg.get("last_auto_clean_at") or ""
         if not force and last_ts:
             age = _age_minutes(last_ts)
@@ -1429,11 +1511,22 @@ def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
         local_channels: List[str] = []
         if ch_cfg.get("fastmail", True):
             local_channels.append("fastmail")
-        # Run Beeper cleaning locally (or via Peer Mesh if Beeper runs on a peer)
+        # Run Beeper cleaning directly from mac-host (or via mesh if on Windows)
         if ch_cfg.get("beeper", True):
             local_channels.append("beeper")
 
         res: Dict[str, Any] = {"ok": True, "local_clean": None, "gmail_agent": None}
+        gmail_handled_directly = False
+        if ch_cfg.get("gmail", True) and _gmail_cli_path():
+            # Zero-token path: if `gmail` CLI has live OAuth in this shell, clean Gmail deterministically without spawning an LLM!
+            try:
+                _, gm_live = fetch_gmail_inbox(conn, limit=1)
+                if gm_live:
+                    local_channels.append("gmail")
+                    gmail_handled_directly = True
+            except Exception:
+                pass
+
         if local_channels:
             res["local_clean"] = execute_clean(
                 conn,
@@ -1444,18 +1537,42 @@ def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
                 trigger="auto_clean",
             )
 
-        # Trigger lightweight AI Inbox Zero pass for Gmail if due (and no active inbox_clean agent already running)
-        if ch_cfg.get("gmail", True):
-            g_last = cfg.get("last_gmail_clean_at") or ""
-            g_age = _age_minutes(g_last) if g_last else 9999
-            if force or g_age is None or g_age >= interval:
-                import life_agent_runner as lar
-                lar.reconcile_runs(conn)
-                busy = conn.execute(
-                    "SELECT COUNT(*) FROM agent_runs WHERE action_slug = '__inbox_clean__' AND status IN ('queued', 'running')"
-                ).fetchone()[0]
-                if not busy:
+        # Fallback: trigger background AI Gmail sweep only on wider cooldown (default 4h, 6h quiet backoff)
+        # and never back-to-back after manual or peer-synced sweeps!
+        if ch_cfg.get("gmail", True) and not gmail_handled_directly:
+            import life_agent_runner as lar
+            lar.reconcile_runs(conn)
+            recent_sweeps = conn.execute(
+                """
+                SELECT status, started_at, result_md
+                FROM agent_runs
+                WHERE action_slug = '__inbox_clean__'
+                ORDER BY started_at DESC
+                LIMIT 3
+                """
+            ).fetchall()
+            busy = any((r["status"] or "") in ("queued", "running") for r in recent_sweeps)
+            if busy:
+                res["gmail_ai_skipped"] = "Inbox Zero agent already active"
+            else:
+                ai_interval = max(interval, int(cfg.get("gmail_ai_interval_minutes") or 720))
+                # Quiet-inbox backoff: if last 2 completed sweeps archived 0 Gmail items, stretch to 6h
+                completed_recent = [r for r in recent_sweeps if (r["status"] or "") == "completed"][:2]
+                if len(completed_recent) >= 2 and all(
+                    re.search(r"gmail[^0-9\n]{0,20}\b0\s+archived", (r["result_md"] or ""), re.I)
+                    for r in completed_recent
+                ):
+                    ai_interval = max(ai_interval, 360)
+
+                latest_run_ts = (recent_sweeps[0]["started_at"] if recent_sweeps else "") or ""
+                g_last = max(cfg.get("last_gmail_clean_at") or "", latest_run_ts)
+                g_age = _age_minutes(g_last) if g_last else 9999
+                if not force and g_age is not None and g_age < ai_interval:
+                    res["gmail_ai_skipped"] = f"Next Gmail AI sweep in {int(ai_interval - g_age)}m (cooldown={ai_interval}m)"
+                else:
                     try:
+                        # Stamp last_gmail_clean_at upfront so concurrent ticks/0-archive runs don't re-spawn back-to-back
+                        save_cleaner_config(conn, {"last_gmail_clean_at": utc_now_iso()})
                         res["gmail_agent"] = lar.spawn_run(
                             conn,
                             data_dir,

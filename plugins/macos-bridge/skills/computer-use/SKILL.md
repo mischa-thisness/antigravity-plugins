@@ -15,8 +15,8 @@ Drive any application — with or without an API — by combining the right exec
 1. **Authenticated & Interactive Web Apps** -> Delegate immediately to the `browser` subagent (or `browse` CLI / `chrome-devtools` skill when explicit CDP/Lighthouse inspection is needed).
 2. **Native macOS Apps & System State** -> Call `macos-bridge_os` MCP tools:
    - `macos_system_status` for live frontmost app/window, monitors, CoreAudio/Bluetooth, battery, and disk state.
-   - `macos_window_manage` for zero-hijack window listing, snapping (`left`, `right`, `max`, `center`, quadrants), and multi-display moving (`External`, `Built-in`, `primary`, `secondary`, `1`, `2`).
-   - `macos_audio_guard` to protect stereo Bluetooth A2DP by pinning a built-in/non-Bluetooth microphone or switching outputs.
+   - `macos_window_manage` for zero-hijack window listing, snapping (`left`, `right`, `max`, `center`, quadrants), and multi-display moving (`PG32UCDP`, `Built-in`).
+   - `macos_audio_guard` to protect stereo Bluetooth A2DP by pinning `MacBook Pro Microphone` or switching outputs.
    - `macos_spotlight_search` for instant Spotlight file discovery and `content_search=true` full-text search.
    - `macos_reminders` & `macos_notes` for personal productivity sync.
    - `macos_shortcuts_list` (plus `shortcuts run "<Name>"` via `run_command` after confirming with the user) for Apple ecosystem automations.

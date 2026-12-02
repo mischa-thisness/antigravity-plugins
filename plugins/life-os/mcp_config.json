@@ -3,9 +3,7 @@
     "hub": {
       "command": "python3",
       "args": [
-        "${PLUGIN_ROOT}/scripts/life_mcp.py",
-        "--data-dir",
-        "${HOME}/.gemini/cortex"
+        "${PLUGIN_ROOT}/scripts/life_mcp.py"
       ],
       "tools": {
         "open_life_hub": {

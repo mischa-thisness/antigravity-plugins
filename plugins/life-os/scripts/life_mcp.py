@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-Life OS — Real-Life Command Center MCP Server & Interactive SEP-1865 MCP App (v2.1.0).
+Life OS — Real-Life Command Center MCP Server & Interactive SEP-1865 MCP App (v1.0.0).
 
-100% Cross-Platform (macOS, Windows & Linux, Python 3.9+ stdlib only, zero external dependencies):
+100% Cross-Platform (macOS + Windows, Python 3.9+ stdlib only, zero external dependencies):
 - Canonical SQLite FTS5 ledger at ~/.gemini/cortex/life_os.db (or $LIFE_OS_DATA_DIR).
 - Live read-through integration with sibling privacy_cases.db & cortex.db (zero duplication).
-- Serves interactive 8-tab sidebar & side-pane MCP App at ui://life-os/app.html via open_life_hub.
-- Calls life_ingest.py (Fastmail JMAP, Beeper SMS/RCS/Matrix, Keep) & life_sync.py (peer CRDT sync)
+- Serves interactive 6-tab sidebar & side-pane MCP App at ui://life-os/app.html via open_life_hub.
+- Calls life_ingest.py (Fastmail JMAP, Beeper SMS/RCS/Matrix, Keep) & life_sync.py (Mac <-> Win CRDT)
   directly from inside the MCP server or dashboard buttons.
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -20,6 +21,8 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import threading
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -36,7 +39,8 @@ if hasattr(sys.stderr, "reconfigure"):
         pass
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
-SERVER_VERSION = "2.1.0"
+SERVER_VERSION = "2.3.0"
+SCHEMA_VERSION = 1
 APP_URI = "ui://life-os/app.html"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -44,18 +48,12 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import life_agent_runner as lar  # noqa: E402
 import life_cleaner as lc  # noqa: E402
-
-def _expand_path(raw: str) -> Path:
-    expanded = os.path.expandvars(os.path.expanduser(raw or ""))
-    if "${HOME}" in expanded or "$HOME" in expanded:
-        home = os.path.expanduser("~")
-        expanded = expanded.replace("${HOME}", home).replace("$HOME", home)
-    return Path(os.path.expanduser(expanded))
-
+import life_finance as lf  # noqa: E402
+import life_plaid_link as lpl  # noqa: E402
 
 PLUGIN_ROOT = SCRIPT_DIR.parent
-DEFAULT_DATA_DIR = _expand_path(
-    os.environ.get("LIFE_OS_DATA_DIR") or "~/.gemini/cortex"
+DEFAULT_DATA_DIR = Path(
+    os.environ.get("LIFE_OS_DATA_DIR") or os.path.expanduser("~/.gemini/cortex")
 )
 
 DOMAINS = [
@@ -87,19 +85,54 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def hostname_id() -> str:
-    override = (os.environ.get("LIFE_OS_HOST") or "").strip()
-    if override:
-        return override
+def _parse_utc_iso(ts: Optional[str]) -> Optional[datetime]:
+    raw = (ts or "").strip()
+    if not raw:
+        return None
+    norm = raw.replace(" ", "T")
+    if norm.endswith("Z") or norm.endswith("z"):
+        norm = norm[:-1] + "+00:00"
     try:
-        peers_file = Path.home() / ".config" / "antigravity-mesh" / "peers.json"
-        if peers_file.exists():
-            self_name = (json.loads(peers_file.read_text(encoding="utf-8")).get("self") or "").strip()
-            if self_name:
-                return self_name
+        dt = datetime.fromisoformat(norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
     except Exception:
-        pass
-    return socket.gethostname().split(".")[0].lower() or "local"
+        return None
+
+
+def normalize_utc_iso(ts: Optional[str]) -> str:
+    """Normalize any ISO/SQLite UTC timestamp to fixed-width YYYY-MM-DDTHH:MM:SSZ."""
+    dt = _parse_utc_iso(ts)
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ") if dt else ""
+
+
+def monotonic_utc_iso(prev_ts: Optional[str] = None) -> str:
+    """Return fixed-width UTC timestamp strictly >= max(now, prev_ts + 1s) for safe LWW."""
+    now_dt = datetime.now(timezone.utc).replace(microsecond=0)
+    prev_dt = _parse_utc_iso(prev_ts)
+    if prev_dt is not None:
+        prev_s = prev_dt.replace(microsecond=0)
+        if prev_s >= now_dt:
+            now_dt = prev_s + timedelta(seconds=1)
+    return now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def derive_idempotent_id(prefix: str, idempotency_key: str = "") -> str:
+    key = (idempotency_key or "").strip()
+    if key:
+        digest = hashlib.sha256(f"{prefix}:{key}".encode("utf-8")).hexdigest()[:24]
+        return f"{prefix}-{digest}"
+    return f"{prefix}-{uuid.uuid4().hex[:24]}"
+
+
+def hostname_id() -> str:
+    raw = socket.gethostname().split(".")[0].lower()
+    if "legion" in raw:
+        return "win-host"
+    if "mac-host" in raw or "macbook" in raw or sys.platform == "darwin":
+        return "mac-host"
+    return raw
 
 
 def slugify(text: str, prefix: str = "") -> str:
@@ -133,12 +166,12 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
             summary TEXT NOT NULL DEFAULT '',
             next_step TEXT NOT NULL DEFAULT '',
             source_refs TEXT NOT NULL DEFAULT '[]',
-            owner TEXT NOT NULL DEFAULT 'user',
+            owner TEXT NOT NULL DEFAULT 'mischa',
             tags TEXT NOT NULL DEFAULT '',
             auto_detected INTEGER NOT NULL DEFAULT 0,
             snooze_until TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
             completed_at TEXT NOT NULL DEFAULT ''
         );
 
@@ -183,8 +216,8 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
             triage_status TEXT NOT NULL DEFAULT 'triaged',
             linked_action_slug TEXT NOT NULL DEFAULT '',
             raw_meta_json TEXT NOT NULL DEFAULT '{}',
-            ingested_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            ingested_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
             UNIQUE(source, external_id)
         );
 
@@ -224,7 +257,7 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
             drive_file_id TEXT NOT NULL DEFAULT '',
             contact_info TEXT NOT NULL DEFAULT '',
             details TEXT NOT NULL DEFAULT '',
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
         );
 
         CREATE TABLE IF NOT EXISTS sync_state (
@@ -240,10 +273,12 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
 
         CREATE TABLE IF NOT EXISTS action_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT,
             action_slug TEXT NOT NULL,
             event_type TEXT NOT NULL,
             detail TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            actor TEXT NOT NULL DEFAULT 'antigravity',
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
         );
         CREATE INDEX IF NOT EXISTS idx_action_events_slug ON action_events(action_slug, created_at DESC);
 
@@ -254,12 +289,83 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
             summary_md TEXT NOT NULL DEFAULT '',
             metrics_json TEXT NOT NULL DEFAULT '{}'
         );
+
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+            entity_type TEXT NOT NULL,
+            entity_key TEXT NOT NULL,
+            deleted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            PRIMARY KEY(entity_type, entity_key)
+        );
         """
     )
     conn.commit()
     lar.ensure_agent_schema(conn)
     lc.ensure_cleaner_schema(conn)
+    lf.ensure_finance_schema(conn)
+    migrate_db(conn)
     return conn
+
+
+def migrate_db(conn: sqlite3.Connection) -> int:
+    """Idempotent schema migrations gated by PRAGMA user_version (0 -> 1)."""
+    cur_ver = int(conn.execute("PRAGMA user_version").fetchone()[0] or 0)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(action_events)").fetchall()}
+
+    if cur_ver < 1 or "event_id" not in cols or "actor" not in cols:
+        if "event_id" not in cols:
+            conn.execute("ALTER TABLE action_events ADD COLUMN event_id TEXT")
+        if "actor" not in cols:
+            conn.execute("ALTER TABLE action_events ADD COLUMN actor TEXT NOT NULL DEFAULT 'antigravity'")
+
+        # Backfill deterministic SHA-256 event_id for legacy rows (includes host + id so same-second rows stay unique)
+        host = hostname_id()
+        missing = conn.execute(
+            "SELECT id, action_slug, event_type, detail, created_at FROM action_events WHERE event_id IS NULL OR event_id = ''"
+        ).fetchall()
+        for r in missing:
+            raw = f"{host}|{r['id']}|{r['action_slug']}|{r['event_type']}|{r['detail']}|{r['created_at']}"
+            eid = "ev-legacy-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+            conn.execute("UPDATE action_events SET event_id = ? WHERE id = ?", (eid, r["id"]))
+
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_action_events_event_id ON action_events(event_id)"
+        )
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.commit()
+        return SCHEMA_VERSION
+
+    # Ensure unique index exists even if already at SCHEMA_VERSION
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_action_events_event_id ON action_events(event_id)"
+    )
+    conn.commit()
+    return cur_ver
+
+
+def log_action_event(
+    conn: sqlite3.Connection,
+    action_slug: str,
+    event_type: str,
+    detail: str = "",
+    *,
+    actor: str = "antigravity",
+    event_id: str = "",
+    idempotency_key: str = "",
+    created_at: str = "",
+) -> Dict[str, Any]:
+    """Insert an idempotent audit event into action_events with UUID/derived event_id and actor."""
+    eid = (event_id or "").strip() or derive_idempotent_id("ev", idempotency_key)
+    ts = normalize_utc_iso(created_at) or utc_now_iso()
+    actor_val = (actor or "antigravity").strip() or "antigravity"
+    cur = conn.execute(
+        """
+        INSERT INTO action_events(event_id, action_slug, event_type, detail, actor, created_at)
+        VALUES(?, ?, ?, ?, ?, ?)
+        ON CONFLICT(event_id) DO NOTHING
+        """,
+        (eid, action_slug, event_type, detail, actor_val, ts),
+    )
+    return {"event_id": eid, "inserted": cur.rowcount > 0, "actor": actor_val, "created_at": ts}
 
 
 def _read_sibling_ledgers(data_dir: Path) -> Dict[str, Any]:
@@ -322,6 +428,29 @@ def upsert_action_item(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[s
     slug = (data.get("slug") or "").strip() or slugify(title)
     if not slug:
         raise ValueError("title or slug is required")
+
+    actor = (data.get("actor") or "antigravity").strip() or "antigravity"
+    idempotency_key = (data.get("idempotency_key") or "").strip()
+    explicit_event_id = (data.get("event_id") or "").strip()
+    ev_id = explicit_event_id or (derive_idempotent_id("ev-act", idempotency_key) if idempotency_key else "")
+
+    if ev_id:
+        prior_ev = conn.execute(
+            "SELECT event_id, action_slug FROM action_events WHERE event_id = ?",
+            (ev_id,),
+        ).fetchone()
+        if prior_ev:
+            prior_row = conn.execute(
+                "SELECT * FROM action_items WHERE slug = ?",
+                (prior_ev["action_slug"],),
+            ).fetchone()
+            if prior_row:
+                out = dict(prior_row)
+                out["event_id"] = ev_id
+                out["actor"] = actor
+                out["idempotent_replay"] = True
+                return out
+
     existing = conn.execute("SELECT * FROM action_items WHERE slug = ?", (slug,)).fetchone()
     if not title and existing:
         title = existing["title"]
@@ -343,7 +472,7 @@ def upsert_action_item(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[s
     due_date = pick("due_date", "")
     summary = pick("summary", "")
     next_step = pick("next_step", "")
-    owner = pick("owner", "user")
+    owner = pick("owner", "mischa")
     tags = pick("tags", "")
     snooze_until = pick("snooze_until", "")
 
@@ -380,12 +509,14 @@ def upsert_action_item(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[s
         source_refs = existing["source_refs"] if existing else "[]"
 
     auto_detected = int(bool(data["auto_detected"])) if "auto_detected" in data else (existing["auto_detected"] if existing else 0)
-    now_ts = utc_now_iso()
+    now_ts = monotonic_utc_iso(existing["updated_at"] if existing else None)
     completed_at = existing["completed_at"] if existing else ""
     if status in ("done", "dismissed") and not completed_at:
         completed_at = now_ts
     elif status not in ("done", "dismissed"):
         completed_at = ""
+
+    created_ts = (normalize_utc_iso(existing["created_at"]) or existing["created_at"]) if existing else now_ts
 
     conn.execute(
         """
@@ -406,24 +537,56 @@ def upsert_action_item(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[s
         (
             slug, title, domain, priority, status, due_date, amount_usd,
             summary, next_step, source_refs, owner, tags, auto_detected,
-            snooze_until, existing["created_at"] if existing else now_ts, now_ts, completed_at,
+            snooze_until, created_ts, now_ts, completed_at,
         ),
     )
     event_note = (data.get("event_note") or "").strip()
     ev_type = "updated" if existing else "created"
     if existing and existing["status"] != status:
         ev_type = f"status:{status}"
-    conn.execute(
-        "INSERT INTO action_events(action_slug, event_type, detail, created_at) VALUES(?, ?, ?, ?)",
-        (slug, ev_type, event_note or f"{priority} {status} — {title[:120]}", now_ts),
+    ev_res = log_action_event(
+        conn,
+        slug,
+        ev_type,
+        event_note or f"{priority} {status} — {title[:120]}",
+        actor=actor,
+        event_id=ev_id,
+        created_at=now_ts,
     )
     conn.commit()
-    return dict(conn.execute("SELECT * FROM action_items WHERE slug = ?", (slug,)).fetchone())
+    out = dict(conn.execute("SELECT * FROM action_items WHERE slug = ?", (slug,)).fetchone())
+    out["event_id"] = ev_res["event_id"]
+    out["actor"] = actor
+    out["idempotent_replay"] = False
+    return out
 
 
 def upsert_obligation(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
     name = (data.get("name") or "").strip()
     slug = (data.get("slug") or "").strip() or slugify(name, "vault")
+
+    actor = (data.get("actor") or "antigravity").strip() or "antigravity"
+    idempotency_key = (data.get("idempotency_key") or "").strip()
+    explicit_event_id = (data.get("event_id") or "").strip()
+    ev_id = explicit_event_id or (derive_idempotent_id("ev-obl", idempotency_key) if idempotency_key else "")
+
+    if ev_id:
+        prior_ev = conn.execute(
+            "SELECT event_id, action_slug FROM action_events WHERE event_id = ?",
+            (ev_id,),
+        ).fetchone()
+        if prior_ev:
+            prior_row = conn.execute(
+                "SELECT * FROM obligations_and_accounts WHERE slug = ?",
+                (prior_ev["action_slug"],),
+            ).fetchone()
+            if prior_row:
+                out = dict(prior_row)
+                out["event_id"] = ev_id
+                out["actor"] = actor
+                out["idempotent_replay"] = True
+                return out
+
     existing = conn.execute("SELECT * FROM obligations_and_accounts WHERE slug = ?", (slug,)).fetchone()
     if not name and existing:
         name = existing["name"]
@@ -437,7 +600,9 @@ def upsert_obligation(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[st
                 return v
         return existing[key] if existing else default
 
-    now_ts = utc_now_iso()
+    now_ts = monotonic_utc_iso(existing["updated_at"] if existing else None)
+    category = pick("category", "account")
+    status = pick("status", "active")
     conn.execute(
         """
         INSERT INTO obligations_and_accounts(
@@ -452,13 +617,127 @@ def upsert_obligation(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[st
             details=excluded.details, updated_at=excluded.updated_at
         """,
         (
-            slug, pick("category", "account"), name, pick("identifier"),
-            pick("status", "active"), pick("key_date"), pick("portal_url"),
+            slug, category, name, pick("identifier"),
+            status, pick("key_date"), pick("portal_url"),
             pick("drive_file_id"), pick("contact_info"), pick("details"), now_ts,
         ),
     )
+    event_note = (data.get("event_note") or "").strip()
+    ev_type = "obligation_updated" if existing else "obligation_created"
+    ev_res = log_action_event(
+        conn,
+        slug,
+        ev_type,
+        event_note or f"{category} {status} — {name[:120]}",
+        actor=actor,
+        event_id=ev_id,
+        created_at=now_ts,
+    )
     conn.commit()
-    return dict(conn.execute("SELECT * FROM obligations_and_accounts WHERE slug = ?", (slug,)).fetchone())
+    out = dict(conn.execute("SELECT * FROM obligations_and_accounts WHERE slug = ?", (slug,)).fetchone())
+    out["event_id"] = ev_res["event_id"]
+    out["actor"] = actor
+    out["idempotent_replay"] = False
+    return out
+
+
+def log_agent_run(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    """Record a completed external/chat agent_runs trace (e.g. Grok Bot) + idempotent action_events row."""
+    lar.ensure_agent_schema(conn)
+    action_slug = (data.get("action_slug") or data.get("slug") or "").strip()
+    if not action_slug:
+        raise ValueError("action_slug is required")
+    note = (data.get("result_md") if "result_md" in data else data.get("note") or "").strip()
+    if not note:
+        raise ValueError("note / result_md is required")
+
+    host = (data.get("host") or "grok-bot").strip() or "grok-bot"
+    playbook = (data.get("playbook") or "grok").strip() or "grok"
+    execution_mode = (data.get("execution_mode") or "chat").strip() or "chat"
+    status = (data.get("status") or "completed").strip().lower()
+    if status not in ("completed", "needs_input", "failed"):
+        status = "completed"
+
+    idempotency_key = (data.get("idempotency_key") or "").strip()
+    run_id = (data.get("run_id") or "").strip() or derive_idempotent_id("lrun-grok", idempotency_key)
+    ev_id = derive_idempotent_id("ev-run", idempotency_key) if idempotency_key else derive_idempotent_id("ev-run")
+
+    existing_run = conn.execute("SELECT * FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone()
+    if existing_run:
+        out = dict(existing_run)
+        out["event_id"] = ev_id
+        out["idempotent_replay"] = True
+        return out
+
+    action_title = (data.get("action_title") or data.get("title") or "").strip()
+    if not action_title:
+        arow = conn.execute("SELECT title FROM action_items WHERE slug = ?", (action_slug,)).fetchone()
+        if arow:
+            action_title = arow["title"]
+        else:
+            vrow = conn.execute("SELECT name FROM obligations_and_accounts WHERE slug = ?", (action_slug,)).fetchone()
+            action_title = vrow["name"] if vrow else action_slug
+
+    now_ts = utc_now_iso()
+    handoff_md = (data.get("handoff_md") or "").strip()
+    conv_id = (data.get("conversation_id") or "").strip()
+    error_txt = (data.get("error") or "").strip()
+    duration_ms = data.get("duration_ms")
+    if duration_ms is not None and duration_ms != "":
+        try:
+            duration_ms = int(duration_ms)
+        except Exception:
+            duration_ms = None
+    else:
+        duration_ms = None
+
+    steps = [{"ts": now_ts, "kind": "done", "label": f"Logged via {host} ({playbook}/{execution_mode})", "state": "DONE"}]
+    current_step = (data.get("current_step") or f"Completed via {host}").strip()
+
+    conn.execute(
+        """
+        INSERT INTO agent_runs(
+            run_id, action_slug, action_title, playbook, execution_mode, host,
+            status, pid, conversation_id, prompt, current_step, steps_json,
+            result_md, handoff_md, error, duration_ms, tokens_total,
+            started_at, updated_at, finished_at
+        )
+        VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, '', ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+        """,
+        (
+            run_id,
+            action_slug,
+            action_title,
+            playbook,
+            execution_mode,
+            host,
+            status,
+            conv_id,
+            current_step,
+            json.dumps(steps),
+            note[:48000],
+            handoff_md[:3000],
+            error_txt[:1500],
+            duration_ms,
+            now_ts,
+            now_ts,
+            now_ts,
+        ),
+    )
+    ev_res = log_action_event(
+        conn,
+        action_slug,
+        "agent_logged",
+        f"Run {run_id} ({host}/{playbook}/{execution_mode}): {note[:240]}",
+        actor=host,
+        event_id=ev_id,
+        created_at=now_ts,
+    )
+    conn.commit()
+    out = dict(conn.execute("SELECT * FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone())
+    out["event_id"] = ev_res["event_id"]
+    out["idempotent_replay"] = False
+    return out
 
 
 def _safe_fts_query(raw: str) -> str:
@@ -567,66 +846,285 @@ def search_all(conn: sqlite3.Connection, query: str, source_filter: str = "", li
             (like_q, like_q, like_q, like_q),
         ).fetchall()
     ]
-    return {"query": q, "actions": actions, "correspondence": corr, "vault": vault}
+    fin_txns = lf.query_transactions(conn, query=q, limit=min(limit, 30)) if (not source_filter or source_filter in ("all", "plaid", "money")) else []
+    return {"query": q, "actions": actions, "correspondence": corr, "vault": vault, "transactions": fin_txns}
 
 
-def _format_run_row(r: Any, *, full: bool = False) -> Dict[str, Any]:
+def _clean_preview_line(md: str, limit: int = 125) -> str:
+    for raw in (md or "").splitlines():
+        s = re.sub(r"^[#>*\-\d.)\s]+", "", raw).strip()
+        s = re.sub(r"\*\*([^*]+)\*\*", r"\1", s)
+        s = re.sub(r"`([^`]+)`", r"\1", s)
+        if len(s) >= 8:
+            return s[:limit] + ("…" if len(s) > limit else "")
+    return ""
+
+
+def _format_run_row(r: Any, *, full: bool = False, compact: bool = False) -> Dict[str, Any]:
     d = dict(r)
     try:
-        d["steps"] = json.loads(d.pop("steps_json", "[]") or "[]")
+        steps = json.loads(d.pop("steps_json", "[]") or "[]")
     except Exception:
-        d["steps"] = []
+        steps = []
+    d["is_system"] = d.get("action_slug") in lar.SYSTEM_SLUGS
+    d["step_count"] = len(steps)
+    st = d.get("status") or ""
+    last_good = next((str(s.get("label") or "") for s in reversed(steps) if s.get("kind") != "error" and s.get("label")), "")
+    if st == "failed":
+        err_line = _clean_preview_line(d.get("error") or "", 115)
+        cs = d.get("current_step") or ""
+        if "Last:" in cs:
+            d["status_detail"] = cs
+        elif last_good and "Timed out" in cs:
+            d["status_detail"] = f"{cs} · Last: {last_good[:70]}"
+        elif err_line:
+            d["status_detail"] = err_line
+        else:
+            d["status_detail"] = cs or "Failed"
+    elif st == "needs_input":
+        d["status_detail"] = _clean_preview_line(d.get("handoff_md") or "", 125) or d.get("current_step") or "Handoff ready"
+    elif st in ("running", "queued"):
+        cs = d.get("current_step") or ""
+        res_lines = [l for l in (d.get("result_md") or "").splitlines() if len(l.strip()) >= 12]
+        narr = _clean_preview_line(res_lines[-1], 95) if res_lines else ""
+        if narr and narr[:28] not in cs:
+            d["status_detail"] = f"{cs} — {narr}" if cs else narr
+        else:
+            d["status_detail"] = cs
+    else:
+        d["status_detail"] = d.get("current_step") or ""
+    if compact:
+        d["steps"] = steps[-6:] if st in ("queued", "running") else []
+        d.pop("prompt", None)
+        res_md = d.get("result_md") or ""
+        d["has_more_output"] = len(res_md) > 900
+        d["result_md"] = res_md[:900] + ("\n\n*(click Load Full Output to read more)*" if len(res_md) > 900 else "")
+        d["handoff_md"] = (d.get("handoff_md") or "")[:900]
+        return d
+    d["steps"] = steps
     if not full:
         d.pop("prompt", None)
-        if len(d.get("result_md") or "") > 8000:
-            d["result_md"] = d["result_md"][:8000] + "\n\n*(truncated — open full run to inspect)*"
+        res_md = d.get("result_md") or ""
+        d["has_more_output"] = len(res_md) > 4000
+        if len(res_md) > 4000:
+            d["result_md"] = res_md[:4000] + "\n\n*(truncated — click Load Full Output to inspect)*"
+    else:
+        d["has_more_output"] = False
     return d
 
 
-def build_dashboard_snapshot(conn: sqlite3.Connection, data_dir: Path) -> Dict[str, Any]:
+def _auto_unsnooze(conn: sqlite3.Connection, today_iso: str) -> int:
+    cur = conn.execute(
+        """
+        UPDATE action_items
+        SET status = 'open', snooze_until = '', updated_at = ?
+        WHERE status = 'snoozed' AND snooze_until != '' AND snooze_until <= ?
+        """,
+        (utc_now_iso(), today_iso),
+    )
+    if cur.rowcount > 0:
+        conn.commit()
+    return cur.rowcount
+
+
+def _record_and_diff_briefing(conn: sqlite3.Connection, today_iso: str, kpis: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Record 1 daily metrics snapshot and compute delta vs previous day's snapshot."""
+    try:
+        metrics = {
+            "day": today_iso,
+            "open_actions": kpis.get("open_actions", 0),
+            "done_actions": kpis.get("done_actions", 0),
+            "p0_critical": kpis.get("p0_critical", 0),
+            "overdue": kpis.get("overdue", 0),
+            "new_signals": kpis.get("new_signals", 0),
+            "net_worth": kpis.get("net_worth", 0.0),
+            "archived_7d": kpis.get("archived_7d", 0),
+        }
+        today_row = conn.execute(
+            "SELECT id FROM briefing_snapshots WHERE substr(generated_at, 1, 10) = ? ORDER BY id DESC LIMIT 1",
+            (today_iso,),
+        ).fetchone()
+        if not today_row:
+            conn.execute(
+                "INSERT INTO briefing_snapshots(generated_at, host, summary_md, metrics_json) VALUES(?, ?, '', ?)",
+                (f"{today_iso}T{datetime.now(timezone.utc).strftime('%H:%M:%SZ')}", hostname_id(), json.dumps(metrics)),
+            )
+            conn.commit()
+        prev_row = conn.execute(
+            "SELECT generated_at, metrics_json FROM briefing_snapshots WHERE substr(generated_at, 1, 10) < ? ORDER BY id DESC LIMIT 1",
+            (today_iso,),
+        ).fetchone()
+        if not prev_row:
+            return None
+        prev_m = json.loads(prev_row["metrics_json"] or "{}")
+        return {
+            "since_date": (prev_row["generated_at"] or "")[:10],
+            "done_delta": metrics["done_actions"] - int(prev_m.get("done_actions") or 0),
+            "open_delta": metrics["open_actions"] - int(prev_m.get("open_actions") or 0),
+            "p0_delta": metrics["p0_critical"] - int(prev_m.get("p0_critical") or 0),
+            "signals_delta": metrics["new_signals"] - int(prev_m.get("new_signals") or 0),
+            "net_worth_delta": round(float(metrics["net_worth"]) - float(prev_m.get("net_worth") or 0.0), 2),
+        }
+    except Exception:
+        return None
+
+
+def _group_beeper_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Collapse individual Beeper messages sharing a thread_id into a single conversation card."""
+    out: List[Dict[str, Any]] = []
+    by_tid: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        if row.get("source") != "beeper" or not row.get("thread_id"):
+            out.append(row)
+            continue
+        tid = str(row["thread_id"])
+        msg_entry = {
+            "id": row["id"],
+            "sender": row.get("sender_or_owner") or "",
+            "timestamp": row.get("timestamp") or "",
+            "body": row.get("snippet_or_body") or "",
+            "triage_status": row.get("triage_status") or "",
+        }
+        if tid not in by_tid:
+            card = dict(row)
+            card["thread_count"] = 1
+            card["thread_ids"] = [row["id"]]
+            card["thread_messages"] = [msg_entry]
+            by_tid[tid] = card
+            out.append(card)
+        else:
+            card = by_tid[tid]
+            card["thread_count"] += 1
+            card["thread_ids"].append(row["id"])
+            if int(row.get("importance_score") or 0) > int(card.get("importance_score") or 0):
+                card["importance_score"] = row["importance_score"]
+            if (row.get("timestamp") or "") > (card.get("timestamp") or ""):
+                card["timestamp"] = row["timestamp"]
+                card["snippet_or_body"] = row.get("snippet_or_body") or card["snippet_or_body"]
+                card["sender_or_owner"] = row.get("sender_or_owner") or card["sender_or_owner"]
+            if row.get("triage_status") == "new":
+                card["triage_status"] = "new"
+            if len(card["thread_messages"]) < 6:
+                card["thread_messages"].append(msg_entry)
+    return out
+
+
+def build_dashboard_snapshot(
+    conn: sqlite3.Connection,
+    data_dir: Path,
+    *,
+    tab: str = "all",
+) -> Dict[str, Any]:
+    """
+    Build either the full snapshot (tab='all') or a fast, lean per-tab slice
+    ('briefing', 'actions', 'calendar', 'money', 'agents', 'cleaner', 'inbox', 'drive', 'vault', 'runs_poll').
+    Keeping initial open_life_hub payloads well under 150 KB avoids Antigravity's 1 MiB trajectory cap.
+    """
     lar.reconcile_runs(conn)
     today = local_today()
     today_iso = today.strftime("%Y-%m-%d")
+    _auto_unsnooze(conn, today_iso)
     in_3d = (today + timedelta(days=3)).strftime("%Y-%m-%d")
+    in_7d = (today + timedelta(days=7)).strftime("%Y-%m-%d")
     in_14d = (today + timedelta(days=14)).strftime("%Y-%m-%d")
 
-    agent_runs = [
-        _format_run_row(r, full=False)
-        for r in conn.execute(
+    want = (tab or "all").strip().lower()
+
+    # Fast lightweight poll mode: only active + most recent runs & agent KPIs (<10 KB!)
+    if want == "runs_poll":
+        recent_runs = [
+            _format_run_row(r, compact=True)
+            for r in conn.execute(
+                """
+                SELECT run_id, action_slug, action_title, playbook, execution_mode, host,
+                       status, pid, conversation_id, current_step, steps_json,
+                       result_md, handoff_md, error, duration_ms, tokens_total,
+                       started_at, updated_at, finished_at
+                FROM agent_runs
+                ORDER BY CASE WHEN status IN ('running', 'queued') THEN 0 ELSE 1 END,
+                         started_at DESC
+                LIMIT 20
+                """
+            ).fetchall()
+        ]
+        running_cnt = sum(1 for r in recent_runs if r["status"] in ("queued", "running"))
+        needs_in_cnt = conn.execute(
             """
-            SELECT run_id, action_slug, action_title, playbook, execution_mode, host,
-                   status, pid, conversation_id, current_step, steps_json,
-                   result_md, handoff_md, error, duration_ms, tokens_total,
-                   started_at, updated_at, finished_at
-            FROM agent_runs
-            ORDER BY CASE status WHEN 'running' THEN 1 WHEN 'queued' THEN 2 WHEN 'needs_input' THEN 3 ELSE 4 END,
-                     started_at DESC
-            LIMIT 45
+            SELECT COUNT(*) FROM agent_runs r
+            WHERE r.status = 'needs_input'
+              AND r.action_slug NOT IN ('__full_sync__', '__inbox_clean__')
+              AND r.action_slug IN (SELECT slug FROM action_items WHERE status IN ('open', 'in_progress', 'blocked', 'waiting'))
+              AND r.started_at = (SELECT MAX(r2.started_at) FROM agent_runs r2 WHERE r2.action_slug = r.action_slug)
             """
-        ).fetchall()
-    ]
+        ).fetchone()[0]
+        comp_cnt = conn.execute(
+            "SELECT COUNT(*) FROM agent_runs WHERE status = 'completed' AND action_slug NOT IN ('__full_sync__', '__inbox_clean__')"
+        ).fetchone()[0]
+        return {
+            "poll_only": True,
+            "as_of_local": local_now_iso(),
+            "host": hostname_id(),
+            "max_concurrent_agents": lar.MAX_CONCURRENT_RUNS,
+            "running_agents": running_cnt,
+            "needs_input_agents": needs_in_cnt,
+            "completed_agents": comp_cnt,
+            "runs": recent_runs,
+        }
+
+    # Fetch runs ordered by active-first, then newest started_at DESC (fixes old needs_input shadowing newer completed!)
+    raw_run_rows = conn.execute(
+        """
+        SELECT run_id, action_slug, action_title, playbook, execution_mode, host,
+               status, pid, conversation_id, current_step, steps_json,
+               result_md, handoff_md, error, duration_ms, tokens_total,
+               started_at, updated_at, finished_at
+        FROM agent_runs
+        ORDER BY CASE WHEN status IN ('running', 'queued') THEN 0 ELSE 1 END,
+                 started_at DESC
+        LIMIT 50
+        """
+    ).fetchall()
+
+    include_full_runs = want in ("all", "agents")
+    agent_runs = [_format_run_row(r, compact=not include_full_runs) for r in raw_run_rows]
+
+    # Map slug -> most recent run (active run always wins, else strictly newest started_at DESC)
     latest_run_by_slug: Dict[str, Dict[str, Any]] = {}
     for run in agent_runs:
         s = run["action_slug"]
         if s not in latest_run_by_slug:
-            latest_run_by_slug[s] = run
+            latest_run_by_slug[s] = {
+                "run_id": run["run_id"],
+                "action_slug": s,
+                "action_title": run.get("action_title", ""),
+                "playbook": run.get("playbook", "autopilot"),
+                "host": run.get("host", ""),
+                "status": run["status"],
+                "conversation_id": run.get("conversation_id", ""),
+                "current_step": run.get("current_step", ""),
+                "status_detail": run.get("status_detail", ""),
+                "step_count": run.get("step_count", 0),
+                "steps": (run.get("steps") or [])[-5:] if run["status"] in ("queued", "running") else [],
+                "handoff_md": (run.get("handoff_md") or "")[:800],
+                "error": (run.get("error") or "")[:400],
+                "duration_ms": run.get("duration_ms"),
+                "started_at": run.get("started_at", ""),
+                "has_more_output": True,
+            }
 
+    # Sort active actions by Priority (P0->P3) -> Due Date (overdue/soonest first) -> Status!
     actions = []
     for r in conn.execute(
         """
         SELECT * FROM action_items
         ORDER BY
-            CASE status
-                WHEN 'in_progress' THEN 1
-                WHEN 'open' THEN 2
-                WHEN 'blocked' THEN 3
-                WHEN 'waiting' THEN 4
-                WHEN 'snoozed' THEN 5
-                WHEN 'done' THEN 6
-                ELSE 7
-            END,
+            CASE WHEN status IN ('open', 'in_progress', 'blocked', 'waiting') THEN 0
+                 WHEN status = 'snoozed' THEN 1
+                 WHEN status = 'done' THEN 2
+                 ELSE 3 END,
             CASE priority WHEN 'P0' THEN 1 WHEN 'P1' THEN 2 WHEN 'P2' THEN 3 ELSE 4 END,
             CASE WHEN due_date = '' THEN '9999-99-99' ELSE due_date END ASC,
+            CASE status WHEN 'in_progress' THEN 1 WHEN 'open' THEN 2 WHEN 'blocked' THEN 3 WHEN 'waiting' THEN 4 ELSE 5 END,
             updated_at DESC
         LIMIT 300
         """
@@ -637,91 +1135,42 @@ def build_dashboard_snapshot(conn: sqlite3.Connection, data_dir: Path) -> Dict[s
         actions.append(item)
 
     open_actions = [a for a in actions if a["status"] in ("open", "in_progress", "blocked", "waiting")]
+    human_only_actions = [a for a in open_actions if (a.get("automation") or {}).get("bucket") == "human_only"]
+    agent_queue_actions = [a for a in open_actions if (a.get("automation") or {}).get("bucket") != "human_only"]
     p0_open = [a for a in open_actions if a["priority"] == "P0"]
     overdue = [a for a in open_actions if a["due_date"] and a["due_date"] < today_iso]
     due_soon = [a for a in open_actions if a["due_date"] and today_iso <= a["due_date"] <= in_3d]
     due_14d = [a for a in open_actions if a["due_date"] and today_iso <= a["due_date"] <= in_14d]
     done_count = sum(1 for a in actions if a["status"] == "done")
-    agent_ready_count = sum(1 for a in open_actions if (a.get("automation") or {}).get("score", 0) >= 80)
+    snoozed_count = sum(1 for a in actions if a["status"] == "snoozed")
+    agent_ready_count = len(agent_queue_actions)
+
+    # Real user-task agent counts: count ONLY active/latest unacknowledged handoffs on still-open tasks!
+    open_slugs = {a["slug"] for a in open_actions}
+    task_runs = [r for r in agent_runs if not r.get("is_system")]
     running_agents = sum(1 for r in agent_runs if r["status"] in ("queued", "running"))
-    needs_input_agents = sum(1 for r in agent_runs if r["status"] == "needs_input")
-    completed_agents = sum(1 for r in agent_runs if r["status"] == "completed")
+    needs_input_agents = sum(
+        1 for slug, r in latest_run_by_slug.items()
+        if slug not in lar.SYSTEM_SLUGS and slug in open_slugs and r.get("status") == "needs_input"
+    )
+    completed_agents = sum(1 for r in task_runs if r["status"] == "completed")
 
-    # High-signal untriaged queue (new emails + non-OTP texts)
-    new_signals = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT id, source, external_id, thread_id, timestamp, sender_or_owner,
-                   title_or_subject, substr(snippet_or_body, 1, 320) AS snippet_or_body,
-                   labels_or_path, url, mime_type, importance_score, category, triage_status, linked_action_slug
-            FROM correspondence_index
-            WHERE triage_status = 'new' AND category != 'noise' AND importance_score >= 45
-            ORDER BY importance_score DESC, timestamp DESC
-            LIMIT 60
-            """
-        ).fetchall()
-    ]
+    # Exact total untriaged count (grouped by Beeper thread so badge matches thread cards!)
+    new_signals_total = conn.execute(
+        """
+        SELECT COUNT(DISTINCT CASE
+            WHEN source = 'beeper' AND thread_id != '' THEN 'beeper:' || thread_id
+            ELSE CAST(id AS TEXT)
+        END)
+        FROM correspondence_index
+        WHERE triage_status = 'new' AND category != 'noise' AND importance_score >= 45
+        """
+    ).fetchone()[0]
 
-    # Unified Inbox & Texts feed (Gmail + Fastmail + Beeper + Keep + Calendar)
-    inbox_feed = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT id, source, external_id, thread_id, timestamp, sender_or_owner,
-                   title_or_subject, substr(snippet_or_body, 1, 320) AS snippet_or_body,
-                   labels_or_path, url, mime_type, importance_score, category, triage_status, linked_action_slug
-            FROM correspondence_index
-            WHERE source IN ('gmail', 'fastmail', 'beeper', 'keep', 'gcalendar')
-              AND triage_status != 'ignored'
-              AND category != 'noise'
-            ORDER BY timestamp DESC
-            LIMIT 140
-            """
-        ).fetchall()
-    ]
-
-    # Drive key docs & personal catalog
-    drive_docs = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT id, source, external_id, timestamp, sender_or_owner,
-                   title_or_subject, substr(snippet_or_body, 1, 280) AS snippet_or_body,
-                   labels_or_path, url, mime_type, importance_score, category, triage_status
-            FROM correspondence_index
-            WHERE source = 'gdrive' AND category != 'noise'
-            ORDER BY importance_score DESC, timestamp DESC
-            LIMIT 160
-            """
-        ).fetchall()
-    ]
-
-    # Upcoming calendar events
-    calendar_events = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT id, external_id, timestamp, title_or_subject, snippet_or_body, url, raw_meta_json
-            FROM correspondence_index
-            WHERE source = 'gcalendar'
-            ORDER BY timestamp ASC
-            LIMIT 30
-            """
-        ).fetchall()
-    ]
-
-    vault = [
-        dict(r)
-        for r in conn.execute(
-            """
-            SELECT * FROM obligations_and_accounts
-            ORDER BY CASE status WHEN 'urgent' THEN 1 WHEN 'active' THEN 2 WHEN 'pending' THEN 3 ELSE 4 END,
-                     category ASC, name ASC
-            LIMIT 150
-            """
-        ).fetchall()
-    ]
+    upcoming_cal_count = conn.execute(
+        "SELECT COUNT(*) FROM correspondence_index WHERE source = 'gcalendar' AND substr(timestamp, 1, 10) >= ?",
+        (today_iso,),
+    ).fetchone()[0]
 
     sync_rows = [dict(r) for r in conn.execute("SELECT * FROM sync_state ORDER BY source ASC").fetchall()]
     source_counts = {
@@ -731,57 +1180,188 @@ def build_dashboard_snapshot(conn: sqlite3.Connection, data_dir: Path) -> Dict[s
         ).fetchall()
     }
     total_indexed = sum(source_counts.values())
-
-    latest_briefing_row = conn.execute(
-        "SELECT * FROM briefing_snapshots ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    latest_briefing = dict(latest_briefing_row) if latest_briefing_row else None
+    vault_count = conn.execute("SELECT COUNT(*) FROM obligations_and_accounts").fetchone()[0]
 
     siblings = _read_sibling_ledgers(data_dir)
-    cleaner_state = lc.get_cleaner_dashboard_state(conn)
+    cleaner_cfg = lc.get_cleaner_config(conn)
+    archived_7d = conn.execute(
+        "SELECT COUNT(*) FROM cleanup_items WHERE status = 'archived' AND actioned_at >= ?",
+        ((datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),),
+    ).fetchone()[0]
+
+    # Build lightweight or full finance depending on requested tab
+    if want in ("all", "money"):
+        finance_state = lf.build_finance_dashboard(conn, tx_limit=100)
+        fk = finance_state.get("kpis") or {}
+    else:
+        # Fast KPI-only finance read for shell/non-money tabs (saves ~150 KB!)
+        fin_full_lite = lf.build_finance_dashboard(conn, tx_limit=1)
+        fk = fin_full_lite.get("kpis") or {}
+        finance_state = {
+            "partial": True,
+            "config": fin_full_lite.get("config") or {},
+            "kpis": fk,
+            "upcoming_bills": (fin_full_lite.get("upcoming_bills") or [])[:15],
+        }
+
+    upcoming_bills_7d = [
+        b for b in (finance_state.get("upcoming_bills") or [])
+        if (b.get("due_date") or "") and today_iso <= str(b["due_date"])[:10] <= in_7d
+    ]
 
     by_domain: Dict[str, int] = {}
     for a in open_actions:
         by_domain[a["domain"]] = by_domain.get(a["domain"], 0) + 1
 
-    return {
+    kpis = {
+        "open_actions": len(open_actions),
+        "human_only_actions": len(human_only_actions),
+        "agent_queue_actions": len(agent_queue_actions),
+        "p0_critical": len(p0_open),
+        "overdue": len(overdue),
+        "due_72h": len(due_soon),
+        "due_14d": len(due_14d),
+        "done_actions": done_count,
+        "snoozed_actions": snoozed_count,
+        "new_signals": new_signals_total,
+        "upcoming_calendar_count": upcoming_cal_count,
+        "total_indexed": total_indexed,
+        "source_counts": source_counts,
+        "vault_count": vault_count,
+        "open_ccpa": siblings["privacy"]["open_ccpa"],
+        "debt_cases": len(siblings["privacy"]["debt_cases"]),
+        "standing_intents": len(siblings["cortex"]["standing_intents"]),
+        "agent_ready_actions": agent_ready_count,
+        "max_concurrent_agents": lar.MAX_CONCURRENT_RUNS,
+        "running_agents": running_agents,
+        "needs_input_agents": needs_input_agents,
+        "completed_agents": completed_agents,
+        "auto_clean_enabled": bool(cleaner_cfg.get("auto_clean_enabled")),
+        "archived_7d": int(archived_7d or 0),
+        "plaid_configured": bool((finance_state.get("config") or {}).get("configured")),
+        "net_worth": fk.get("net_worth", 0.0),
+        "total_cash": fk.get("total_cash", 0.0),
+        "total_investments": fk.get("total_investments", 0.0),
+        "fin_account_count": fk.get("account_count", 0),
+    }
+    daily_delta = _record_and_diff_briefing(conn, today_iso, kpis)
+
+    payload: Dict[str, Any] = {
+        "loaded_tab": want,
         "as_of_local": local_now_iso(),
         "today": today_iso,
+        "in_7d": in_7d,
         "host": hostname_id(),
-        "kpis": {
-            "open_actions": len(open_actions),
-            "p0_critical": len(p0_open),
-            "overdue": len(overdue),
-            "due_72h": len(due_soon),
-            "due_14d": len(due_14d),
-            "done_actions": done_count,
-            "new_signals": len(new_signals),
-            "total_indexed": total_indexed,
-            "source_counts": source_counts,
-            "vault_count": len(vault),
-            "open_ccpa": siblings["privacy"]["open_ccpa"],
-            "debt_cases": len(siblings["privacy"]["debt_cases"]),
-            "standing_intents": len(siblings["cortex"]["standing_intents"]),
-            "agent_ready_actions": agent_ready_count,
-            "running_agents": running_agents,
-            "needs_input_agents": needs_input_agents,
-            "completed_agents": completed_agents,
-            "auto_clean_enabled": bool((cleaner_state.get("config") or {}).get("auto_clean_enabled")),
-            "archived_7d": int(cleaner_state.get("total_archived_7d") or 0),
-        },
+        "kpis": kpis,
+        "daily_delta": daily_delta,
         "by_domain": by_domain,
-        "actions": actions,
-        "agent_runs": agent_runs,
-        "cleaner": cleaner_state,
-        "new_signals": new_signals,
-        "inbox_feed": inbox_feed,
-        "drive_docs": drive_docs,
-        "calendar_events": calendar_events,
-        "vault": vault,
         "sync_state": sync_rows,
         "siblings": siblings,
-        "latest_briefing": latest_briefing,
+        "finance": finance_state,
+        "upcoming_bills_7d": upcoming_bills_7d,
     }
+
+    if want in ("all", "briefing", "actions", "calendar"):
+        payload["actions"] = actions
+    if want in ("all", "agents"):
+        payload["agent_runs"] = agent_runs
+    else:
+        # Include active runs only so header/polling always sees live activity
+        payload["agent_runs"] = [r for r in agent_runs if r["status"] in ("queued", "running")]
+
+    if want in ("all", "briefing", "inbox"):
+        raw_sig_lim = 120 if want in ("all", "inbox") else 50
+        raw_sigs = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, source, external_id, thread_id, timestamp, sender_or_owner,
+                       title_or_subject, substr(snippet_or_body, 1, 320) AS snippet_or_body,
+                       labels_or_path, url, mime_type, importance_score, category, triage_status, linked_action_slug
+                FROM correspondence_index
+                WHERE triage_status = 'new' AND category != 'noise' AND importance_score >= 45
+                ORDER BY importance_score DESC, timestamp DESC
+                LIMIT ?
+                """,
+                (raw_sig_lim,),
+            ).fetchall()
+        ]
+        grouped_sigs = _group_beeper_rows(raw_sigs)
+        payload["new_signals"] = grouped_sigs[: (60 if want in ("all", "inbox") else 25)]
+
+    if want in ("all", "inbox"):
+        # Exclude gcalendar from Inbox chronological feed and collapse Beeper threads!
+        raw_feed = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, source, external_id, thread_id, timestamp, sender_or_owner,
+                       title_or_subject, substr(snippet_or_body, 1, 320) AS snippet_or_body,
+                       labels_or_path, url, mime_type, importance_score, category, triage_status, linked_action_slug
+                FROM correspondence_index
+                WHERE source IN ('gmail', 'fastmail', 'beeper', 'keep')
+                  AND triage_status != 'ignored'
+                  AND category != 'noise'
+                ORDER BY timestamp DESC
+                LIMIT 220
+                """
+            ).fetchall()
+        ]
+        payload["inbox_feed"] = _group_beeper_rows(raw_feed)[:150]
+
+    if want in ("all", "briefing", "calendar"):
+        # Upcoming calendar events ONLY (>= today, never clogged by old past events!)
+        all_cal = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, external_id, timestamp, sender_or_owner, title_or_subject, snippet_or_body, labels_or_path, url, raw_meta_json
+                FROM correspondence_index
+                WHERE source = 'gcalendar' AND substr(timestamp, 1, 10) >= ?
+                ORDER BY timestamp ASC
+                LIMIT 60
+                """,
+                (today_iso,),
+            ).fetchall()
+        ]
+        payload["calendar_events"] = all_cal
+        payload["calendar_events_7d"] = [
+            ev for ev in all_cal if today_iso <= str(ev.get("timestamp") or "")[:10] <= in_7d
+        ]
+
+    if want in ("all", "cleaner", "inbox"):
+        payload["cleaner"] = lc.get_cleaner_dashboard_state(conn)
+
+    if want in ("all", "drive"):
+        payload["drive_docs"] = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT id, source, external_id, timestamp, sender_or_owner,
+                       title_or_subject, substr(snippet_or_body, 1, 280) AS snippet_or_body,
+                       labels_or_path, url, mime_type, importance_score, category, triage_status
+                FROM correspondence_index
+                WHERE source = 'gdrive' AND category != 'noise'
+                ORDER BY timestamp DESC, importance_score DESC
+                LIMIT 180
+                """
+            ).fetchall()
+        ]
+
+    if want in ("all", "vault"):
+        payload["vault"] = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM obligations_and_accounts
+                ORDER BY CASE status WHEN 'urgent' THEN 1 WHEN 'active' THEN 2 WHEN 'pending' THEN 3 ELSE 4 END,
+                         category ASC, name ASC
+                LIMIT 150
+                """
+            ).fetchall()
+        ]
+
+    return payload
 
 
 def _run_helper_script(script_name: str, extra_args: List[str], timeout: int = 90) -> Dict[str, Any]:
@@ -792,6 +1372,7 @@ def _run_helper_script(script_name: str, extra_args: List[str], timeout: int = 9
     try:
         proc = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -824,7 +1405,10 @@ def load_hub_html() -> str:
 
 
 def _text_result(obj: Any) -> Dict[str, Any]:
-    return {"content": [{"type": "text", "text": json.dumps(obj, indent=2, default=str)}]}
+    res: Dict[str, Any] = {"content": [{"type": "text", "text": json.dumps(obj, indent=2, default=str)}]}
+    if isinstance(obj, dict):
+        res["structuredContent"] = obj
+    return res
 
 
 TOOLS: List[Dict[str, Any]] = [
@@ -832,14 +1416,14 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "open_life_hub",
         "title": "Life OS",
         "description": (
-            "Open the interactive Life OS Real-Life Command Center in the side pane or sidebar: "
-            "live briefing, P0 deadlines, master to-do ledger, unified Gmail/Fastmail/Beeper SMS feed, "
-            "Google Drive key docs, Life Vault cases/IDs/accounts, live Privacy/Cortex bridges, and universal FTS5 search."
+            "Open your interactive Life OS Real-Life Command Center in the side pane or sidebar: "
+            "live briefing, P0 deadlines, master to-do ledger, Money Manager & Plaid Robinhood/Chime/Venmo/PayPal portfolio dashboard, "
+            "unified Gmail/Fastmail/Beeper SMS feed, Google Drive key docs, Life Vault cases/IDs/accounts, live Privacy/Cortex bridges, and universal FTS5 search."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "tab": {"type": "string", "description": "Optional initial tab: briefing, actions, agents, cleaner, inbox, drive, vault, search."},
+                "tab": {"type": "string", "description": "Optional initial tab: briefing, actions, calendar, money, agents, cleaner, inbox, drive, vault, search."},
             },
         },
         "_meta": {
@@ -872,7 +1456,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "amount_usd": {"type": "number"},
                 "summary": {"type": "string"},
                 "next_step": {"type": "string"},
-                "owner": {"type": "string", "enum": ["user", "agent", "external"]},
+                "owner": {"type": "string", "enum": ["human", "agent", "mischa", "external"]},
                 "tags": {"type": "string"},
                 "source_refs": {"type": "array", "items": {"type": "object"}},
                 "event_note": {"type": "string"},
@@ -912,7 +1496,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_obligation_upsert",
-        "description": "Create or update a Life Vault card (ID, benefits, insurance policy, public records/FOIA case, legal case, bank/account, key Drive doc).",
+        "description": "Create or update a Life Vault card (ID/EDL, benefits, insurance policy, FOIA/IPRA case, legal case, bank/account, key Drive doc).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -947,12 +1531,14 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_correspondence_triage",
-        "description": "List newly arrived untriaged high-signal emails/texts/docs, or update triage status (triaged, archived, ignored, linked).",
+        "description": "List newly arrived untriaged high-signal emails/texts/docs, bulk-triage, or update triage status (triaged, archived, ignored, linked).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "set_status", "promote"]},
+                "action": {"type": "string", "enum": ["list", "set_status", "bulk_set_status", "promote"]},
                 "id": {"type": "integer"},
+                "ids": {"type": "array", "items": {"type": "integer"}},
+                "max_score": {"type": "integer"},
                 "triage_status": {"type": "string", "enum": ["new", "triaged", "linked", "archived", "ignored"]},
                 "linked_action_slug": {"type": "string"},
                 "min_score": {"type": "integer"},
@@ -978,13 +1564,13 @@ TOOLS: List[Dict[str, Any]] = [
                 "slug": {"type": "string", "description": "Action item slug (or '__full_sync__' for full AI delta sync, '__inbox_clean__' for AI Deep Inbox Zero)."},
                 "playbook": {
                     "type": "string",
-                    "enum": ["autopilot", "verify_links", "research_check", "draft_comms", "browser_copilot", "call_prep", "full_sync", "inbox_clean", "custom"],
+                    "enum": ["autopilot", "grok_call", "verify_links", "research_check", "draft_comms", "browser_copilot", "call_prep", "full_sync", "inbox_clean", "custom"],
                 },
                 "instruction": {"type": "string", "description": "Optional custom directive or follow-up reply/OTP/authorization."},
                 "continue_run_id": {"type": "string", "description": "Optional prior run_id to resume in the same Antigravity conversation."},
                 "model": {"type": "string", "description": "Optional model override."},
                 "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh"]},
-                "timeout_sec": {"type": "integer", "description": "Max run seconds (60-900, default 540)."},
+                "timeout_sec": {"type": "integer", "description": "Max run seconds (60-1800, default 900)."},
             },
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
@@ -1017,15 +1603,40 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_agent_batch",
-        "description": "Launch up to 3 parallel Life OS autonomous agents for a list of action slugs or a preset ('p0', 'agent_ready', 'due_72h', 'waiting_check').",
+        "description": "Launch up to 8 parallel Life OS autonomous agents (swarm batch) for a list of action slugs or a preset ('all_queue', 'agent_ready', 'p0', 'due_72h', 'waiting_check').",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "slugs": {"type": "array", "items": {"type": "string"}},
-                "preset": {"type": "string", "enum": ["p0", "agent_ready", "due_72h", "waiting_check"]},
-                "playbook": {"type": "string", "enum": ["autopilot", "research_check", "draft_comms", "browser_copilot"]},
-                "max_agents": {"type": "integer", "description": "Max agents to spawn (1-3, default 3)."},
+                "preset": {"type": "string", "enum": ["all_queue", "p0", "agent_ready", "due_72h", "waiting_check"]},
+                "playbook": {"type": "string", "enum": ["autopilot", "grok_call", "research_check", "draft_comms", "browser_copilot"]},
+                "max_agents": {"type": "integer", "description": "Max agents to spawn (1-8, default 8)."},
             },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_agent_dismiss",
+        "description": "Dismiss/acknowledge finished needs_input or failed agent runs (single run_id or dismiss_all_old=true) to clear stale handoff badges.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string"},
+                "dismiss_all_old": {"type": "boolean"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_grok_dispatch",
+        "description": "Dispatch an outbound phone-call task directly to Grok Bot via grokbot-bridge's configured webhook routine, including phone numbers, case IDs, and Life OS write-back instructions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Action item slug to dispatch to Grok Bot."},
+                "instruction": {"type": "string", "description": "Optional specific call note or directive."},
+            },
+            "required": ["slug"],
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
@@ -1131,6 +1742,165 @@ TOOLS: List[Dict[str, Any]] = [
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
+        "name": "life_finance_summary",
+        "description": "Return your live Money Manager executive snapshot: Net Worth, Cash (Robinhood Banking, Chime, Venmo, PayPal), Investments & Robinhood Portfolio P&L, Credit Debt & Utilization, 30d Cashflow, Recurring Subscriptions, Budgets, Upcoming Card Due Dates, and Plaid Trial slot status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tx_limit": {"type": "integer", "description": "Number of recent transactions to include (default 80)."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_finance_configure",
+        "description": "Securely save & live-verify Plaid API credentials (client_id, production_secret, optional sandbox_secret, env, redirect_uri) strictly to local ~/.config/life-os/plaid_secrets.json (never stored in life_os.db or git; optional 1Password Bot vault backup).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "client_id": {"type": "string"},
+                "production_secret": {"type": "string"},
+                "sandbox_secret": {"type": "string"},
+                "env": {"type": "string", "enum": ["production", "sandbox", "development"]},
+                "redirect_uri": {"type": "string"},
+                "validate": {"type": "boolean"},
+                "backup_1password": {"type": "boolean"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_finance_search_institutions",
+        "description": "Free pre-flight Plaid institution search (/institutions/search, 0 Trial slots consumed) to verify OAuth & supported products (investments, transactions, liabilities, balance, auth) for Robinhood, Chime, Venmo, PayPal, or any US bank before linking.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "env": {"type": "string", "enum": ["production", "sandbox"]},
+            },
+            "required": ["query"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_finance_link_start",
+        "description": "Start the localhost (127.0.0.1) Plaid Link & OAuth companion session so Mischa can authenticate Robinhood, Chime, Venmo, PayPal, or any bank in their real Chrome browser (with 1Password/passkeys & Update Mode re-auth support that uses 0 new Trial slots).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "preset": {
+                    "type": "string",
+                    "enum": ["robinhood_investing", "bank_wallet_card", "investments_only", "transactions_only", "liabilities_card", "all_products", "update_item"],
+                    "description": "Institution product preset (default bank_wallet_card; use robinhood_investing for Robinhood Investing).",
+                },
+                "item_id": {"type": "string", "description": "For Update Mode re-auth without consuming a Trial slot."},
+                "env": {"type": "string", "enum": ["production", "sandbox"]},
+                "setup_only": {"type": "boolean", "description": "Open local browser setup/connect dashboard without auto-launching Plaid Link yet."},
+                "open_browser": {"type": "boolean", "description": "Optionally open the localhost URL directly in the default browser."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_finance_sync",
+        "description": "Sync connected Plaid institutions (balances, incremental transactions, recurring subscriptions, credit card liabilities/due dates, and full Robinhood holdings + 24-month investment transactions), optionally refreshing live Yahoo Finance market quotes and recording a daily Net Worth snapshot.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "string", "description": "Optional single item_id to sync (omit for all)."},
+                "refresh_quotes": {"type": "boolean", "description": "Also fetch live equity/ETF/crypto prices for intraday P&L."},
+                "inv_days": {"type": "integer", "description": "Historical days of investment transactions to sync (default 730)."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_finance_transactions",
+        "description": "Search/filter bank, card, and wallet transactions OR update a transaction's user_category, notes, or is_transfer flag.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["query", "update"]},
+                "query": {"type": "string"},
+                "account_id": {"type": "string"},
+                "category": {"type": "string"},
+                "direction": {"type": "string", "enum": ["all", "outflow", "inflow"]},
+                "pending_only": {"type": "boolean"},
+                "start_date": {"type": "string"},
+                "end_date": {"type": "string"},
+                "limit": {"type": "integer"},
+                "transaction_id": {"type": "string"},
+                "user_category": {"type": "string"},
+                "notes": {"type": "string"},
+                "is_transfer": {"type": "boolean"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_finance_portfolio",
+        "description": "Return full Robinhood & brokerage investing analytics: every equity/ETF/crypto/option holding with quantity, avg cost, cost basis, live/close price, market value, unrealized P&L ($ & %), day P&L, portfolio weight %, asset class & sector allocations, YTD/12M dividends, and recent trades/dividends.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "refresh_quotes": {"type": "boolean", "description": "Fetch live intraday market quotes before computing report."},
+                "inv_tx_limit": {"type": "integer", "description": "Number of investment transactions to return (default 120)."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "life_finance_manage",
+        "description": "Manage manual/wallet accounts, hide/rename accounts, mute recurring streams, CSV transaction imports, monthly category budgets, force Plaid refresh, or disconnect items.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "upsert_account",
+                        "delete_account",
+                        "toggle_hide_account",
+                        "rename_account",
+                        "mute_recurring",
+                        "import_csv",
+                        "upsert_budget",
+                        "delete_budget",
+                        "force_refresh_item",
+                        "disconnect_item",
+                        "sandbox_demo",
+                    ],
+                },
+                "account_id": {"type": "string"},
+                "institution_name": {"type": "string"},
+                "name": {"type": "string"},
+                "custom_name": {"type": "string"},
+                "is_hidden": {"type": "boolean"},
+                "stream_id": {"type": "string"},
+                "stream_ids": {"type": "array", "items": {"type": "string"}},
+                "is_muted": {"type": "boolean"},
+                "mask": {"type": "string"},
+                "type": {"type": "string", "enum": ["depository", "investment", "credit", "loan", "other"]},
+                "subtype": {"type": "string"},
+                "current_balance": {"type": "number"},
+                "available_balance": {"type": "number"},
+                "credit_limit": {"type": "number"},
+                "apr_pct": {"type": "number"},
+                "min_payment": {"type": "number"},
+                "next_due_date": {"type": "string"},
+                "notes": {"type": "string"},
+                "csv_text": {"type": "string"},
+                "category": {"type": "string"},
+                "monthly_limit_usd": {"type": "number"},
+                "item_id": {"type": "string"},
+                "confirm_remove_at_plaid": {"type": "boolean"},
+                "institution_id": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
         "name": "life_sync_local",
         "description": "Run an immediate cross-platform incremental delta sync of directly accessible local sources (Fastmail JMAP, Beeper SMS/RCS/Matrix, Google Keep, and optional Gmail/Drive if CLIs are in PATH).",
         "inputSchema": {
@@ -1143,14 +1913,52 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_sync_peers",
-        "description": "Bidirectionally CRDT-merge life_os.db with configured peer workstations over Tailscale Peer Mesh HTTPS (:8443).",
+        "description": "Bidirectionally CRDT-merge life_os.db between mac-host (macOS) and win-host (Windows) over Tailscale Peer Mesh HTTPS (:8443).",
         "inputSchema": {"type": "object", "properties": {}},
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "life_app_dashboard_data",
-        "description": "App-only: hydrate full Life OS dashboard state.",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "App-only: hydrate Life OS dashboard state (supports lazy per-tab fetching & lightweight runs_poll).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tab": {"type": "string", "description": "briefing, actions, calendar, money, agents, cleaner, inbox, drive, vault, runs_poll, or all."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "life_action_events",
+        "description": "App-only: return audit history events for a specific Life OS action slug.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["slug"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "life_action_delete",
+        "description": "App-only: permanently delete an action item and record a CRDT tombstone.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"slug": {"type": "string"}},
+            "required": ["slug"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "life_obligation_delete",
+        "description": "App-only: permanently delete a Life Vault card and record a CRDT tombstone.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"slug": {"type": "string"}},
+            "required": ["slug"],
+        },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
 ]
@@ -1158,9 +1966,11 @@ TOOLS: List[Dict[str, Any]] = [
 
 def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_dir: Path) -> Dict[str, Any]:
     if name == "open_life_hub":
-        snap = build_dashboard_snapshot(conn, data_dir)
-        if args.get("tab"):
-            snap["initial_tab"] = str(args["tab"])
+        init_tab = str(args.get("tab") or "briefing").strip().lower()
+        if init_tab not in ("briefing", "actions", "calendar", "money", "agents", "cleaner", "inbox", "drive", "vault", "search"):
+            init_tab = "briefing"
+        snap = build_dashboard_snapshot(conn, data_dir, tab="briefing" if init_tab == "search" else init_tab)
+        snap["initial_tab"] = init_tab
         k = snap["kpis"]
         summary_text = (
             f"Life OS opened ({snap['host']}, as of {snap['as_of_local']}): "
@@ -1173,11 +1983,12 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
         return {"content": [{"type": "text", "text": summary_text}], "structuredContent": snap}
 
     if name == "life_app_dashboard_data":
-        snap = build_dashboard_snapshot(conn, data_dir)
+        req_tab = str(args.get("tab") or "briefing").strip().lower()
+        snap = build_dashboard_snapshot(conn, data_dir, tab=req_tab)
         return {"content": [{"type": "text", "text": "ok"}], "structuredContent": snap}
 
     if name == "life_briefing":
-        snap = build_dashboard_snapshot(conn, data_dir)
+        snap = build_dashboard_snapshot(conn, data_dir, tab="briefing")
         today_iso = snap["today"]
         in_14d = (local_today() + timedelta(days=14)).strftime("%Y-%m-%d")
         open_a = [a for a in snap["actions"] if a["status"] in ("open", "in_progress", "blocked", "waiting")]
@@ -1201,6 +2012,11 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             "privacy_open_ccpa": snap["siblings"]["privacy"]["open_ccpa"],
             "debt_cases_count": len(snap["siblings"]["privacy"]["debt_cases"]),
             "standing_intents": [i["title"] for i in snap["siblings"]["cortex"]["standing_intents"]],
+            "finance": {
+                "configured": (snap.get("finance") or {}).get("config", {}).get("configured", False),
+                "kpis": (snap.get("finance") or {}).get("kpis", {}),
+                "upcoming_bills": ((snap.get("finance") or {}).get("upcoming_bills") or [])[:8],
+            },
         }
         return _text_result(brief)
 
@@ -1256,6 +2072,38 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
     if name == "life_obligation_upsert":
         return _text_result(upsert_obligation(conn, args))
 
+    if name == "life_action_events":
+        slug = (args.get("slug") or "").strip()
+        if not slug:
+            raise ValueError("slug is required")
+        lim = max(1, min(int(args.get("limit") or 25), 100))
+        evs = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT event_id, action_slug, event_type, detail, actor, created_at FROM action_events WHERE action_slug = ? ORDER BY created_at DESC LIMIT ?",
+                (slug, lim),
+            ).fetchall()
+        ]
+        return _text_result({"ok": True, "slug": slug, "events": evs})
+
+    if name == "life_action_delete":
+        slug = (args.get("slug") or "").strip()
+        if not slug:
+            raise ValueError("slug is required")
+        conn.execute("DELETE FROM action_items WHERE slug = ?", (slug,))
+        lf.record_tombstone(conn, "action_item", slug)
+        conn.commit()
+        return _text_result({"ok": True, "deleted_slug": slug})
+
+    if name == "life_obligation_delete":
+        slug = (args.get("slug") or "").strip()
+        if not slug:
+            raise ValueError("slug is required")
+        conn.execute("DELETE FROM obligations_and_accounts WHERE slug = ?", (slug,))
+        lf.record_tombstone(conn, "obligation", slug)
+        conn.commit()
+        return _text_result({"ok": True, "deleted_slug": slug})
+
     if name == "life_search":
         res = search_all(conn, args.get("query", ""), args.get("source", ""), int(args.get("limit") or 40))
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
@@ -1287,6 +2135,32 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             ]
             return _text_result(rows)
 
+        if act == "bulk_set_status":
+            st = (args.get("triage_status") or "triaged").strip()
+            now_ts = utc_now_iso()
+            ids = [int(x) for x in (args.get("ids") or []) if str(x).isdigit()]
+            if ids:
+                qmarks = ",".join("?" for _ in ids)
+                cur = conn.execute(
+                    f"UPDATE correspondence_index SET triage_status = ?, updated_at = ? WHERE id IN ({qmarks})",
+                    [st, now_ts] + ids,
+                )
+            else:
+                max_sc = int(args.get("max_score") or 75)
+                src = (args.get("source") or "").strip()
+                if src:
+                    cur = conn.execute(
+                        "UPDATE correspondence_index SET triage_status = ?, updated_at = ? WHERE triage_status = 'new' AND importance_score <= ? AND source = ?",
+                        (st, now_ts, max_sc, src),
+                    )
+                else:
+                    cur = conn.execute(
+                        "UPDATE correspondence_index SET triage_status = ?, updated_at = ? WHERE triage_status = 'new' AND importance_score <= ?",
+                        (st, now_ts, max_sc),
+                    )
+            conn.commit()
+            return _text_result({"ok": True, "updated_count": cur.rowcount, "triage_status": st})
+
         cid = int(args.get("id") or 0)
         if not cid:
             raise ValueError("id is required for set_status/promote")
@@ -1299,22 +2173,13 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             linked = (args.get("linked_action_slug") or row["linked_action_slug"] or "").strip()
             conn.execute(
                 "UPDATE correspondence_index SET triage_status = ?, linked_action_slug = ?, updated_at = ? WHERE id = ?",
-                (st, linked, utc_now_iso(), cid),
+                (st, linked, monotonic_utc_iso(row["updated_at"]), cid),
             )
             conn.commit()
             return _text_result({"ok": True, "id": cid, "triage_status": st, "linked_action_slug": linked})
 
         if act == "promote":
             cat_to_domain = {
-                "deadlines": "work_projects",
-                "billing_and_banking": "finance_billing",
-                "government_and_records": "foia_records",
-                "legal_and_privacy": "privacy_security",
-                "travel_and_appointments": "housing_auto",
-                "deliveries": "finance_billing",
-                "projects": "work_projects",
-                "personal_chat": "comms_people",
-                # Legacy category compatibility
                 "legal_gov": "legal_debt",
                 "financial": "finance_billing",
                 "foia_records": "foia_records",
@@ -1322,6 +2187,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
                 "privacy_dsar": "privacy_security",
                 "security_alert": "privacy_security",
                 "travel_auto": "housing_auto",
+                "personal_chat": "comms_people",
             }
             dom = (args.get("domain") or cat_to_domain.get(row["category"], "comms_people")).strip()
             prio = (args.get("priority") or ("P0" if row["importance_score"] >= 85 else "P1")).upper()
@@ -1342,7 +2208,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             )
             conn.execute(
                 "UPDATE correspondence_index SET triage_status = 'linked', linked_action_slug = ?, updated_at = ? WHERE id = ?",
-                (created["slug"], utc_now_iso(), cid),
+                (created["slug"], monotonic_utc_iso(row["updated_at"]), cid),
             )
             conn.commit()
             res_payload: Dict[str, Any] = {"ok": True, "action_item": created}
@@ -1363,7 +2229,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             instruction=(args.get("instruction") or "").strip(),
             continue_run_id=(args.get("continue_run_id") or "").strip(),
             model=(args.get("model") or "").strip(),
-            effort=(args.get("effort") or "high").strip(),
+            effort=(args.get("effort") or "medium").strip(),
             timeout_sec=int(args.get("timeout_sec") or lar.DEFAULT_TIMEOUT_SEC),
         )
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
@@ -1411,9 +2277,24 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
         res = lar.cancel_run(conn, rid)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
 
+    if name == "life_agent_dismiss":
+        res = lar.dismiss_runs(
+            conn,
+            run_id=(args.get("run_id") or "").strip(),
+            dismiss_all_old=bool(args.get("dismiss_all_old")),
+        )
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
+
+    if name == "life_grok_dispatch":
+        slug = (args.get("slug") or "").strip()
+        if not slug:
+            raise ValueError("slug is required")
+        res = lar.dispatch_call_to_grok(conn, data_dir, slug=slug, instruction=(args.get("instruction") or "").strip())
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
+
     if name == "life_agent_batch":
         lar.reconcile_runs(conn)
-        max_agents = max(1, min(int(args.get("max_agents") or 3), lar.MAX_CONCURRENT_RUNS))
+        max_agents = max(1, min(int(args.get("max_agents") or lar.MAX_CONCURRENT_RUNS), lar.MAX_CONCURRENT_RUNS))
         active_now = conn.execute(
             "SELECT action_slug FROM agent_runs WHERE status IN ('queued', 'running')"
         ).fetchall()
@@ -1455,14 +2336,19 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
                 cls = lar.classify_action_automation(item)
                 match = False
                 if preset == "p0":
+                    # Sweep P0 focuses on Agent Queue P0s (doesn't unexpectedly fire human-interview-only tasks)
+                    match = item["priority"] == "P0" and cls.get("bucket") == "agent_queue"
+                elif preset == "p0_all":
                     match = item["priority"] == "P0"
                 elif preset == "due_72h":
-                    match = bool(item["due_date"] and item["due_date"] <= in_3d)
+                    match = bool(item["due_date"] and item["due_date"] <= in_3d and cls.get("bucket") == "agent_queue")
                 elif preset == "waiting_check":
-                    match = item["status"] == "waiting"
+                    match = item["status"] == "waiting" and cls.get("bucket") == "agent_queue"
+                elif preset == "all_queue":
+                    match = cls.get("bucket") == "agent_queue"
                 else:
                     # default 'agent_ready'
-                    match = cls["score"] >= 82
+                    match = cls.get("bucket") == "agent_queue" or cls["score"] >= 82
                 if match:
                     pb = pb_override or ("research_check" if preset == "waiting_check" else cls["primary_playbook"])
                     chosen.append((item["slug"], pb))
@@ -1472,7 +2358,9 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
         launched = []
         for s, pb in chosen:
             launched.append(lar.spawn_run(conn, data_dir, slug=s, playbook=pb))
-        out_b = {"ok": True, "launched_count": len(launched), "runs": launched}
+        out_b: Dict[str, Any] = {"ok": True, "launched_count": len(launched), "runs": launched}
+        if not launched and preset == "p0":
+            out_b["note"] = "No idle Agent Queue P0s (remaining P0s are in Only You Can Do — use Automate on a card to run manually)."
         return {"content": [{"type": "text", "text": json.dumps(out_b, indent=2, default=str)}], "structuredContent": out_b}
 
     if name == "life_agent_prompt":
@@ -1543,6 +2431,216 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
         )
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
 
+    if name == "life_finance_summary":
+        res = lf.build_finance_dashboard(conn, tx_limit=int(args.get("tx_limit") or 80))
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
+
+    if name == "life_finance_configure":
+        res = lf.configure_plaid(
+            client_id=str(args.get("client_id") or ""),
+            production_secret=str(args.get("production_secret") or ""),
+            sandbox_secret=str(args.get("sandbox_secret") or ""),
+            env=str(args.get("env") or ""),
+            redirect_uri=args.get("redirect_uri") if "redirect_uri" in args else None,
+            validate=bool(args.get("validate", True)),
+            backup_1password=bool(args.get("backup_1password", False)),
+        )
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
+
+    if name == "life_finance_search_institutions":
+        q = str(args.get("query") or "").strip()
+        if not q:
+            raise ValueError("query is required")
+        client = lf.get_client(env=str(args.get("env") or "") or None)
+        rows = client.search_institutions(q)
+        out_i = {"ok": True, "query": q, "count": len(rows), "institutions": rows}
+        return {"content": [{"type": "text", "text": json.dumps(out_i, indent=2, default=str)}], "structuredContent": out_i}
+
+    if name == "life_finance_link_start":
+        res = lpl.start_link_session(
+            data_dir,
+            preset=str(args.get("preset") or "bank_wallet_card"),
+            item_id=str(args.get("item_id") or ""),
+            env=str(args.get("env") or ""),
+            setup_only=bool(args.get("setup_only", False)),
+            open_browser=bool(args.get("open_browser", False)),
+        )
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
+
+    if name == "life_finance_sync":
+        res = lf.sync_all_items(
+            conn,
+            item_id=str(args.get("item_id") or ""),
+            refresh_quotes=bool(args.get("refresh_quotes", False)),
+            inv_days=int(args.get("inv_days") or 730),
+        )
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
+
+    if name == "life_finance_transactions":
+        act = str(args.get("action") or "query").strip().lower()
+        if act == "update":
+            tid = str(args.get("transaction_id") or "").strip()
+            if not tid:
+                raise ValueError("transaction_id is required for update")
+            sets, params_u = ["updated_at = ?"], [utc_now_iso()]
+            if "user_category" in args and args["user_category"] is not None:
+                sets.append("user_category = ?")
+                params_u.append(str(args["user_category"]).strip().upper())
+            if "notes" in args and args["notes"] is not None:
+                sets.append("notes = ?")
+                params_u.append(str(args["notes"]).strip())
+            if "is_transfer" in args and args["is_transfer"] is not None:
+                sets.append("is_transfer = ?")
+                params_u.append(1 if args["is_transfer"] else 0)
+            params_u.append(tid)
+            conn.execute(f"UPDATE fin_transactions SET {', '.join(sets)} WHERE transaction_id = ?", params_u)
+            conn.commit()
+            row = conn.execute("SELECT * FROM fin_transactions WHERE transaction_id = ?", (tid,)).fetchone()
+            out_u = {"ok": True, "transaction": dict(row) if row else None}
+            return {"content": [{"type": "text", "text": json.dumps(out_u, indent=2, default=str)}], "structuredContent": out_u}
+        txs = lf.query_transactions(
+            conn,
+            query=str(args.get("query") or ""),
+            account_id=str(args.get("account_id") or ""),
+            category=str(args.get("category") or ""),
+            direction=str(args.get("direction") or ""),
+            pending_only=bool(args.get("pending_only", False)),
+            start_date=str(args.get("start_date") or ""),
+            end_date=str(args.get("end_date") or ""),
+            limit=int(args.get("limit") or 120),
+        )
+        out_t = {"ok": True, "count": len(txs), "transactions": txs}
+        return {"content": [{"type": "text", "text": json.dumps(out_t, indent=2, default=str)}], "structuredContent": out_t}
+
+    if name == "life_finance_portfolio":
+        q_res = lf.refresh_live_quotes(conn) if args.get("refresh_quotes") else None
+        rep = lf.build_portfolio_report(conn, inv_tx_limit=int(args.get("inv_tx_limit") or 120))
+        if q_res is not None:
+            rep["quote_refresh"] = q_res
+        return {"content": [{"type": "text", "text": json.dumps(rep, indent=2, default=str)}], "structuredContent": rep}
+
+    if name == "life_finance_manage":
+        act = str(args.get("action") or "").strip().lower()
+        if act == "upsert_account":
+            res_m = {"ok": True, "account": lf.upsert_manual_account(conn, args)}
+        elif act == "delete_account":
+            aid = str(args.get("account_id") or "").strip()
+            if not aid:
+                raise ValueError("account_id is required")
+            conn.execute("DELETE FROM fin_accounts WHERE account_id = ? AND is_manual = 1", (aid,))
+            lf.record_tombstone(conn, "fin_account", aid)
+            conn.commit()
+            lf.record_net_worth_snapshot(conn)
+            res_m = {"ok": True, "deleted_account_id": aid}
+        elif act == "toggle_hide_account":
+            aid = str(args.get("account_id") or "").strip()
+            if not aid:
+                raise ValueError("account_id is required")
+            row_a = conn.execute("SELECT is_hidden FROM fin_accounts WHERE account_id = ?", (aid,)).fetchone()
+            if not row_a:
+                raise ValueError(f"Account not found: {aid}")
+            new_h = int(bool(args["is_hidden"])) if "is_hidden" in args and args["is_hidden"] is not None else (0 if row_a["is_hidden"] else 1)
+            conn.execute("UPDATE fin_accounts SET is_hidden = ?, updated_at = ? WHERE account_id = ?", (new_h, utc_now_iso(), aid))
+            conn.commit()
+            lf.record_net_worth_snapshot(conn)
+            res_m = {"ok": True, "account_id": aid, "is_hidden": bool(new_h)}
+        elif act == "rename_account":
+            aid = str(args.get("account_id") or "").strip()
+            if not aid:
+                raise ValueError("account_id is required")
+            cname = str(args.get("custom_name") or "").strip()[:80]
+            conn.execute("UPDATE fin_accounts SET custom_name = ?, updated_at = ? WHERE account_id = ?", (cname, utc_now_iso(), aid))
+            conn.commit()
+            res_m = {"ok": True, "account_id": aid, "custom_name": cname}
+        elif act == "mute_recurring":
+            sids = [str(s).strip() for s in (args.get("stream_ids") or []) if str(s).strip()]
+            if args.get("stream_id"):
+                sids.append(str(args["stream_id"]).strip())
+            if not sids:
+                raise ValueError("stream_id or stream_ids is required")
+            muted = 1 if args.get("is_muted", True) else 0
+            qmarks = ",".join("?" for _ in sids)
+            conn.execute(f"UPDATE fin_recurring SET is_muted = ?, updated_at = ? WHERE stream_id IN ({qmarks})", [muted, utc_now_iso()] + sids)
+            conn.commit()
+            res_m = {"ok": True, "stream_ids": sids, "is_muted": bool(muted)}
+        elif act == "import_csv":
+            res_m = lf.import_csv_transactions(
+                conn,
+                account_id=str(args.get("account_id") or ""),
+                csv_text=str(args.get("csv_text") or ""),
+            )
+        elif act == "upsert_budget":
+            cat = str(args.get("category") or "").strip().upper()
+            lim_u = float(args.get("monthly_limit_usd") or 0.0)
+            if not cat or lim_u <= 0:
+                raise ValueError("category and positive monthly_limit_usd are required")
+            conn.execute(
+                """
+                INSERT INTO fin_budgets(category, monthly_limit_usd, notes, updated_at)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(category) DO UPDATE SET monthly_limit_usd=excluded.monthly_limit_usd, notes=excluded.notes, updated_at=excluded.updated_at
+                """,
+                (cat, round(lim_u, 2), str(args.get("notes") or ""), utc_now_iso()),
+            )
+            conn.commit()
+            res_m = {"ok": True, "category": cat, "monthly_limit_usd": round(lim_u, 2)}
+        elif act == "delete_budget":
+            cat = str(args.get("category") or "").strip().upper()
+            conn.execute("DELETE FROM fin_budgets WHERE category = ?", (cat,))
+            lf.record_tombstone(conn, "fin_budget", cat)
+            conn.commit()
+            res_m = {"ok": True, "deleted_category": cat}
+        elif act == "force_refresh_item":
+            iid = str(args.get("item_id") or "").strip()
+            cfg = lf.load_secrets()
+            it_sec = (cfg.get("items") or {}).get(iid) or {}
+            tok = it_sec.get("access_token") or ""
+            if not tok:
+                raise ValueError(f"No local access_token for item {iid}")
+            cl = lf.get_client(env=it_sec.get("env") or None)
+            ref_out: Dict[str, Any] = {"ok": True, "item_id": iid, "refreshed": []}
+            for fn_name, fn in (("investments", cl.refresh_investments), ("transactions", cl.refresh_transactions)):
+                try:
+                    fn(tok)
+                    ref_out["refreshed"].append(fn_name)
+                except Exception as exc:
+                    ref_out.setdefault("notes", []).append(f"{fn_name}: {exc}")
+            ref_out["sync"] = lf.sync_item(conn, iid)
+            res_m = ref_out
+        elif act == "disconnect_item":
+            iid = str(args.get("item_id") or "").strip()
+            if not iid:
+                raise ValueError("item_id is required")
+            cfg = lf.load_secrets()
+            it_sec = (cfg.get("items") or {}).get(iid)
+            removed_remote = False
+            if it_sec and args.get("confirm_remove_at_plaid"):
+                try:
+                    cl = lf.get_client(env=it_sec.get("env") or None)
+                    cl.remove_item(it_sec["access_token"])
+                    removed_remote = True
+                except Exception:
+                    pass
+            if iid in (cfg.get("items") or {}):
+                cfg["items"].pop(iid, None)
+                lf.save_secrets(cfg)
+            conn.execute("DELETE FROM fin_holdings WHERE item_id = ?", (iid,))
+            conn.execute("DELETE FROM fin_investment_txns WHERE item_id = ?", (iid,))
+            conn.execute("DELETE FROM fin_recurring WHERE item_id = ?", (iid,))
+            conn.execute("DELETE FROM fin_transactions WHERE item_id = ?", (iid,))
+            conn.execute("DELETE FROM fin_accounts WHERE item_id = ?", (iid,))
+            conn.execute("DELETE FROM fin_items WHERE item_id = ?", (iid,))
+            conn.commit()
+            lf.record_net_worth_snapshot(conn)
+            res_m = {"ok": True, "disconnected_item_id": iid, "removed_at_plaid": removed_remote}
+        elif act == "sandbox_demo":
+            cl = lf.get_client(env="sandbox")
+            pt = cl.sandbox_create_public_token(str(args.get("institution_id") or "ins_109508"))
+            res_m = lf.register_linked_item(conn, public_token=pt, env="sandbox", institution_id=str(args.get("institution_id") or "ins_109508"), auto_sync=True)
+        else:
+            raise ValueError(f"Unknown finance manage action: {act}")
+        return {"content": [{"type": "text", "text": json.dumps(res_m, indent=2, default=str)}], "structuredContent": res_m}
+
     if name == "life_sync_local":
         extra = ["--delta", "--json", "--data-dir", str(data_dir)]
         if not args.get("include_google_cli"):
@@ -1550,110 +2648,143 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
         return _text_result(_run_helper_script("life_ingest.py", extra, timeout=75))
 
     if name == "life_sync_peers":
-        return _text_result(_run_helper_script("life_sync.py", ["--data-dir", str(data_dir), "--json"], timeout=75))
+        return _text_result(_run_helper_script("life_sync.py", ["--data-dir", str(data_dir), "--timeout", "18", "--json"], timeout=45))
 
     raise ValueError(f"Unknown tool: {name}")
 
 
+_WRITE_LOCK = threading.Lock()
+
+
 def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
     encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-    if use_cl:
-        sys.stdout.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
-    else:
-        sys.stdout.buffer.write(encoded + b"\n")
-    sys.stdout.buffer.flush()
+    with _WRITE_LOCK:
+        if use_cl:
+            sys.stdout.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
+        else:
+            sys.stdout.buffer.write(encoded + b"\n")
+        sys.stdout.buffer.flush()
+
+
+def _open_worker_conn(data_dir: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(data_dir / "life_os.db"), timeout=25.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 25000")
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
 def serve_stdio(data_dir: Path) -> None:
-    conn = init_db(data_dir)
-    while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            break
-        raw = line.strip()
-        if not raw:
-            continue
-        use_cl = False
-        if raw.lower().startswith(b"content-length:"):
-            use_cl = True
-            length = int(raw.split(b":", 1)[1].strip())
-            while True:
-                sep = sys.stdin.buffer.readline()
-                if sep in (b"\r\n", b"\n", b""):
-                    break
-            msg = json.loads(sys.stdin.buffer.read(length).decode("utf-8"))
-        else:
-            msg = json.loads(raw.decode("utf-8"))
-        method = msg.get("method")
-        req_id = msg.get("id")
-        if req_id is None:
-            continue
+    # Run one-time schema initialization on startup
+    boot_conn = init_db(data_dir)
+    boot_conn.close()
+
+    def _dispatch_tool_call(req_id: Any, params: Dict[str, Any], use_cl: bool) -> None:
+        wconn = _open_worker_conn(data_dir)
         try:
-            if method == "initialize":
-                cp = (msg.get("params") or {}).get("protocolVersion", "2025-03-26")
-                proto = cp if cp in SUPPORTED_PROTOCOLS else "2025-03-26"
-                result: Dict[str, Any] = {
-                    "protocolVersion": proto,
-                    "capabilities": {
-                        "tools": {"listChanged": False},
-                        "resources": {"listChanged": False, "subscribe": False},
-                    },
-                    "serverInfo": {"name": "life-os-hub", "version": SERVER_VERSION},
-                    "instructions": (
-                        "Cross-Platform Life OS SQLite FTS5 ledger & Interactive Sidebar Dashboard: "
-                        "real-life action items, deadlines, Life Vault cases/IDs/policies, unified Gmail/Fastmail/"
-                        "Drive/Beeper SMS/Keep/Calendar index, incremental delta auto-sync, and peer-to-peer CRDT sync."
-                    ),
-                }
-            elif method == "ping":
-                result = {}
-            elif method == "tools/list":
-                result = {"tools": TOOLS}
-            elif method == "tools/call":
-                params = msg.get("params") or {}
-                try:
-                    result = handle_tool(params.get("name", ""), params.get("arguments") or {}, conn, data_dir)
-                except Exception as exc:
-                    result = {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True}
-            elif method == "resources/list":
-                result = {
-                    "resources": [
-                        {
-                            "uri": APP_URI,
-                            "name": "Life OS — Real-Life Command Center",
-                            "description": "Interactive 8-tab real-life dashboard for action items, autonomous agents, inbox cleaner, deadlines, emails, texts, Drive docs, Life Vault, and universal search",
-                            "mimeType": "text/html;profile=mcp-app",
-                            "_meta": {"ui": {"prefersBorder": False}},
-                        }
-                    ]
-                }
-            elif method == "resources/read":
-                uri = (msg.get("params") or {}).get("uri", "")
-                if uri == APP_URI:
+            try:
+                result = handle_tool(params.get("name", ""), params.get("arguments") or {}, wconn, data_dir)
+            except Exception as exc:
+                result = {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True}
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
+        except Exception as exc:
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
+        finally:
+            try:
+                wconn.close()
+            except Exception:
+                pass
+
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=6, thread_name_prefix="life-mcp")
+    try:
+        while True:
+            line = sys.stdin.buffer.readline()
+            if not line:
+                break
+            raw = line.strip()
+            if not raw:
+                continue
+            use_cl = False
+            if raw.lower().startswith(b"content-length:"):
+                use_cl = True
+                length = int(raw.split(b":", 1)[1].strip())
+                while True:
+                    sep = sys.stdin.buffer.readline()
+                    if sep in (b"\r\n", b"\n", b""):
+                        break
+                msg = json.loads(sys.stdin.buffer.read(length).decode("utf-8"))
+            else:
+                msg = json.loads(raw.decode("utf-8"))
+            method = msg.get("method")
+            req_id = msg.get("id")
+            if req_id is None:
+                continue
+            try:
+                if method == "initialize":
+                    cp = (msg.get("params") or {}).get("protocolVersion", "2025-03-26")
+                    proto = cp if cp in SUPPORTED_PROTOCOLS else "2025-03-26"
+                    result: Dict[str, Any] = {
+                        "protocolVersion": proto,
+                        "capabilities": {
+                            "tools": {"listChanged": False},
+                            "resources": {"listChanged": False, "subscribe": False},
+                        },
+                        "serverInfo": {"name": "life-os-hub", "version": SERVER_VERSION},
+                        "instructions": (
+                            "your Cross-Platform Life OS SQLite FTS5 ledger & Interactive Sidebar Dashboard: "
+                            "real-life action items, deadlines, Life Vault cases/IDs/policies, Money Manager & Portfolio, "
+                            "unified Gmail/Fastmail/Drive/Beeper SMS/Keep/Calendar index, incremental delta auto-sync, and Mac <-> Windows CRDT sync."
+                        ),
+                    }
+                    _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
+                elif method == "ping":
+                    _write_msg({"jsonrpc": "2.0", "id": req_id, "result": {}}, use_cl)
+                elif method == "tools/list":
+                    _write_msg({"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}, use_cl)
+                elif method == "tools/call":
+                    params = msg.get("params") or {}
+                    executor.submit(_dispatch_tool_call, req_id, params, use_cl)
+                elif method == "resources/list":
                     result = {
-                        "contents": [
+                        "resources": [
                             {
                                 "uri": APP_URI,
+                                "name": "Life OS — Real-Life Command Center",
+                                "description": "Interactive Life OS Command Center for action items, deadlines, Money Manager, Inbox Zero & Triage, Drive docs, Life Vault, and universal search",
                                 "mimeType": "text/html;profile=mcp-app",
-                                "text": load_hub_html(),
                                 "_meta": {"ui": {"prefersBorder": False}},
                             }
                         ]
                     }
+                    _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
+                elif method == "resources/read":
+                    uri = (msg.get("params") or {}).get("uri", "")
+                    if uri == APP_URI:
+                        result = {
+                            "contents": [
+                                {
+                                    "uri": APP_URI,
+                                    "mimeType": "text/html;profile=mcp-app",
+                                    "text": load_hub_html(),
+                                    "_meta": {"ui": {"prefersBorder": False}},
+                                }
+                            ]
+                        }
+                        _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
+                    else:
+                        raise ValueError(f"Unknown resource URI: {uri}")
+                elif method == "prompts/list":
+                    _write_msg({"jsonrpc": "2.0", "id": req_id, "result": {"prompts": []}}, use_cl)
                 else:
-                    raise ValueError(f"Unknown resource URI: {uri}")
-            elif method == "prompts/list":
-                result = {"prompts": []}
-            else:
-                _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}, use_cl)
-                continue
-            _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
-        except Exception as exc:
-            _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
+                    _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}, use_cl)
+            except Exception as exc:
+                _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
+    finally:
+        executor.shutdown(wait=False)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     ns = parser.parse_args()
-    serve_stdio(_expand_path(ns.data_dir))
+    serve_stdio(Path(ns.data_dir))

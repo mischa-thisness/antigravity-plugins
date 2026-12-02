@@ -10,7 +10,8 @@ Pure Python 3 stdlib JSON-RPC over stdio with native zero-dependency UPnP/SOAP c
   - ContentDirectory (Browse FV:2 Favorites & Q:0 Queue)
 
 Optional platform CLI enhancers (used seamlessly when installed, never required):
-  - Custom helper CLI via `SONOS_CLI_BIN` (or `sonos-beam` on PATH / `~/.local/bin`) for host audio switching, presets, chime, and TTS
+  - macOS: ~/.local/bin/sonos-beam (CoreAudio USB SPDIF switching, presets, chime, TTS)
+  - Windows: BeamWin.exe (Windows audio output switching, presets, chime, TTS)
   - Any OS: sonoscli (`sonos`) for scenes / play-url enrichment
 """
 from __future__ import annotations
@@ -38,9 +39,9 @@ IS_MACOS = sys.platform == "darwin"
 SONOS_UPNP_PORT = int(os.environ.get("SONOS_UPNP_PORT", "1400"))
 
 BEAM_CFG_PATH = Path.home() / ".config" / "sonos-beam" / "config.json"
-DEFAULT_MAC_DIRECT_IP = os.environ.get("SONOS_DIRECT_IP", "").strip()
-DEFAULT_LAN_IP = os.environ.get("SONOS_IP", "").strip()
-DEFAULT_RINCON = os.environ.get("SONOS_RINCON", "").strip()
+DEFAULT_MAC_DIRECT_IP = "10.99.42.2"
+DEFAULT_LAN_IP = "192.168.1.50"
+DEFAULT_RINCON = "RINCON_<your-speaker-udn>"
 
 # Built-in DSP presets applied natively over UPnP/SOAP when no CLI preset enhancer is present
 BUILTIN_DSP_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -60,28 +61,28 @@ def _first_existing(candidates: List[str]) -> Optional[str]:
     return None
 
 
-def discover_sonos_helper_cli() -> Optional[str]:
-    env_bin = os.environ.get("SONOS_CLI_BIN", "").strip()
-    candidates: List[str] = []
-    if env_bin:
-        candidates.append(env_bin)
-        which_env = shutil.which(env_bin)
-        if which_env:
-            candidates.append(which_env)
-    if IS_WINDOWS:
-        candidates.extend([
-            str(Path.home() / ".local" / "bin" / "sonos-beam.exe"),
-            shutil.which("sonos-beam.exe") or "",
-            shutil.which("sonos-beam") or "",
-        ])
-    else:
-        candidates.extend([
-            str(Path.home() / ".local" / "bin" / "sonos-beam"),
-            "/opt/homebrew/bin/sonos-beam",
-            "/usr/local/bin/sonos-beam",
-            shutil.which("sonos-beam") or "",
-        ])
-    return _first_existing(candidates)
+def discover_sonos_beam_cli() -> Optional[str]:
+    if not IS_MACOS:
+        return None
+    return _first_existing([
+        str(Path.home() / ".local" / "bin" / "sonos-beam"),
+        "/opt/homebrew/bin/sonos-beam",
+        "/usr/local/bin/sonos-beam",
+        shutil.which("sonos-beam") or "",
+    ])
+
+
+def discover_beamwin_cli() -> Optional[str]:
+    if not IS_WINDOWS:
+        return None
+    local_app = os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
+    return _first_existing([
+        str(Path.home() / "Projects" / "BeamWin" / "publish" / "BeamWin.exe"),
+        str(Path(local_app) / "BeamWin" / "BeamWin.exe"),
+        str(Path.home() / ".local" / "bin" / "BeamWin.exe"),
+        shutil.which("BeamWin.exe") or "",
+        shutil.which("BeamWin") or "",
+    ])
 
 
 def discover_sonoscli() -> Optional[str]:
@@ -104,15 +105,17 @@ def discover_sonoscli() -> Optional[str]:
     return _first_existing(candidates)
 
 
-SONOS_HELPER_CLI = discover_sonos_helper_cli()
+SONOS_BEAM = discover_sonos_beam_cli()
+BEAM_WIN = discover_beamwin_cli()
 SONOS_CLI = discover_sonoscli()
 
 
 def load_beam_cfg() -> Dict[str, Any]:
+    default_ip = DEFAULT_MAC_DIRECT_IP if IS_MACOS else DEFAULT_LAN_IP
     cfg: Dict[str, Any] = {
-        "beam_ip": "",
-        "beam_room": "",
-        "beam_rincon": "",
+        "beam_ip": default_ip,
+        "beam_room": "beam",
+        "beam_rincon": DEFAULT_RINCON,
     }
     try:
         if BEAM_CFG_PATH.exists():
@@ -121,18 +124,6 @@ def load_beam_cfg() -> Dict[str, Any]:
                 cfg.update(data)
     except Exception:
         pass
-    env_ip = os.environ.get("SONOS_IP", "").strip()
-    env_direct = os.environ.get("SONOS_DIRECT_IP", "").strip()
-    env_rincon = os.environ.get("SONOS_RINCON", "").strip()
-    env_room = os.environ.get("SONOS_ROOM", "").strip()
-    if IS_MACOS and env_direct:
-        cfg["beam_ip"] = env_direct
-    elif env_ip:
-        cfg["beam_ip"] = env_ip
-    if env_rincon:
-        cfg["beam_rincon"] = env_rincon
-    if env_room:
-        cfg["beam_room"] = env_room
     return cfg
 
 
@@ -687,17 +678,15 @@ def resolve_speaker_ip(cfg: Dict[str, Any], ip: Optional[str] = None, room: Opti
     if ip:
         return ip.strip()
 
-    # Build ordered probe list: config -> env defaults -> SSDP
+    # Build ordered probe list: config -> platform defaults -> SSDP
     candidates: List[str] = []
     cfg_ip = str(cfg.get("beam_ip") or "").strip()
     if cfg_ip:
         candidates.append(cfg_ip)
-    env_direct = os.environ.get("SONOS_DIRECT_IP", "").strip() or DEFAULT_MAC_DIRECT_IP
-    env_lan = os.environ.get("SONOS_IP", "").strip() or DEFAULT_LAN_IP
-    if IS_MACOS and env_direct:
-        candidates.append(env_direct)
-    if env_lan:
-        candidates.append(env_lan)
+    if IS_MACOS:
+        candidates.extend([DEFAULT_MAC_DIRECT_IP, DEFAULT_LAN_IP])
+    else:
+        candidates.append(DEFAULT_LAN_IP)
 
     # Deduplicate preserving order
     ordered: List[str] = []
@@ -712,24 +701,16 @@ def resolve_speaker_ip(cfg: Dict[str, Any], ip: Optional[str] = None, room: Opti
             break
 
     if not seed_ip:
-        ssdp_ips = ssdp_discover_sonos(timeout=1.8)
+        ssdp_ips = ssdp_discover_sonos(timeout=1.5)
         if ssdp_ips:
             seed_ip = ssdp_ips[0]
 
     if not seed_ip:
-        if ordered:
-            seed_ip = ordered[0]
-        else:
-            raise RuntimeError(
-                "No Sonos speaker IP configured or discovered via SSDP. "
-                "Set SONOS_IP (or SONOS_DIRECT_IP), pass an explicit `ip` argument, "
-                "or configure `beam_ip` in ~/.config/sonos-beam/config.json."
-            )
+        seed_ip = ordered[0] if ordered else DEFAULT_LAN_IP
 
-    # If caller targeted a specific room (or configured default beam_room), look it up via ZoneGroupTopology
-    effective_room = (room or cfg.get("beam_room") or "").strip()
-    if effective_room:
-        target_room = effective_room.lower()
+    # If caller targeted a specific room (other than default), look it up via ZoneGroupTopology
+    if room:
+        target_room = room.strip().lower()
         try:
             groups = SonosUPnPClient(seed_ip, timeout=3.0).get_zone_groups()
             for g in groups:
@@ -849,25 +830,25 @@ def _apply_builtin_preset(client: SonosUPnPClient, preset_name: str) -> Dict[str
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "sonos_status",
-        "description": "Get live status of a LAN Sonos speaker natively via UPnP/SOAP across Windows, macOS, and Linux, enriched with an optional external Sonos CLI (`SONOS_CLI_BIN` / `sonoscli`) when installed. Set discover=true to list all LAN speakers & groups.",
+        "description": "Get live status of your Sonos Beam (or any LAN Sonos speaker) natively via UPnP/SOAP across Windows, macOS, and Linux, enriched with sonos-beam / BeamWin / sonoscli when installed. Set discover=true to list all LAN speakers & groups.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "discover": {"type": "boolean", "default": False, "description": "Also discover all Sonos speakers & multi-room groups on the LAN."},
-                "room": {"type": "string", "description": "Optional speaker room name (defaults to configured beam_room or first discovered speaker)."},
-                "ip": {"type": "string", "description": "Optional speaker IP override (e.g. 192.168.1.50)."},
+                "room": {"type": "string", "description": "Optional speaker room name (default: beam)."},
+                "ip": {"type": "string", "description": "Optional speaker IP override (e.g. 192.168.1.50 or 10.99.42.2)."},
             },
         },
     },
     {
         "name": "sonos_volume",
-        "description": "Get, set, step (+N/-N), smoothly ramp volume (0-100 via UPnP RampToVolume), or mute/unmute/toggle any Sonos room.",
+        "description": "Get, set, step (+N/-N), smoothly ramp volume (0-100 via UPnP RampToVolume), or mute/unmute/toggle Sonos Beam or any Sonos room.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["get", "set", "ramp", "mute", "unmute", "toggle_mute"], "default": "get"},
                 "value": {"type": "string", "description": "Volume 0-100 or relative delta like '+5' or '-5' (required for set/ramp)."},
-                "room": {"type": "string", "description": "Optional speaker room name."},
+                "room": {"type": "string", "description": "Optional speaker room name (default: beam)."},
                 "ip": {"type": "string", "description": "Optional speaker IP override."},
             },
             "required": ["action"],
@@ -875,7 +856,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "sonos_playback",
-        "description": "Control Sonos playback (play, pause, stop, next, prev, ungroup) or switch host/soundbar audio routing (tv/optical SPDIF, speakers, headphones, toggle).",
+        "description": "Control Sonos playback (play, pause, stop, next, prev, ungroup) or switch host/Beam audio routing (tv/optical SPDIF, speakers, headphones, toggle).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -883,7 +864,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": ["play", "pause", "stop", "next", "prev", "tv", "speakers", "headphones", "toggle", "ungroup"],
                 },
-                "room": {"type": "string", "description": "Optional speaker room name."},
+                "room": {"type": "string", "description": "Optional speaker room name (default: beam)."},
                 "ip": {"type": "string", "description": "Optional speaker IP override."},
             },
             "required": ["action"],
@@ -900,7 +881,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "enum": ["bass", "treble", "height", "loudness", "night", "speech", "dialog", "sub_enable", "sub_gain", "autoplay", "preset", "led", "buttons", "ir", "sleep"],
                 },
                 "value": {"type": "string", "description": "Setting value (omit to query or toggle where supported)."},
-                "room": {"type": "string", "description": "Optional speaker room name."},
+                "room": {"type": "string", "description": "Optional speaker room name (default: beam)."},
                 "ip": {"type": "string", "description": "Optional speaker IP override."},
             },
             "required": ["setting"],
@@ -917,7 +898,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "enum": ["favorites_list", "favorites_open", "play_url", "play_uri", "queue_list", "queue_clear", "scene_list", "scene_apply"],
                 },
                 "target": {"type": "string", "description": "Favorite title/index, URL, URI, or scene name."},
-                "room": {"type": "string", "description": "Optional speaker room name."},
+                "room": {"type": "string", "description": "Optional speaker room name (default: beam)."},
                 "ip": {"type": "string", "description": "Optional speaker IP override."},
             },
             "required": ["action"],
@@ -939,7 +920,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "sonos_announce",
-        "description": "Trigger a chime, TTS announcement, DSP preset, or audio URI notification on a Sonos speaker (uses optional SONOS_CLI_BIN / sonos-beam enhancer when installed, or native UPnP play_uri/DSP fallback).",
+        "description": "Trigger a chime, TTS announcement, DSP preset, or audio URI notification on Sonos Beam (uses BeamWin.exe on Windows, sonos-beam on macOS, or native UPnP play_uri/DSP fallback).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -948,7 +929,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "preset": {"type": "string", "description": "Preset name such as flat/music/movie/night/speech (for action='preset')."},
                 "uri": {"type": "string", "description": "Audio stream/file URI (for action='uri' or custom chime)."},
                 "volume": {"type": "integer", "description": "Optional volume (0-100) to set for the announcement."},
-                "room": {"type": "string", "description": "Optional speaker room name."},
+                "room": {"type": "string", "description": "Optional speaker room name (default: beam)."},
                 "ip": {"type": "string", "description": "Optional speaker IP override."},
             },
             "required": ["action"],
@@ -974,20 +955,26 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         except Exception as e:
             result["upnp_status_error"] = str(e)
 
-        if SONOS_HELPER_CLI:
+        if SONOS_BEAM:
             try:
-                helper_cmd = [SONOS_HELPER_CLI, "--json"]
+                beam_cmd = [SONOS_BEAM, "--json"]
                 if ip_arg:
-                    helper_cmd.extend(["--ip", ip_arg])
-                helper_cmd.append("status")
-                helper_out = run_cmd(helper_cmd, timeout=10.0)
-                try:
-                    result["helper_cli_status"] = json.loads(helper_out)
-                except Exception:
-                    result["helper_cli_status"] = helper_out
+                    beam_cmd.extend(["--ip", ip_arg])
+                beam_cmd.append("status")
+                result["beam_and_coreaudio"] = json.loads(run_cmd(beam_cmd, timeout=10.0))
                 succeeded += 1
             except Exception as e:
-                result["helper_cli_status_error"] = str(e)
+                result["beam_and_coreaudio_error"] = str(e)
+        elif BEAM_WIN:
+            try:
+                bw_out = run_cmd([BEAM_WIN, "status"], timeout=8.0)
+                try:
+                    result["beamwin_status"] = json.loads(bw_out)
+                except Exception:
+                    result["beamwin_status"] = bw_out
+                succeeded += 1
+            except Exception as e:
+                result["beamwin_status_error"] = str(e)
 
         if SONOS_CLI:
             try:
@@ -1071,13 +1058,16 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             client.become_standalone()
             return {"content": [{"type": "text", "text": f"Ungrouped {target_ip} into standalone coordinator"}]}
         if act in ("tv", "speakers", "headphones", "toggle"):
-            # Use optional external OS audio-switcher CLI when installed
-            if SONOS_HELPER_CLI:
-                cmd = [SONOS_HELPER_CLI] + (["--ip", target_ip] if ip_arg else []) + [act]
+            # Use OS-native audio switcher enhancer when installed
+            if SONOS_BEAM:
+                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + [act]
                 out = run_cmd(cmd)
-                return {"content": [{"type": "text", "text": out or f"Executed {act} via external Sonos CLI"}]}
+                return {"content": [{"type": "text", "text": out or f"Executed {act} via sonos-beam"}]}
+            if BEAM_WIN:
+                out = run_cmd([BEAM_WIN, act])
+                return {"content": [{"type": "text", "text": out or f"Executed {act} via BeamWin"}]}
             if act == "tv":
-                rincon = str(cfg.get("beam_rincon") or DEFAULT_RINCON).strip()
+                rincon = str(cfg.get("beam_rincon") or DEFAULT_RINCON)
                 try:
                     groups = client.get_zone_groups()
                     match = find_speaker_in_groups(groups, room=room, ip=target_ip)
@@ -1085,15 +1075,10 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                         rincon = match["uuid"]
                 except Exception:
                     pass
-                if not rincon:
-                    raise RuntimeError(
-                        "Unable to determine speaker RINCON UDN for optical SPDIF switching. "
-                        "Set SONOS_RINCON or configure `beam_rincon` in ~/.config/sonos-beam/config.json."
-                    )
                 uri = client.switch_to_spdif(rincon)
                 return {"content": [{"type": "text", "text": json.dumps({"target": target_ip, "action": "tv", "spdif_uri": uri, "backend": "upnp_soap"}, indent=2)}]}
             raise RuntimeError(
-                f"Host audio output switching ('{act}') requires an optional external Sonos helper CLI (`SONOS_CLI_BIN` or `sonos-beam`). "
+                f"Host audio output switching ('{act}') requires sonos-beam (macOS) or BeamWin.exe (Windows). "
                 "Sonos speaker UPnP transport actions (tv/play/pause/stop/next/prev/ungroup) work natively."
             )
         raise ValueError(f"Unsupported playback action: {act}")
@@ -1173,23 +1158,31 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if setting == "preset":
             if not has_val:
                 return {"content": [{"type": "text", "text": json.dumps({"available_presets": sorted(BUILTIN_DSP_PRESETS)}, indent=2)}]}
-            if SONOS_HELPER_CLI:
-                cmd = [SONOS_HELPER_CLI] + (["--ip", target_ip] if ip_arg else []) + ["preset", str(val)]
+            if SONOS_BEAM:
+                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["preset", str(val)]
                 try:
                     return {"content": [{"type": "text", "text": run_cmd(cmd)}]}
                 except Exception:
                     pass
+            if BEAM_WIN:
+                try:
+                    return {"content": [{"type": "text", "text": run_cmd([BEAM_WIN, "preset", str(val)])}]}
+                except Exception:
+                    pass
             return {"content": [{"type": "text", "text": json.dumps(_apply_builtin_preset(client, str(val)), indent=2)}]}
         if setting in ("autoplay", "ir"):
-            if SONOS_HELPER_CLI:
-                cmd = [SONOS_HELPER_CLI] + (["--ip", target_ip] if ip_arg else []) + [setting]
+            if SONOS_BEAM:
+                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + [setting]
                 if has_val:
                     cmd.append(str(val))
+                return {"content": [{"type": "text", "text": run_cmd(cmd)}]}
+            if BEAM_WIN:
+                cmd = [BEAM_WIN, setting] + ([str(val)] if has_val else [])
                 return {"content": [{"type": "text", "text": run_cmd(cmd)}]}
             if setting == "autoplay" and not has_val:
                 root = client.soap_call(client.DEVPROP_PATH, client.DEVPROP_SVC, "GetAutoplayRoomUUID", {"Source": "TV"})
                 return {"content": [{"type": "text", "text": json.dumps({"target": target_ip, "autoplay_room_uuid": _find_child_text(root, "RoomUUID")}, indent=2)}]}
-            raise RuntimeError(f"Setting '{setting}' requires an optional external Sonos helper CLI (`SONOS_CLI_BIN` or `sonos-beam`) on this host.")
+            raise RuntimeError(f"Setting '{setting}' requires sonos-beam (macOS) or BeamWin.exe (Windows) on this host.")
         raise ValueError(f"Unsupported EQ/hardware setting: {setting}")
 
     if name == "sonos_favorites_and_media":
@@ -1302,11 +1295,17 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             preset_name = args.get("preset") or args.get("text")
             if not preset_name:
                 raise ValueError("preset name is required for action='preset'")
-            if SONOS_HELPER_CLI:
+            if BEAM_WIN:
                 try:
-                    cmd = [SONOS_HELPER_CLI] + (["--ip", target_ip] if ip_arg else []) + ["preset", str(preset_name)]
+                    out = run_cmd([BEAM_WIN, "preset", str(preset_name)])
+                    return {"content": [{"type": "text", "text": out or f"Applied preset '{preset_name}' via BeamWin"}]}
+                except Exception:
+                    pass
+            if SONOS_BEAM:
+                try:
+                    cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["preset", str(preset_name)]
                     out = run_cmd(cmd)
-                    return {"content": [{"type": "text", "text": out or f"Applied preset '{preset_name}' via external Sonos CLI"}]}
+                    return {"content": [{"type": "text", "text": out or f"Applied preset '{preset_name}' via sonos-beam"}]}
                 except Exception:
                     pass
             return {"content": [{"type": "text", "text": json.dumps(_apply_builtin_preset(client, str(preset_name)), indent=2)}]}
@@ -1322,35 +1321,41 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             return {"content": [{"type": "text", "text": json.dumps({"target": target_ip, "announced_uri": uri, "volume": vol, "backend": "upnp_soap"}, indent=2)}]}
 
         if act == "chime":
-            if SONOS_HELPER_CLI:
-                cmd = [SONOS_HELPER_CLI] + (["--ip", target_ip] if ip_arg else []) + ["chime"]
+            if BEAM_WIN:
+                cmd = [BEAM_WIN, "chime"]
                 if vol is not None:
                     cmd.extend(["--volume", str(int(vol))])
-                return {"content": [{"type": "text", "text": run_cmd(cmd) or "Played chime via external Sonos CLI"}]}
+                return {"content": [{"type": "text", "text": run_cmd(cmd) or "Played chime via BeamWin"}]}
+            if SONOS_BEAM:
+                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["chime"]
+                return {"content": [{"type": "text", "text": run_cmd(cmd) or "Played chime via sonos-beam"}]}
             if args.get("uri"):
                 if vol is not None:
                     client.set_volume(int(vol))
                 client.set_av_transport_uri(args["uri"], "")
                 client.play()
                 return {"content": [{"type": "text", "text": json.dumps({"target": target_ip, "chime_uri": args["uri"], "backend": "upnp_soap"}, indent=2)}]}
-            raise RuntimeError("No chime CLI enhancer (`SONOS_CLI_BIN` / `sonos-beam`) installed; pass `uri` to play a custom chime over native UPnP.")
+            raise RuntimeError("No chime enhancer (BeamWin.exe / sonos-beam) installed; pass `uri` to play a custom chime over native UPnP.")
 
         if act == "tts":
             text = (args.get("text") or "").strip()
             if not text:
                 raise ValueError("text is required for action='tts'")
-            if SONOS_HELPER_CLI:
-                cmd = [SONOS_HELPER_CLI] + (["--ip", target_ip] if ip_arg else []) + ["tts", text]
+            if BEAM_WIN:
+                cmd = [BEAM_WIN, "tts", text]
                 if vol is not None:
                     cmd.extend(["--volume", str(int(vol))])
-                return {"content": [{"type": "text", "text": run_cmd(cmd, timeout=25.0) or "Spoke TTS via external Sonos CLI"}]}
+                return {"content": [{"type": "text", "text": run_cmd(cmd, timeout=25.0) or f"Spoke TTS via BeamWin"}]}
+            if SONOS_BEAM:
+                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["tts", text]
+                return {"content": [{"type": "text", "text": run_cmd(cmd, timeout=25.0) or f"Spoke TTS via sonos-beam"}]}
             if args.get("uri"):
                 if vol is not None:
                     client.set_volume(int(vol))
                 client.set_av_transport_uri(args["uri"], "")
                 client.play()
                 return {"content": [{"type": "text", "text": json.dumps({"target": target_ip, "tts_uri": args["uri"], "backend": "upnp_soap"}, indent=2)}]}
-            raise RuntimeError("TTS synthesis requires an optional external Sonos helper CLI (`SONOS_CLI_BIN` / `sonos-beam`), or pass a pre-rendered audio `uri` for native UPnP playback.")
+            raise RuntimeError("TTS synthesis requires BeamWin.exe (Windows) or sonos-beam (macOS), or pass a pre-rendered audio `uri` for native UPnP playback.")
 
         raise ValueError(f"Unsupported announce action: {act}")
 
@@ -1432,7 +1437,7 @@ def main() -> None:
                         "protocolVersion": negotiated,
                         "capabilities": {"tools": {"listChanged": False}},
                         "serverInfo": {"name": "sonos-bridge", "version": SERVER_VERSION},
-                        "instructions": "Local zero-cloud Sonos control over UPnP/SOAP (Windows, macOS, Linux) with optional SONOS_CLI_BIN / sonoscli enhancers.",
+                        "instructions": "Local zero-cloud Sonos control over UPnP/SOAP (Windows, macOS, Linux) with optional BeamWin / sonos-beam / sonoscli enhancers.",
                     },
                 }, use_cl)
             elif method == "ping":

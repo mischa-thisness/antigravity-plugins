@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bidirectional, lossless CRDT-style Cortex sync across Antigravity peers.
+Bidirectional, lossless CRDT-style Cortex sync across Antigravity peers (win-host <-> mac-host).
 Merges SQLite tables (memories, entities, relations, artifacts, standing_intents) and profile docs
 (SOUL.md, USER.md, HEARTBEAT.md) over the authenticated Tailscale Peer Mesh HTTPS daemon.
 100% Python 3 stdlib; safe to run repeatedly (fully idempotent, never drops unique rows).
@@ -828,7 +828,9 @@ def _remote_python_bin(peer_meta: Dict[str, Any]) -> str:
     os_name = (peer_meta.get("os") or "").lower()
     if os_name == "windows":
         return "python"
-    return "python3"
+    if os_name == "linux":
+        return "python3"
+    return "/opt/homebrew/bin/python3"
 
 
 def _ps_quote(s: str) -> str:
@@ -973,14 +975,6 @@ def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX
     }
 
 
-def _expand_path(raw: str) -> Path:
-    expanded = os.path.expandvars(os.path.expanduser(raw))
-    if "${HOME}" in expanded or "$HOME" in expanded:
-        home = os.path.expanduser("~")
-        expanded = expanded.replace("${HOME}", home).replace("$HOME", home)
-    return Path(os.path.expanduser(expanded))
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bidirectional lossless Cortex sync across Antigravity peers")
     parser.add_argument("--cortex-dir", default=str(CORTEX_DIR))
@@ -988,12 +982,12 @@ def main() -> int:
     parser.add_argument("--merge-file", metavar="FILE", help="Merge snapshot JSON file into local Cortex and delete input file")
     parser.add_argument("--out", metavar="FILE", help="When used with --merge-file, write post-merge snapshot JSON here")
     parser.add_argument("--sync", action="store_true", help="Bidirectionally sync with configured Cortex peer(s)")
-    parser.add_argument("--peer", help="Optional specific peer name (e.g. mac-studio or dev-desktop)")
+    parser.add_argument("--peer", help="Optional specific peer name (e.g. mac-host or win-host)")
     parser.add_argument("--timeout", type=float, default=12.0)
     parser.add_argument("--status", action="store_true", help="Print local Cortex counts and last sync timestamp")
     args = parser.parse_args()
 
-    cdir = _expand_path(args.cortex_dir)
+    cdir = Path(args.cortex_dir)
 
     if args.export:
         snap = export_snapshot(cdir)

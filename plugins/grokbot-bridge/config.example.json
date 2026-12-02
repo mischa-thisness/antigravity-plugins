@@ -1,13 +1,13 @@
 {
-  "primary_funnel_url": "https://your-host.your-tailnet.ts.net",
+  "primary_funnel_url": "https://<your-host>.<your-tailnet>.ts.net",
   "secondary_custom_url": "https://agy-mcp.example.com",
-  "primary_node": "your-primary-host",
-  "grok_cli_node": "your-macos-peer",
+  "primary_node": "<primary-hostname>",
+  "grok_cli_node": "<optional-macos-peer-hostname>",
   "peers": [
-    "your-primary-host"
+    "<primary-hostname>"
   ],
   "node_aliases": {
-    "primary": "your-primary-host"
+    "primary": "<primary-hostname>"
   },
   "grok_bots": [
     {

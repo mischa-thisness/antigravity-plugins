@@ -22,7 +22,7 @@ Built in **pure Python 3.9+ stdlib** — **zero external runtime dependencies**.
 ```mermaid
 flowchart LR
     GB["Grok Bot<br/>Desktop · Mobile · Cloud VM"]
-    TF["Tailscale Funnel (Primary)<br/>https://your-host.your-tailnet.ts.net/mcp"]
+    TF["Tailscale Funnel (Primary)<br/>https://host.tailnet.ts.net/mcp"]
     CF["Optional Cloudflare Worker<br/>https://agy-mcp.example.com/mcp"]
     MCP["antigravity-mcp (:18791)<br/>Streamable HTTP · SSE · stdio<br/>13 Typed Tools + /v1/snapshot"]
     BRIDGE["agy-bridge CLI + jobs.db<br/>Detached Async Worker (30m)<br/>bridge_events Audit Trail"]
@@ -63,14 +63,14 @@ flowchart LR
 ## Install, Sync & Test
 
 ```bash
-# From the antigravity-plugins repo root:
-python3 install.py install --plugins grokbot-bridge
-python3 install.py status  --plugins grokbot-bridge
+# From the antigravity-sovereign-plugins repo root:
+python3 sync.py install --plugins grokbot-bridge
+python3 sync.py status  --plugins grokbot-bridge
 
 # Run unit & SEP-1865 MCP App verification tests:
 python3 -m unittest discover -s plugins/grokbot-bridge/tests -v
 ```
 
-Runtime host endpoints, peer hostnames, and bot IDs live outside Git in `~/.config/antigravity-bridge/config.json` (see [config.example.json](config.example.json)), and secrets live in an optional 1Password vault (`op://`) or user-only files in `~/.config/antigravity-bridge/`.
+Runtime host endpoints, peer hostnames, and bot IDs live outside Git in `~/.config/antigravity-bridge/config.json` (see [config.example.json](config.example.json)), and secrets live in 1Password `Bot` vault (`op://`) or user-only files in `~/.config/antigravity-bridge/`.
 
 CLI shims at `~/.local/bin/agy-bridge(.cmd)` and `~/.local/bin/antigravity-mcp(.cmd)` invoke `~/.gemini/config/plugins/grokbot-bridge/scripts/agy_bridge.py` and `antigravity_mcp.py`. See [templates/grokbot-setup-guide.md](templates/grokbot-setup-guide.md) for Grok Bot connector & routine setup and [SECURITY.md](SECURITY.md) for the security model.

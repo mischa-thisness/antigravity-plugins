@@ -1,9 +1,9 @@
 ---
 name: beeper
-description: Search, read, triage, react, stage silent drafts, and send messages across all connected networks in Beeper (Matrix, Google Messages RCS/SMS, WhatsApp, Signal, Telegram, iMessage) via the `beeper-bridge_beeper` MCP server, official `beeper` CLI (v0.6.4), and sub-5ms offline SQLite FTS5 (`BeeperTexts/index.db`) across macOS, Windows, and Linux. Use whenever working with Beeper, SMS/RCS texts, 2FA/OTP codes in messages, or cross-network chat threads.
+description: Search, read, triage, react, stage silent drafts, and send messages across all connected networks in your Beeper account (@you:beeper.com — Matrix, Google Messages RCS/SMS, WhatsApp, Signal, Telegram, iMessage) via the `beeper-bridge_beeper` MCP server, official `beeper` CLI (v0.6.4), and sub-5ms offline SQLite FTS5 (`BeeperTexts/index.db`) across macOS, Windows, and Linux. Use whenever working with Beeper, SMS/RCS texts, 2FA/OTP codes in messages, or cross-network chat threads.
 ---
 
-# Beeper Messaging Skill (macOS / Windows / Linux)
+# Beeper Sovereign Messaging Skill (macOS / Windows / Linux)
 
 ## 1. Architecture & 3-Tier Execution Ladder
 
@@ -11,7 +11,7 @@ Beeper Desktop binds its local Client API strictly to `http://127.0.0.1:23373` (
 
 1. **Tier 1 — `beeper-bridge_beeper` MCP Tools (Preferred Structured Interface)**:
    - Lazy-loaded MCP server (`~/.gemini/config/plugins/beeper-bridge/scripts/beeper_mcp.mjs`).
-   - Prioritizes `BEEPER_ACCESS_TOKEN` env var, then optional 1Password (`op://${OP_VAULT}/Beeper Desktop API/token`, default `OP_VAULT="Bot"`) or `@beeper/cli`'s native `desktop-db` local session, auto-starts Beeper Desktop silently (`open -gj -a "Beeper Desktop"` on macOS; detached hidden `Beeper.exe` on Windows), falls back to offline SQLite FTS5 when Beeper is closed, and proxies over Tailscale Peer Mesh when local Beeper Desktop is offline and a peer is configured.
+   - Automatically loads `~/.config/op/bot-service-token` for 1Password (`op://Bot/Beeper Desktop API/token`) or `@beeper/cli`'s native `desktop-db` local session, auto-starts Beeper Desktop silently (`open -gj -a "Beeper Desktop"` on macOS; detached hidden `Beeper.exe` on Windows), falls back to offline SQLite FTS5 when Beeper is closed, and proxies to `mac-host` over Tailscale Peer Mesh on Windows/Linux when local Beeper Desktop is offline.
 2. **Tier 2 — Official First-Party CLI (`beeper` `v0.6.4`)**:
    - Discovered automatically across macOS (`/opt/homebrew/bin/beeper`), Windows (`%APPDATA%\npm\beeper.cmd`, WinGet, `PATH`), and Linux (`/usr/local/bin/beeper`, `~/.local/bin/beeper`, `PATH`).
    - Authenticated via `beeper setup --local` (`~/.beeper/config.json` -> `defaultTarget: "desktop"`).
@@ -23,18 +23,19 @@ Beeper Desktop binds its local Client API strictly to `http://127.0.0.1:23373` (
      - **Windows:** `%APPDATA%\BeeperTexts\index.db`
      - **Linux:** `~/.config/BeeperTexts/index.db`
 
-## 2. Configuration & Environment Variables
+## 2. Key Identifiers
 
-- `BEEPER_ACCESS_TOKEN`: Highest-priority Desktop API Bearer token (`Settings -> Integrations -> Approved connections`).
-- `OP_VAULT`: Optional 1Password vault name (default: `Bot`) for `op://${OP_VAULT}/Beeper Desktop API/token`.
-- `BEEPER_PEER`: Optional peer name from `~/.config/antigravity-mesh/peers.json` for remote Peer Mesh proxying (auto-selects the first peer with `beeper: true` or `os: "darwin"` if unset).
-- `BEEPER_SELF_CHAT_ID`: Optional Matrix `Note to self` room ID (or find via `beeper_search_chats`).
+- **Matrix Identity**: `@you:beeper.com`
+- **Matrix `Note to self` Chat ID**: `!<note-to-self-room-id>`
+- **1Password `Bot` Vault Items**:
+  - `Beeper Desktop API` (`op://Bot/Beeper Desktop API/token`)
+  - `Beeper (Recovery Code)` (`udh3nzcs5f5th5jzi5nhzdy754`)
 
 ## 3. All 20 MCP Tools (`call_mcp_tool` -> `ServerName: "beeper-bridge_beeper"`)
 
 - **Diagnostics, Auth & Bridges (3)**:
   - `beeper_status` — Desktop API health, auth tier, accounts, stuck unsent messages, CLI readiness, SQLite index stats
-  - `beeper_configure_token` — Verify & store Desktop API Bearer token into `op://${OP_VAULT}/Beeper Desktop API/token`
+  - `beeper_configure_token` — Verify & store Desktop API Bearer token into `op://Bot/Beeper Desktop API/token`
   - `beeper_list_accounts` — List all connected chat accounts/bridges
 - **Unified, Chat, Message, Contact & Offline Search (6)**:
   - `beeper_search` — Unified instant search across chats, group participants, and messages

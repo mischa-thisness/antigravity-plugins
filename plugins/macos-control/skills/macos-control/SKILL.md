@@ -1,17 +1,16 @@
 ---
 name: macos-control
 description: >-
-  Full-spectrum native macOS control runbook: Peekaboo (ScreenCaptureKit + AX),
-  Hammerspoon (hs Lua IPC), AudioTee + SwitchAudioSource + WhisperKit ANE
+  Full-spectrum native control over your M3 Pro MacBook Pro: Peekaboo (ScreenCaptureKit + AX),
+  Hammerspoon (hs Lua IPC), cliclick cursor control, AudioTee + SwitchAudioSource + WhisperKit ANE
   audio/speech, displayplacer + blueutil + shortcuts + defaults system settings, Finder JXA + mdfind +
-  tag + trash, Chrome live CDP + AppleEvents, non-interactive sudo -n, optional 1Password CLI,
-  and catastrophic safety guardrails.
+  tag + trash, Chrome 158 live CDP + AppleEvents, non-interactive sudo -n, and 1Password Bot vault (op-bot).
 ---
 
 # macOS Maximal Control Runbook
 
 ## 1. Non-Hijacking Screen & App Control (Background-First Ladder)
-> **HARD RULE**: Never hijack the user's physical mouse, scroll wheel, or foreground focus (`cliclick`, `hs.mouse.absolutePosition`, `hs.eventtap.leftClick`/`scrollWheel`, `app:activate()`, or `peekaboo --foreground`) without explicit approval. Never run multi-step foreground click/scroll loops.
+> **HARD RULE**: Never hijack your physical mouse, scroll wheel, or foreground focus (`cliclick`, `hs.mouse.absolutePosition`, `hs.eventtap.leftClick`/`scrollWheel`, `app:activate()`, or `peekaboo --foreground`) without explicit approval. Never run multi-step foreground click/scroll loops.
 
 - **Tier 0 — Zero-GUI Control (Always Prefer First)**:
   - CLIs, config files, `defaults`/`plistlib`, AppleEvents/JXA, `hs -c`, `chrome_devtools` MCP, and Antigravity's `browser` subagent (zero cursor/focus impact).
@@ -29,20 +28,21 @@ description: >-
   - Window screenshot without stealing focus: `screencapture -l <window_id> -x /tmp/win.png`
 - **Tier 2 — Instant Desktop State & Helpers (`hs`, Non-Hijacking Only)**:
   - Desktop JSON snapshot: `hs -c 'return desktopStateJSON()'`
-  - Move/snap focused window via AX API (zero mouse movement): `hs -c 'return snapWindow("left")'` / `moveWindowToScreen("External")`
+  - Move/snap focused window via AX API (zero mouse movement): `hs -c 'return snapWindow("left")'` / `moveWindowToScreen("PG32UCDP")`
   - Show visual status toast: `hs -c 'return agentHUD("Task complete", 2)'`
 - **Tier 3 — Foreground HID / Hotkey Recorders (STOP & ASK)**:
-  - If an app rejects background AX / `CGEventPostToPid` (e.g., macOS hotkey recorders, custom canvases), **do NOT fall back to `cliclick` or `--foreground` loops**. Report the limitation and let the user take the quick foreground step (or use an isolated headless VM like `lume`/`tart` for autonomous GUI sessions).
+  - If an app rejects background AX / `CGEventPostToPid` (e.g., SwiftUI hotkey recorders, custom canvases), **do NOT fall back to `cliclick` or `--foreground` loops**. Report the limitation and let Mischa take the quick foreground step (or use an isolated headless VM like `lume`/`tart` for autonomous GUI sessions).
   - Diagnose locked keyboard (`SecureInput`): `ioreg -l -w 0 | grep -i kCGSSessionSecureInputPID`
 
 ## 2. Audio, Voice & Apple Neural Engine Transcription
 - **Devices & Volume**:
   - List devices: `SwitchAudioSource -a`
-  - Pin built-in/wired mic (protects Bluetooth headphones such as `WH-1000XM4`, `AirPods`, `Bose`, or `Beats` stereo A2DP): `SwitchAudioSource -t input -s "<Built-in Microphone>"`
+  - Pin studio mic (protects Sony `WH-1000XM4` stereo A2DP): `SwitchAudioSource -t input -s "MacBook Pro Microphone"`
   - Volume / mute: `osascript -e "set volume output volume 50"`
 - **System Audio Capture (Zero Drivers)**:
   - Stream 16 kHz mono PCM from system output: `audiotee --sample-rate 16000 | ffmpeg -f f32le -ar 16000 -ac 1 -i - -t 10 /tmp/sys_audio.wav`
-- **ANE Speech-to-Text (`whisperkit-cli`)**:
+- **ANE Speech-to-Text (`hex` v3.4 + `whisperkit-cli`)**:
+  - Live Push-to-Talk + Double-Tap Lock daemon (`Hex.app`, `parakeet_unified_en` streaming): `hex status --json`, `hex transcribe <audio_or_video_file>`, `hex dictation start|stop|cancel`, `hex settings list`
   - Batch WhisperKit CLI: `whisperkit-cli transcribe --audio-path /tmp/sys_audio.wav --model large-v3-turbo`
 
 ## 3. System Settings, Hardware, Finder & APFS
@@ -56,14 +56,14 @@ description: >-
   - Instant Spotlight query: `mdfind "kMDItemDisplayName == '*query*'cd"`
   - Finder tags & safe delete: `tag --add Red <file>`, `/usr/bin/trash <file>`
 
-## 4. Google Chrome & Web
-- **Live Chrome CDP**: Use `chrome_devtools` MCP tools (`list_pages`, `take_snapshot`, `click`, `evaluate_script`).
+## 4. Google Chrome 158 & Web
+- **Live Personal Chrome CDP**: Use `chrome_devtools` MCP tools (`list_pages`, `take_snapshot`, `click`, `evaluate_script`).
 - **Zero-Overhead Tab Query (AppleEvents)**:
   - `osascript -l JavaScript -e 'Application("Google Chrome").windows().flatMap((w,wi) => w.tabs().map((t,ti) => wi+":"+ti+" "+t.title()+" -> "+t.url())).join("\n")'`
 
-## 5. Optional 1Password CLI (`op`)
-- **Secret Injection Hygiene**:
-  - List items: `op item list --format json`
-  - Inject secret references into a subprocess without leaking to logs: `op run -- <cmd>`
-  - Fetch a specific field only when explicitly needed: `op read "op://<Vault>/<Item>/<field>"`
-  - Create credential: `op item create --category login --title "..." --vault "<Vault>" username="..." --generate-password`
+## 5. 1Password (`Bot` Vault Autonomous CLI + Desktop App)
+- **Zero-Prompt `Bot` Vault (`op-bot`)**:
+  - List items: `op-bot item list --vault Bot --format json`
+  - Read secret reference into subprocess without leaking to logs: `op-bot run -- <cmd>`
+  - Fetch specific field when explicitly needed: `op-bot read "op://Bot/<Item>/<field>"`
+  - Create credential: `op-bot item create --category login --title "..." --vault Bot username="..." --generate-password`

@@ -11,25 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from pathlib import Path
 from typing import Optional, Tuple
-
-# Dynamically protect the current user's profile directory (including usernames
-# containing spaces or profiles relocated off C:\Users) in addition to generic
-# C:\Users and C:\Users\<user> roots.
-_HOME_PATH_RAW = str(Path.home()).rstrip("\\/")
-_HOME_PARTS = [re.escape(p) for p in re.split(r"[\\/]+", _HOME_PATH_RAW) if p]
-_HOME_PATH_BRANCH = (
-    r"|" + r"[\\/]+".join(_HOME_PARTS) + r"(?:[\\/]+\*?|[\\/]+)?"
-    if _HOME_PARTS
-    else ""
-)
-_HOME_NAME = Path.home().name
-_HOME_USER_BRANCH = (
-    r"|Users[\\/]+" + re.escape(_HOME_NAME)
-    if _HOME_NAME
-    else ""
-)
 
 # Protected Windows & POSIX root targets where recursive deletion is catastrophic.
 # Matches only the root itself (or root\*), NOT deeper project subdirectories.
@@ -37,11 +19,8 @@ PROTECTED_ROOT_TARGET = (
     r"""["']?"""
     r"""(?:"""
     r"""[A-Za-z]:[\\/]+(?:\*)?"""
-    r"""|[A-Za-z]:[\\/]+(?:Windows|Users|Users[\\/]+[^\\/\s;&|"'`]+"""
-    + _HOME_USER_BRANCH
-    + r"""|Program Files|Program Files \(x86\)|ProgramData|Recovery|Boot|System Volume Information)(?:[\\/]+\*?|[\\/]+)?"""
-    + _HOME_PATH_BRANCH
-    + r"""|\$env:(?:USERPROFILE|SystemRoot|WINDIR|HOMEDRIVE|ProgramFiles|ALLUSERSPROFILE)(?:[\\/]+\*?|[\\/]+)?"""
+    r"""|[A-Za-z]:[\\/]+(?:Windows|Users|Users[\\/]+Mischa|Program Files|Program Files \(x86\)|ProgramData|Recovery|Boot|System Volume Information)(?:[\\/]+\*?|[\\/]+)?"""
+    r"""|\$env:(?:USERPROFILE|SystemRoot|WINDIR|HOMEDRIVE|ProgramFiles|ALLUSERSPROFILE)(?:[\\/]+\*?|[\\/]+)?"""
     r"""|%(?:USERPROFILE|SystemRoot|WINDIR|HOMEDRIVE|ProgramFiles|ALLUSERSPROFILE)%(?:[\\/]+\*?|[\\/]+)?"""
     r"""|/+(?:\*)?"""
     r"""|/(?:mnt/)?[a-z](?:/+\*?|/)?"""
@@ -198,7 +177,7 @@ POWER_ALLOW_FLAG_RE = re.compile(
 
 FORCE_ASK_CMD = [
     (
-        re.compile(r"(?:\.gemini[\\/]config[\\/].*hooks|(?:safety_guard|circuit_breaker|[a-z0-9_-]+_guard)\.py)", re.IGNORECASE),
+        re.compile(r"(?:\.gemini[\\/]config[\\/].*hooks|safety_guard\.py|circuit_breaker\.py|beeper_guard\.py)", re.IGNORECASE),
         "Modifying Antigravity safety hooks requires explicit human confirmation.",
     ),
     (
@@ -228,10 +207,10 @@ FORCE_ASK_CMD = [
     (
         re.compile(
             r"(?:Get-Content|gc|type|more|cat|head|tail|base64)\s+[^\n;&|]*(?:\.ssh[\\/]id_|aws[\\/]credentials|"
-            r"\.netrc|antigravity[^\\/\s]*[\\/]token|op[\\/][^\\/\s]*token)",
+            r"\.netrc|antigravity-mesh[\\/]token|op[\\/]bot-service-token)",
             re.IGNORECASE,
         ),
-        "Reading raw private keys or service/cloud/1Password tokens requires explicit human confirmation.",
+        "Reading raw private keys or mesh/cloud/1Password tokens requires explicit human confirmation.",
     ),
     (
         re.compile(r"(?:Write-Host|Write-Output|echo|print)\b[^\n;&|]*OP_SERVICE_ACCOUNT_TOKEN", re.IGNORECASE),
@@ -241,7 +220,7 @@ FORCE_ASK_CMD = [
 
 FORCE_ASK_PATH = [
     (
-        re.compile(r"(?:\.gemini[\\/]config[\\/].*(?:hooks\.json|(?:safety_guard|circuit_breaker|[a-z0-9_-]+_guard)\.py))$", re.IGNORECASE),
+        re.compile(r"(?:\.gemini[\\/]config[\\/].*(?:hooks\.json|safety_guard\.py|circuit_breaker\.py|beeper_guard\.py))$", re.IGNORECASE),
         "Modifying Antigravity safety hooks requires explicit human confirmation.",
     ),
     (
@@ -249,12 +228,12 @@ FORCE_ASK_PATH = [
         "Writing directly inside C:\\Windows requires explicit human confirmation.",
     ),
     (
-        re.compile(r"op[\\/][^\\/\s]*token$", re.IGNORECASE),
-        "Overwriting a 1Password service account token requires explicit human confirmation.",
+        re.compile(r"op[\\/]bot-service-token$", re.IGNORECASE),
+        "Overwriting the 1Password Bot Service Account token requires explicit human confirmation.",
     ),
     (
-        re.compile(r"antigravity[^\\/\s]*[\\/]token$", re.IGNORECASE),
-        "Modifying an Antigravity authentication token requires explicit human confirmation.",
+        re.compile(r"antigravity-mesh[\\/]token$", re.IGNORECASE),
+        "Modifying the Peer Mesh authentication token requires explicit human confirmation.",
     ),
 ]
 

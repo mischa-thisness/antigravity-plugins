@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bidirectional, lossless CRDT-style Life OS Sync across Antigravity peers.
+Bidirectional, lossless CRDT-style Life OS Sync (mac-host <-> win-host).
 Merges action_items, obligations_and_accounts, correspondence_index (recent/high-signal +
 manual triage states), action_events, and briefing_snapshots over authenticated Tailscale
 Peer Mesh HTTPS (:8443). 100% Python 3 stdlib; idempotent & timestamp-winner safe.
@@ -8,17 +8,16 @@ Peer Mesh HTTPS (:8443). 100% Python 3 stdlib; idempotent & timestamp-winner saf
 from __future__ import annotations
 
 import argparse
-import getpass
+import base64
+import hashlib
 import json
 import os
-import shlex
 import sqlite3
 import ssl
 import sys
 import urllib.request
-import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -37,9 +36,19 @@ PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
 
 
+def _ts_gt(remote_ts: Optional[str], local_ts: Optional[str]) -> bool:
+    """Compare UTC timestamps using normalized YYYY-MM-DDTHH:MM:SSZ to avoid space-vs-T lexical bugs."""
+    r = lm.normalize_utc_iso(remote_ts) or (remote_ts or "")
+    l = lm.normalize_utc_iso(local_ts) or (local_ts or "")
+    return r > l
+
+
 def export_bundle(conn: sqlite3.Connection) -> Dict[str, Any]:
+    lm.migrate_db(conn)
+    schema_ver = int(conn.execute("PRAGMA user_version").fetchone()[0] or 0)
     return {
         "host": lm.hostname_id(),
+        "schema_version": schema_ver,
         "exported_at": lm.utc_now_iso(),
         "action_items": [dict(r) for r in conn.execute("SELECT * FROM action_items").fetchall()],
         "obligations_and_accounts": [dict(r) for r in conn.execute("SELECT * FROM obligations_and_accounts").fetchall()],
@@ -58,7 +67,12 @@ def export_bundle(conn: sqlite3.Connection) -> Dict[str, Any]:
                 """
             ).fetchall()
         ],
-        "action_events": [dict(r) for r in conn.execute("SELECT action_slug, event_type, detail, created_at FROM action_events ORDER BY id DESC LIMIT 400").fetchall()],
+        "action_events": [
+            dict(r)
+            for r in conn.execute(
+                "SELECT event_id, action_slug, event_type, detail, actor, created_at FROM action_events ORDER BY id DESC LIMIT 400"
+            ).fetchall()
+        ],
         "agent_runs": [
             dict(r)
             for r in conn.execute(
@@ -79,40 +93,93 @@ def export_bundle(conn: sqlite3.Connection) -> Dict[str, Any]:
         "cleanup_runs": [dict(r) for r in conn.execute("SELECT * FROM cleanup_runs ORDER BY started_at DESC LIMIT 40").fetchall()],
         "cleanup_items": [dict(r) for r in conn.execute("SELECT clean_id, channel, external_id, thread_id, sender, subject, preview, timestamp, url, verdict, bucket, confidence, reason, status, actioned_at FROM cleanup_items ORDER BY id DESC LIMIT 250").fetchall()],
         "sync_state": [dict(r) for r in conn.execute("SELECT * FROM sync_state").fetchall()],
+        "fin_items": [dict(r) for r in conn.execute("SELECT * FROM fin_items").fetchall()],
+        "fin_accounts": [dict(r) for r in conn.execute("SELECT * FROM fin_accounts").fetchall()],
+        "fin_transactions": [dict(r) for r in conn.execute("SELECT * FROM fin_transactions ORDER BY date DESC LIMIT 2500").fetchall()],
+        "fin_securities": [dict(r) for r in conn.execute("SELECT * FROM fin_securities").fetchall()],
+        "fin_holdings": [dict(r) for r in conn.execute("SELECT * FROM fin_holdings").fetchall()],
+        "fin_investment_txns": [dict(r) for r in conn.execute("SELECT * FROM fin_investment_txns ORDER BY date DESC LIMIT 1500").fetchall()],
+        "fin_recurring": [dict(r) for r in conn.execute("SELECT * FROM fin_recurring").fetchall()],
+        "fin_net_worth_snapshots": [dict(r) for r in conn.execute("SELECT * FROM fin_net_worth_snapshots ORDER BY snap_date DESC LIMIT 365").fetchall()],
+        "fin_budgets": [dict(r) for r in conn.execute("SELECT * FROM fin_budgets").fetchall()],
+        "sync_tombstones": [dict(r) for r in conn.execute("SELECT entity_type, entity_key, deleted_at FROM sync_tombstones ORDER BY deleted_at DESC LIMIT 2000").fetchall()],
     }
 
 
+def _ensure_tombstones(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+            entity_type TEXT NOT NULL,
+            entity_key TEXT NOT NULL,
+            deleted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            PRIMARY KEY(entity_type, entity_key)
+        )
+        """
+    )
+
+
 def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, int]:
-    counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "runs_merged": 0, "cleaner_merged": 0}
+    lm.migrate_db(conn)
+    _ensure_tombstones(conn)
+    counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "runs_merged": 0, "cleaner_merged": 0, "finance_merged": 0, "tombstones_applied": 0}
+    remote_host = (remote.get("host") or "remote").strip() or "remote"
+
+    # Merge incoming tombstones first so deleted rows don't resurrect
+    for tb in remote.get("sync_tombstones") or []:
+        et, ek, dat = tb.get("entity_type"), tb.get("entity_key"), tb.get("deleted_at") or ""
+        if not et or not ek:
+            continue
+        conn.execute(
+            """
+            INSERT INTO sync_tombstones(entity_type, entity_key, deleted_at) VALUES(?, ?, ?)
+            ON CONFLICT(entity_type, entity_key) DO UPDATE SET
+                deleted_at = CASE WHEN excluded.deleted_at > sync_tombstones.deleted_at THEN excluded.deleted_at ELSE sync_tombstones.deleted_at END
+            """,
+            (et, ek, dat or lm.utc_now_iso()),
+        )
+
+    tomb_map: Dict[Tuple[str, str], str] = {
+        (r["entity_type"], r["entity_key"]): r["deleted_at"]
+        for r in conn.execute("SELECT entity_type, entity_key, deleted_at FROM sync_tombstones").fetchall()
+    }
+
+    def _is_tombstoned(etype: str, ekey: str, item_ts: Optional[str]) -> bool:
+        dt = tomb_map.get((etype, ekey))
+        if not dt:
+            return False
+        return not _ts_gt(item_ts, dt)
 
     for a in remote.get("action_items") or []:
         slug = a.get("slug")
-        if not slug:
+        if not slug or _is_tombstoned("action_item", slug, a.get("updated_at")):
             continue
         loc = conn.execute("SELECT updated_at FROM action_items WHERE slug = ?", (slug,)).fetchone()
-        if not loc or (a.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(a.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 """
                 INSERT INTO action_items(
                     slug, title, domain, priority, status, due_date, amount_usd,
                     summary, next_step, source_refs, owner, tags, auto_detected,
-                    snooze_until, created_at, updated_at, completed_at
+                    snooze_until, automation_hint, created_at, updated_at, completed_at
                 )
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(slug) DO UPDATE SET
                     title=excluded.title, domain=excluded.domain, priority=excluded.priority,
                     status=excluded.status, due_date=excluded.due_date, amount_usd=excluded.amount_usd,
                     summary=excluded.summary, next_step=excluded.next_step, source_refs=excluded.source_refs,
                     owner=excluded.owner, tags=excluded.tags, auto_detected=excluded.auto_detected,
-                    snooze_until=excluded.snooze_until, updated_at=excluded.updated_at,
+                    snooze_until=excluded.snooze_until,
+                    automation_hint=CASE WHEN excluded.automation_hint != '' THEN excluded.automation_hint ELSE action_items.automation_hint END,
+                    updated_at=excluded.updated_at,
                     completed_at=excluded.completed_at
                 """,
                 (
                     slug, a.get("title", ""), a.get("domain", "work_projects"), a.get("priority", "P1"),
                     a.get("status", "open"), a.get("due_date", ""), a.get("amount_usd"),
                     a.get("summary", ""), a.get("next_step", ""), a.get("source_refs", "[]"),
-                    a.get("owner", "user"), a.get("tags", ""), int(a.get("auto_detected") or 0),
-                    a.get("snooze_until", ""), a.get("created_at") or lm.utc_now_iso(),
+                    a.get("owner", "mischa"), a.get("tags", ""), int(a.get("auto_detected") or 0),
+                    a.get("snooze_until", ""), a.get("automation_hint", ""), a.get("created_at") or lm.utc_now_iso(),
                     a.get("updated_at") or lm.utc_now_iso(), a.get("completed_at", ""),
                 ),
             )
@@ -120,10 +187,10 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
 
     for v in remote.get("obligations_and_accounts") or []:
         slug = v.get("slug")
-        if not slug:
+        if not slug or _is_tombstoned("obligation", slug, v.get("updated_at")):
             continue
         loc = conn.execute("SELECT updated_at FROM obligations_and_accounts WHERE slug = ?", (slug,)).fetchone()
-        if not loc or (v.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(v.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 """
                 INSERT INTO obligations_and_accounts(
@@ -214,7 +281,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
         if not rid:
             continue
         loc = conn.execute("SELECT updated_at FROM agent_runs WHERE run_id = ?", (rid,)).fetchone()
-        if not loc or (r.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(r.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 """
                 INSERT INTO agent_runs(
@@ -246,6 +313,30 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
             )
             counts["runs_merged"] += 1
 
+    # Merge action_events idempotently by event_id (ON CONFLICT DO NOTHING)
+    for ev in remote.get("action_events") or []:
+        slug = (ev.get("action_slug") or "").strip()
+        etype = (ev.get("event_type") or "").strip()
+        if not slug or not etype:
+            continue
+        detail = ev.get("detail") or ""
+        created_at = lm.normalize_utc_iso(ev.get("created_at")) or (ev.get("created_at") or lm.utc_now_iso())
+        actor = (ev.get("actor") or "antigravity").strip() or "antigravity"
+        eid = (ev.get("event_id") or "").strip()
+        if not eid:
+            raw = f"{remote_host}|{slug}|{etype}|{detail}|{created_at}"
+            eid = "ev-remote-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+        cur = conn.execute(
+            """
+            INSERT INTO action_events(event_id, action_slug, event_type, detail, actor, created_at)
+            VALUES(?, ?, ?, ?, ?, ?)
+            ON CONFLICT(event_id) DO NOTHING
+            """,
+            (eid, slug, etype, detail, actor, created_at),
+        )
+        if cur.rowcount > 0:
+            counts["events_merged"] += 1
+
     for cc in remote.get("cleaner_config") or []:
         k = cc.get("key")
         if not k:
@@ -261,6 +352,9 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
 
     for cr in remote.get("cleaner_rules") or []:
         if not cr.get("pattern"):
+            continue
+        rkey = f"{cr.get('rule_type', 'never_archive')}|{cr.get('channel', 'all')}|{cr['pattern']}"
+        if _is_tombstoned("cleaner_rule", rkey, cr.get("created_at")):
             continue
         conn.execute(
             "INSERT OR IGNORE INTO cleaner_rules(rule_type, channel, pattern, note, created_at) VALUES(?, ?, ?, ?, ?)",
@@ -320,8 +414,275 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
             )
             counts["cleaner_merged"] += 1
 
+    # Non-secret Life OS Money Manager tables (Plaid access_tokens NEVER leave plaid_secrets.json)
+    for fi in remote.get("fin_items") or []:
+        iid = fi.get("item_id")
+        if not iid:
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_items WHERE item_id = ?", (iid,)).fetchone()
+        if not loc or (fi.get("updated_at") or "") > (loc["updated_at"] or ""):
+            conn.execute(
+                """
+                INSERT INTO fin_items(item_id, env, institution_id, institution_name, institution_color, products_json, status, error_code, error_message, tx_cursor, last_sync_at, created_at, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    env=excluded.env, institution_id=excluded.institution_id, institution_name=excluded.institution_name,
+                    institution_color=excluded.institution_color, products_json=excluded.products_json,
+                    status=excluded.status, error_code=excluded.error_code, error_message=excluded.error_message,
+                    tx_cursor=excluded.tx_cursor, last_sync_at=excluded.last_sync_at, updated_at=excluded.updated_at
+                """,
+                (
+                    iid, fi.get("env", "production"), fi.get("institution_id", ""), fi.get("institution_name", ""),
+                    fi.get("institution_color", ""), fi.get("products_json", "[]"), fi.get("status", "active"),
+                    fi.get("error_code", ""), fi.get("error_message", ""), fi.get("tx_cursor", ""),
+                    fi.get("last_sync_at", ""), fi.get("created_at") or lm.utc_now_iso(), fi.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for fa in remote.get("fin_accounts") or []:
+        aid = fa.get("account_id")
+        if not aid or _is_tombstoned("fin_account", aid, fa.get("updated_at")):
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_accounts WHERE account_id = ?", (aid,)).fetchone()
+        if not loc or _ts_gt(fa.get("updated_at"), loc["updated_at"]):
+            conn.execute(
+                """
+                INSERT INTO fin_accounts(account_id, item_id, institution_name, name, custom_name, official_name, mask, type, subtype, current_balance, available_balance, credit_limit, iso_currency, apr_pct, min_payment, next_due_date, last_statement_balance, is_manual, is_hidden, notes, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET
+                    item_id=excluded.item_id, institution_name=excluded.institution_name, name=excluded.name,
+                    custom_name=CASE WHEN excluded.custom_name != '' THEN excluded.custom_name ELSE fin_accounts.custom_name END,
+                    official_name=excluded.official_name, mask=excluded.mask, type=excluded.type, subtype=excluded.subtype,
+                    current_balance=excluded.current_balance, available_balance=excluded.available_balance,
+                    credit_limit=excluded.credit_limit, apr_pct=excluded.apr_pct, min_payment=excluded.min_payment,
+                    next_due_date=excluded.next_due_date, last_statement_balance=excluded.last_statement_balance,
+                    is_manual=excluded.is_manual, is_hidden=excluded.is_hidden, notes=excluded.notes, updated_at=excluded.updated_at
+                """,
+                (
+                    aid, fa.get("item_id", ""), fa.get("institution_name", ""), fa.get("name", ""), fa.get("custom_name", ""),
+                    fa.get("official_name", ""), fa.get("mask", ""), fa.get("type", "depository"), fa.get("subtype", ""),
+                    fa.get("current_balance", 0.0), fa.get("available_balance"), fa.get("credit_limit"),
+                    fa.get("iso_currency", "USD"), fa.get("apr_pct"), fa.get("min_payment"),
+                    fa.get("next_due_date", ""), fa.get("last_statement_balance"),
+                    int(fa.get("is_manual") or 0), int(fa.get("is_hidden") or 0),
+                    fa.get("notes", ""), fa.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for ft in remote.get("fin_transactions") or []:
+        tid = ft.get("transaction_id")
+        if not tid or _is_tombstoned("fin_transaction", tid, ft.get("updated_at")):
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_transactions WHERE transaction_id = ?", (tid,)).fetchone()
+        if not loc or _ts_gt(ft.get("updated_at"), loc["updated_at"]):
+            conn.execute(
+                """
+                INSERT INTO fin_transactions(transaction_id, account_id, item_id, date, authorized_date, name, merchant_name, amount, iso_currency, category_primary, category_detailed, user_category, pending, payment_channel, location_city, location_region, logo_url, is_transfer, notes, source, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(transaction_id) DO UPDATE SET
+                    date=excluded.date, name=excluded.name, merchant_name=excluded.merchant_name, amount=excluded.amount,
+                    category_primary=excluded.category_primary, category_detailed=excluded.category_detailed,
+                    user_category=CASE WHEN excluded.user_category != '' THEN excluded.user_category ELSE fin_transactions.user_category END,
+                    pending=excluded.pending, is_transfer=excluded.is_transfer,
+                    notes=CASE WHEN excluded.notes != '' THEN excluded.notes ELSE fin_transactions.notes END,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    tid, ft.get("account_id", ""), ft.get("item_id", ""), ft.get("date", ""),
+                    ft.get("authorized_date", ""), ft.get("name", ""), ft.get("merchant_name", ""),
+                    ft.get("amount", 0.0), ft.get("iso_currency", "USD"), ft.get("category_primary", "UNCATEGORIZED"),
+                    ft.get("category_detailed", ""), ft.get("user_category", ""), int(ft.get("pending") or 0),
+                    ft.get("payment_channel", ""), ft.get("location_city", ""), ft.get("location_region", ""),
+                    ft.get("logo_url", ""), int(ft.get("is_transfer") or 0), ft.get("notes", ""),
+                    ft.get("source", "plaid"), ft.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for fs in remote.get("fin_securities") or []:
+        sid = fs.get("security_id")
+        if not sid:
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_securities WHERE security_id = ?", (sid,)).fetchone()
+        if not loc or (fs.get("updated_at") or "") > (loc["updated_at"] or ""):
+            conn.execute(
+                """
+                INSERT INTO fin_securities(security_id, ticker, name, sec_type, subtype, sector, industry, close_price, close_price_as_of, live_price, live_change_pct, live_updated_at, iso_currency, option_json, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(security_id) DO UPDATE SET
+                    ticker=excluded.ticker, name=excluded.name, sec_type=excluded.sec_type, subtype=excluded.subtype,
+                    sector=excluded.sector, industry=excluded.industry, close_price=excluded.close_price,
+                    close_price_as_of=excluded.close_price_as_of, live_price=excluded.live_price,
+                    live_change_pct=excluded.live_change_pct, live_updated_at=excluded.live_updated_at,
+                    option_json=excluded.option_json, updated_at=excluded.updated_at
+                """,
+                (
+                    sid, fs.get("ticker", ""), fs.get("name", ""), fs.get("sec_type", ""), fs.get("subtype", ""),
+                    fs.get("sector", ""), fs.get("industry", ""), fs.get("close_price"), fs.get("close_price_as_of", ""),
+                    fs.get("live_price"), fs.get("live_change_pct"), fs.get("live_updated_at", ""),
+                    fs.get("iso_currency", "USD"), fs.get("option_json", "{}"), fs.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for fh in remote.get("fin_holdings") or []:
+        hk = fh.get("holding_key")
+        if not hk or _is_tombstoned("fin_holding", hk, fh.get("updated_at")):
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_holdings WHERE holding_key = ?", (hk,)).fetchone()
+        if not loc or _ts_gt(fh.get("updated_at"), loc["updated_at"]):
+            conn.execute(
+                """
+                INSERT INTO fin_holdings(holding_key, account_id, item_id, security_id, quantity, institution_price, institution_value, cost_basis, vested_quantity, vested_value, institution_price_as_of, iso_currency, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(holding_key) DO UPDATE SET
+                    quantity=excluded.quantity, institution_price=excluded.institution_price,
+                    institution_value=excluded.institution_value, cost_basis=excluded.cost_basis,
+                    vested_quantity=excluded.vested_quantity, vested_value=excluded.vested_value,
+                    institution_price_as_of=excluded.institution_price_as_of, updated_at=excluded.updated_at
+                """,
+                (
+                    hk, fh.get("account_id", ""), fh.get("item_id", ""), fh.get("security_id", ""),
+                    fh.get("quantity", 0.0), fh.get("institution_price", 0.0), fh.get("institution_value", 0.0),
+                    fh.get("cost_basis"), fh.get("vested_quantity"), fh.get("vested_value"),
+                    fh.get("institution_price_as_of", ""), fh.get("iso_currency", "USD"), fh.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for fit in remote.get("fin_investment_txns") or []:
+        itid = fit.get("inv_tx_id")
+        if not itid:
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_investment_txns WHERE inv_tx_id = ?", (itid,)).fetchone()
+        if not loc or (fit.get("updated_at") or "") > (loc["updated_at"] or ""):
+            conn.execute(
+                """
+                INSERT INTO fin_investment_txns(inv_tx_id, account_id, item_id, security_id, date, name, tx_type, subtype, quantity, price, fees, amount, iso_currency, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(inv_tx_id) DO UPDATE SET
+                    date=excluded.date, name=excluded.name, tx_type=excluded.tx_type, subtype=excluded.subtype,
+                    quantity=excluded.quantity, price=excluded.price, fees=excluded.fees, amount=excluded.amount, updated_at=excluded.updated_at
+                """,
+                (
+                    itid, fit.get("account_id", ""), fit.get("item_id", ""), fit.get("security_id", ""),
+                    fit.get("date", ""), fit.get("name", ""), fit.get("tx_type", ""), fit.get("subtype", ""),
+                    fit.get("quantity", 0.0), fit.get("price", 0.0), fit.get("fees", 0.0), fit.get("amount", 0.0),
+                    fit.get("iso_currency", "USD"), fit.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for fr in remote.get("fin_recurring") or []:
+        stid = fr.get("stream_id")
+        if not stid:
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_recurring WHERE stream_id = ?", (stid,)).fetchone()
+        if not loc or _ts_gt(fr.get("updated_at"), loc["updated_at"]):
+            conn.execute(
+                """
+                INSERT INTO fin_recurring(stream_id, account_id, item_id, direction, merchant_name, description, category, frequency, average_amount, last_amount, last_date, next_expected_date, is_active, is_muted, status, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(stream_id) DO UPDATE SET
+                    merchant_name=excluded.merchant_name, description=excluded.description, category=excluded.category,
+                    frequency=excluded.frequency, average_amount=excluded.average_amount, last_amount=excluded.last_amount,
+                    last_date=excluded.last_date, next_expected_date=excluded.next_expected_date,
+                    is_active=excluded.is_active, is_muted=excluded.is_muted, status=excluded.status, updated_at=excluded.updated_at
+                """,
+                (
+                    stid, fr.get("account_id", ""), fr.get("item_id", ""), fr.get("direction", "outflow"),
+                    fr.get("merchant_name", ""), fr.get("description", ""), fr.get("category", ""),
+                    fr.get("frequency", "MONTHLY"), fr.get("average_amount", 0.0), fr.get("last_amount", 0.0),
+                    fr.get("last_date", ""), fr.get("next_expected_date", ""), int(fr.get("is_active", 1)),
+                    int(fr.get("is_muted") or 0), fr.get("status", "MATURE"), fr.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for fnw in remote.get("fin_net_worth_snapshots") or []:
+        sd = fnw.get("snap_date")
+        if not sd:
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_net_worth_snapshots WHERE snap_date = ?", (sd,)).fetchone()
+        if not loc or _ts_gt(fnw.get("updated_at"), loc["updated_at"]):
+            conn.execute(
+                """
+                INSERT INTO fin_net_worth_snapshots(snap_date, cash_usd, investments_usd, credit_debt_usd, loan_debt_usd, other_assets_usd, net_worth_usd, updated_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(snap_date) DO UPDATE SET
+                    cash_usd=excluded.cash_usd, investments_usd=excluded.investments_usd, credit_debt_usd=excluded.credit_debt_usd,
+                    loan_debt_usd=excluded.loan_debt_usd, other_assets_usd=excluded.other_assets_usd,
+                    net_worth_usd=excluded.net_worth_usd, updated_at=excluded.updated_at
+                """,
+                (
+                    sd, fnw.get("cash_usd", 0.0), fnw.get("investments_usd", 0.0), fnw.get("credit_debt_usd", 0.0),
+                    fnw.get("loan_debt_usd", 0.0), fnw.get("other_assets_usd", 0.0), fnw.get("net_worth_usd", 0.0),
+                    fnw.get("updated_at") or lm.utc_now_iso(),
+                ),
+            )
+            counts["finance_merged"] += 1
+
+    for fb in remote.get("fin_budgets") or []:
+        cat = fb.get("category")
+        if not cat or _is_tombstoned("fin_budget", cat, fb.get("updated_at")):
+            continue
+        loc = conn.execute("SELECT updated_at FROM fin_budgets WHERE category = ?", (cat,)).fetchone()
+        if not loc or _ts_gt(fb.get("updated_at"), loc["updated_at"]):
+            conn.execute(
+                """
+                INSERT INTO fin_budgets(category, monthly_limit_usd, notes, updated_at)
+                VALUES(?, ?, ?, ?)
+                ON CONFLICT(category) DO UPDATE SET monthly_limit_usd=excluded.monthly_limit_usd, notes=excluded.notes, updated_at=excluded.updated_at
+                """,
+                (cat, fb.get("monthly_limit_usd", 0.0), fb.get("notes", ""), fb.get("updated_at") or lm.utc_now_iso()),
+            )
+            counts["finance_merged"] += 1
+
+    # Apply tombstones locally to purge rows deleted on the peer
+    for (et, ek), dat in tomb_map.items():
+        cur_del = None
+        if et == "fin_account":
+            cur_del = conn.execute("DELETE FROM fin_accounts WHERE account_id = ? AND updated_at <= ?", (ek, dat))
+        elif et == "fin_budget":
+            cur_del = conn.execute("DELETE FROM fin_budgets WHERE category = ? AND updated_at <= ?", (ek, dat))
+        elif et == "fin_holding":
+            cur_del = conn.execute("DELETE FROM fin_holdings WHERE holding_key = ? AND updated_at <= ?", (ek, dat))
+        elif et == "fin_transaction":
+            cur_del = conn.execute("DELETE FROM fin_transactions WHERE transaction_id = ? AND updated_at <= ?", (ek, dat))
+        elif et == "action_item":
+            cur_del = conn.execute("DELETE FROM action_items WHERE slug = ? AND updated_at <= ?", (ek, dat))
+        elif et == "obligation":
+            cur_del = conn.execute("DELETE FROM obligations_and_accounts WHERE slug = ? AND updated_at <= ?", (ek, dat))
+        elif et == "cleaner_rule":
+            parts = ek.split("|", 2)
+            if len(parts) == 3:
+                cur_del = conn.execute(
+                    "DELETE FROM cleaner_rules WHERE rule_type = ? AND channel = ? AND pattern = ? AND created_at <= ?",
+                    (parts[0], parts[1], parts[2], dat),
+                )
+        if cur_del is not None and cur_del.rowcount > 0:
+            counts["tombstones_applied"] += cur_del.rowcount
+
     conn.commit()
     return counts
+
+
+def _probe_peer_reachable(peer_url: str, timeout: float = 4.0) -> Tuple[bool, str]:
+    """Fast TCP pre-check so sleeping/offline peers fail in <=4s instead of blocking 45-75s."""
+    import socket
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(peer_url)
+        host = u.hostname or ""
+        port = u.port or (443 if u.scheme == "https" else 80)
+        if not host:
+            return False, f"Invalid peer URL: {peer_url}"
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, ""
+    except Exception as exc:
+        return False, f"Peer unreachable/asleep after {timeout:.0f}s pre-check ({exc})"
 
 
 def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any], self_peer: str = "", timeout: int = 45) -> Dict[str, Any]:
@@ -344,56 +705,57 @@ def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any]
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
-def _ps_quote(s: str) -> str:
-    return "'" + s.replace("'", "''") + "'"
-
-
-def _remote_home_dir(peer_info: Dict[str, Any], remote_os: str) -> str:
-    remote_user = (peer_info.get("user") or "").strip() or getpass.getuser()
-    if remote_os == "windows":
-        return rf"C:\Users\{remote_user}"
-    if remote_os == "darwin":
-        return f"/Users/{remote_user}"
-    return f"/home/{remote_user}"
-
-
-def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[str, Any]:
+def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
     conn = lm.init_db(data_dir)
-    env_token = (os.environ.get("PEER_MESH_TOKEN") or "").strip()
-    if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
+    if not PEERS_FILE.exists() or not TOKEN_FILE.exists():
         conn.close()
         return {"ok": False, "error": "Tailscale Peer Mesh not configured (~/.config/antigravity-mesh)"}
 
     peers_cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    token = env_token or TOKEN_FILE.read_text(encoding="utf-8").strip()
+    token = (os.environ.get("PEER_MESH_TOKEN") or "").strip() or TOKEN_FILE.read_text(encoding="utf-8").strip()
     self_peer = (peers_cfg.get("self") or lm.hostname_id()).strip()
-    peers_map = peers_cfg.get("peers") or {}
-
-    preferred = (target_peer or os.environ.get("LIFE_OS_PEER") or "").strip()
-    if preferred and preferred in peers_map and preferred != self_peer:
-        target_name = preferred
-    else:
-        target_name = next((k for k, v in peers_map.items() if k != self_peer and isinstance(v, dict) and v.get("url")), "")
-    peer_info = peers_map.get(target_name) if target_name else None
+    peers_dict = peers_cfg.get("peers") or {}
+    # Pick a desktop/workstation peer (skip mobile/Android peers without Python)
+    target_name = next(
+        (
+            k
+            for k, info in peers_dict.items()
+            if k != self_peer
+            and isinstance(info, dict)
+            and info.get("url")
+            and (info.get("os") or "").lower() not in ("android", "ios", "mobile")
+            and info.get("python") not in (None, "", False)
+        ),
+        "",
+    )
+    if not target_name:
+        target_name = next(
+            (k for k, info in peers_dict.items() if k != self_peer and isinstance(info, dict) and (info.get("os") or "").lower() not in ("android", "ios", "mobile")),
+            "",
+        )
+    peer_info = peers_dict.get(target_name) if target_name else None
     if not peer_info or not peer_info.get("url"):
         conn.close()
-        return {"ok": False, "error": f"No remote peer with url configured in {PEERS_FILE}"}
+        return {"ok": False, "error": f"Peer '{target_name}' not found in peers.json"}
 
-    peer_url = str(peer_info["url"]).rstrip("/")
-    remote_os = (peer_info.get("os") or "").strip().lower()
-    is_remote_win = remote_os == "windows"
+    peer_url = peer_info["url"]
+    is_remote_win = (peer_info.get("os") or "").lower() == "windows" or target_name == "win-host"
     sep = "\\" if is_remote_win else "/"
-    remote_home = _remote_home_dir(peer_info, remote_os)
-    remote_cortex = (peer_info.get("cortex_dir") or f"{remote_home}{sep}.gemini{sep}cortex").rstrip("/\\")
-    remote_plugins = (peer_info.get("plugins_dir") or f"{remote_home}{sep}.gemini{sep}config{sep}plugins").rstrip("/\\")
-    remote_py = (peer_info.get("python") or "").strip() or ("python" if is_remote_win else "python3")
+    remote_cortex = (peer_info.get("cortex_dir") or (r"C:\Users\<user>\.gemini\cortex" if is_remote_win else "/Users/<user>/.gemini/cortex")).rstrip("/\\")
+    remote_plugins = (peer_info.get("plugins_dir") or (r"C:\Users\<user>\.gemini\config\plugins" if is_remote_win else "/Users/<user>/.gemini/config/plugins")).rstrip("/\\")
+    remote_py = peer_info.get("python") or ("python" if is_remote_win else "/opt/homebrew/bin/python3")
     remote_script = f"{remote_plugins}{sep}life-os{sep}scripts{sep}life_sync.py"
-
-    tag = f"{os.getpid()}_{uuid.uuid4().hex[:8]}"
-    remote_tmp = f"{remote_cortex}{sep}.life_sync_in_{tag}.json"
-    remote_out = f"{remote_cortex}{sep}.life_sync_out_{tag}.json"
+    remote_tmp = f"{remote_cortex}{sep}.life_sync_in.json"
+    remote_out = f"{remote_cortex}{sep}.life_sync_out.json"
+    req_timeout = max(2, int(timeout or 45))
+    exec_timeout = min(40, max(2, req_timeout))
 
     try:
+        # 0. Fast 4s TCP reachability pre-check so sleeping peers never stall agent runs!
+        alive, probe_err = _probe_peer_reachable(peer_url, timeout=4.0)
+        if not alive:
+            raise ConnectionError(f"{target_name}: {probe_err}")
+
         # 1. Push our bundle to peer tmp file
         local_bundle = export_bundle(conn)
         _mesh_call(
@@ -402,27 +764,19 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[st
             "/v1/file/write",
             {"path": remote_tmp, "content": json.dumps(local_bundle, ensure_ascii=False)},
             self_peer=self_peer,
-            timeout=45,
+            timeout=req_timeout,
         )
         # 2. Ask peer to merge our bundle & export its merged bundle to remote_out
         if is_remote_win:
-            cmd = (
-                f"& {_ps_quote(remote_py)} -X utf8 {_ps_quote(remote_script)} "
-                f"--data-dir {_ps_quote(remote_cortex)} "
-                f"--merge-from {_ps_quote(remote_tmp)} --export-to {_ps_quote(remote_out)}"
-            )
+            cmd = f'& "{remote_py}" -X utf8 "{remote_script}" --merge-from "{remote_tmp}" --export-to "{remote_out}"'
         else:
-            cmd = (
-                f"{shlex.quote(remote_py)} -X utf8 {shlex.quote(remote_script)} "
-                f"--data-dir {shlex.quote(remote_cortex)} "
-                f"--merge-from {shlex.quote(remote_tmp)} --export-to {shlex.quote(remote_out)}"
-            )
-        exec_res = _mesh_call(peer_url, token, "/v1/exec", {"command": cmd, "timeout": 40}, self_peer=self_peer, timeout=50)
+            cmd = f'"{remote_py}" -X utf8 "{remote_script}" --merge-from "{remote_tmp}" --export-to "{remote_out}"'
+        exec_res = _mesh_call(peer_url, token, "/v1/exec", {"command": cmd, "timeout": exec_timeout}, self_peer=self_peer, timeout=req_timeout + 5)
         if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
             return {"ok": False, "peer": target_name, "error": (exec_res.get("stderr") or exec_res.get("stdout") or str(exec_res))[:400]}
 
         # 3. Read remote merged bundle back & merge locally
-        read_res = _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=45)
+        read_res = _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=req_timeout)
         if not read_res.get("ok"):
             return {"ok": False, "peer": target_name, "error": f"Failed reading remote bundle: {read_res}"}
         remote_bundle = json.loads(read_res.get("content") or "{}")
@@ -442,31 +796,35 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None) -> Dict[st
         conn.commit()
         return {"ok": True, "local_host": self_peer, "peer": target_name, "local_merged": local_counts, "peer_stdout": (exec_res.get("stdout") or "").strip()[:300]}
     except Exception as exc:
-        return {"ok": False, "peer": target_name, "error": str(exc)}
-    finally:
-        # Best-effort cleanup of remote temporary bundle files
         try:
-            clean_code = "import pathlib,sys;[pathlib.Path(p).unlink(missing_ok=True) for p in sys.argv[1:]]"
-            if is_remote_win:
-                clean_cmd = f"& {_ps_quote(remote_py)} -c {_ps_quote(clean_code)} {_ps_quote(remote_tmp)} {_ps_quote(remote_out)}"
-            else:
-                clean_cmd = f"{shlex.quote(remote_py)} -c {shlex.quote(clean_code)} {shlex.quote(remote_tmp)} {shlex.quote(remote_out)}"
-            _mesh_call(peer_url, token, "/v1/exec", {"command": clean_cmd, "timeout": 10}, self_peer=self_peer, timeout=12)
+            conn.execute(
+                """
+                INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
+                VALUES('peer_sync', ?, 0, 0, 'error', ?, ?, ?)
+                ON CONFLICT(source) DO UPDATE SET
+                    cursor=excluded.cursor, last_status='error',
+                    last_error=excluded.last_error, last_sync_at=excluded.last_sync_at, host=excluded.host
+                """,
+                (target_name, str(exc)[:300], lm.utc_now_iso(), self_peer),
+            )
+            conn.commit()
         except Exception:
             pass
+        return {"ok": False, "peer": target_name, "error": str(exc)}
+    finally:
         conn.close()
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Life OS Bidirectional Peer Sync")
     parser.add_argument("--data-dir", default=str(lm.DEFAULT_DATA_DIR))
-    parser.add_argument("--peer", default="", help="Optional target peer name from peers.json")
     parser.add_argument("--merge-from", default="", help="Internal: merge JSON bundle from path")
     parser.add_argument("--export-to", default="", help="Internal: export JSON bundle to path")
+    parser.add_argument("--timeout", type=int, default=45, help="Per-call peer sync HTTP timeout seconds")
     parser.add_argument("--json", action="store_true")
     ns = parser.parse_args()
 
-    data_dir = lm._expand_path(ns.data_dir)
+    data_dir = Path(ns.data_dir)
     if ns.merge_from or ns.export_to:
         conn = lm.init_db(data_dir)
         res: Dict[str, Any] = {"ok": True}
@@ -482,7 +840,7 @@ def main() -> None:
         print(json.dumps(res))
         return
 
-    print(json.dumps(sync_with_peer(data_dir, target_peer=ns.peer or None), indent=2))
+    print(json.dumps(sync_with_peer(data_dir, timeout=ns.timeout), indent=2))
 
 
 if __name__ == "__main__":

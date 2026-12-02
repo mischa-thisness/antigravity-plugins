@@ -36,8 +36,27 @@ if str(SCRIPT_DIR) not in sys.path:
 import agy_bridge  # noqa: E402
 
 SERVER_NAME = "antigravity-mcp"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
+
+ALLOWED_LIFE_TOOLS = {
+    "life_briefing",
+    "life_search",
+    "life_action_upsert",
+    "life_action_complete",
+    "life_obligation_upsert",
+    "life_log_run",
+}
+FORBIDDEN_LIFE_TOOL_PREFIXES = (
+    "life_cleaner",
+    "life_finance",
+    "life_agent_",
+    "life_plaid",
+    "life_sync_",
+    "life_correspondence",
+    "life_app_",
+    "open_life_hub",
+)
 
 SSE_SESSIONS_LOCK = threading.Lock()
 SSE_SESSIONS: Dict[str, queue.Queue] = {}
@@ -253,26 +272,180 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["query"],
         },
     },
+    {
+        "name": "life_action_upsert",
+        "description": (
+            "Create or update a Life OS action item / to-do in shared life_os.db (allowlisted Grok Bot write path). "
+            "Requires a client-supplied idempotency_key so retries do not duplicate events. Triggers non-blocking background peer sync."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "idempotency_key": {"type": "string", "description": "Required unique client key for idempotent retries (derives stable event_id)."},
+                "slug": {"type": "string", "description": "Stable kebab-case key (auto-generated from title if omitted)."},
+                "title": {"type": "string", "description": "Action item title (required for new items)."},
+                "domain": {
+                    "type": "string",
+                    "enum": [
+                        "unemployment", "benefits_id", "legal_debt", "finance_billing", "foia_records",
+                        "privacy_security", "health_biometrics", "housing_auto", "work_projects",
+                        "comms_people", "system_infra",
+                    ],
+                },
+                "priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]},
+                "status": {"type": "string", "enum": ["open", "in_progress", "waiting", "blocked", "snoozed", "done", "dismissed"]},
+                "due_date": {"type": "string", "description": "ISO date YYYY-MM-DD or empty."},
+                "amount_usd": {"type": "number"},
+                "summary": {"type": "string"},
+                "next_step": {"type": "string"},
+                "owner": {"type": "string", "enum": ["mischa", "agent", "external"]},
+                "tags": {"type": "string"},
+                "source_refs": {"type": "array", "items": {"type": "object"}},
+                "snooze_until": {"type": "string"},
+                "event_note": {"type": "string", "description": "Audit note logged to action_events (prefixed with 'Grok Bot: ')."},
+            },
+            "required": ["idempotency_key"],
+        },
+    },
+    {
+        "name": "life_action_complete",
+        "description": (
+            "Update an existing Life OS action item's status (done, in_progress, waiting, blocked, snoozed, open, dismissed) "
+            "and log an audited action_events note. Requires idempotency_key. Triggers non-blocking background peer sync."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Existing action item slug."},
+                "idempotency_key": {"type": "string", "description": "Required unique client key for idempotent retries."},
+                "status": {"type": "string", "enum": ["done", "open", "in_progress", "waiting", "blocked", "snoozed", "dismissed"], "description": "Target status (default 'done')."},
+                "note": {"type": "string", "description": "Completion/audit note (prefixed with 'Grok Bot: ')."},
+                "snooze_until": {"type": "string"},
+            },
+            "required": ["slug", "idempotency_key"],
+        },
+    },
+    {
+        "name": "life_obligation_upsert",
+        "description": (
+            "Create or update a Life Vault card (IDs, benefits, policies, FOIA/legal cases, key docs) in shared life_os.db "
+            "and log an audit event to action_events. Requires idempotency_key. Triggers non-blocking background peer sync."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "idempotency_key": {"type": "string", "description": "Required unique client key for idempotent retries."},
+                "slug": {"type": "string"},
+                "category": {"type": "string"},
+                "name": {"type": "string"},
+                "identifier": {"type": "string"},
+                "status": {"type": "string"},
+                "key_date": {"type": "string"},
+                "portal_url": {"type": "string"},
+                "drive_file_id": {"type": "string"},
+                "contact_info": {"type": "string"},
+                "details": {"type": "string"},
+                "event_note": {"type": "string"},
+            },
+            "required": ["idempotency_key"],
+        },
+    },
+    {
+        "name": "life_log_run",
+        "description": (
+            "Insert a completed Grok Bot activity trace row into agent_runs (host='grok-bot', playbook='grok', execution_mode='chat') "
+            "plus an idempotent action_events row. Requires idempotency_key (derives stable run_id/event_id). Triggers non-blocking background peer sync."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action_slug": {"type": "string", "description": "Target Life OS action item or Vault slug."},
+                "note": {"type": "string", "description": "Activity summary / Markdown trace stored in result_md."},
+                "idempotency_key": {"type": "string", "description": "Required unique client key for idempotent retries (derives stable run_id)."},
+                "action_title": {"type": "string", "description": "Optional display title (auto-resolved from action_items/vault if omitted)."},
+                "handoff_md": {"type": "string", "description": "Optional remaining steps for Mischa."},
+                "status": {"type": "string", "enum": ["completed", "needs_input", "failed"], "description": "Run outcome (default 'completed')."},
+                "conversation_id": {"type": "string"},
+                "duration_ms": {"type": "integer"},
+            },
+            "required": ["action_slug", "note", "idempotency_key"],
+        },
+    },
 ]
 
 
-def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+def _check_life_tool_allowlist(name: str, args: Dict[str, Any]) -> Optional[str]:
+    low = (name or "").strip().lower()
+    if low.startswith("life_") or low == "open_life_hub" or any(low.startswith(p) for p in FORBIDDEN_LIFE_TOOL_PREFIXES):
+        if low not in ALLOWED_LIFE_TOOLS:
+            return (
+                f"Forbidden: tool '{name}' is outside allowlisted Grok Bot Life OS scope "
+                "(inbox cleaner, Plaid/finance, life_agent_run, and secrets are blocked)."
+            )
+    if low in ALLOWED_LIFE_TOOLS:
+        scope_err = agy_bridge._assert_safe_life_scope(args)
+        if scope_err:
+            return scope_err
+    return None
+
+
+def call_tool(name: str, args: Dict[str, Any], *, request_id: str = "") -> Dict[str, Any]:
+    req_id = (request_id or "").strip() or f"req-{uuid.uuid4().hex[:12]}"
     t0 = time.time()
-    res = _dispatch_tool(name, args)
+    allow_err = _check_life_tool_allowlist(name, args if isinstance(args, dict) else {})
+    if allow_err:
+        res: Dict[str, Any] = {"ok": False, "rejected": True, "request_id": req_id, "error": allow_err}
+        dur_ms = int((time.time() - t0) * 1000)
+        agy_bridge.log_bridge_event(
+            "grokbot->antigravity",
+            "antigravity-mcp",
+            name,
+            "rejected",
+            duration_ms=dur_ms,
+            actor="grok-bot",
+            summary=allow_err[:200],
+            detail={"request_id": req_id, "error": allow_err},
+        )
+        return res
+
+    res = _dispatch_tool(name, args if isinstance(args, dict) else {})
+    if isinstance(res, dict) and "request_id" not in res:
+        res["request_id"] = req_id
     dur_ms = int((time.time() - t0) * 1000)
     ok = not (isinstance(res, dict) and res.get("ok") is False)
+    rejected = bool(isinstance(res, dict) and res.get("rejected"))
     summary = ""
     if isinstance(args, dict):
-        summary = str(args.get("prompt") or args.get("topic") or args.get("query") or args.get("title") or args.get("job_id") or args.get("skill_name") or "")[:200]
+        summary = str(
+            args.get("prompt")
+            or args.get("topic")
+            or args.get("query")
+            or args.get("slug")
+            or args.get("action_slug")
+            or args.get("title")
+            or args.get("name")
+            or args.get("job_id")
+            or args.get("skill_name")
+            or ""
+        )[:200]
     agy_bridge.log_bridge_event(
         "grokbot->antigravity",
         "antigravity-mcp",
         name,
-        "ok" if ok else "error",
+        "rejected" if rejected else ("ok" if ok else "error"),
         duration_ms=dur_ms,
-        actor="grokbot",
+        actor="grok-bot",
         summary=summary,
-        detail={"args": args, "job_id": res.get("job_id", "") if isinstance(res, dict) else "", "conversation_id": res.get("conversation_id", "") if isinstance(res, dict) else "", "error": res.get("error", "") if isinstance(res, dict) else ""},
+        detail={
+            "request_id": req_id,
+            "args": args,
+            "idempotency_key": args.get("idempotency_key", "") if isinstance(args, dict) else "",
+            "event_id": res.get("event_id", "") if isinstance(res, dict) else "",
+            "run_id": res.get("run_id", "") if isinstance(res, dict) else "",
+            "job_id": res.get("job_id", "") if isinstance(res, dict) else "",
+            "conversation_id": res.get("conversation_id", "") if isinstance(res, dict) else "",
+            "error": res.get("error", "") if isinstance(res, dict) else "",
+        },
     )
     return res
 
@@ -438,10 +611,60 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "life_search":
         return agy_bridge.life_search(query=str(args.get("query") or ""), limit=int(args.get("limit") or 15))
 
+    if name == "life_action_upsert":
+        return agy_bridge.life_action_upsert(
+            args,
+            actor="grok-bot",
+            idempotency_key=str(args.get("idempotency_key") or ""),
+            require_idempotency_key=True,
+            sync_mode="thread",
+            sync_timeout=5.0,
+        )
+
+    if name == "life_action_complete":
+        return agy_bridge.life_action_complete(
+            str(args.get("slug") or ""),
+            status=str(args.get("status") or "done"),
+            note=str(args.get("note") or ""),
+            snooze_until=str(args.get("snooze_until") or ""),
+            actor="grok-bot",
+            idempotency_key=str(args.get("idempotency_key") or ""),
+            require_idempotency_key=True,
+            sync_mode="thread",
+            sync_timeout=5.0,
+        )
+
+    if name == "life_obligation_upsert":
+        return agy_bridge.life_obligation_upsert(
+            args,
+            actor="grok-bot",
+            idempotency_key=str(args.get("idempotency_key") or ""),
+            require_idempotency_key=True,
+            sync_mode="thread",
+            sync_timeout=5.0,
+        )
+
+    if name == "life_log_run":
+        dur_val = args.get("duration_ms")
+        dur_int = int(dur_val) if dur_val not in (None, "") else None
+        return agy_bridge.life_log_run(
+            str(args.get("action_slug") or ""),
+            str(args.get("note") or ""),
+            action_title=str(args.get("action_title") or ""),
+            handoff_md=str(args.get("handoff_md") or ""),
+            status=str(args.get("status") or "completed"),
+            conversation_id=str(args.get("conversation_id") or ""),
+            duration_ms=dur_int,
+            idempotency_key=str(args.get("idempotency_key") or ""),
+            require_idempotency_key=True,
+            sync_mode="thread",
+            sync_timeout=5.0,
+        )
+
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
 
-def handle_jsonrpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dict[str, Any]]:
     method = req.get("method")
     req_id = req.get("id")
     params = req.get("params") or {}
@@ -466,7 +689,9 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "Antigravity Sovereign MCP Bridge for local Antigravity workstations. "
                     "Use agy_ask / agy_run_skill for queries needing installed Antigravity plugins & custom skills; "
                     "use agy_deep_research (async by default) for deep multi-agent research; "
-                    "use cortex_search / cortex_store / life_briefing for instant shared memory & task state."
+                    "use cortex_search / cortex_store / life_briefing / life_search for instant shared memory & task state; "
+                    "use allowlisted life_action_upsert / life_action_complete / life_obligation_upsert / life_log_run "
+                    "(always with a unique idempotency_key) for audited Life OS writes."
                 ),
             },
         }
@@ -478,7 +703,7 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         tname = str(params.get("name") or "")
         targs = params.get("arguments") or {}
         try:
-            res = call_tool(tname, targs)
+            res = call_tool(tname, targs, request_id=request_id)
             is_err = isinstance(res, dict) and res.get("ok") is False
             return {
                 "jsonrpc": "2.0",
@@ -493,7 +718,7 @@ def handle_jsonrpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": json.dumps({"ok": False, "error": agy_bridge.redact(str(e))})}],
+                    "content": [{"type": "text", "text": json.dumps({"ok": False, "request_id": request_id or "", "error": agy_bridge.redact(str(e))})}],
                     "isError": True,
                 },
             }
@@ -548,8 +773,8 @@ def make_handler(expected_token: str):
         def _cors_headers(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Authorization, X-API-Key, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version")
-            self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, X-API-Key, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, X-Request-Id")
+            self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id, X-Request-Id")
 
         def _send_json(self, code: int, obj: Any, extra_headers: Optional[Dict[str, str]] = None) -> None:
             raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -706,41 +931,45 @@ def make_handler(expected_token: str):
                 self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {e}"}})
                 return
 
+            req_id_hdr = (self.headers.get("X-Request-Id") or "").strip()[:64] or f"req-{uuid.uuid4().hex[:12]}"
+
             if parsed.path == "/messages":
                 qs = parse_qs(parsed.query)
                 sid = (qs.get("sessionId") or [""])[0]
-                resp = handle_jsonrpc(payload) if isinstance(payload, dict) else None
+                resp = handle_jsonrpc(payload, request_id=req_id_hdr) if isinstance(payload, dict) else None
                 if resp is not None:
                     with SSE_SESSIONS_LOCK:
                         q = SSE_SESSIONS.get(sid)
                     if q is not None:
                         q.put(resp)
-                        self._send_json(202, {"accepted": True})
+                        self._send_json(202, {"accepted": True}, extra_headers={"X-Request-Id": req_id_hdr})
                         return
-                    self._send_json(200, resp)
+                    self._send_json(200, resp, extra_headers={"X-Request-Id": req_id_hdr})
                     return
                 self.send_response(202)
                 self._cors_headers()
+                self.send_header("X-Request-Id", req_id_hdr)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
 
             if parsed.path in ("/mcp", "/"):
-                extra_headers: Dict[str, str] = {}
+                extra_headers: Dict[str, str] = {"X-Request-Id": req_id_hdr}
                 if isinstance(payload, list):
                     responses = []
                     for item in payload:
                         if isinstance(item, dict):
-                            r = handle_jsonrpc(item)
+                            r = handle_jsonrpc(item, request_id=req_id_hdr)
                             if r is not None:
                                 responses.append(r)
                     if not responses:
                         self.send_response(202)
                         self._cors_headers()
+                        self.send_header("X-Request-Id", req_id_hdr)
                         self.send_header("Content-Length", "0")
                         self.end_headers()
                         return
-                    self._send_json(200, responses)
+                    self._send_json(200, responses, extra_headers=extra_headers)
                     return
 
                 if isinstance(payload, dict):
@@ -753,7 +982,7 @@ def make_handler(expected_token: str):
                         req_sid = self.headers.get("Mcp-Session-Id", "")
                         if req_sid:
                             extra_headers["Mcp-Session-Id"] = req_sid
-                    resp = handle_jsonrpc(payload)
+                    resp = handle_jsonrpc(payload, request_id=req_id_hdr)
                     if resp is None:
                         self.send_response(202)
                         self._cors_headers()

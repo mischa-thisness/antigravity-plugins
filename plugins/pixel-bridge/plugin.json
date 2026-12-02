@@ -1,17 +1,17 @@
 {
   "name": "pixel-bridge",
-  "displayName": "Android / Pixel Sovereign Bridge",
+  "displayName": "Pixel 10 Pro XL Sovereign Bridge",
   "version": "1.1.0",
-  "description": "Cross-platform (macOS, Windows, Linux) remote control of Android / Pixel devices over USB, Home Wi-Fi, and Tailscale WAN: notifications, SMS, clipboard, fast UI trees (Mobilerun Portal :8080 + android-cli), annotated Set-of-Mark vision & adb screencap fallback, scrcpy v5+ (H.264 flicker-free on macOS, AV1 D3D11/NVDEC on Windows), Tasker HTTP REST, Termux SSH, and Bluetooth audio handoff.",
+  "description": "Cross-platform (macOS, Windows, Linux) remote control of your Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN: unredacted notifications, SMS, clipboard, fast UI trees (Mobilerun Portal :8080 + android-cli), annotated Set-of-Mark vision & adb screencap fallback, scrcpy v5.0.1 (H.264 flicker-free on macOS, AV1 D3D11/NVDEC on Windows), Tasker HTTP REST, Termux SSH, and AirPods Pro handoff.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check my Android/Pixel status, battery, active notifications, and foreground app",
-    "Launch a resizable Flex Display window for an Android app on my desktop",
-    "Read my latest texts/notifications or transfer a file to my phone"
+    "Check my Pixel 10 Pro XL status, battery, active notifications, and foreground app",
+    "Launch a resizable Flex Display window for WhatsApp on my PG32UCDP monitor",
+    "Read my latest texts/notifications and hand off my AirPods Pro to my Pixel or Mac"
   ],
-  "license": "MIT",
   "author": {
     "name": "Mischa (mischa-thisness)",
     "url": "https://github.com/mischa-thisness/antigravity-plugins"
-  }
+  },
+  "license": "MIT"
 }

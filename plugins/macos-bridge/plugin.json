@@ -2,17 +2,17 @@
   "name": "macos-bridge",
   "displayName": "macOS Bridge & Messaging Gateway",
   "version": "2.0.0",
-  "license": "MIT",
-  "description": "Native macOS integration (Desktop/Display/Audio Telemetry, Multi-Monitor Window Management, Floating Agent HUD & Notifications, Bluetooth A2DP AudioGuard, Spotlight/Content Search, Multi-Monitor/Window Screen Capture, Clipboard, Reminders, Notes, Shortcuts), Heartbeat playbooks, and Telegram-to-Antigravity gateway.",
+  "description": "Sovereign native macOS integration (Desktop/Display/Audio Telemetry, Multi-Monitor Window Management, Floating Agent HUD & Notifications, Bluetooth A2DP AudioGuard, Spotlight/Content Search, Multi-Monitor/Window Screen Capture, Clipboard, Reminders, Notes, Shortcuts), Heartbeat playbooks, and Telegram-to-Antigravity gateway.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Check my live macOS desktop state, monitors, focused window, battery, and audio routing",
-    "List visible windows and snap or move a window cleanly to External or Built-in display",
-    "Check macOS AudioGuard and ensure a non-Bluetooth microphone is pinned for Bluetooth headphones",
+    "List visible windows and snap or move a window cleanly to PG32UCDP or Built-in display",
+    "Check macOS AudioGuard and ensure MacBook Pro Microphone is pinned for Bluetooth headphones",
     "Set up a proactive /heartbeat check or Telegram Messaging Gateway sidecar"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",
     "url": "https://github.com/mischa-thisness/antigravity-plugins"
-  }
+  },
+  "license": "MIT"
 }

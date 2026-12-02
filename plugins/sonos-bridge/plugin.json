@@ -2,16 +2,16 @@
   "name": "sonos-bridge",
   "displayName": "Sonos Sovereign Controller",
   "version": "2.0.0",
-  "description": "Local zero-cloud Sonos control natively across Windows, macOS, and Linux via pure-stdlib UPnP/SOAP (volume/ramp, EQ/Night/Speech/Sub/LED, Optical SPDIF, Favorites, multi-room grouping, announcements) with optional external CLI enhancers (SONOS_CLI_BIN / sonoscli).",
+  "description": "Local zero-cloud Sonos control natively across Windows, macOS, and Linux via pure-stdlib UPnP/SOAP (volume/ramp, EQ/Night/Speech/Sub/LED, Optical SPDIF, Favorites, multi-room grouping, announcements) with optional BeamWin (Windows), sonos-beam (macOS), and sonoscli enhancers.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check my Sonos speaker status, volume, EQ, and optical SPDIF link",
-    "Set Sonos volume to 25% and toggle Night Sound",
-    "Switch audio to Sonos optical SPDIF or list my Sonos Favorites"
+    "Check my Sonos Beam status, volume, EQ, and optical SPDIF link",
+    "Set Sonos Beam volume to 25% and toggle Night Sound",
+    "Switch audio to Sonos Beam optical SPDIF or play a chime announcement"
   ],
-  "license": "MIT",
   "author": {
     "name": "Mischa (mischa-thisness)",
     "url": "https://github.com/mischa-thisness/antigravity-plugins"
-  }
+  },
+  "license": "MIT"
 }

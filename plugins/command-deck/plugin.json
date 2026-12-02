@@ -1,13 +1,14 @@
 {
   "name": "command-deck",
   "displayName": "Command Deck & Capability Atlas",
-  "version": "1.0.0",
-  "description": "Live searchable Command Deck aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, hook, and 80/20 quick-start workflow in one visual hub.",
+  "version": "2.1.0",
+  "description": "Live searchable Command Deck aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, and hook — now with live cross-peer Usage Analytics, unused-plugin context budget pruning, and a natural-language PreInvocation Auto-Skill Router.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Command Deck so I can browse and search everything you can do",
+    "Open the Command Deck analytics tab to show which skills and commands I actually use",
     "What skills and MCP tools do I have for creating a presentation from research?",
-    "Check my installed plugins and show which ones use the most context budget"
+    "Check my installed plugins and show which heavy ones have zero uses",
+    "Test what natural-language phrases auto-route to skills in Command Deck"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",

@@ -11,15 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from pathlib import Path
 from typing import Optional, Tuple
-
-_HOME_POSIX = Path.home().as_posix().rstrip("/")
-_HOME_BRANCH = (
-    r"|" + re.escape(_HOME_POSIX) + r"(?:/+\*?|/)?"
-    if _HOME_POSIX and _HOME_POSIX != "/"
-    else ""
-)
 
 # Protected macOS & POSIX root targets where recursive deletion is catastrophic.
 # Matches only the root itself (or root/*), NOT deeper project subdirectories.
@@ -28,8 +20,7 @@ PROTECTED_ROOT_TARGET = (
     r"""(?:"""
     r"""/+(?:\*)?"""
     r"""|/(?:Users|Users/[^/\s;&|"'`]+|Applications|System|Library|etc|usr|var|private|Volumes)(?:/+\*?|/)?"""
-    + _HOME_BRANCH
-    + r"""|~(?:/+\*?|/)?"""
+    r"""|~(?:/+\*?|/)?"""
     r"""|\$HOME(?:/+\*?|/)?"""
     r"""|\$\{HOME\}(?:/+\*?|/)?"""
     r""")"""
@@ -96,7 +87,7 @@ FORCE_ASK_CMD = [
         "Modifying sudoers or PAM authentication requires explicit human confirmation.",
     ),
     (
-        re.compile(r"(?:\.gemini/config/.*hooks|(?:safety_guard|circuit_breaker|[a-z0-9_-]+_guard)\.py)", re.IGNORECASE),
+        re.compile(r"(?:\.gemini/config/.*hooks|safety_guard\.py|circuit_breaker\.py|beeper_guard\.py)", re.IGNORECASE),
         "Modifying Antigravity safety hooks requires explicit human confirmation.",
     ),
     (
@@ -114,10 +105,10 @@ FORCE_ASK_CMD = [
     (
         re.compile(
             r"(?:cat|head|tail|less|more|base64|sed)\s+[^\n;&|]*(?:\.ssh/id_|aws/credentials|\.netrc|"
-            r"antigravity[^/\s]*/token|op/[^/\s]*token)",
+            r"antigravity-mesh/token|op/bot-service-token)",
             re.IGNORECASE,
         ),
-        "Reading raw private keys or service/cloud/1Password tokens requires explicit human confirmation.",
+        "Reading raw private keys or mesh/cloud/1Password tokens requires explicit human confirmation.",
     ),
     (
         re.compile(r"(?:echo|printf|print|env)\b[^\n;&|]*OP_SERVICE_ACCOUNT_TOKEN"),
@@ -135,16 +126,16 @@ FORCE_ASK_PATH = [
         "Writing directly inside /System or /Library/LaunchDaemons requires explicit human confirmation.",
     ),
     (
-        re.compile(r"(?:\.gemini/config/.*(?:hooks\.json|(?:safety_guard|circuit_breaker|[a-z0-9_-]+_guard)\.py))$", re.IGNORECASE),
+        re.compile(r"(?:\.gemini/config/.*(?:hooks\.json|safety_guard\.py|circuit_breaker\.py|beeper_guard\.py))$", re.IGNORECASE),
         "Modifying Antigravity safety hooks requires explicit human confirmation.",
     ),
     (
-        re.compile(r"op/[^/\s]*token$", re.IGNORECASE),
-        "Overwriting a 1Password service account token requires explicit human confirmation.",
+        re.compile(r"op/bot-service-token$", re.IGNORECASE),
+        "Overwriting the 1Password Bot Service Account token requires explicit human confirmation.",
     ),
     (
-        re.compile(r"antigravity[^/\s]*/token$", re.IGNORECASE),
-        "Modifying an Antigravity authentication token requires explicit human confirmation.",
+        re.compile(r"antigravity-mesh/token$", re.IGNORECASE),
+        "Modifying the Peer Mesh authentication token requires explicit human confirmation.",
     ),
 ]
 

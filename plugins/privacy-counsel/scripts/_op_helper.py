@@ -5,6 +5,7 @@ for privacy-counsel (Windows / macOS / Linux, Python 3.9+ stdlib only).
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -12,6 +13,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_OP_TIMEOUT = 20
+BOT_VAULT_ID = (os.environ.get("OP_BOT_VAULT_ID") or "").strip()
+
+
+def resolve_vault_arg(vault: Optional[str]) -> Optional[str]:
+    """Map human-readable 'Bot' vault name to its immutable UUID to save 1-2 API lookups per call."""
+    v = (vault or "").strip()
+    if not v:
+        return None
+    if v.lower() == "bot" and BOT_VAULT_ID:
+        return BOT_VAULT_ID
+    return v
+
+
+def is_rate_limit_error(text: str) -> bool:
+    low = (text or "").lower()
+    return any(p in low for p in ("429", "too many requests", "rate limit", "maximum number of this type"))
 
 
 def subprocess_kwargs() -> Dict[str, Any]:
@@ -21,9 +38,21 @@ def subprocess_kwargs() -> Dict[str, Any]:
     return {}
 
 
-def build_op_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """Return an environment dict with OP_SERVICE_ACCOUNT_TOKEN loaded if configured."""
+def build_op_env(
+    base_env: Optional[Dict[str, str]] = None,
+    *,
+    auth_mode: str = "service_account",
+) -> Dict[str, str]:
+    """Return an environment dict for `op`.
+    - auth_mode='service_account': ensures OP_SERVICE_ACCOUNT_TOKEN is populated.
+    - auth_mode='desktop': clears OP_SERVICE_ACCOUNT_TOKEN so `op` uses local 1Password Desktop App
+      integration (Windows Hello / Touch ID) and consumes ZERO Service Account daily quota.
+    """
     env = dict(base_env if base_env is not None else os.environ)
+    mode = (auth_mode or "service_account").strip().lower()
+    if mode == "desktop":
+        env.pop("OP_SERVICE_ACCOUNT_TOKEN", None)
+        return env
     if not (env.get("OP_SERVICE_ACCOUNT_TOKEN") or "").strip():
         tok_file = Path.home() / ".config" / "op" / "bot-service-token"
         try:
@@ -36,7 +65,7 @@ def build_op_env(base_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     return env
 
 
-def find_op_bin(preferred: Optional[str] = None) -> Optional[str]:
+def find_op_bin(preferred: Optional[str] = None, *, auth_mode: str = "service_account") -> Optional[str]:
     """Locate 1Password CLI binary across Windows, macOS, and Linux standard paths."""
     if preferred:
         pref_path = Path(preferred)
@@ -63,19 +92,20 @@ def find_op_bin(preferred: Optional[str] = None) -> Optional[str]:
                 return str(cand)
         return shutil.which("op.exe") or shutil.which("op")
 
-    # macOS / Linux: prefer standard `op` when service-account token is available,
-    # otherwise allow legacy `op-bot` wrapper before falling back to `op`.
-    has_token = bool(build_op_env().get("OP_SERVICE_ACCOUNT_TOKEN"))
-    if not has_token:
-        op_bot = shutil.which("op-bot")
-        if op_bot:
-            return op_bot
+    # macOS / Linux: in desktop mode NEVER pick the `op-bot` wrapper (which forces OP_SERVICE_ACCOUNT_TOKEN)
+    mode = (auth_mode or "service_account").strip().lower()
+    if mode != "desktop":
+        has_token = bool(build_op_env(auth_mode=mode).get("OP_SERVICE_ACCOUNT_TOKEN"))
+        if not has_token:
+            op_bot = shutil.which("op-bot")
+            if op_bot:
+                return op_bot
 
     for unix_cand in (Path("/opt/homebrew/bin/op"), Path("/usr/local/bin/op")):
         if unix_cand.is_file():
             return str(unix_cand)
 
-    return shutil.which("op") or shutil.which("op-bot")
+    return shutil.which("op") or (None if mode == "desktop" else shutil.which("op-bot"))
 
 
 def run_op(
@@ -83,13 +113,14 @@ def run_op(
     *,
     op_bin: Optional[str] = None,
     timeout: int = DEFAULT_OP_TIMEOUT,
+    auth_mode: str = "service_account",
 ) -> Tuple[Optional[str], Optional[subprocess.CompletedProcess], Optional[str]]:
     """Execute 1Password CLI non-interactively with UTF-8 decoding and timeout."""
-    chosen = find_op_bin(op_bin)
+    chosen = find_op_bin(op_bin, auth_mode=auth_mode)
     if not chosen:
         return None, None, "1Password CLI (op / op.exe) not found in standard paths or PATH."
 
-    env = build_op_env()
+    env = build_op_env(auth_mode=auth_mode)
     try:
         proc = subprocess.run(
             [chosen, *args],
@@ -107,3 +138,25 @@ def run_op(
         return chosen, None, f"1Password CLI timed out after {timeout}s ({chosen})."
     except OSError as exc:
         return chosen, None, f"Failed executing 1Password CLI ({chosen}): {exc}"
+
+
+def get_service_account_ratelimit(op_bin: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Query `op service-account ratelimit --format json` and return account daily quota summary."""
+    _, proc, err = run_op(["service-account", "ratelimit", "--format", "json"], op_bin=op_bin, timeout=15, auth_mode="service_account")
+    if err is not None or proc is None or proc.returncode != 0 or not proc.stdout:
+        return None
+    try:
+        rows = json.loads(proc.stdout)
+        if not isinstance(rows, list):
+            return None
+        acct = next((r for r in rows if str(r.get("type") or "").lower() == "account"), None)
+        if not acct:
+            return None
+        return {
+            "limit": int(acct.get("limit") or 0),
+            "used": int(acct.get("used") or 0),
+            "remaining": int(acct.get("remaining") or 0),
+            "reset": int(acct.get("reset") or 0),
+        }
+    except Exception:
+        return None

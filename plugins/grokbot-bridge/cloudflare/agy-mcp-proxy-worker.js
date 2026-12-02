@@ -1,7 +1,7 @@
 // Cloudflare Worker custom-domain reverse proxy for antigravity-mcp with automatic primary -> fallback failover.
 // Configure environment variables (plain_text bindings or wrangler.toml):
-//   UPSTREAM_URL          = "https://your-host.your-tailnet.ts.net"
-//   FALLBACK_UPSTREAM_URL = "https://your-backup-host.your-tailnet.ts.net"  (optional 24/7 backup)
+//   UPSTREAM_URL          = "https://<primary-host>.<your-tailnet>.ts.net"
+//   FALLBACK_UPSTREAM_URL = "https://<backup-host>.<your-tailnet>.ts.net"  (optional 24/7 backup)
 //   HEALTH_TIMEOUT_MS     = "2500"                                         (optional probe timeout)
 
 const GATEWAY_FAIL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);

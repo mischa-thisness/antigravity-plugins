@@ -1,7 +1,6 @@
-# Antigravity Peer Mesh Operating Rules
-
-- **Peer Configuration (`~/.config/antigravity-mesh/peers.json`)**:
-  - Peers are discovered dynamically from `~/.config/antigravity-mesh/peers.json` (see `peers.example.json` for schema: `self`, `port`, and per-peer `os`, `user`, `url`, `tailscale_ip`, `ssh`, `projects`, and optional runtime overrides).
-  - Run `peer_list` or `peer_status` to inspect configured macOS, Windows, and Linux workstations and route OS-specific or hardware-local tasks to the appropriate peer.
-- **Prefer Desktop-Session Mesh Calls (`peer_ask` / `peer_exec`)**: Always use the `peer-mesh` MCP tools (Tailscale HTTPS `:8443` + Bearer token) when invoking `agy` on a peer so native desktop credentials (Windows Credential Manager / macOS Keychain & Aqua TCC / Linux desktop session) work cleanly without SSH S4U/headless failures.
-- **Security Hygiene**: Never print or log `~/.config/antigravity-mesh/token` or `PEER_MESH_TOKEN` in chat or repo files. Never copy 1Password service account tokens or private credentials across machines without explicit user approval.
+# Antigravity Peer Mesh Rules
+- **Peers** (both run `peer_daemon.py` `:8443` tailnet-only + `agy remote-control`):
+  - `mac-host` (`100.64.0.10`, `mac-host.your-tailnet.ts.net`, macOS M3 Pro, `mischa`): macOS bridges (`macos-control`, `macos-bridge`, `beeper-bridge`, `media-arr`, `sonos-bridge`, `google-photos-bridge`, AirPods handoff).
+  - `win-host` (`100.64.0.11`, `win-host.your-tailnet.ts.net`, Win 11 Pro, `Mischa`): Windows compute/Unity/GPU (`C:\Users\<user>\Claude`, `V:\Projects`, `V:\GameDev`, Windows `op-bot`).
+- **Transport**: Prefer `peer_ask`/`peer_exec` (`:8443` HTTPS + Bearer) over SSH so native desktop Keychain/Credential Manager/Aqua TCC work cleanly.
+- **Hygiene**: Never log `~/.config/antigravity-mesh/token` or copy 1Password SA tokens across hosts without explicit approval.

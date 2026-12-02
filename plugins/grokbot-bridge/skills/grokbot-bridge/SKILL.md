@@ -25,6 +25,6 @@ description: >-
 8. **`bridge_jobs`** — List, inspect, or cancel async Antigravity / Deep Research jobs.
 
 ## Grok Bot -> Antigravity Entrypoints
-- **Primary (Direct Tailscale Funnel)**: `https://your-host.your-tailnet.ts.net/mcp`
-- **Secondary (Optional Custom Domain)**: `https://agy-mcp.example.com/mcp`
+- **Primary (Direct Tailscale Funnel)**: `https://<your-host>.<your-tailnet>.ts.net/mcp`
+- **Secondary (Optional Custom Domain)**: `https://<your-mcp-domain>/mcp`
 - **Auth**: `Authorization: Bearer <token>` (stored in `~/.config/antigravity-bridge/token`)

@@ -5,8 +5,8 @@ description: >-
   review subagent (v3.0). Use for CCPA/CPRA & California Delete Act (DROP) enforcement drafts,
   11 CCR § 7060 data-minimization pushback (Todd Snyder precedent), 11 CCR § 7022(f) retention
   challenges, CAN-SPAM 15 U.S.C. § 7704(a)(4) violation notices, GDPR Art. 17 erasure drafts,
-  FDCPA / Reg F / FCRA § 1681s-2(b) & § 1681n / state UDAP & debt-collector licensing statutes
-  (e.g., CA Rosenthal & CCRAA, NM UPA & CARA) evidence audits and statutory letters, and Terms-of-Service/contract reviews.
+  FDCPA / Reg F / FCRA § 1681s-2(b) & § 1681n / NM UPA & CARA / CA Rosenthal & CCRAA malicious
+  debt-collector evidence audits and statutory letters, and Terms-of-Service/contract reviews.
 mainAgent: false
 subagent: true
 model: inherit
@@ -40,9 +40,14 @@ Operate in a rigorous, formal statutory register with verified citations (never 
   - **CRITICAL RULE**: Consumers have **NO private right of action** directly against a debt collector/furnisher under `15 U.S.C. § 1681s-2(a)`. To unlock private litigation, the consumer **MUST dispute inaccurate/re-aged tradelines through the Credit Reporting Agencies (Equifax, Experian, TransUnion) first** — always via **USPS Certified Mail Return Receipt Requested** (avoiding online bureau portal arbitration clauses!).
   - Once a CRA notifies the furnisher, `15 U.S.C. § 1681s-2(b)` mandates a reasonable reinvestigation within **30 days** (`§ 1681i(a)(1)`). If a collector rubber-stamps ("verifies") inaccurate, paid, or illegally re-aged debt (violating the 7-year + 180-day DOFD cap under `§ 1681c(a)(4)`), the consumer unlocks **`§ 1681n` willful noncompliance**: actual damages OR \$100–\$1,000 statutory damages *per violation* + **uncapped punitive damages** + **mandatory attorney's fees**!
   - **FCRA SOL (`15 U.S.C. § 1681p`)**: Earlier of 2 years after discovery OR 5 years after violation.
-- **State-Level Consumer & Debt-Collection Statutes (Reference Examples — Substitute Your State's UDAP / Licensing Law)**:
-  - **California Rosenthal FDCPA (`Cal. Civ. Code § 1788 et seq.`) & CCRAA (`Cal. Civ. Code § 1785.25(a)`)**: Extends FDCPA rules to **original creditors** (not just third-party collectors!), incorporates FDCPA remedies + \$100–\$1,000 willful statutory penalty + fee-shifting (1-year SOL); CCRAA also provides a **direct private right of action against furnishers** without needing a prior CRA dispute, with up to **\$5,000 punitive damages per willful violation** (`§ 1785.31(a)(2)(B)`). CA Debt SOL (`Cal. Civ. Proc. Code § 337`): 4 years; under `Cal. Civ. Code § 1788.56`, debt buyers are legally prohibited from suing on time-barred debt AND must include specific statutory time-barred disclosures.
-  - **Example Strong State UDAP / Licensing Framework (e.g., NM Unfair Practices Act `NMSA 1978, §§ 57-12-2, 57-12-10` & CARA `§ 61-18A-1 et seq.`)**: Many states provide 3–6 year SOLs, mandatory state debt-collector licensing, **treble (3x) damages** for willful deceptive practices, and fee-shifting. Always check your state's UDAP statute, collector licensing registry, and debt-revival rules (in many states, a written acknowledgement or partial payment can revive time-barred debt — NEVER pay or acknowledge!).
+- **New Mexico State Law (Strongest Consumer Leverage for NM Residents)**:
+  - **NM Unfair Practices Act (`NMSA 1978, §§ 57-12-2, 57-12-10`)**: Covers deceptive/unconscionable debt collection; allows actual damages or \$100 statutory, **TREBLE damages (3x) for willful conduct** (`§ 57-12-10(B)`), **mandatory fee-shifting** (`§ 57-12-10(C)`), and a **4-year SOL** (far longer than FDCPA's 1 year!).
+  - **NM Collection Agency Regulatory Act (`CARA`, `NMSA 1978, § 61-18A-1 et seq.`)**: Requires active NM Financial Institutions Division (FID) licensing; unlicensed collection in NM is a potent UPA/FDCPA `§ 1692e(5)` violation.
+  - **NM Debt SOL**: 4 years for unwritten/open-end credit card accounts (`NMSA § 37-1-4`), 6 years for written contracts (`NMSA § 37-1-3`). **WARNING**: Under `NMSA § 37-1-16`, a written admission/new promise to pay or partial payment can revive time-barred debt — NEVER pay or acknowledge!
+- **California State Law (If Applicable / Prior CA Residency or Choice-of-Law)**:
+  - **Rosenthal FDCPA (`Cal. Civ. Code § 1788 et seq.`)**: Extends FDCPA rules to **original creditors** (not just third-party collectors!), incorporates FDCPA remedies + \$100–\$1,000 willful statutory penalty + fee-shifting (1-year SOL).
+  - **CA Consumer Credit Reporting Agencies Act (`CCRAA`, `Cal. Civ. Code § 1785.25(a)`)**: Unlike federal FCRA, provides a **direct private right of action against furnishers** without needing a prior CRA dispute, with up to **\$5,000 punitive damages per willful violation** (`§ 1785.31(a)(2)(B)`) + fee-shifting!
+  - **CA Debt SOL (`Cal. Civ. Proc. Code § 337`)**: 4 years; under `Cal. Civ. Code § 1788.56`, debt buyers are legally prohibited from suing on time-barred debt AND must include specific statutory time-barred disclosures.
 
 ## 3. Operating Guardrails
 - **Data Minimization**: Never volunteer SSNs, full account numbers, DOBs, or ID scans in email correspondence.

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Colab & GCloud Mission Control Core Engine (`colab-cloud-hub` v1.1.0).
+Colab & GCloud Mission Control Core Engine (`colab-cloud-hub` v1.0.0).
 
 Pure Python 3.9+ stdlib cross-platform telemetry, live run progress parser,
 Peer Mesh aggregator, and unified Colab + GCloud Credit Treasury engine.
 
-Works identically across Windows, macOS, and Linux workstations.
+Works identically on Windows 11 (`win-host`) and macOS (`mac-host`).
 Also runnable directly as:
-    python3 cloud_hub_core.py --local-snapshot
+    python cloud_hub_core.py --local-snapshot
 so peer machines can fetch a complete local telemetry payload in one silent
 Peer Mesh HTTP call without stealing GUI focus or showing HUD banners.
 """
@@ -127,8 +127,8 @@ DEFAULT_CREDITS_CONFIG: Dict[str, Any] = {
             "enabled": False,
             "label": "Google AI Ultra Monthly GCP Credit",
             "monthly_grant_usd": 100.0,
-            "start_date": "",
-            "grant_day_of_month": 1,
+            "start_date": "2026-11-23",
+            "grant_day_of_month": 23,
             "expiry_months": 12,
             "max_stacked_months": 12,
         },
@@ -200,9 +200,6 @@ def redact(text: str) -> str:
 
 
 def self_host() -> str:
-    env_host = os.environ.get("COLAB_HUB_HOST", "").strip()
-    if env_host:
-        return env_host
     try:
         if MESH_PEERS_FILE.exists():
             cfg = json.loads(MESH_PEERS_FILE.read_text(encoding="utf-8"))
@@ -212,7 +209,7 @@ def self_host() -> str:
     except Exception:
         pass
     hn = socket.gethostname().split(".")[0].strip()
-    return hn or "local"
+    return hn or ("win-host" if IS_WINDOWS else "mac-host")
 
 
 def _enriched_env() -> Dict[str, str]:
@@ -364,11 +361,11 @@ def _sync_credits_to_peers(cfg: Dict[str, Any]) -> Tuple[bool, str]:
             continue
         if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
             continue
-        peer_home = str(meta.get("home") or "").rstrip("/\\")
+        is_win_target = (meta.get("os") or "").lower() == "windows"
         target_path = (
-            f"{peer_home}/.config/colab-cloud-hub/credits.json"
-            if peer_home
-            else "~/.config/colab-cloud-hub/credits.json"
+            r"C:\Users\<user>\.config\colab-cloud-hub\credits.json"
+            if is_win_target
+            else "/Users/<user>/.config/colab-cloud-hub/credits.json"
         )
         try:
             res = _mesh_http(
@@ -529,14 +526,9 @@ def _parse_colab_log_metadata() -> Dict[str, Any]:
 
 def _watched_project_roots(credits_cfg: Dict[str, Any]) -> List[Path]:
     roots: List[Path] = []
-    candidates: List[Path] = []
-    env_dirs = os.environ.get("COLAB_HUB_SCAN_DIRS", "").strip()
-    if env_dirs:
-        for part in env_dirs.split(os.pathsep):
-            part = part.strip()
-            if part:
-                candidates.append(Path(os.path.expanduser(part)))
-    candidates.extend([HOME / "Projects", HOME / "projects", HOME / "Documents"])
+    candidates = [HOME / "Projects", HOME / "projects", HOME / "Documents"]
+    if IS_WINDOWS:
+        candidates.extend([Path(r"V:\Projects"), Path(r"C:\Users\<user>\Claude")])
     for extra in credits_cfg.get("watch_dirs") or []:
         if extra:
             candidates.append(Path(os.path.expanduser(str(extra))))
@@ -554,41 +546,20 @@ def _watched_project_roots(credits_cfg: Dict[str, Any]) -> List[Path]:
     return roots
 
 
-def _load_project_rules() -> List[Tuple[str, str]]:
-    """Parse optional COLAB_HUB_PROJECT_RULES env var (JSON dict or 'pattern=project,...')."""
-    raw = os.environ.get("COLAB_HUB_PROJECT_RULES", "").strip()
-    if not raw:
-        return []
-    rules: List[Tuple[str, str]] = []
-    if raw.startswith("{"):
-        try:
-            obj = json.loads(raw)
-            if isinstance(obj, dict):
-                for pat, proj in obj.items():
-                    if str(pat).strip() and str(proj).strip():
-                        rules.append((str(pat).strip().lower(), str(proj).strip()))
-                return rules
-        except Exception:
-            pass
-    for item in raw.split(","):
-        if "=" in item:
-            pat, proj = item.split("=", 1)
-            if pat.strip() and proj.strip():
-                rules.append((pat.strip().lower(), proj.strip()))
-    return rules
-
-
 def _infer_project_from_path(p: Path) -> str:
     parts = list(p.parts)
     for idx, part in enumerate(parts):
-        if part.lower() in ("projects", "documents", "workspace", "repos") and idx + 1 < len(parts):
+        if part.lower() in ("projects", "documents", "claude") and idx + 1 < len(parts):
             cand = parts[idx + 1]
             if cand and not cand.endswith((".log", ".json", ".jsonl")):
                 return cand
     stem = p.stem.lower()
-    for pat, proj in _load_project_rules():
-        if pat in stem:
-            return proj
+    if stem.startswith("pt-") or "nb0" in stem or "nb1" in stem or "phase6" in stem:
+        return "everything-port-townsend"
+    if "physproof" in stem:
+        return "PhysProof"
+    if stem == "pnp":
+        return "pnp"
     return p.parent.name or "general"
 
 
@@ -636,22 +607,27 @@ def _scan_colab_state_files(credits_cfg: Dict[str, Any]) -> Dict[str, Dict[str, 
     if COLAB_SESSIONS_FILE.exists():
         ingest_state_file(COLAB_SESSIONS_FILE, "")
 
+    skip_dirs = {
+        ".git", ".venv", "venv", "node_modules", "__pycache__", ".lake", "dist", "build",
+        "stage1_3d", "lidar_local", "obsidian_vault", "staged_notebooks", "Unreal", "Library",
+    }
     for root in _watched_project_roots(credits_cfg):
         try:
             for proj_entry in os.scandir(root):
                 if not proj_entry.is_dir() or proj_entry.name.startswith("."):
                     continue
                 proj_path = Path(proj_entry.path)
-                # Fast targeted check of common Colab log/state dirs, plus project root
+                # Fast targeted check of known Colab log dirs first, plus shallow scan (depth <= 3)
                 quick_dirs = [
+                    proj_path / "data" / "colab_outputs" / "colab_logs",
+                    proj_path / "data" / "colab_outputs" / "colab_3d_logs",
                     proj_path / "logs",
                     proj_path / ".colab",
-                    proj_path / "colab_logs",
-                    proj_path / "outputs" / "colab_logs",
-                    proj_path / "data" / "colab_outputs" / "colab_logs",
                 ]
+                checked: set[str] = set()
                 for qd in quick_dirs:
                     if qd.is_dir():
+                        checked.add(str(qd))
                         for f in qd.glob("*colab*state*.json"):
                             ingest_state_file(f, proj_entry.name)
                 # Also check direct children for *_colab_state.json
@@ -795,9 +771,12 @@ def collect_colab_local(credits_cfg: Dict[str, Any], force: bool = False) -> Dic
 
 def _infer_project_from_session(session: str) -> str:
     s = (session or "").lower()
-    for pat, proj in _load_project_rules():
-        if pat in s:
-            return proj
+    if s.startswith("pt-") or "port-townsend" in s or "nb0" in s or "nb1" in s:
+        return "everything-port-townsend"
+    if "physproof" in s:
+        return "PhysProof"
+    if s == "pnp" or s.startswith("pnp-"):
+        return "pnp"
     return "general"
 
 
@@ -811,7 +790,7 @@ def _detect_active_cloud_processes() -> List[Dict[str, Any]]:
         return cached
 
     procs: List[Dict[str, Any]] = []
-    keywords = ("colab", "run_colab_", "gcloud")
+    keywords = ("colab", "run_phase6_", "run_colab_", "physproof-colab", "gcloud", "pt_colab")
     exclude = (
         "cloud_hub_core.py",
         "cloud_hub_mcp.py",
@@ -984,7 +963,7 @@ def _parse_progress_from_lines(lines: List[str], *, mtime: float, live_pid: Opti
                 else:
                     progress_pct = round((cur / tot) * 100.0, 1)
 
-        # Substep: Multi-pass batch processing (e.g. 'Pass 1 [40/80]')
+        # Substep: LiDAR / multi-pass processing (handles 'Pass 1 [80/80]' and 'Pass 2 Ladder Fuels [40/80]')
         m_pass = re.search(r"(Pass\s+\d+(?:\s+[A-Za-z0-9_\-]+){0,3})\s*\[(\d+)/(\d+)\](.*)", ln)
         if m_pass:
             pnum, cur, tot = m_pass.group(1).strip(), int(m_pass.group(2)), int(m_pass.group(3))
@@ -1016,7 +995,7 @@ def _parse_progress_from_lines(lines: List[str], *, mtime: float, live_pid: Opti
             cur, tot = int(m_samp.group(1)), int(m_samp.group(2))
             substep = f"Cycles sample {cur}/{tot}"
 
-        # Substep: Lake / Lean 4 builds `[cur/total] Built ...`
+        # Substep: Lake / Lean 4 PhysProof builds `[18289/18297] Built ...`
         m_lake = re.search(r"\[(\d+)/(\d+)\]\s+(?:Built|Building|Ran)\s+([^\s(]+)", ln)
         if m_lake:
             cur, tot, target = int(m_lake.group(1)), int(m_lake.group(2)), m_lake.group(3)
@@ -1115,10 +1094,10 @@ def _collect_log_runs_local(
                     continue
                 proj_path = Path(proj_entry.path)
                 log_dirs = [
-                    proj_path / "logs",
-                    proj_path / "colab_logs",
-                    proj_path / "outputs" / "colab_logs",
                     proj_path / "data" / "colab_outputs" / "colab_logs",
+                    proj_path / "data" / "colab_outputs" / "colab_3d_logs",
+                    proj_path / "logs",
+                    proj_path / "outputs" / "colab_logs",
                 ]
                 for ld in log_dirs:
                     if ld.is_dir():
@@ -1133,12 +1112,26 @@ def _collect_log_runs_local(
 
     discovered.sort(key=lambda pair: pair[0].stat().st_mtime, reverse=True)
 
-    # Deduplicate by (project, session): prefer newest per-session log
+    # Deduplicate by (host, session): prefer newest per-session log over wrapper logs
     seen_log_sessions: set[str] = set()
     for lf, project in discovered[:24]:
         st = lf.stat()
         stem = lf.stem
+        # Infer session name from filename (e.g., pt-nb07-lidar.log, pt-nb09-optix.log, launch_nb09_clean.log)
         session = stem
+        m_pt = re.search(r"(pt-[a-z0-9\-]+)", stem, re.I)
+        if m_pt:
+            session = m_pt.group(1)
+        elif "nb09" in stem.lower():
+            session = "pt-nb09-optix"
+        elif "nb10" in stem.lower():
+            session = "pt-nb10-3dgs"
+        elif "nb07" in stem.lower():
+            session = "pt-nb07-lidar"
+        elif "nb08" in stem.lower():
+            session = "pt-nb08-ml"
+        elif "phase6" in stem.lower():
+            session = "pt-phase6-master"
 
         s_key = f"{project.lower()}::{session.lower()}"
         if s_key in seen_log_sessions:
@@ -1150,6 +1143,12 @@ def _collect_log_runs_local(
         for proc in active_procs:
             cmd = proc.get("command", "").lower()
             if session.lower() in cmd or stem.lower() in cmd:
+                live_pid = proc.get("pid")
+                break
+            if session == "pt-phase6-master" and "run_phase6_colab_headless.py" in cmd:
+                live_pid = proc.get("pid")
+                break
+            if session == "pt-nb09-optix" and "run_colab_3d_render_headless.py" in cmd and "nb09" in cmd:
                 live_pid = proc.get("pid")
                 break
 
@@ -1242,6 +1241,20 @@ def _collect_colab_history_local(active_procs: List[Dict[str, Any]]) -> Tuple[Li
                 else:
                     txt = str(o.get("text") or "")
                     if txt:
+                        # Unwrap physproof POLL_JSON chunks cleanly!
+                        if "POLL_JSON:" in txt:
+                            m_pj = re.search(r"POLL_JSON:(\{.*\})", txt)
+                            if m_pj:
+                                try:
+                                    pj = json.loads(m_pj.group(1))
+                                    chunk = str(pj.get("chunk") or "")
+                                    if chunk:
+                                        out_texts.append(chunk)
+                                    if pj.get("done"):
+                                        out_texts.append(f"Build completed exit={pj.get('rc')}")
+                                    continue
+                                except Exception:
+                                    pass
                         out_texts.append(txt)
             combined_out = "\n".join(out_texts)
             for ol in combined_out.splitlines()[-25:]:
@@ -1291,7 +1304,7 @@ def _collect_colab_history_local(active_procs: List[Dict[str, Any]]) -> Tuple[Li
             "live": bool(live_pid) or parsed["status"] in ("running", "provisioning"),
             "pid": live_pid,
             "status": parsed["status"],
-            "gpu": parsed["gpu"],
+            "gpu": parsed["gpu"] or ("CPU High-RAM" if session == "physproof" else ""),
             "stage": parsed["stage"],
             "substep": parsed["substep"],
             "progress_pct": parsed["progress_pct"],
@@ -2117,37 +2130,14 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
     return _cache_set(cache_key, snap)
 
 
-def _peer_core_cmd(peer_meta: Dict[str, Any], args: List[str]) -> str:
-    """Build a portable cross-OS Peer Mesh /v1/exec command invoking cloud_hub_core.py."""
-    is_win_target = (peer_meta.get("os") or "").lower() == "windows"
-    plugins_dir = str(peer_meta.get("plugins_dir") or "").rstrip("/\\")
-    if is_win_target:
-        py = str(peer_meta.get("python") or "python").strip('"')
-        def _ps_quote(s: str) -> str:
-            return "'" + s.replace("'", "''") + "'"
-        py_expr = _ps_quote(py) if py != "python" else "python"
-        script_expr = (
-            _ps_quote(rf"{plugins_dir}\colab-cloud-hub\scripts\cloud_hub_core.py")
-            if plugins_dir
-            else '"$env:USERPROFILE\\.gemini\\config\\plugins\\colab-cloud-hub\\scripts\\cloud_hub_core.py"'
-        )
-        arg_str = " ".join(_ps_quote(a) for a in args)
-        return f"& {py_expr} {script_expr} {arg_str}".strip()
-    py = str(peer_meta.get("python") or "python3").strip('"')
-    def _sh_quote(s: str) -> str:
-        return "'" + s.replace("'", "'\"'\"'") + "'"
-    py_expr = _sh_quote(py) if py != "python3" else "python3"
-    script_expr = (
-        _sh_quote(f"{plugins_dir}/colab-cloud-hub/scripts/cloud_hub_core.py")
-        if plugins_dir
-        else '"$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py"'
-    )
-    arg_str = " ".join(_sh_quote(a) for a in args)
-    return f"{py_expr} {script_expr} {arg_str}".strip()
-
-
 def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, self_name: str) -> Dict[str, Any]:
-    cmd = _peer_core_cmd(peer_meta, ["--local-snapshot", "--skip-colab-api"])
+    is_win_target = (peer_meta.get("os") or "").lower() == "windows"
+    if is_win_target:
+        py = r"C:\Users\<user>\AppData\Local\Programs\Python\Python313\python.exe"
+        script = r"C:\Users\<user>\.gemini\config\plugins\colab-cloud-hub\scripts\cloud_hub_core.py"
+        cmd = f'& "{py}" "{script}" --local-snapshot --skip-colab-api'
+    else:
+        cmd = '/opt/homebrew/bin/python3 "$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py" --local-snapshot --skip-colab-api'
     try:
         res = _mesh_http(
             peer_meta,
@@ -2368,31 +2358,11 @@ def _is_safe_log_path(path_str: str) -> bool:
     if not path_str:
         return False
     low = path_str.replace("\\", "/").lower()
-    if "/../" in low or low.startswith("../") or low.endswith("/.."):
-        return False
     allowed_ext = low.endswith((".log", ".jsonl", ".txt", ".md"))
-    markers = [
-        "/.config/colab-cli/",
-        "/.config/colab-cloud-hub/",
-        "/projects/",
-        "/documents/",
-        "/workspace/",
-        "/repos/",
-    ]
-    env_dirs = os.environ.get("COLAB_HUB_SCAN_DIRS", "").strip()
-    if env_dirs:
-        for part in env_dirs.split(os.pathsep):
-            p = os.path.expanduser(part.strip()).replace("\\", "/").rstrip("/").lower()
-            if p:
-                markers.append(p + "/")
-    try:
-        for wd in (load_credits_config().get("watch_dirs") or []):
-            p = os.path.expanduser(str(wd).strip()).replace("\\", "/").rstrip("/").lower()
-            if p:
-                markers.append(p + "/")
-    except Exception:
-        pass
-    allowed_dir = any(marker in low for marker in markers)
+    allowed_dir = any(
+        marker in low
+        for marker in ("/projects/", "/documents/", "/.config/colab-cli/", "/.config/colab-cloud-hub/", "/claude/")
+    )
     forbidden = any(bad in low for bad in ("token", "secret", "credential", ".ssh", "id_ed25519", "password"))
     return allowed_ext and allowed_dir and not forbidden
 
@@ -2422,7 +2392,14 @@ def get_run_log(host: str, path_str: str, lines: int = 120) -> Dict[str, Any]:
     peers, self_name, token = _load_mesh_peers()
     if host not in peers or not token:
         return {"ok": False, "error": f"Peer '{host}' unavailable in Peer Mesh."}
-    cmd = _peer_core_cmd(peers[host], ["--read-log", path_str, "--lines", str(lines)])
+    is_win_target = (peers[host].get("os") or "").lower() == "windows"
+    if is_win_target:
+        py = r"C:\Users\<user>\AppData\Local\Programs\Python\Python313\python.exe"
+        script = r"C:\Users\<user>\.gemini\config\plugins\colab-cloud-hub\scripts\cloud_hub_core.py"
+        cmd = f'& "{py}" "{script}" --read-log "{path_str}" --lines {lines}'
+    else:
+        safe_q = path_str.replace("'", "'\"'\"'")
+        cmd = f"/opt/homebrew/bin/python3 \"$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py\" --read-log '{safe_q}' --lines {lines}"
     try:
         res = _mesh_http(
             peers[host],
@@ -2486,10 +2463,16 @@ def stop_colab_session(
     if target_host not in peers or not token:
         return {"ok": False, "error": f"Peer '{target_host}' unavailable in Peer Mesh."}
 
-    peer_args = ["--stop-session", session]
-    if config_path:
-        peer_args.extend(["--config-path", config_path])
-    cmd = _peer_core_cmd(peers[target_host], peer_args)
+    is_win_target = (peers[target_host].get("os") or "").lower() == "windows"
+    if is_win_target:
+        py = r"C:\Users\<user>\AppData\Local\Programs\Python\Python313\python.exe"
+        script = r"C:\Users\<user>\.gemini\config\plugins\colab-cloud-hub\scripts\cloud_hub_core.py"
+        cfg_arg = f' --config-path "{config_path}"' if config_path else ""
+        cmd = f'& "{py}" "{script}" --stop-session "{session}"{cfg_arg}'
+    else:
+        cfg_q = config_path.replace("'", "'\"'\"'")
+        cfg_arg = f" --config-path '{cfg_q}'" if config_path else ""
+        cmd = f"/opt/homebrew/bin/python3 \"$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py\" --stop-session '{session}'{cfg_arg}"
 
     try:
         res = _mesh_http(

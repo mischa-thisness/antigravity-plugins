@@ -4,10 +4,8 @@ Blocks catastrophic machine-wiping commands, forces explicit confirmation on raw
 and cleanly delegates everything else via {"decision": "allow"} to Antigravity's default policy.
 """
 import json
-import os
 import re
 import sys
-from pathlib import Path
 
 # Ensure UTF-8 I/O on Windows (where stdin/stdout default to cp1252) and POSIX
 try:
@@ -18,53 +16,16 @@ try:
 except Exception:
     pass
 
-
-def _build_dynamic_home_patterns() -> tuple[str, str]:
-    """Build escaped regex fragments protecting the current user's home directory on any OS."""
-    home_str = os.path.expanduser("~")
-    try:
-        home_name = Path.home().name
-    except Exception:
-        home_name = Path(home_str).name if home_str and home_str != "~" else ""
-    parts = [re.escape(p) for p in re.split(r"[\\/]+", home_str.rstrip("\\/")) if p]
-    full_home_re = ""
-    if parts and home_str != "~":
-        prefix = r"[\\/]+" if home_str.startswith(("/", "\\")) else ""
-        full_home_re = prefix + r"[\\/]+".join(parts)
-    escaped_name = re.escape(home_name) if home_name else ""
-    return full_home_re, escaped_name
-
-
-_FULL_HOME_RE, _HOME_USER_RE = _build_dynamic_home_patterns()
-_POSIX_USER_HOME_BRANCH = (
-    rf"|/+(?:Users|home)(?:/+{_HOME_USER_RE})?(?:/+\*?)?"
-    if _HOME_USER_RE
-    else r"|/+(?:Users|home)(?:/+\*?)?"
-)
-_FULL_HOME_POSIX_BRANCH = rf"|{_FULL_HOME_RE}(?:[\\/]+\*?)?" if _FULL_HOME_RE else ""
-_WIN_USERS_BRANCH = (
-    rf"[a-z]:[\\/]+Users(?:[\\/]+{_HOME_USER_RE})?(?:[\\/]+\*?)?|"
-    if _HOME_USER_RE
-    else r"[a-z]:[\\/]+Users(?:[\\/]+\*?)?|"
-)
-_FULL_HOME_WIN_BRANCH = rf"{_FULL_HOME_RE}(?:[\\/]+\*?)?|" if _FULL_HOME_RE else ""
-
-# Critical POSIX targets (root, /Users, /home, current user home, and immediate wildcards)
-_POSIX_CRITICAL_TARGETS = (
-    r"""["']?(?:/+\*?|(?:\~|\$HOME|\$\{HOME\})(?:/+\*?)?"""
-    + _POSIX_USER_HOME_BRANCH
-    + _FULL_HOME_POSIX_BRANCH
-    + r""")["']?(?=\s|$|[;&|\n])"""
-)
+# Critical POSIX targets (root, home, and immediate wildcards)
+_POSIX_CRITICAL_TARGETS = r"""["']?(?:/+\*?|(?:\~|\$HOME|\$\{HOME\})(?:/+\*?)?)["']?(?=\s|$|[;&|\n])"""
 
 # Critical Windows + cross-platform targets for Remove-Item/ri/del/erase/rd/rmdir
 _WIN_CRITICAL_TARGETS = (
     r"""["']?(?:"""
     r"""[a-z]:[\\/]+\*?|"""
     r"""[a-z]:[\\/]+Windows(?:[\\/]+(?:\*|System32|SysWOW64)?)?|"""
-    + _WIN_USERS_BRANCH
-    + _FULL_HOME_WIN_BRANCH
-    + r"""(?:[a-z]:[\\/]+)?Program Files(?: \(x86\))?(?:[\\/]+\*?)?|"""
+    r"""[a-z]:[\\/]+Users(?:[\\/]+Mischa)?(?:[\\/]+\*?)?|"""
+    r"""(?:[a-z]:[\\/]+)?Program Files(?: \(x86\))?(?:[\\/]+\*?)?|"""
     r"""(?:\$env:USERPROFILE|%USERPROFILE%|~|\$HOME|\$\{HOME\})(?:[\\/]+\*?)?|"""
     r"""[\\/]+\*?"""
     r""")["']?(?=\s|$|[;&|\n])"""

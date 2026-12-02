@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """
-Antigravity Peer Mesh MCP Server v2.2.0 + SEP-1865 Mesh Monitor App (cross-platform).
+Antigravity Peer Mesh MCP Server v2.1.0 + SEP-1865 Mesh Monitor App (cross-platform).
 
 Exposes first-class MCP tools & interactive UI for coordinating and observing everything
-running across your Tailscale mesh (macOS <-> Windows <-> Linux <-> Android Mobile Edge Peers).
+running across your Tailscale mesh (mac-host <-> win-host <-> linux-host <-> android-phone).
 Pure Python 3 stdlib — zero external dependencies.
 """
 from __future__ import annotations
 
 import base64
 import concurrent.futures
-import getpass
 import json
 import os
 import platform
@@ -202,7 +201,7 @@ def _rewrite_plugin_for_target(rel_path: str, raw: bytes, target_os: str, target
     is_linux = os_low == "linux"
     is_posix = not is_win
 
-    user = (target_meta.get("user") or getpass.getuser()).strip()
+    user = (target_meta.get("user") or ("Mischa" if is_win else "mischa")).strip()
     if is_win:
         target_py = target_meta.get("python") or rf"C:\Users\{user}\AppData\Local\Programs\Python\Python313\python.exe"
         target_node = target_meta.get("node") or r"C:\Program Files\nodejs\node.exe"
@@ -262,14 +261,10 @@ def _rewrite_plugin_for_target(rel_path: str, raw: bytes, target_os: str, target
             return s.replace("\\", "/")
 
         if is_shell_cmd:
-            m_posix_py = re.match(
-                r'^(?:/usr/bin/python3|/opt/homebrew/bin/python3|/usr/local/bin/python3|python3|python)(?:\s+-X\s+utf8)?\s+(.*)$',
-                s,
-                flags=re.IGNORECASE,
-            )
-            if m_posix_py:
-                rep = f"{win_py_shell} -X utf8 " if is_win else f"{posix_py_shell} "
-                return f"{rep}{m_posix_py.group(1)}"
+            for prefix in ("/usr/bin/python3 ", "/opt/homebrew/bin/python3 ", "/usr/local/bin/python3 ", "python3 "):
+                if prefix in s:
+                    rep = f"{win_py_shell} -X utf8 " if is_win else f"{posix_py_shell} "
+                    return s.replace(prefix, rep)
             if r"\python.exe" in low:
                 rep = f"{win_py_shell} -X utf8 " if is_win else f"{posix_py_shell} "
                 return re.sub(
@@ -306,14 +301,14 @@ def _rewrite_plugin_for_target(rel_path: str, raw: bytes, target_os: str, target
                         script_name = Path(a.replace("\\", "/")).name
                 srv["command"] = "/bin/sh"
                 srv["args"] = ["-c", f'exec "$1/.venv/bin/python" "$1/scripts/{script_name}"', "--", "${PLUGIN_ROOT}"]
-            # google-photos-bridge legacy launch_photos_mcp.sh -> portable .py
-            elif (cmd == "/bin/bash" and any("launch_photos_mcp.sh" in a for a in args)) or cmd.endswith("launch_photos_mcp.sh"):
+            # google-photos-bridge launch_photos_mcp.sh -> .py on Windows
+            elif is_win and ((cmd == "/bin/bash" and any("launch_photos_mcp.sh" in a for a in args)) or cmd.endswith("launch_photos_mcp.sh")):
                 srv["command"] = target_py
-                srv["args"] = (
-                    ["-X", "utf8", "${PLUGIN_ROOT}/scripts/launch_photos_mcp.py"]
-                    if is_win
-                    else ["${PLUGIN_ROOT}/scripts/launch_photos_mcp.py"]
-                )
+                srv["args"] = ["-X", "utf8", "${PLUGIN_ROOT}/scripts/launch_photos_mcp.py"]
+            # google-photos-bridge launch_photos_mcp.py -> .sh on POSIX
+            elif is_posix and any("launch_photos_mcp.py" in a for a in args):
+                srv["command"] = "/bin/bash"
+                srv["args"] = ["${PLUGIN_ROOT}/scripts/launch_photos_mcp.sh"]
             else:
                 if "command" in srv:
                     srv["command"] = _norm_str(cmd, is_shell_cmd=False)
@@ -519,41 +514,8 @@ def _mobile_http_headers(mesh_token: str) -> dict[str, str]:
     return hdrs
 
 
-def _normalize_status_http_telemetry(pay: dict) -> dict:
-    tel: dict = {}
-    bat = pay.get("battery")
-    if isinstance(bat, dict):
-        lvl = bat.get("percentage") if bat.get("percentage") is not None else bat.get("level")
-        if lvl is not None:
-            tel["battery_level"] = int(lvl)
-        plugged = str(bat.get("plugged") or "").upper()
-        tel["plugged"] = plugged or None
-        tel["charging"] = (
-            str(bat.get("status") or "").upper() in ("CHARGING", "FULL")
-            or ("PLUGGED" in plugged and "UNPLUGGED" not in plugged)
-        )
-        if bat.get("temperature") is not None:
-            tel["temp_c"] = round(float(bat["temperature"]), 1)
-    wifi = pay.get("wifi")
-    if isinstance(wifi, dict):
-        if wifi.get("ssid"):
-            tel["wifi_ssid"] = str(wifi["ssid"]).strip('"')
-        if wifi.get("ip"):
-            tel["lan_ip"] = str(wifi["ip"])
-        if wifi.get("rssi") is not None:
-            tel["wifi_rssi"] = wifi["rssi"]
-    if pay.get("ssh_sessions") is not None:
-        tel["ssh_sessions"] = int(pay["ssh_sessions"])
-    if pay.get("model"):
-        tel["model"] = str(pay["model"])
-    if pay.get("android_version"):
-        tel["android_version"] = str(pay["android_version"])
-    if pay.get("uptime_seconds") is not None:
-        tel["uptime_seconds"] = float(pay["uptime_seconds"])
-    return tel
-
-
 def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool = False) -> dict:
+    """Battery-safe cached (60s TTL) lightweight endpoint probe: TCP :8022, HTTP :1821/status|/ping, HTTP :8080/ping."""
     now = time.time()
     with _MOBILE_CACHE_LOCK:
         cached = _MOBILE_EP_CACHE.get(pname)
@@ -588,6 +550,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
 
     def _check_status_http() -> tuple[bool, int | None, str | None, dict | None]:
         hdrs = _mobile_http_headers(mesh_token)
+        # Try authenticated /status first (gives instant battery/wifi telemetry in ~40ms if pixel-status-agent or Tasker supports it)
         for path in ("/status", "/ping"):
             t0 = time.time()
             try:
@@ -601,11 +564,13 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
                     except Exception:
                         parsed = {"raw": raw[:200]}
                     svc = parsed.get("service") if isinstance(parsed, dict) else None
-                    return True, rtt, svc or ("status-http" if path == "/status" else "http-ping"), parsed if (path == "/status" and isinstance(parsed, dict)) else None
+                    return True, rtt, svc or ("status-http" if path == "/status" else "tasker-http"), parsed if (path == "/status" and isinstance(parsed, dict)) else None
             except urllib.error.HTTPError as he:
+                # 401/403/404 still proves listener is up; try /ping on 404
                 if he.code == 404 and path == "/status":
                     continue
                 if he.code in (401, 403):
+                    # Retry with mesh_token directly if tasker_token differed
                     if mesh_token and hdrs.get("Authorization") != f"Bearer {mesh_token}":
                         try:
                             req2 = urllib.request.Request(
@@ -617,7 +582,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
                                 raw2 = resp2.read().decode("utf-8", errors="replace")
                                 rtt2 = int((time.time() - t0) * 1000)
                                 p2 = json.loads(raw2)
-                                return True, rtt2, p2.get("service") or "mobile-status", p2 if path == "/status" else None
+                                return True, rtt2, p2.get("service") or "pixel-mesh-status", p2 if path == "/status" else None
                         except Exception:
                             pass
                     return True, int((time.time() - t0) * 1000), f"auth-required ({he.code})", None
@@ -643,6 +608,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
         result["status_http_ok"], result["status_rtt_ms"], result["status_service"], result["status_payload"] = f_st.result()
         result["portal_ok"] = f_pt.result()
 
+    # If /status returned live telemetry, seed/refresh the telemetry cache too
     st_pay = result.get("status_payload")
     if isinstance(st_pay, dict) and (st_pay.get("battery") or st_pay.get("wifi")):
         with _MOBILE_CACHE_LOCK:
@@ -657,7 +623,44 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
     return result
 
 
+def _normalize_status_http_telemetry(pay: dict) -> dict:
+    tel: dict = {}
+    bat = pay.get("battery")
+    if isinstance(bat, dict):
+        lvl = bat.get("percentage") if bat.get("percentage") is not None else bat.get("level")
+        if lvl is not None:
+            tel["battery_level"] = int(lvl)
+        plugged = str(bat.get("plugged") or "").upper()
+        tel["plugged"] = plugged or None
+        tel["charging"] = (
+            str(bat.get("status") or "").upper() in ("CHARGING", "FULL")
+            or ("PLUGGED" in plugged and "UNPLUGGED" not in plugged)
+        )
+        if bat.get("temperature") is not None:
+            tel["temp_c"] = round(float(bat["temperature"]), 1)
+    wifi = pay.get("wifi")
+    if isinstance(wifi, dict):
+        if wifi.get("ssid"):
+            tel["wifi_ssid"] = str(wifi["ssid"]).strip('"')
+        if wifi.get("ip"):
+            tel["lan_ip"] = str(wifi["ip"])
+        if wifi.get("rssi") is not None:
+            tel["wifi_rssi"] = wifi["rssi"]
+    if pay.get("ssh_sessions") is not None:
+        tel["ssh_sessions"] = int(pay["ssh_sessions"])
+    if pay.get("model"):
+        tel["model"] = str(pay["model"])
+    if pay.get("android_version"):
+        tel["android_version"] = str(pay["android_version"])
+    if pay.get("uptime_seconds") is not None:
+        tel["uptime_seconds"] = float(pay["uptime_seconds"])
+    if isinstance(pay.get("deskbeacon"), dict):
+        tel["deskbeacon"] = pay["deskbeacon"]
+    return tel
+
+
 def _resolve_local_adb_serial_for_peer(meta: dict) -> tuple[str | None, bool]:
+    """Return (serial, is_usb) if the Android peer is reachable on local adb."""
     adb_bin = _resolve_pinned_adb()
     if not adb_bin:
         return None, False
@@ -701,6 +704,7 @@ def _resolve_local_adb_serial_for_peer(meta: dict) -> tuple[str | None, bool]:
 
 
 def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force: bool = True) -> dict:
+    """On-demand deep telemetry probe: HTTP :1821/status -> local ADB dumpsys+DeskBeacon -> Termux SSH fallback."""
     now = time.time()
     with _MOBILE_CACHE_LOCK:
         cached = _MOBILE_TEL_CACHE.get(pname)
@@ -713,6 +717,7 @@ def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force
         tel.update(_normalize_status_http_telemetry(ep["status_payload"]))
         tel["source"] = ep.get("status_service") or "status_http"
 
+    # Enrich with local ADB if attached (gives wakefulness, foreground app, DeskBeacon BLE RSSI & wireless dock)
     adb_bin = _resolve_pinned_adb()
     serial, is_usb = _resolve_local_adb_serial_for_peer(meta)
     if adb_bin and serial:
@@ -720,7 +725,8 @@ def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force
             "echo '===MODEL==='; echo \"$(getprop ro.product.model)|Android $(getprop ro.build.version.release)|SDK $(getprop ro.build.version.sdk)\"; "
             "echo '===BAT==='; dumpsys battery | grep -E 'level:|status:|temperature:|powered:'; "
             "echo '===PWR==='; dumpsys power | grep -m1 'mWakefulness='; "
-            "echo '===FG==='; dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' || true"
+            "echo '===FG==='; dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' || true; "
+            "echo '===DB==='; cat /sdcard/Android/data/us.thisness.deskbeacon/files/status.json 2>/dev/null || true"
         )
         try:
             proc = subprocess.run(
@@ -734,14 +740,16 @@ def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force
                 **_no_window_kwargs(),
             )
             if proc.returncode == 0 and proc.stdout:
+                out = proc.stdout
                 secs: dict[str, str] = {}
                 cur_k = ""
-                for ln in proc.stdout.splitlines():
+                for ln in out.splitlines():
                     if ln.startswith("===") and ln.endswith("==="):
                         cur_k = ln.strip("=")
                         secs[cur_k] = ""
                     elif cur_k:
                         secs[cur_k] += ln + "\n"
+
                 m_line = secs.get("MODEL", "").strip()
                 if m_line and "|" in m_line:
                     parts = [x.strip() for x in m_line.split("|")]
@@ -749,6 +757,7 @@ def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force
                         tel["model"] = parts[0]
                     if len(parts) > 1 and parts[1]:
                         tel["android_version"] = " ".join(parts[1:])
+
                 bat_txt = secs.get("BAT", "")
                 if bat_txt:
                     m_lvl = re.search(r"level:\s*(\d+)", bat_txt)
@@ -757,38 +766,87 @@ def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force
                     m_tmp = re.search(r"temperature:\s*(\d+)", bat_txt)
                     if m_tmp:
                         tel["temp_c"] = round(int(m_tmp.group(1)) / 10.0, 1)
-                    if "Wireless powered: true" in bat_txt:
-                        tel["plugged"], tel["charging"] = "WIRELESS", True
-                    elif "USB powered: true" in bat_txt:
-                        tel["plugged"], tel["charging"] = "USB", True
-                    elif "AC powered: true" in bat_txt:
-                        tel["plugged"], tel["charging"] = "AC", True
+                    wireless_p = "Wireless powered: true" in bat_txt
+                    usb_p = "USB powered: true" in bat_txt
+                    ac_p = "AC powered: true" in bat_txt
+                    if wireless_p:
+                        tel["plugged"] = "WIRELESS"
+                        tel["charging"] = True
+                    elif usb_p:
+                        tel["plugged"] = "USB"
+                        tel["charging"] = True
+                    elif ac_p:
+                        tel["plugged"] = "AC"
+                        tel["charging"] = True
                     else:
                         tel.setdefault("charging", False)
-                m_wk = re.search(r"mWakefulness=(\w+)", secs.get("PWR", ""))
+
+                pwr_txt = secs.get("PWR", "")
+                m_wk = re.search(r"mWakefulness=(\w+)", pwr_txt)
                 if m_wk:
                     tel["wakefulness"] = m_wk.group(1)
-                m_fg = re.search(r"([a-zA-Z0-9_.]+\/[a-zA-Z0-9_.$-]+)", secs.get("FG", ""))
+
+                fg_txt = secs.get("FG", "")
+                m_fg = re.search(r"([a-zA-Z0-9_.]+\/[a-zA-Z0-9_.$-]+)", fg_txt)
                 if m_fg:
                     tel["foreground"] = m_fg.group(1)
+
+                db_txt = secs.get("DB", "").strip()
+                if db_txt.startswith("{"):
+                    try:
+                        db_obj = json.loads(db_txt)
+                        ble_peers = {}
+                        for k, v in db_obj.items():
+                            if isinstance(v, dict) and "ema_rssi" in v:
+                                ble_peers[k] = {
+                                    "proximal": bool(v.get("proximal")),
+                                    "ema_rssi": v.get("ema_rssi"),
+                                }
+                        tel["deskbeacon"] = {
+                            "wireless_docked": bool(db_obj.get("wireless_docked")),
+                            "screen_on": bool(db_obj.get("screen_on")),
+                            "device_unlocked": bool(db_obj.get("device_unlocked")),
+                            "ble": ble_peers,
+                        }
+                    except Exception:
+                        pass
+
                 tel["adb_serial"] = serial
                 tel["adb_transport"] = "usb" if is_usb else "wireless"
                 tel["source"] = (tel.get("source") + "+adb") if tel.get("source") else "adb"
         except Exception:
             pass
 
+    # Fallback to Termux SSH if neither HTTP /status nor ADB returned battery
     if tel.get("battery_level") is None and ep.get("ssh_ok"):
         host, ssh_port, _, _ = _mobile_host_and_ports(meta)
         px_cfg = _load_pixel_cfg()
         user = (meta.get("termux_user") or px_cfg.get("termux_user") or "").strip()
         ssh_target = f"{user}@{host}" if user else (meta.get("ssh") or host)
-        ssh_cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-p", str(ssh_port)]
+        ssh_cmd = [
+            "ssh",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=4",
+            "-p", str(ssh_port),
+        ]
         mesh_key = Path.home() / ".ssh" / "id_ed25519_mesh"
         if mesh_key.exists():
             ssh_cmd.extend(["-i", str(mesh_key)])
-        ssh_cmd.extend([ssh_target, "termux-battery-status 2>/dev/null; echo '---WIFI---'; termux-wifi-connectioninfo 2>/dev/null"])
+        ssh_cmd.extend([
+            ssh_target,
+            "termux-battery-status 2>/dev/null; echo '---WIFI---'; termux-wifi-connectioninfo 2>/dev/null",
+        ])
         try:
-            proc = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+            proc = subprocess.run(
+                ssh_cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=6.0,
+                encoding="utf-8",
+                errors="replace",
+                **_no_window_kwargs(),
+            )
             if proc.returncode == 0 and proc.stdout:
                 parts = proc.stdout.split("---WIFI---")
                 pay: dict = {}
@@ -843,9 +901,13 @@ def _build_mobile_peer_snapshot(
     with _MOBILE_CACHE_LOCK:
         tel = dict((_MOBILE_TEL_CACHE.get(pname) or {}).get("data") or {})
 
+    # Count bidirectional events across desktop peers (without duplicating events in snap["peers"])
     cut_1h = datetime.fromtimestamp(time.time() - 3600, tz=timezone.utc).isoformat()
     cut_24h = datetime.fromtimestamp(time.time() - 86400, tz=timezone.utc).isoformat()
-    inbound_24h = outbound_24h = last_hour = errors_24h = 0
+    inbound_24h = 0
+    outbound_24h = 0
+    last_hour = 0
+    errors_24h = 0
     for dp in desktop_peers.values():
         for ev in dp.get("recent") or []:
             src = (ev.get("source_peer") or "").lower()
@@ -863,7 +925,14 @@ def _build_mobile_peer_snapshot(
                 if ev.get("status") in ("error", "timeout", "killed"):
                     errors_24h += 1
 
-    online = bool(usb_hosts or wireless_adb_hosts or ts_info.get("online") or ep.get("ssh_ok") or ep.get("status_http_ok") or ep.get("portal_ok"))
+    online = bool(
+        usb_hosts
+        or wireless_adb_hosts
+        or ts_info.get("online")
+        or ep.get("ssh_ok")
+        or ep.get("status_http_ok")
+        or ep.get("portal_ok")
+    )
     rtt_ms = ep.get("status_rtt_ms") if ep.get("status_rtt_ms") is not None else ep.get("ssh_rtt_ms")
 
     return {
@@ -929,6 +998,7 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
         if serial:
             cmd.extend(["-s", serial])
         if IS_MACOS:
+            # PG32UCDP 240Hz OLED flicker-free pipeline on macOS
             cmd.extend(["--video-codec=h264", "--hwdec=disabled", "--render-driver=opengl"])
         elif IS_WINDOWS:
             cmd.extend(["--video-codec=av1"])
@@ -946,7 +1016,12 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
         env = os.environ.copy()
         if adb_bin:
             env["ADB"] = adb_bin
-        popen_kw: dict = {"env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        popen_kw: dict = {
+            "env": env,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
         if IS_WINDOWS:
             popen_kw["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
         else:
@@ -957,6 +1032,7 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
     if action == "ping_notify":
         title = (args.get("title") or "Peer Mesh Ping").strip()[:80]
         body = (args.get("body") or f"Ping from {self_name} Mesh Monitor ({datetime.now().strftime('%H:%M:%S')})").strip()[:240]
+        # 1. Try authenticated HTTP :1821/notify first (zero ADB, works over 5G Tailscale WAN)
         if host:
             hdrs = _mobile_http_headers(mesh_token)
             hdrs["Content-Type"] = "application/json; charset=utf-8"
@@ -972,13 +1048,24 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
                         return {"ok": True, "action": action, "transport": "status_http", "status": resp.status, "title": title, "body": body}
                 except Exception:
                     continue
+        # 2. Fallback to local ADB cmd notification post
         adb_bin = _resolve_pinned_adb()
         serial, _ = _resolve_local_adb_serial_for_peer(meta)
         if adb_bin and serial:
             shell_cmd = f"cmd notification post -S bigtext -t {shlex.quote(title)} mesh-monitor {shlex.quote(body)}"
-            proc = subprocess.run([adb_bin, "-s", serial, "shell", shell_cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+            proc = subprocess.run(
+                [adb_bin, "-s", serial, "shell", shell_cmd],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=6.0,
+                encoding="utf-8",
+                errors="replace",
+                **_no_window_kwargs(),
+            )
             if proc.returncode == 0:
                 return {"ok": True, "action": action, "transport": "adb", "serial": serial, "title": title, "body": body}
+        # 3. Fallback to Termux SSH termux-notification
         if host:
             user = (meta.get("termux_user") or px_cfg.get("termux_user") or "").strip()
             ssh_target = f"{user}@{host}" if user else (meta.get("ssh") or host)
@@ -990,15 +1077,69 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
             proc = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
             if proc.returncode == 0:
                 return {"ok": True, "action": action, "transport": "termux_ssh", "title": title, "body": body}
-        return {"ok": False, "action": action, "error": "Unable to deliver notification via HTTP status endpoint, ADB, or Termux SSH"}
+        return {"ok": False, "action": action, "error": "Unable to deliver notification via HTTP :1821, ADB, or Termux SSH"}
 
     if action == "adb_usb_lockdown":
         adb_bin = _resolve_pinned_adb()
         serial, _ = _resolve_local_adb_serial_for_peer(meta)
         if not adb_bin or not serial:
             return {"ok": False, "action": action, "error": "No local ADB connection to lock down"}
-        proc = subprocess.run([adb_bin, "-s", serial, "usb"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+        proc = subprocess.run(
+            [adb_bin, "-s", serial, "usb"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=6.0,
+            encoding="utf-8",
+            errors="replace",
+            **_no_window_kwargs(),
+        )
         return {"ok": proc.returncode == 0, "action": action, "serial": serial, "output": (proc.stdout or proc.stderr or "").strip()}
+
+    if action == "airpods_to_mac":
+        mac_cmd = (
+            '/opt/homebrew/bin/SwitchAudioSource -t input -s "MacBook Pro Microphone" >/dev/null 2>&1; '
+            'MAC=$(/opt/homebrew/bin/blueutil --paired | grep -i "AirPods" | head -n1 | awk -F"address: |," \'{print $2}\'); '
+            'if [ -n "$MAC" ]; then /opt/homebrew/bin/blueutil --connect "$MAC" && echo "Connected $MAC"; else echo "No paired AirPods found"; fi'
+        )
+        if IS_MACOS:
+            proc = subprocess.run(["/bin/bash", "-lc", mac_cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=12.0)
+            return {"ok": proc.returncode == 0, "action": action, "host": self_name, "output": (proc.stdout or proc.stderr or "").strip()}
+        # Delegate to darwin peer over Peer Mesh
+        darwin_peers = [(n, m) for n, m in _daemon_peers(cfg) if (m.get("os") or "").lower() == "darwin"]
+        if not darwin_peers:
+            return {"ok": False, "action": action, "error": "No macOS peer configured in peers.json"}
+        dname, dmeta = darwin_peers[0]
+        res = _http_call(
+            dmeta,
+            mesh_token,
+            "POST",
+            "/v1/exec",
+            payload={"command": mac_cmd, "timeout": 15},
+            timeout=20,
+            base_url_override=_peer_base_url(cfg, dname, dmeta),
+            self_name=self_name,
+            client="mesh-monitor",
+            reason="airpods_to_mac",
+        )
+        return {"ok": bool(res.get("ok")), "action": action, "delegated_to": dname, "output": (res.get("stdout") or res.get("stderr") or "").strip()}
+
+    if action == "airpods_to_pixel":
+        if not host:
+            return {"ok": False, "action": action, "error": "No host configured for Android peer"}
+        hdrs = _mobile_http_headers(mesh_token)
+        hdrs["Content-Type"] = "application/json; charset=utf-8"
+        try:
+            req = urllib.request.Request(
+                f"http://{host}:{status_port}/airpods",
+                data=json.dumps({"action": "connect"}).encode("utf-8"),
+                headers=hdrs,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                return {"ok": True, "action": action, "status": resp.status, "output": resp.read().decode("utf-8", errors="replace")[:300]}
+        except Exception as exc:
+            return {"ok": False, "action": action, "error": f"Tasker HTTP :1821 /airpods unavailable ({exc})"}
 
     if action in ("sleep_screen", "wake_screen"):
         adb_bin = _resolve_pinned_adb()
@@ -1006,10 +1147,91 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
         if not adb_bin or not serial:
             return {"ok": False, "action": action, "error": "No local ADB connection"}
         kc = "223" if action == "sleep_screen" else "224"
-        proc = subprocess.run([adb_bin, "-s", serial, "shell", "input", "keyevent", kc], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5.0, encoding="utf-8", errors="replace", **_no_window_kwargs())
+        proc = subprocess.run(
+            [adb_bin, "-s", serial, "shell", "input", "keyevent", kc],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            encoding="utf-8",
+            errors="replace",
+            **_no_window_kwargs(),
+        )
         return {"ok": proc.returncode == 0, "action": action, "serial": serial}
 
     raise ValueError(f"Unsupported mobile action '{action}'")
+
+
+def _run_peer_displays(cfg: dict, token: str, self_name: str, args: dict) -> dict:
+    """Turn off or wake desktop mesh displays while keeping machines awake (remote-first anti-race order)."""
+    action = (args.get("action") or "off").strip().lower()
+    target = (args.get("target") or "all").strip().lower()
+    keep_awake = bool(args.get("keep_awake", True))
+    mute = bool(args.get("mute", False))
+    dry_run = bool(args.get("dry_run", False))
+
+    desktop = _daemon_peers(cfg)
+    if target not in ("all", "both"):
+        pname, pmeta = _resolve_peer(cfg, target)
+        if (pmeta.get("os") or "").lower() == "android":
+            raise ValueError("peer_displays only targets desktop peers; use peer_mobile_action for Android screens")
+        targets = [(pname, pmeta)]
+    else:
+        # Remote peers first, self last (prevents PG32UCDP auto-input-switch wake race)
+        targets = [x for x in desktop if x[0] != self_name] + [x for x in desktop if x[0] == self_name]
+
+    def _cmd_for_os(os_name: str) -> str:
+        low = (os_name or "").lower()
+        if low == "windows":
+            if action == "wake":
+                return r'& "$env:USERPROFILE\.local\bin\display-off.exe" --wake'
+            if action == "status":
+                return r'& "$env:USERPROFILE\.local\bin\display-off.exe" --status'
+            flags = ["--delay"]
+            if keep_awake:
+                flags.append("--keep-awake")
+            if dry_run:
+                flags.append("--dry-run")
+            return r'& "$env:USERPROFILE\.local\bin\display-off.exe" ' + " ".join(flags)
+        # macOS / Linux
+        if action == "wake":
+            return "~/.local/bin/display-off-kbd --wake 2>/dev/null || caffeinate -u -t 2"
+        if action == "status":
+            return "~/.local/bin/display-off-kbd --status 2>/dev/null || echo ok"
+        flags = ["--no-legion", "--delay", "250", "--json"]
+        if keep_awake:
+            flags.append("--keep-awake")
+        if not mute:
+            flags.append("--no-mute")
+        if dry_run:
+            flags.append("--dry-run")
+        return "~/.local/bin/desk-off " + " ".join(flags)
+
+    results = {}
+    for pname, meta in targets:
+        cmd = _cmd_for_os(meta.get("os") or "")
+        try:
+            res = _http_call(
+                meta,
+                token,
+                "POST",
+                "/v1/exec",
+                payload={"command": cmd, "timeout": 20},
+                timeout=25,
+                base_url_override=_peer_base_url(cfg, pname, meta),
+                self_name=self_name,
+                client="desk-off",
+                reason=f"peer_displays:{action}",
+            )
+            results[pname] = {
+                "ok": bool(res.get("ok")),
+                "returncode": res.get("returncode"),
+                "stdout": (res.get("stdout") or "").strip()[:500],
+                "stderr": (res.get("stderr") or "").strip()[:300],
+            }
+        except Exception as exc:
+            results[pname] = {"ok": False, "error": str(exc)}
+    return {"ok": any(r.get("ok") for r in results.values()), "action": action, "target": target, "keep_awake": keep_awake, "results": results}
 
 
 def _fetch_peer_snapshot(
@@ -1100,6 +1322,7 @@ def _fetch_peer_snapshot(
             "inbox": inbox_msgs,
         }
     except Exception as exc:
+        # Check if legacy v1.0 daemon is running (/v1/status works, /v1/activity 404s)
         if "HTTP 404" in str(exc):
             try:
                 st = _http_call(
@@ -1170,6 +1393,7 @@ def build_monitor_snapshot(
     if target and target not in ("all", "both"):
         pname, meta = _resolve_peer(cfg, target)
         if (meta.get("os") or "").lower() == "android":
+            # Keep desktop_list so mobile peer gets aggregated USB links & bidirectional activity
             selected_desktop = desktop_list
             selected_mobile = [(pname, meta)]
         else:
@@ -1242,6 +1466,7 @@ def build_monitor_snapshot(
                         "inbox": [],
                     }
 
+    # Order: self desktop first, other desktop peers alphabetical, then mobile edge peers alphabetical
     ordered: dict[str, dict] = {}
     if self_name in desktop_data:
         ordered[self_name] = desktop_data[self_name]
@@ -1270,8 +1495,9 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "description": "Optional peer filter: 'all' (default), 'mac-workstation', 'win-workstation', or 'linux-server'."},
+                "target": {"type": "string", "description": "Optional peer filter: 'all' (default), or any configured peer name (desktop or Android mobile peer)."},
                 "limit": {"type": "integer", "description": "Max recent events per peer (default 60)."},
+                "force_mobile": {"type": "boolean", "description": "Bypass 60s endpoint cache for mobile edge peers (default false)."},
             },
         },
         "_meta": {
@@ -1290,9 +1516,9 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "peer": {"type": "string", "description": "Target peer ('mac-workstation', 'win-workstation', 'linux-server', or 'all'). Defaults to local host."},
+                "peer": {"type": "string", "description": "Target peer ('win-host', 'mac-host', 'linux-host', or 'all'). Defaults to local host."},
                 "limit": {"type": "integer", "description": "Max recent events to return (default 30)."},
-                "category": {"type": "string", "description": "Optional category filter: agent-exec, agent-ask, plugin-sync, utility, cortex-sync, file-io, handoff, health."},
+                "category": {"type": "string", "description": "Optional category filter: agent-exec, agent-ask, plugin-sync, display-desk, cortex-sync, file-io, handoff, health."},
                 "hide_noise": {"type": "boolean", "description": "Hide background cortex-sync & health checks (default false)."},
                 "include_ssh": {"type": "boolean", "description": "Include live SSH sessions and recent OpenSSH peer logins (default true)."},
             },
@@ -1305,7 +1531,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "peer": {"type": "string", "description": "Target peer where the job is running (e.g. 'mac-workstation', 'win-workstation', 'linux-server')."},
+                "peer": {"type": "string", "description": "Target peer where the job is running (e.g. 'win-host', 'mac-host', 'linux-host')."},
                 "job_id": {"type": "string", "description": "Active job ID (e.g. 'job-a1b2c3d4e5')."},
             },
             "required": ["peer", "job_id"],
@@ -1332,11 +1558,11 @@ TOOLS = [
     },
     {
         "name": "peer_status",
-        "description": "Fetch live health, OS, agy version, runtimes, plugins count, active jobs, and project paths from a peer Antigravity machine (e.g. 'mac-workstation', 'win-workstation', or 'linux-server').",
+        "description": "Fetch live health, OS, agy version, runtimes, plugins count, active jobs, and project paths from a peer Antigravity machine (e.g. 'win-host', 'mac-host', or 'linux-host').",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "peer": {"type": "string", "description": "Target peer name (e.g. 'mac-workstation', 'win-workstation', 'linux-server')."},
+                "peer": {"type": "string", "description": "Target peer name (e.g. 'win-host', 'mac-host', 'linux-host')."},
             },
             "required": ["peer"],
         },
@@ -1348,7 +1574,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "peer": {"type": "string", "description": "Target peer name (e.g. 'mac-workstation', 'win-workstation', 'linux-server')."},
+                "peer": {"type": "string", "description": "Target peer name (e.g. 'win-host', 'mac-host', 'linux-host')."},
                 "prompt": {"type": "string", "description": "Task or question for the peer Antigravity agent."},
                 "cwd": {"type": "string", "description": "Optional working directory path on the peer machine."},
                 "conversation_id": {"type": "string", "description": "Optional conversation ID to resume a multi-turn coordination thread."},
@@ -1435,7 +1661,7 @@ TOOLS = [
             "properties": {
                 "peer": {"type": "string", "description": "Target peer name."},
                 "action": {"type": "string", "enum": ["post", "list"], "description": "Post a new handoff note or list recent notes."},
-                "project": {"type": "string", "description": "Project tag (e.g. frontend, backend, infra, mesh)."},
+                "project": {"type": "string", "description": "Project tag (e.g. PhysProof, ClaudeUsageWin, mesh)."},
                 "title": {"type": "string", "description": "Short note title (for action=post)."},
                 "body": {"type": "string", "description": "Handoff details (for action=post)."},
                 "conversation_id": {"type": "string", "description": "Optional related conversation ID."},
@@ -1445,8 +1671,23 @@ TOOLS = [
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
+        "name": "peer_displays",
+        "description": "Turn off or wake desktop mesh displays while keeping machines awake (OS system-awake assertions, audio unmuted by default), or inspect guard status.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["off", "wake", "status"], "description": "Display action (default 'off')."},
+                "target": {"type": "string", "description": "Mesh target: 'all' (default, remote-first), or a desktop peer name."},
+                "keep_awake": {"type": "boolean", "description": "Keep machines awake while displays stay off (default true)."},
+                "mute": {"type": "boolean", "description": "Also mute desk audio when turning off displays (default false)."},
+                "dry_run": {"type": "boolean", "description": "Dry-run check without sleeping displays (default false)."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
         "name": "peer_mobile_probe",
-        "description": "Run an on-demand battery-safe deep telemetry probe on an Android mobile edge peer configured in peers.json (checks Tailscale, USB/wireless ADB, SSH :8022, HTTP :1821 /status, Portal :8080, battery %, Wi-Fi SSID, wakefulness, and foreground app).",
+        "description": "Run an on-demand battery-safe deep telemetry probe on an Android mobile edge peer (e.g. android-phone): checks Tailscale, USB/wireless ADB, SSH :8022, HTTP :1821 /status, Portal :8080, battery %, charging/dock state, Wi-Fi SSID, wakefulness, foreground app, and DeskBeacon BLE proximity.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1458,14 +1699,14 @@ TOOLS = [
     },
     {
         "name": "peer_mobile_action",
-        "description": "Execute a quick Mesh Monitor action for an Android mobile edge peer: flex_display, full_mirror, ping_notify, adb_usb_lockdown, sleep_screen, or wake_screen.",
+        "description": "Execute a quick Mesh Monitor action for an Android mobile edge peer (e.g. android-phone): flex_display, full_mirror, ping_notify, adb_usb_lockdown, airpods_to_mac, airpods_to_pixel, sleep_screen, or wake_screen.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "peer": {"type": "string", "description": "Android peer name from peers.json (defaults to first configured Android peer)."},
                 "action": {
                     "type": "string",
-                    "enum": ["flex_display", "full_mirror", "ping_notify", "adb_usb_lockdown", "sleep_screen", "wake_screen"],
+                    "enum": ["flex_display", "full_mirror", "ping_notify", "adb_usb_lockdown", "airpods_to_mac", "airpods_to_pixel", "sleep_screen", "wake_screen"],
                     "description": "Quick mobile action to run.",
                 },
                 "title": {"type": "string", "description": "Optional notification title for ping_notify."},
@@ -1591,12 +1832,19 @@ def handle_tool(name: str, args: dict) -> dict:
             "structuredContent": snap,
         }
 
+    if name == "peer_displays":
+        res = _run_peer_displays(cfg, token, self_name, args)
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
+
     if name == "peer_mobile_probe":
         mobiles = _mobile_peers(cfg)
         if not mobiles:
             raise ValueError("No Android mobile peer configured in ~/.config/antigravity-mesh/peers.json")
         req_peer = (args.get("peer") or "").strip()
-        pname, meta = _resolve_peer(cfg, req_peer) if req_peer else mobiles[0]
+        if req_peer:
+            pname, meta = _resolve_peer(cfg, req_peer)
+        else:
+            pname, meta = mobiles[0]
         force = bool(args.get("force", True))
         tel = _deep_probe_mobile(cfg, token, pname, meta, force=force)
         snap = build_monitor_snapshot(cfg, token, target="all", limit=60, include_ssh=True, force_mobile=False)
@@ -1610,7 +1858,10 @@ def handle_tool(name: str, args: dict) -> dict:
         if not mobiles:
             raise ValueError("No Android mobile peer configured in ~/.config/antigravity-mesh/peers.json")
         req_peer = (args.get("peer") or "").strip()
-        pname, meta = _resolve_peer(cfg, req_peer) if req_peer else mobiles[0]
+        if req_peer:
+            pname, meta = _resolve_peer(cfg, req_peer)
+        else:
+            pname, meta = mobiles[0]
         res = _run_mobile_action(cfg, token, self_name, pname, meta, args)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
 

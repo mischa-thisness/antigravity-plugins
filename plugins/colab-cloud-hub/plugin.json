@@ -2,17 +2,17 @@
   "name": "colab-cloud-hub",
   "displayName": "Colab & GCloud Mission Control",
   "version": "1.1.0",
-  "description": "Real-time Google Colab and Google Cloud (gcloud) live feed, project run progress tracker, remote log tail viewer, and unified Colab Compute Units + GCloud credit treasury across local and Peer Mesh workstations.",
+  "description": "Real-time Google Colab and Google Cloud (gcloud) live feed, project run progress tracker, remote log tail viewer, and unified Colab Compute Units + GCloud credit treasury across win-host and mac-host.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Colab & GCloud Mission Control dashboard to watch active runs live",
     "Show my combined Google Colab Compute Units and GCloud credit balance with GPU runway",
-    "Check progress on all active Colab and GCloud runs across all configured hosts",
-    "Set my monthly Google Cloud credit to $100 and sync across all mesh peers"
+    "Check progress on all active Colab and GCloud runs across mac-host and win-host",
+    "Set my monthly Google Cloud credit to $100 and sync across both machines"
   ],
-  "license": "MIT",
   "author": {
     "name": "Mischa (mischa-thisness)",
     "url": "https://github.com/mischa-thisness/antigravity-plugins"
-  }
+  },
+  "license": "MIT"
 }

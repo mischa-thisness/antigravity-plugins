@@ -2,17 +2,17 @@
   "name": "peer-mesh",
   "displayName": "Antigravity Peer Mesh & Live Monitor",
   "version": "2.2.0",
-  "description": "Bidirectional Tailscale HTTPS + SSH peer bridge and live Mesh Monitor UI across desktop workstations (macOS, Windows, Linux) and Android Mobile Edge Peers, featuring live job streaming, SSH tracking, bidirectional mobile-bridge audit aggregation, and battery-safe mobile telemetry/quick controls.",
+  "description": "Bidirectional Tailscale HTTPS + SSH peer bridge and live Mesh Monitor UI across desktop peers (macOS, Windows, Linux) and Android Mobile Edge Peers (e.g. Pixel), featuring live job streaming, SSH tracking, bidirectional pixel-bridge audit aggregation, battery-safe mobile telemetry/quick controls, and mesh display guards.",
   "suggestedPrompts": [
     "Open the Mesh Monitor to see what peers are running across the mesh",
     "Check live mesh activity and recent commands across all peers",
     "Check status of all Antigravity mesh peers",
-    "Sync a portable plugin across my macOS, Windows, and Linux mesh peers"
+    "Sync a portable plugin across mac-host, win-host, and linux-host"
   ],
-  "license": "MIT",
   "author": {
     "name": "Mischa (mischa-thisness)",
     "url": "https://github.com/mischa-thisness/antigravity-plugins"
   },
-  "logo": "assets/logo.svg"
+  "logo": "assets/logo.svg",
+  "license": "MIT"
 }

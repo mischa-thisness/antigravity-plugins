@@ -1,15 +1,5 @@
-# Grok Bot <-> Antigravity Sovereign Bridge Operating Rules
-
-- **Dual-Brain Routing Doctrine**:
-  - **Grok Bot** is the fast front-desk UI & 24/7 cloud teammate (quick Q&A, snappy mobile/desktop chat, voice notes, social/web checks, always-on cloud browser/cron routines).
-  - **Antigravity** is the sovereign deep-compute engine (subscription-backed multi-agent `/deep-research`, heavy coding/builds, custom skills, local plugins, and multi-machine Peer Mesh).
-- **Pushing Results Back to Grok Bot**:
-  - Prefer `grokbot_send_webhook` (`Authorization: Bearer` for Cursor/Grok Bot `crsr_...` routines or Standard Webhooks HMAC-SHA256 for `whsec_...` routines) for autonomous background notifications (finished Deep Research reports, long build results, alerts) so results arrive in Grok Bot desktop & mobile without GUI focus hijacking.
-  - Use `grokbot_open_chat` (`grokbot://app/v1/prompt`) only when continuing a short follow-up interactively in Grok Bot's compose box (<= 990 chars; never auto-sends).
-  - Use `grokbot_cli` (`grokbotagent-cli`) when programmatic `ask`/`send`/`wait`/`team`/`inbox` orchestration of Grok Bot agents is needed.
-- **Remote MCP Ingress Priority**:
-  - **Primary (First Choice)**: Direct Tailscale Funnel (`primary_funnel_url` in `~/.config/antigravity-bridge/config.json`) — lowest latency, skips extra proxy hops, Mullvad-VPN-compatible.
-  - **Secondary (Optional Custom Domain)**: Cloudflare Worker `agy-mcp-proxy` (`secondary_custom_url` in `~/.config/antigravity-bridge/config.json`).
-- **Security Hygiene**:
-  - Never print, echo, or commit `~/.config/antigravity-bridge/token`, `~/.config/antigravity-bridge/webhook_secrets.json`, webhook keys, or API keys.
-  - Keep `antigravity-mcp` bound strictly to `127.0.0.1:18791` with constant-time Bearer token auth, and keep Peer Mesh `:8443` strictly tailnet-only.
+# Grok Bot <-> Antigravity Bridge Rules
+- **Routing**: Grok Bot = fast UI, mobile/voice, outbound phone calls, 24/7 cloud routines; Antigravity = deep compute, `/deep-research`, heavy builds, Peer Mesh.
+- **Push Back**: Prefer `grokbot_send_webhook` (`crsr_...` Bearer / `whsec_...` HMAC) for background notifications without stealing focus; use `grokbot_open_chat` (`grokbot://`, <=990 chars, no auto-send) for interactive follow-ups; use `grokbot_cli` (`grokbotagent-cli`) for programmatic orchestration.
+- **Remote Ingress**: Primary = direct Tailscale Funnel (`primary_funnel_url`); secondary = Cloudflare Worker `agy-mcp-proxy` (`secondary_custom_url` in `~/.config/antigravity-bridge/config.json`).
+- **Hygiene**: Never expose `token`, `webhook_secrets.json`, or keys. Keep `antigravity-mcp` bound to `127.0.0.1:18791` (Bearer auth) and Peer Mesh `:8443` tailnet-only.

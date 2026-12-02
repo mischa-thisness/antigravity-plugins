@@ -10,9 +10,9 @@ description: >-
 # Sovereign Agent Toolchain Bootstrap (`/bootstrap-stack`)
 
 1. **Non-Destructive Audit First**:
-   - **macOS**: Run a single read-only check across `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, and `PATH` for `brew`, `uv`, `node`, `npm`, `npx`, `gh`, `agy`, `rg`, `fd`, `jq`, `ffmpeg`, `python3`, `sqlite3`, and `git`.
-   - **Windows**: Run a single read-only PowerShell `Get-Command` audit across `PATH`, `%LOCALAPPDATA%\agy\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`, and `%USERPROFILE%\.local\bin` for `winget`, `uv`, `node`, `npm`, `npx`, `gh`, `agy`, `rg`, `fd`, `jq`, `ffmpeg`, `python`, `sqlite3`, and `git`.
-   - **Linux**: Run a single read-only shell `command -v` audit across `/usr/bin`, `/usr/local/bin`, `~/.local/bin`, and `PATH` for `pacman`/`paru`/`yay` (or `apt`), `uv`, `node`, `npm`, `npx`, `gh`, `agy`, `rg`, `fd`, `jq`, `ffmpeg`, `python3`, `sqlite3`, `git`, `notify-send`, and `tailscale`.
+   - **macOS (`mac-host`)**: Run a single read-only check across `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, and `PATH` for `brew`, `uv`, `node`, `npm`, `npx`, `gh`, `agy`, `rg`, `fd`, `jq`, `ffmpeg`, `python3`, `sqlite3`, and `git`.
+   - **Windows (`win-host`)**: Run a single read-only PowerShell `Get-Command` audit across `PATH`, `%LOCALAPPDATA%\agy\bin`, `%LOCALAPPDATA%\Microsoft\WinGet\Links`, and `%USERPROFILE%\.local\bin` for `winget`, `uv`, `node`, `npm`, `npx`, `gh`, `agy`, `rg`, `fd`, `jq`, `ffmpeg`, `python`, `sqlite3`, and `git`.
+   - **Linux (`linux-host`)**: Run a single read-only shell `command -v` audit across `/usr/bin`, `/usr/local/bin`, `~/.local/bin`, and `PATH` for `pacman`/`paru`/`yay` (or `apt`), `uv`, `node`, `npm`, `npx`, `gh`, `agy`, `rg`, `fd`, `jq`, `ffmpeg`, `python3`, `sqlite3`, `git`, `notify-send`, and `tailscale`.
 2. **Present Clear Status Matrix**:
    - Show what is already installed vs. missing, and explain concretely what each missing binary unlocks for Antigravity (e.g., `npx`/`uvx` unlocks 1,000+ community MCP servers; `gh` unlocks autonomous PR/CI triage; `agy` unlocks terminal headless & `--remote-control` daemon; `notify-send` unlocks desktop alerts on Linux).
 3. **Explicit User Confirmation Before Installing**:

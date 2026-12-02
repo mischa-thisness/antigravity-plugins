@@ -1,0 +1,2457 @@
+#!/usr/bin/env python3
+"""
+Life OS Money Manager & Plaid Financial Engine (v1.0.0).
+
+100% Cross-Platform (macOS + Windows, Python 3.9+ stdlib only, zero external pip deps):
+- Secure local secret store at ~/.config/life-os/plaid_secrets.json (0600/ACL-restricted, NEVER in life_os.db or git)
+  with optional best-effort 1Password `Bot` vault backup/restore.
+- Full Plaid API client (Production / Trial 10-Item cap protection & Sandbox):
+  - /institutions/search (free pre-flight check, 0 Trial items used)
+  - /link/token/create (smart multi-product presets + Update Mode re-auth without burning slots)
+  - /item/public_token/exchange, /item/get, /item/remove
+  - /accounts/balance/get, /accounts/get
+  - /transactions/sync (cursor-based incremental with mutation retry), /transactions/refresh, /transactions/recurring/get
+  - /investments/holdings/get, /investments/transactions/get (24-month paginated), /investments/refresh
+  - /liabilities/get (credit card APRs, due dates, min payments, loans)
+  - /sandbox/public_token/create (for instant Sandbox verification)
+- Optional live market quotes enrichment (Yahoo Finance chart JSON, stdlib urllib, zero API key) for intraday P&L.
+- Smart CSV importer (Robinhood, Chime, Venmo, PayPal, generic) & Manual accounts/budgets + Google Wallet email signals.
+- All non-secret financial data stored in `life_os.db` (`fin_*` tables) for Mac <-> Windows CRDT sync & FTS5 search.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import socket
+import sqlite3
+import ssl
+import stat
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+if hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
+IS_WIN = sys.platform == "win32"
+NO_WIN = 0x08000000 if IS_WIN else 0
+
+PLAID_API_VERSION = "2020-09-14"
+PLAID_HOSTS = {
+    "production": "https://production.plaid.com",
+    "sandbox": "https://sandbox.plaid.com",
+    "development": "https://development.plaid.com",
+}
+TRIAL_ITEM_CAP = 10
+
+SECRETS_DIR = Path(os.environ.get("LIFE_OS_CONFIG_DIR") or (Path.home() / ".config" / "life-os"))
+SECRETS_FILE = SECRETS_DIR / "plaid_secrets.json"
+
+CRYPTO_TICKERS = {
+    "BTC", "ETH", "SOL", "DOGE", "LTC", "BCH", "ETC", "AVAX", "LINK", "UNI",
+    "XLM", "XRP", "ADA", "SHIB", "PEPE", "MATIC", "POL", "DOT", "ATOM", "AAVE",
+    "COMP", "XTZ", "USDC", "USDT", "SUI", "BONK", "WIF", "ARB", "OP",
+}
+
+PRESET_SPECS: Dict[str, Dict[str, Any]] = {
+    "robinhood_investing": {
+        "label": "Robinhood / Brokerage (Investing + Cash + Card)",
+        "products": ["investments"],
+        "optional_products": ["transactions", "liabilities"],
+        "days_requested": 730,
+    },
+    "bank_wallet_card": {
+        "label": "Bank, Neobank, Wallet & Credit Card (Chime, Venmo, PayPal, RH Banking)",
+        "products": ["transactions"],
+        "optional_products": ["investments", "liabilities"],
+        "days_requested": 730,
+    },
+    "investments_only": {
+        "label": "Brokerage Investments Only",
+        "products": ["investments"],
+        "optional_products": [],
+        "days_requested": 730,
+    },
+    "transactions_only": {
+        "label": "Checking / Savings / Wallet Transactions Only",
+        "products": ["transactions"],
+        "optional_products": [],
+        "days_requested": 730,
+    },
+    "liabilities_card": {
+        "label": "Credit Card & Loans (Liabilities + Transactions)",
+        "products": ["liabilities"],
+        "optional_products": ["transactions"],
+        "days_requested": 730,
+    },
+    "all_products": {
+        "label": "Universal Auto-Detect (Transactions + Optional Investments & Liabilities)",
+        "products": ["transactions"],
+        "optional_products": ["investments", "liabilities"],
+        "days_requested": 730,
+    },
+}
+
+
+def _host_label() -> str:
+    raw = socket.gethostname().split(".")[0].lower()
+    if "legion" in raw:
+        return "win-host"
+    if "mac-host" in raw or "macbook" in raw or sys.platform == "darwin":
+        return "mac-host"
+    return raw
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def local_today_iso() -> str:
+    return datetime.now().astimezone().strftime("%Y-%m-%d")
+
+
+def mask_secret(val: str) -> str:
+    s = (val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return "••••"
+    return f"{s[:4]}••••{s[-4:]}"
+
+
+def _safe_float(v: Any, default: Optional[float] = None) -> Optional[float]:
+    if v is None or v == "":
+        return default
+    try:
+        if isinstance(v, str):
+            cleaned = v.strip().replace("$", "").replace(",", "").replace("+", "")
+            if cleaned.startswith("(") and cleaned.endswith(")"):
+                cleaned = "-" + cleaned[1:-1]
+            return float(cleaned)
+        return float(v)
+    except Exception:
+        return default
+
+
+# ==============================================================================
+# 1. SQLite Schema (Zero Secrets in DB — Safe for Mac <-> Windows CRDT Sync)
+# ==============================================================================
+
+
+def ensure_finance_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS fin_items (
+            item_id TEXT PRIMARY KEY,
+            env TEXT NOT NULL DEFAULT 'production',
+            institution_id TEXT NOT NULL DEFAULT '',
+            institution_name TEXT NOT NULL DEFAULT '',
+            institution_color TEXT NOT NULL DEFAULT '',
+            products_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'active',
+            error_code TEXT NOT NULL DEFAULT '',
+            error_message TEXT NOT NULL DEFAULT '',
+            tx_cursor TEXT NOT NULL DEFAULT '',
+            last_sync_at TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS fin_accounts (
+            account_id TEXT PRIMARY KEY,
+            item_id TEXT NOT NULL DEFAULT '',
+            institution_name TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
+            official_name TEXT NOT NULL DEFAULT '',
+            mask TEXT NOT NULL DEFAULT '',
+            type TEXT NOT NULL DEFAULT 'depository',
+            subtype TEXT NOT NULL DEFAULT '',
+            current_balance REAL NOT NULL DEFAULT 0.0,
+            available_balance REAL DEFAULT NULL,
+            credit_limit REAL DEFAULT NULL,
+            iso_currency TEXT NOT NULL DEFAULT 'USD',
+            apr_pct REAL DEFAULT NULL,
+            min_payment REAL DEFAULT NULL,
+            next_due_date TEXT NOT NULL DEFAULT '',
+            last_statement_balance REAL DEFAULT NULL,
+            is_manual INTEGER NOT NULL DEFAULT 0,
+            is_hidden INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_fin_accounts_item ON fin_accounts(item_id, type);
+
+        CREATE TABLE IF NOT EXISTS fin_transactions (
+            transaction_id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL,
+            item_id TEXT NOT NULL DEFAULT '',
+            date TEXT NOT NULL,
+            authorized_date TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL,
+            merchant_name TEXT NOT NULL DEFAULT '',
+            amount REAL NOT NULL DEFAULT 0.0,
+            iso_currency TEXT NOT NULL DEFAULT 'USD',
+            category_primary TEXT NOT NULL DEFAULT 'UNCATEGORIZED',
+            category_detailed TEXT NOT NULL DEFAULT '',
+            user_category TEXT NOT NULL DEFAULT '',
+            pending INTEGER NOT NULL DEFAULT 0,
+            payment_channel TEXT NOT NULL DEFAULT '',
+            location_city TEXT NOT NULL DEFAULT '',
+            location_region TEXT NOT NULL DEFAULT '',
+            logo_url TEXT NOT NULL DEFAULT '',
+            is_transfer INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'plaid',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_fin_tx_date ON fin_transactions(date DESC, account_id);
+        CREATE INDEX IF NOT EXISTS idx_fin_tx_acct ON fin_transactions(account_id, date DESC);
+        CREATE INDEX IF NOT EXISTS idx_fin_tx_cat ON fin_transactions(category_primary, date DESC);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS fin_transactions_fts USING fts5(
+            transaction_id, name, merchant_name, category_primary, user_category, notes,
+            content='fin_transactions', content_rowid='rowid'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS fin_tx_ai AFTER INSERT ON fin_transactions BEGIN
+            INSERT INTO fin_transactions_fts(rowid, transaction_id, name, merchant_name, category_primary, user_category, notes)
+            VALUES (new.rowid, new.transaction_id, new.name, new.merchant_name, new.category_primary, new.user_category, new.notes);
+        END;
+        CREATE TRIGGER IF NOT EXISTS fin_tx_ad AFTER DELETE ON fin_transactions BEGIN
+            INSERT INTO fin_transactions_fts(fin_transactions_fts, rowid, transaction_id, name, merchant_name, category_primary, user_category, notes)
+            VALUES ('delete', old.rowid, old.transaction_id, old.name, old.merchant_name, old.category_primary, old.user_category, old.notes);
+        END;
+        CREATE TRIGGER IF NOT EXISTS fin_tx_au AFTER UPDATE ON fin_transactions BEGIN
+            INSERT INTO fin_transactions_fts(fin_transactions_fts, rowid, transaction_id, name, merchant_name, category_primary, user_category, notes)
+            VALUES ('delete', old.rowid, old.transaction_id, old.name, old.merchant_name, old.category_primary, old.user_category, old.notes);
+            INSERT INTO fin_transactions_fts(rowid, transaction_id, name, merchant_name, category_primary, user_category, notes)
+            VALUES (new.rowid, new.transaction_id, new.name, new.merchant_name, new.category_primary, new.user_category, new.notes);
+        END;
+
+        CREATE TABLE IF NOT EXISTS fin_securities (
+            security_id TEXT PRIMARY KEY,
+            ticker TEXT NOT NULL DEFAULT '',
+            name TEXT NOT NULL DEFAULT '',
+            sec_type TEXT NOT NULL DEFAULT '',
+            subtype TEXT NOT NULL DEFAULT '',
+            sector TEXT NOT NULL DEFAULT '',
+            industry TEXT NOT NULL DEFAULT '',
+            close_price REAL DEFAULT NULL,
+            close_price_as_of TEXT NOT NULL DEFAULT '',
+            live_price REAL DEFAULT NULL,
+            live_change_pct REAL DEFAULT NULL,
+            live_updated_at TEXT NOT NULL DEFAULT '',
+            iso_currency TEXT NOT NULL DEFAULT 'USD',
+            option_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS fin_holdings (
+            holding_key TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL,
+            item_id TEXT NOT NULL DEFAULT '',
+            security_id TEXT NOT NULL,
+            quantity REAL NOT NULL DEFAULT 0.0,
+            institution_price REAL NOT NULL DEFAULT 0.0,
+            institution_value REAL NOT NULL DEFAULT 0.0,
+            cost_basis REAL DEFAULT NULL,
+            vested_quantity REAL DEFAULT NULL,
+            vested_value REAL DEFAULT NULL,
+            institution_price_as_of TEXT NOT NULL DEFAULT '',
+            iso_currency TEXT NOT NULL DEFAULT 'USD',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_fin_holdings_acct ON fin_holdings(account_id);
+
+        CREATE TABLE IF NOT EXISTS fin_investment_txns (
+            inv_tx_id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL,
+            item_id TEXT NOT NULL DEFAULT '',
+            security_id TEXT NOT NULL DEFAULT '',
+            date TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            tx_type TEXT NOT NULL DEFAULT '',
+            subtype TEXT NOT NULL DEFAULT '',
+            quantity REAL NOT NULL DEFAULT 0.0,
+            price REAL NOT NULL DEFAULT 0.0,
+            fees REAL NOT NULL DEFAULT 0.0,
+            amount REAL NOT NULL DEFAULT 0.0,
+            iso_currency TEXT NOT NULL DEFAULT 'USD',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_fin_inv_tx_date ON fin_investment_txns(date DESC, account_id);
+
+        CREATE TABLE IF NOT EXISTS fin_recurring (
+            stream_id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL DEFAULT '',
+            item_id TEXT NOT NULL DEFAULT '',
+            direction TEXT NOT NULL DEFAULT 'outflow',
+            merchant_name TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT '',
+            frequency TEXT NOT NULL DEFAULT 'MONTHLY',
+            average_amount REAL NOT NULL DEFAULT 0.0,
+            last_amount REAL NOT NULL DEFAULT 0.0,
+            last_date TEXT NOT NULL DEFAULT '',
+            next_expected_date TEXT NOT NULL DEFAULT '',
+            is_active INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'MATURE',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS fin_net_worth_snapshots (
+            snap_date TEXT PRIMARY KEY,
+            cash_usd REAL NOT NULL DEFAULT 0.0,
+            investments_usd REAL NOT NULL DEFAULT 0.0,
+            credit_debt_usd REAL NOT NULL DEFAULT 0.0,
+            loan_debt_usd REAL NOT NULL DEFAULT 0.0,
+            other_assets_usd REAL NOT NULL DEFAULT 0.0,
+            net_worth_usd REAL NOT NULL DEFAULT 0.0,
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS fin_budgets (
+            category TEXT PRIMARY KEY,
+            monthly_limit_usd REAL NOT NULL DEFAULT 0.0,
+            notes TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+            entity_type TEXT NOT NULL,
+            entity_key TEXT NOT NULL,
+            deleted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            PRIMARY KEY(entity_type, entity_key)
+        );
+        """
+    )
+    # Non-breaking column additions for account renaming & recurring muting
+    try:
+        acols = {r[1] for r in conn.execute("PRAGMA table_info(fin_accounts)").fetchall()}
+        if acols and "custom_name" not in acols:
+            conn.execute("ALTER TABLE fin_accounts ADD COLUMN custom_name TEXT NOT NULL DEFAULT ''")
+        rcols = {r[1] for r in conn.execute("PRAGMA table_info(fin_recurring)").fetchall()}
+        if rcols and "is_muted" not in rcols:
+            conn.execute("ALTER TABLE fin_recurring ADD COLUMN is_muted INTEGER NOT NULL DEFAULT 0")
+    except Exception:
+        pass
+    conn.commit()
+
+
+def record_tombstone(conn: sqlite3.Connection, entity_type: str, entity_key: str) -> None:
+    if not entity_type or not entity_key:
+        return
+    try:
+        conn.execute(
+            "INSERT INTO sync_tombstones(entity_type, entity_key, deleted_at) VALUES(?, ?, ?) "
+            "ON CONFLICT(entity_type, entity_key) DO UPDATE SET deleted_at=excluded.deleted_at",
+            (entity_type, entity_key, utc_now_iso()),
+        )
+    except Exception:
+        pass
+
+
+def clean_account_display(inst: str, name: str, custom_name: str = "", mask: str = "") -> str:
+    """Return a clean human-friendly account label without duplicated institution or mask."""
+    if (custom_name or "").strip():
+        return custom_name.strip()
+    n = (name or "Account").strip()
+    i = (inst or "").strip()
+    if mask:
+        # Remove trailing **7197 or ••7197 already baked into Plaid name
+        n = re.sub(rf"\s*(\*\*|••|x+)?{re.escape(mask)}\s*$", "", n, flags=re.I).strip()
+    if i and n.lower().startswith(i.lower() + " ") and len(n) > len(i) + 2:
+        n = n[len(i):].strip()
+    return n or name or "Account"
+
+
+# ==============================================================================
+# 2. Local Restricted Secrets Store (+ Optional 1Password Bot Vault Sync)
+# ==============================================================================
+
+
+def _restrict_file_permissions(path: Path) -> None:
+    try:
+        if not IS_WIN:
+            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+        else:
+            user = os.environ.get("USERNAME") or ""
+            if user:
+                subprocess.run(
+                    ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=5,
+                    creationflags=NO_WIN,
+                )
+    except Exception:
+        pass
+
+
+def load_secrets() -> Dict[str, Any]:
+    data: Dict[str, Any] = {
+        "env": "production",
+        "client_id": "",
+        "production_secret": "",
+        "sandbox_secret": "",
+        "development_secret": "",
+        "redirect_uri": "",
+        "trial_items_created": 0,
+        "items": {},
+    }
+    if SECRETS_FILE.exists():
+        try:
+            raw = json.loads(SECRETS_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data.update(raw)
+                if not isinstance(data.get("items"), dict):
+                    data["items"] = {}
+        except Exception:
+            pass
+
+    # Env var fallbacks (non-destructive)
+    if not data["client_id"] and os.environ.get("PLAID_CLIENT_ID"):
+        data["client_id"] = os.environ["PLAID_CLIENT_ID"].strip()
+    if not data["production_secret"] and (os.environ.get("PLAID_PRODUCTION_SECRET") or os.environ.get("PLAID_SECRET")):
+        data["production_secret"] = (os.environ.get("PLAID_PRODUCTION_SECRET") or os.environ.get("PLAID_SECRET") or "").strip()
+    if not data["sandbox_secret"] and os.environ.get("PLAID_SANDBOX_SECRET"):
+        data["sandbox_secret"] = os.environ["PLAID_SANDBOX_SECRET"].strip()
+    if os.environ.get("PLAID_ENV") in PLAID_HOSTS and not SECRETS_FILE.exists():
+        data["env"] = os.environ["PLAID_ENV"]
+    return data
+
+
+def save_secrets(data: Dict[str, Any]) -> None:
+    SECRETS_DIR.mkdir(parents=True, exist_ok=True)
+    if not IS_WIN:
+        try:
+            os.chmod(SECRETS_DIR, stat.S_IRWXU)
+        except Exception:
+            pass
+    tmp = SECRETS_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    _restrict_file_permissions(tmp)
+    tmp.replace(SECRETS_FILE)
+    _restrict_file_permissions(SECRETS_FILE)
+
+
+def get_active_secret(cfg: Dict[str, Any], env: Optional[str] = None) -> Tuple[str, str, str]:
+    target_env = (env or cfg.get("env") or "production").strip().lower()
+    if target_env not in PLAID_HOSTS:
+        target_env = "production"
+    cid = (cfg.get("client_id") or "").strip()
+    sec = (cfg.get(f"{target_env}_secret") or "").strip()
+    return target_env, cid, sec
+
+
+def get_public_config_status(conn: Optional[sqlite3.Connection] = None) -> Dict[str, Any]:
+    cfg = load_secrets()
+    env, cid, sec = get_active_secret(cfg)
+    prod_items_in_secrets = sum(
+        1 for it in (cfg.get("items") or {}).values()
+        if isinstance(it, dict) and (it.get("env") or "production") == "production"
+    )
+    trial_used = max(int(cfg.get("trial_items_created") or 0), prod_items_in_secrets)
+    last_sync_at = ""
+    if conn is not None:
+        row = conn.execute("SELECT MAX(last_sync_at) AS ts FROM fin_items WHERE last_sync_at != ''").fetchone()
+        if row and row["ts"]:
+            last_sync_at = row["ts"]
+    return {
+        "configured": bool(cid and sec),
+        "env": env,
+        "client_id_masked": mask_secret(cid),
+        "has_client_id": bool(cid),
+        "has_production_secret": bool(cfg.get("production_secret")),
+        "has_sandbox_secret": bool(cfg.get("sandbox_secret")),
+        "redirect_uri": cfg.get("redirect_uri") or "",
+        "trial_slots_used": trial_used,
+        "trial_slots_cap": TRIAL_ITEM_CAP,
+        "trial_slots_remaining": max(0, TRIAL_ITEM_CAP - trial_used),
+        "secrets_path": str(SECRETS_FILE),
+        "last_sync_at": last_sync_at,
+    }
+
+
+def backup_plaid_keys_to_1password(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Best-effort backup of Plaid API keys to 1Password Bot vault (`Life OS Plaid`). Never prints secrets."""
+    cid = (cfg.get("client_id") or "").strip()
+    psec = (cfg.get("production_secret") or "").strip()
+    ssec = (cfg.get("sandbox_secret") or "").strip()
+    if not cid:
+        return {"ok": False, "error": "client_id missing"}
+    try:
+        op_env = os.environ.copy()
+        if IS_WIN and not op_env.get("OP_SERVICE_ACCOUNT_TOKEN"):
+            # Read User env var if inherited process lacked it
+            p_env = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", "[Environment]::GetEnvironmentVariable('OP_SERVICE_ACCOUNT_TOKEN','User')"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=5, creationflags=NO_WIN,
+            )
+            tok = (p_env.stdout or "").strip()
+            if tok:
+                op_env["OP_SERVICE_ACCOUNT_TOKEN"] = tok
+
+        def run_op(cmd_str: str, stdin_text: Optional[str] = None) -> subprocess.CompletedProcess:
+            if IS_WIN and stdin_text is None:
+                return subprocess.run(
+                    ["cmd", "/c", f"{cmd_str} < NUL"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True, text=True, env=op_env, timeout=15, creationflags=NO_WIN,
+                )
+            parts = cmd_str.split()
+            return subprocess.run(
+                parts, input=stdin_text, capture_output=True, text=True, env=op_env, timeout=15, creationflags=NO_WIN,
+            )
+
+        check = run_op('op item get "Life OS Plaid" --vault Bot --format json')
+        if check.returncode == 0:
+            # Update existing fields via JSON stdin? Use op item edit with stdin or safe temp file
+            fields = [f"username={cid}"]
+            if psec:
+                fields.append(f"credential={psec}")
+            if ssec:
+                fields.append(f"sandbox_secret[password]={ssec}")
+            tpl_res = subprocess.run(
+                ["op", "item", "edit", "Life OS Plaid", "--vault", "Bot"] + fields,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, env=op_env, timeout=15, creationflags=NO_WIN,
+            )
+            if tpl_res.returncode == 0:
+                return {"ok": True, "action": "updated", "item": "op://Bot/Life OS Plaid"}
+            return {"ok": False, "error": (tpl_res.stderr or tpl_res.stdout or "op edit failed")[:220]}
+
+        tpl = {
+            "title": "Life OS Plaid",
+            "category": "API_CREDENTIAL",
+            "tags": ["life-os", "plaid", "finance"],
+            "fields": [
+                {"id": "username", "label": "client_id", "type": "STRING", "value": cid},
+                {"id": "credential", "label": "production_secret", "type": "CONCEALED", "value": psec},
+                {"id": "sandbox_secret", "label": "sandbox_secret", "type": "CONCEALED", "value": ssec},
+                {"id": "hostname", "label": "dashboard", "type": "URL", "value": "https://dashboard.plaid.com"},
+            ],
+        }
+        cr = subprocess.run(
+            ["op", "item", "create", "--vault", "Bot", "-"],
+            input=json.dumps(tpl), capture_output=True, text=True, env=op_env, timeout=15, creationflags=NO_WIN,
+        )
+        if cr.returncode == 0:
+            return {"ok": True, "action": "created", "item": "op://Bot/Life OS Plaid"}
+        return {"ok": False, "error": (cr.stderr or cr.stdout or "op create failed")[:220]}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:220]}
+
+
+# ==============================================================================
+# 3. Plaid REST API Client (Stdlib urllib only)
+# ==============================================================================
+
+
+class PlaidAPIError(RuntimeError):
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_type: str = "",
+        error_code: str = "",
+        display_message: str = "",
+        request_id: str = "",
+        http_status: int = 0,
+    ) -> None:
+        super().__init__(message)
+        self.error_type = error_type
+        self.error_code = error_code
+        self.display_message = display_message
+        self.request_id = request_id
+        self.http_status = http_status
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "error": str(self),
+            "error_type": self.error_type,
+            "error_code": self.error_code,
+            "display_message": self.display_message,
+            "request_id": self.request_id,
+            "http_status": self.http_status,
+        }
+
+
+class PlaidClient:
+    def __init__(self, client_id: str, secret: str, env: str = "production") -> None:
+        self.client_id = (client_id or "").strip()
+        self.secret = (secret or "").strip()
+        self.env = (env or "production").strip().lower()
+        if self.env not in PLAID_HOSTS:
+            raise ValueError(f"Unsupported Plaid env: {self.env}")
+        if not self.client_id or not self.secret:
+            raise ValueError(f"Plaid client_id and {self.env} secret are required. Configure them first.")
+        self.base_url = PLAID_HOSTS[self.env]
+        self._ssl_ctx = ssl.create_default_context()
+
+    def post(self, path: str, payload: Dict[str, Any], timeout: int = 35) -> Dict[str, Any]:
+        body = dict(payload)
+        body["client_id"] = self.client_id
+        body["secret"] = self.secret
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=json.dumps(body).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "Plaid-Version": PLAID_API_VERSION,
+                "User-Agent": "LifeOS-Finance/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=self._ssl_ctx) as resp:
+                return json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as he:
+            raw = he.read().decode("utf-8", errors="replace")
+            try:
+                err = json.loads(raw)
+            except Exception:
+                err = {"error_message": raw[:400]}
+            raise PlaidAPIError(
+                err.get("error_message") or f"Plaid HTTP {he.code}",
+                error_type=err.get("error_type") or "",
+                error_code=err.get("error_code") or "",
+                display_message=err.get("display_message") or "",
+                request_id=err.get("request_id") or "",
+                http_status=he.code,
+            ) from he
+        except urllib.error.URLError as ue:
+            raise PlaidAPIError(f"Network error contacting Plaid ({self.env}): {ue.reason}") from ue
+
+    def validate_credentials(self) -> Dict[str, Any]:
+        """Free zero-item check via /institutions/get count=1."""
+        res = self.post("/institutions/get", {"count": 1, "offset": 0, "country_codes": ["US"]})
+        return {
+            "ok": True,
+            "env": self.env,
+            "total_us_institutions": res.get("total", 0),
+            "request_id": res.get("request_id", ""),
+        }
+
+    def search_institutions(self, query: str, products: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        payload: Dict[str, Any] = {
+            "query": query.strip(),
+            "country_codes": ["US"],
+            "options": {"include_optional_metadata": True},
+        }
+        if products:
+            payload["products"] = products
+        res = self.post("/institutions/search", payload)
+        out: List[Dict[str, Any]] = []
+        for inst in res.get("institutions") or []:
+            out.append({
+                "institution_id": inst.get("institution_id", ""),
+                "name": inst.get("name", ""),
+                "url": inst.get("url") or "",
+                "oauth": bool(inst.get("oauth")),
+                "products": inst.get("products") or [],
+                "primary_color": inst.get("primary_color") or "",
+                "routing_numbers": (inst.get("routing_numbers") or [])[:4],
+            })
+        return out
+
+    def get_institution(self, institution_id: str) -> Dict[str, Any]:
+        if not institution_id:
+            return {}
+        try:
+            res = self.post(
+                "/institutions/get_by_id",
+                {"institution_id": institution_id, "country_codes": ["US"], "options": {"include_optional_metadata": True}},
+            )
+            return res.get("institution") or {}
+        except Exception:
+            return {}
+
+    def create_link_token(
+        self,
+        *,
+        client_user_id: str = "mischa-life-os",
+        preset: str = "bank_wallet_card",
+        access_token: str = "",
+        redirect_uri: str = "",
+        additional_products: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {
+            "user": {"client_user_id": client_user_id},
+            "client_name": "Life OS Money Manager",
+            "country_codes": ["US"],
+            "language": "en",
+        }
+        r_uri = (redirect_uri or "").strip()
+        if r_uri:
+            if self.env == "production" and not r_uri.startswith("https://"):
+                # Never send http:// redirect_uri to Production — Plaid rejects it; popup OAuth works without it.
+                r_uri = ""
+            if r_uri:
+                payload["redirect_uri"] = r_uri
+
+        if access_token:
+            # Update mode: re-auth or add products WITHOUT burning a Trial Item slot!
+            payload["access_token"] = access_token
+            payload["update"] = {"account_selection_enabled": True}
+            if additional_products:
+                payload["additional_consented_products"] = additional_products
+            return self.post("/link/token/create", payload)
+
+        spec = PRESET_SPECS.get(preset) or PRESET_SPECS["bank_wallet_card"]
+        products = list(spec["products"])
+        opt_products = [p for p in (spec.get("optional_products") or []) if p not in products]
+        payload["products"] = products
+        if opt_products:
+            payload["optional_products"] = opt_products
+        if "transactions" in products or "transactions" in opt_products:
+            payload["transactions"] = {"days_requested": int(spec.get("days_requested") or 730)}
+
+        try:
+            return self.post("/link/token/create", payload)
+        except PlaidAPIError as exc:
+            # Graceful fallback if Trial plan / team doesn't have one of the optional products enabled
+            if exc.error_code in ("INVALID_PRODUCT", "UNAUTHORIZED_ENVIRONMENT", "INVALID_FIELD") and "optional_products" in payload:
+                payload.pop("optional_products", None)
+                if "transactions" not in products:
+                    payload.pop("transactions", None)
+                return self.post("/link/token/create", payload)
+            raise
+
+    def exchange_public_token(self, public_token: str) -> Dict[str, Any]:
+        return self.post("/item/public_token/exchange", {"public_token": public_token})
+
+    def get_item(self, access_token: str) -> Dict[str, Any]:
+        return self.post("/item/get", {"access_token": access_token})
+
+    def remove_item(self, access_token: str) -> Dict[str, Any]:
+        return self.post("/item/remove", {"access_token": access_token})
+
+    def get_accounts_balance(self, access_token: str) -> Dict[str, Any]:
+        try:
+            return self.post("/accounts/balance/get", {"access_token": access_token}, timeout=45)
+        except PlaidAPIError as exc:
+            if exc.error_code in ("RATE_LIMIT_EXCEEDED", "INSTITUTION_NOT_RESPONDING"):
+                return self.post("/accounts/get", {"access_token": access_token}, timeout=35)
+            raise
+
+    def sync_transactions_all(self, access_token: str, cursor: str = "") -> Dict[str, Any]:
+        orig_cursor = cursor or ""
+        cur = orig_cursor
+        added: List[Dict[str, Any]] = []
+        modified: List[Dict[str, Any]] = []
+        removed: List[Dict[str, Any]] = []
+        accounts: List[Dict[str, Any]] = []
+        retries = 0
+        pages = 0
+        while True:
+            pages += 1
+            if pages > 40:
+                break
+            req_body: Dict[str, Any] = {
+                "access_token": access_token,
+                "count": 500,
+                "options": {"include_personal_finance_category": True},
+            }
+            if cur:
+                req_body["cursor"] = cur
+            try:
+                res = self.post("/transactions/sync", req_body, timeout=45)
+            except PlaidAPIError as exc:
+                if exc.error_code == "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" and retries < 2:
+                    retries += 1
+                    cur = orig_cursor
+                    added, modified, removed = [], [], []
+                    continue
+                raise
+            added.extend(res.get("added") or [])
+            modified.extend(res.get("modified") or [])
+            removed.extend(res.get("removed") or [])
+            if res.get("accounts"):
+                accounts = res["accounts"]
+            cur = res.get("next_cursor") or cur
+            if not res.get("has_more"):
+                break
+        return {"added": added, "modified": modified, "removed": removed, "next_cursor": cur, "accounts": accounts}
+
+    def get_recurring_transactions(self, access_token: str) -> Dict[str, Any]:
+        return self.post("/transactions/recurring/get", {"access_token": access_token}, timeout=40)
+
+    def get_investments_holdings(self, access_token: str) -> Dict[str, Any]:
+        return self.post("/investments/holdings/get", {"access_token": access_token}, timeout=45)
+
+    def get_investments_transactions_all(
+        self, access_token: str, start_date: str, end_date: str
+    ) -> Dict[str, Any]:
+        all_txns: List[Dict[str, Any]] = []
+        sec_map: Dict[str, Dict[str, Any]] = {}
+        accounts: List[Dict[str, Any]] = []
+        offset = 0
+        for _ in range(25):
+            res = self.post(
+                "/investments/transactions/get",
+                {
+                    "access_token": access_token,
+                    "start_date": start_date,
+                    "end_date": end_date,
+                    "options": {"count": 500, "offset": offset},
+                },
+                timeout=45,
+            )
+            batch = res.get("investment_transactions") or []
+            all_txns.extend(batch)
+            for s in res.get("securities") or []:
+                if s.get("security_id"):
+                    sec_map[s["security_id"]] = s
+            if res.get("accounts"):
+                accounts = res["accounts"]
+            total = int(res.get("total_investment_transactions") or len(all_txns))
+            offset += len(batch)
+            if not batch or offset >= total:
+                break
+        return {"investment_transactions": all_txns, "securities": list(sec_map.values()), "accounts": accounts}
+
+    def get_liabilities(self, access_token: str) -> Dict[str, Any]:
+        return self.post("/liabilities/get", {"access_token": access_token}, timeout=40)
+
+    def refresh_investments(self, access_token: str) -> Dict[str, Any]:
+        return self.post("/investments/refresh", {"access_token": access_token}, timeout=35)
+
+    def refresh_transactions(self, access_token: str) -> Dict[str, Any]:
+        return self.post("/transactions/refresh", {"access_token": access_token}, timeout=35)
+
+    def sandbox_create_public_token(
+        self, institution_id: str = "ins_109508", initial_products: Optional[List[str]] = None
+    ) -> str:
+        if self.env != "sandbox":
+            raise ValueError("sandbox_create_public_token only works in sandbox env")
+        res = self.post(
+            "/sandbox/public_token/create",
+            {
+                "institution_id": institution_id,
+                "initial_products": initial_products or ["transactions", "investments", "liabilities"],
+            },
+        )
+        return res["public_token"]
+
+
+def get_client(env: Optional[str] = None) -> PlaidClient:
+    cfg = load_secrets()
+    active_env, cid, sec = get_active_secret(cfg, env=env)
+    return PlaidClient(cid, sec, env=active_env)
+
+
+# ==============================================================================
+# 4. Configuration, Token Exchange, & Live Sync Into life_os.db
+# ==============================================================================
+
+
+def configure_plaid(
+    *,
+    client_id: str = "",
+    production_secret: str = "",
+    sandbox_secret: str = "",
+    env: str = "",
+    redirect_uri: Optional[str] = None,
+    validate: bool = True,
+    backup_1password: bool = False,
+) -> Dict[str, Any]:
+    cfg = load_secrets()
+    if client_id.strip():
+        cfg["client_id"] = client_id.strip()
+    if production_secret.strip():
+        cfg["production_secret"] = production_secret.strip()
+    if sandbox_secret.strip():
+        cfg["sandbox_secret"] = sandbox_secret.strip()
+    if env.strip().lower() in PLAID_HOSTS:
+        cfg["env"] = env.strip().lower()
+    if redirect_uri is not None:
+        cfg["redirect_uri"] = redirect_uri.strip()
+    save_secrets(cfg)
+
+    out: Dict[str, Any] = {"ok": True, "config": get_public_config_status()}
+    if validate and out["config"]["configured"]:
+        try:
+            client = get_client()
+            out["validation"] = client.validate_credentials()
+        except Exception as exc:
+            out["ok"] = False
+            out["validation"] = {"ok": False, "error": str(exc)}
+    if backup_1password:
+        out["onepassword_backup"] = backup_plaid_keys_to_1password(cfg)
+    return out
+
+
+def register_linked_item(
+    conn: sqlite3.Connection,
+    *,
+    public_token: str,
+    env: Optional[str] = None,
+    institution_id: str = "",
+    institution_name: str = "",
+    auto_sync: bool = True,
+) -> Dict[str, Any]:
+    """Exchange public_token -> access_token, store token ONLY in plaid_secrets.json, sync into life_os.db."""
+    ensure_finance_schema(conn)
+    cfg = load_secrets()
+    target_env, cid, sec = get_active_secret(cfg, env=env)
+    client = PlaidClient(cid, sec, env=target_env)
+    ex = client.exchange_public_token(public_token)
+    access_token = ex["access_token"]
+    item_id = ex["item_id"]
+
+    # Fetch institution metadata if missing
+    inst_color = ""
+    products: List[str] = []
+    try:
+        it_info = client.get_item(access_token).get("item") or {}
+        if not institution_id:
+            institution_id = it_info.get("institution_id") or ""
+        products = list(set((it_info.get("billed_products") or []) + (it_info.get("available_products") or []) + (it_info.get("consented_products") or [])))
+    except Exception:
+        pass
+    if institution_id:
+        inst = client.get_institution(institution_id)
+        if not institution_name:
+            institution_name = inst.get("name") or institution_id
+        inst_color = inst.get("primary_color") or ""
+
+    now = utc_now_iso()
+    is_new_prod = target_env == "production" and item_id not in (cfg.get("items") or {})
+    cfg.setdefault("items", {})[item_id] = {
+        "access_token": access_token,
+        "env": target_env,
+        "institution_id": institution_id,
+        "institution_name": institution_name or "Connected Institution",
+        "added_at": now,
+    }
+    if is_new_prod:
+        cfg["trial_items_created"] = int(cfg.get("trial_items_created") or 0) + 1
+    save_secrets(cfg)
+
+    conn.execute(
+        """
+        INSERT INTO fin_items(item_id, env, institution_id, institution_name, institution_color,
+                              products_json, status, error_code, error_message, created_at, updated_at)
+        VALUES(?, ?, ?, ?, ?, ?, 'active', '', '', ?, ?)
+        ON CONFLICT(item_id) DO UPDATE SET
+            env=excluded.env, institution_id=excluded.institution_id,
+            institution_name=CASE WHEN excluded.institution_name != '' THEN excluded.institution_name ELSE fin_items.institution_name END,
+            institution_color=CASE WHEN excluded.institution_color != '' THEN excluded.institution_color ELSE fin_items.institution_color END,
+            products_json=excluded.products_json, status='active', error_code='', error_message='',
+            updated_at=excluded.updated_at
+        """,
+        (item_id, target_env, institution_id, institution_name or "Connected Institution", inst_color, json.dumps(sorted(products)), now, now),
+    )
+    conn.commit()
+
+    sync_res = sync_item(conn, item_id) if auto_sync else {"skipped": True}
+    return {
+        "ok": True,
+        "item_id": item_id,
+        "env": target_env,
+        "institution_id": institution_id,
+        "institution_name": institution_name or "Connected Institution",
+        "products": sorted(products),
+        "sync": sync_res,
+        "config": get_public_config_status(conn),
+    }
+
+
+def _upsert_accounts(
+    conn: sqlite3.Connection,
+    item_id: str,
+    institution_name: str,
+    accounts: List[Dict[str, Any]],
+) -> int:
+    now = utc_now_iso()
+    n = 0
+    for a in accounts:
+        aid = a.get("account_id")
+        if not aid:
+            continue
+        bal = a.get("balances") or {}
+        cur = _safe_float(bal.get("current"), 0.0) or 0.0
+        avail = _safe_float(bal.get("available"), None)
+        lim = _safe_float(bal.get("limit"), None)
+        iso = bal.get("iso_currency_code") or bal.get("unofficial_currency_code") or "USD"
+        conn.execute(
+            """
+            INSERT INTO fin_accounts(
+                account_id, item_id, institution_name, name, official_name, mask,
+                type, subtype, current_balance, available_balance, credit_limit,
+                iso_currency, is_manual, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            ON CONFLICT(account_id) DO UPDATE SET
+                item_id=excluded.item_id,
+                institution_name=CASE WHEN excluded.institution_name != '' THEN excluded.institution_name ELSE fin_accounts.institution_name END,
+                name=excluded.name, official_name=excluded.official_name, mask=excluded.mask,
+                type=excluded.type, subtype=excluded.subtype,
+                current_balance=excluded.current_balance,
+                available_balance=excluded.available_balance,
+                credit_limit=excluded.credit_limit,
+                iso_currency=excluded.iso_currency,
+                updated_at=excluded.updated_at
+            """,
+            (
+                aid, item_id, institution_name, a.get("name") or "Account",
+                a.get("official_name") or "", a.get("mask") or "",
+                (a.get("type") or "depository").lower(), (a.get("subtype") or "").lower(),
+                cur, avail, lim, iso, now,
+            ),
+        )
+        n += 1
+    return n
+
+
+def _is_transfer_category(cat_primary: str, cat_detailed: str, name: str) -> int:
+    cp = (cat_primary or "").upper()
+    cd = (cat_detailed or "").upper()
+    if cp in ("TRANSFER_IN", "TRANSFER_OUT", "LOAN_PAYMENTS") or "CREDIT_CARD_PAYMENT" in cd or "ACCOUNT_TRANSFER" in cd:
+        return 1
+    low = (name or "").lower()
+    if any(k in low for k in ("autopay payment", "credit card payment", "internal transfer", "instant transfer")):
+        return 1
+    return 0
+
+
+_AI_CLOUD_RE = re.compile(
+    r"\b(anthropic|claude|openai|chatgpt|xai|grok|cloudflare|cursor|google one|"
+    r"github|vercel|fastmail|1password|raycast|mullvad|tailscale|obscura)\b",
+    re.I,
+)
+
+
+def _auto_category_override(cat_primary: str, name: str, merchant: str) -> str:
+    if (cat_primary or "").upper() in ("TRANSFER_IN", "TRANSFER_OUT", "INCOME"):
+        return cat_primary.upper()
+    if _AI_CLOUD_RE.search(f"{name} {merchant}"):
+        return "SOFTWARE_AND_AI"
+    return (cat_primary or "UNCATEGORIZED").upper()
+
+
+def _upsert_plaid_transactions(
+    conn: sqlite3.Connection,
+    item_id: str,
+    txns: List[Dict[str, Any]],
+) -> int:
+    now = utc_now_iso()
+    count = 0
+    for t in txns:
+        tid = t.get("transaction_id")
+        aid = t.get("account_id")
+        if not tid or not aid:
+            continue
+        # Normalize sign: negative = outflow/spend, positive = inflow/income (Plaid raw is opposite!)
+        raw_amt = _safe_float(t.get("amount"), 0.0) or 0.0
+        signed_amt = round(-raw_amt, 2)
+        pfc = t.get("personal_finance_category") or {}
+        cat_p = (pfc.get("primary") or ((t.get("category") or ["UNCATEGORIZED"])[0] if t.get("category") else "UNCATEGORIZED")).upper()
+        cat_d = (pfc.get("detailed") or "").upper()
+        loc = t.get("location") or {}
+        merchant = t.get("merchant_name") or ""
+        if not merchant and t.get("counterparties"):
+            merchant = (t["counterparties"][0] or {}).get("name") or ""
+        name = t.get("name") or merchant or "Transaction"
+        cat_p = _auto_category_override(cat_p, name, merchant)
+        is_xfer = _is_transfer_category(cat_p, cat_d, name)
+        conn.execute(
+            """
+            INSERT INTO fin_transactions(
+                transaction_id, account_id, item_id, date, authorized_date, name, merchant_name,
+                amount, iso_currency, category_primary, category_detailed, pending,
+                payment_channel, location_city, location_region, logo_url, is_transfer, source, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plaid', ?)
+            ON CONFLICT(transaction_id) DO UPDATE SET
+                date=excluded.date, authorized_date=excluded.authorized_date,
+                name=excluded.name, merchant_name=excluded.merchant_name,
+                amount=excluded.amount, category_primary=excluded.category_primary,
+                category_detailed=excluded.category_detailed, pending=excluded.pending,
+                payment_channel=excluded.payment_channel, location_city=excluded.location_city,
+                location_region=excluded.location_region, logo_url=excluded.logo_url,
+                is_transfer=excluded.is_transfer, updated_at=excluded.updated_at
+            """,
+            (
+                tid, aid, item_id, t.get("date") or local_today_iso(),
+                t.get("authorized_date") or "", name, merchant, signed_amt,
+                t.get("iso_currency_code") or "USD", cat_p, cat_d,
+                1 if t.get("pending") else 0, t.get("payment_channel") or "",
+                loc.get("city") or "", loc.get("region") or "",
+                t.get("logo_url") or "", is_xfer, now,
+            ),
+        )
+        count += 1
+    return count
+
+
+def _upsert_securities(conn: sqlite3.Connection, securities: List[Dict[str, Any]]) -> int:
+    now = utc_now_iso()
+    n = 0
+    for s in securities:
+        sid = s.get("security_id")
+        if not sid:
+            continue
+        opt = s.get("option_contract") or {}
+        conn.execute(
+            """
+            INSERT INTO fin_securities(
+                security_id, ticker, name, sec_type, subtype, sector, industry,
+                close_price, close_price_as_of, iso_currency, option_json, updated_at
+            )
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(security_id) DO UPDATE SET
+                ticker=CASE WHEN excluded.ticker != '' THEN excluded.ticker ELSE fin_securities.ticker END,
+                name=CASE WHEN excluded.name != '' THEN excluded.name ELSE fin_securities.name END,
+                sec_type=CASE WHEN excluded.sec_type != '' THEN excluded.sec_type ELSE fin_securities.sec_type END,
+                subtype=excluded.subtype,
+                sector=CASE WHEN excluded.sector != '' THEN excluded.sector ELSE fin_securities.sector END,
+                industry=CASE WHEN excluded.industry != '' THEN excluded.industry ELSE fin_securities.industry END,
+                close_price=COALESCE(excluded.close_price, fin_securities.close_price),
+                close_price_as_of=CASE WHEN excluded.close_price_as_of != '' THEN excluded.close_price_as_of ELSE fin_securities.close_price_as_of END,
+                iso_currency=excluded.iso_currency,
+                option_json=CASE WHEN excluded.option_json != '{}' THEN excluded.option_json ELSE fin_securities.option_json END,
+                updated_at=excluded.updated_at
+            """,
+            (
+                sid, (s.get("ticker_symbol") or "").upper(), s.get("name") or "",
+                (s.get("type") or "").lower(), (s.get("subtype") or "").lower(),
+                s.get("sector") or "", s.get("industry") or "",
+                _safe_float(s.get("close_price"), None), s.get("close_price_as_of") or "",
+                s.get("iso_currency_code") or "USD", json.dumps(opt), now,
+            ),
+        )
+        n += 1
+    return n
+
+
+def record_net_worth_snapshot(conn: sqlite3.Connection) -> Dict[str, Any]:
+    today = local_today_iso()
+    now = utc_now_iso()
+    rows = conn.execute("SELECT type, subtype, current_balance, is_manual, is_hidden FROM fin_accounts WHERE is_hidden = 0").fetchall()
+    cash = 0.0
+    plaid_inv = 0.0
+    manual_inv = 0.0
+    cc = 0.0
+    loans = 0.0
+    other = 0.0
+    for r in rows:
+        t = (r["type"] or "").lower()
+        bal = float(r["current_balance"] or 0.0)
+        if t == "depository":
+            cash += bal
+        elif t == "investment":
+            if r["is_manual"]:
+                manual_inv += bal
+            else:
+                plaid_inv += bal
+        elif t == "credit":
+            cc += abs(bal)
+        elif t == "loan":
+            loans += abs(bal)
+        else:
+            other += bal
+    # Align snapshot investment total with live holdings + manual investment accounts
+    port_row = conn.execute(
+        """
+        SELECT COALESCE(SUM(
+            CASE WHEN s.live_price IS NOT NULL AND s.live_price > 0 AND h.quantity > 0
+                 THEN h.quantity * s.live_price
+                 ELSE h.institution_value END
+        ), 0.0) AS val
+        FROM fin_holdings h
+        JOIN fin_securities s ON s.security_id = h.security_id
+        WHERE h.quantity != 0 OR h.institution_value != 0
+        """
+    ).fetchone()
+    port_val = float(port_row["val"] or 0.0) if port_row else 0.0
+    inv = (port_val if port_val > 0 else plaid_inv) + manual_inv
+    nw = round(cash + inv + other - cc - loans, 2)
+    conn.execute(
+        """
+        INSERT INTO fin_net_worth_snapshots(
+            snap_date, cash_usd, investments_usd, credit_debt_usd, loan_debt_usd, other_assets_usd, net_worth_usd, updated_at
+        )
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(snap_date) DO UPDATE SET
+            cash_usd=excluded.cash_usd, investments_usd=excluded.investments_usd,
+            credit_debt_usd=excluded.credit_debt_usd, loan_debt_usd=excluded.loan_debt_usd,
+            other_assets_usd=excluded.other_assets_usd, net_worth_usd=excluded.net_worth_usd,
+            updated_at=excluded.updated_at
+        """,
+        (today, round(cash, 2), round(inv, 2), round(cc, 2), round(loans, 2), round(other, 2), nw, now),
+    )
+    conn.commit()
+    return {"snap_date": today, "cash_usd": round(cash, 2), "investments_usd": round(inv, 2), "credit_debt_usd": round(cc, 2), "loan_debt_usd": round(loans, 2), "net_worth_usd": nw}
+
+
+def sync_item(conn: sqlite3.Connection, item_id: str, inv_days: int = 730) -> Dict[str, Any]:
+    ensure_finance_schema(conn)
+    cfg = load_secrets()
+    sec_entry = (cfg.get("items") or {}).get(item_id)
+    if not sec_entry or not sec_entry.get("access_token"):
+        return {"ok": False, "item_id": item_id, "error": "No local access_token found for this item on this machine"}
+
+    item_env = sec_entry.get("env") or cfg.get("env") or "production"
+    _, cid, sec = get_active_secret(cfg, env=item_env)
+    client = PlaidClient(cid, sec, env=item_env)
+    access_token = sec_entry["access_token"]
+
+    row = conn.execute("SELECT * FROM fin_items WHERE item_id = ?", (item_id,)).fetchone()
+    inst_name = (row["institution_name"] if row else "") or sec_entry.get("institution_name") or "Institution"
+    tx_cursor = (row["tx_cursor"] if row else "") or ""
+
+    stats: Dict[str, Any] = {
+        "ok": True,
+        "item_id": item_id,
+        "institution_name": inst_name,
+        "accounts": 0,
+        "tx_added": 0,
+        "tx_modified": 0,
+        "tx_removed": 0,
+        "holdings": 0,
+        "inv_txns": 0,
+        "recurring": 0,
+        "liabilities_updated": 0,
+        "warnings": [],
+    }
+    now = utc_now_iso()
+
+    # 1. Item status + products
+    products: List[str] = []
+    try:
+        it_resp = client.get_item(access_token)
+        it_obj = it_resp.get("item") or {}
+        products = sorted(set((it_obj.get("billed_products") or []) + (it_obj.get("available_products") or []) + (it_obj.get("consented_products") or [])))
+        it_err = it_obj.get("error")
+        if it_err:
+            err_code = it_err.get("error_code") or "ITEM_ERROR"
+            err_msg = it_err.get("display_message") or it_err.get("error_message") or err_code
+            st = "needs_reauth" if err_code == "ITEM_LOGIN_REQUIRED" else "error"
+            conn.execute(
+                "UPDATE fin_items SET status = ?, error_code = ?, error_message = ?, products_json = ?, updated_at = ? WHERE item_id = ?",
+                (st, err_code, err_msg, json.dumps(products), now, item_id),
+            )
+            conn.commit()
+            stats["ok"] = False
+            stats["error_code"] = err_code
+            stats["error"] = err_msg
+            return stats
+    except PlaidAPIError as exc:
+        st = "needs_reauth" if exc.error_code == "ITEM_LOGIN_REQUIRED" else "error"
+        conn.execute(
+            "UPDATE fin_items SET status = ?, error_code = ?, error_message = ?, updated_at = ? WHERE item_id = ?",
+            (st, exc.error_code, str(exc)[:300], now, item_id),
+        )
+        conn.commit()
+        stats["ok"] = False
+        stats["error_code"] = exc.error_code
+        stats["error"] = str(exc)
+        return stats
+
+    # 2. Live Balances & Accounts
+    try:
+        bal_res = client.get_accounts_balance(access_token)
+        stats["accounts"] = _upsert_accounts(conn, item_id, inst_name, bal_res.get("accounts") or [])
+    except PlaidAPIError as exc:
+        if exc.error_code == "ITEM_LOGIN_REQUIRED":
+            conn.execute(
+                "UPDATE fin_items SET status='needs_reauth', error_code=?, error_message=?, updated_at=? WHERE item_id=?",
+                (exc.error_code, str(exc)[:300], now, item_id),
+            )
+            conn.commit()
+            return {"ok": False, "item_id": item_id, "error_code": exc.error_code, "error": str(exc)}
+        stats["warnings"].append(f"balance: {exc.error_code or exc}")
+
+    # 3. Incremental Transactions Sync (/transactions/sync)
+    if not products or "transactions" in products:
+        try:
+            tx_res = client.sync_transactions_all(access_token, cursor=tx_cursor)
+            if tx_res.get("accounts") and stats["accounts"] == 0:
+                stats["accounts"] = _upsert_accounts(conn, item_id, inst_name, tx_res["accounts"])
+            stats["tx_added"] = _upsert_plaid_transactions(conn, item_id, tx_res["added"])
+            stats["tx_modified"] = _upsert_plaid_transactions(conn, item_id, tx_res["modified"])
+            for rem in tx_res["removed"]:
+                rtid = rem.get("transaction_id")
+                if rtid:
+                    conn.execute("DELETE FROM fin_transactions WHERE transaction_id = ?", (rtid,))
+                    record_tombstone(conn, "fin_transaction", rtid)
+                    stats["tx_removed"] += 1
+            tx_cursor = tx_res["next_cursor"] or tx_cursor
+        except PlaidAPIError as exc:
+            if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_ACCOUNTS"):
+                stats["warnings"].append(f"transactions: {exc.error_code or exc}")
+            elif exc.error_code == "PRODUCT_NOT_READY":
+                stats["warnings"].append("transactions: initial history still syncing at Plaid — click Sync again in ~30s")
+
+    # 4. Recurring Streams (/transactions/recurring/get)
+    if not products or "transactions" in products:
+        try:
+            rec_res = client.get_recurring_transactions(access_token)
+            seen_streams: List[str] = []
+            for direction, key in (("outflow", "outflow_streams"), ("inflow", "inflow_streams")):
+                for st_obj in rec_res.get(key) or []:
+                    sid = st_obj.get("stream_id")
+                    if not sid:
+                        continue
+                    seen_streams.append(sid)
+                    avg_a = _safe_float((st_obj.get("average_amount") or {}).get("amount"), 0.0) or 0.0
+                    last_a = _safe_float((st_obj.get("last_amount") or {}).get("amount"), 0.0) or 0.0
+                    pfc = st_obj.get("personal_finance_category") or {}
+                    cat = pfc.get("primary") or ((st_obj.get("category") or [""])[0] if st_obj.get("category") else "")
+                    conn.execute(
+                        """
+                        INSERT INTO fin_recurring(
+                            stream_id, account_id, item_id, direction, merchant_name, description,
+                            category, frequency, average_amount, last_amount, last_date,
+                            next_expected_date, is_active, status, updated_at
+                        )
+                        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(stream_id) DO UPDATE SET
+                            merchant_name=excluded.merchant_name, description=excluded.description,
+                            category=excluded.category, frequency=excluded.frequency,
+                            average_amount=excluded.average_amount, last_amount=excluded.last_amount,
+                            last_date=excluded.last_date, next_expected_date=excluded.next_expected_date,
+                            is_active=excluded.is_active, status=excluded.status, updated_at=excluded.updated_at
+                        """,
+                        (
+                            sid, st_obj.get("account_id") or "", item_id, direction,
+                            st_obj.get("merchant_name") or "", st_obj.get("description") or "",
+                            cat, st_obj.get("frequency") or "MONTHLY",
+                            abs(avg_a), abs(last_a), st_obj.get("last_date") or "",
+                            st_obj.get("predicted_next_date") or "",
+                            1 if st_obj.get("is_active", True) else 0,
+                            st_obj.get("status") or "MATURE", now,
+                        ),
+                    )
+                    stats["recurring"] += 1
+        except PlaidAPIError as exc:
+            if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_ACCOUNTS"):
+                stats["warnings"].append(f"recurring: {exc.error_code or exc}")
+
+    # 5. Investments Holdings & 24-Month Investment Transactions (Robinhood / Brokerage!)
+    if not products or "investments" in products:
+        try:
+            hold_res = client.get_investments_holdings(access_token)
+            if hold_res.get("accounts"):
+                _upsert_accounts(conn, item_id, inst_name, hold_res["accounts"])
+                stats["accounts"] = max(stats["accounts"], len(hold_res["accounts"]))
+            _upsert_securities(conn, hold_res.get("securities") or [])
+            # Replace current holdings for this item and record tombstones for closed positions so CRDT won't resurrect them
+            prev_keys = {
+                r[0]
+                for r in conn.execute("SELECT holding_key FROM fin_holdings WHERE item_id = ?", (item_id,)).fetchall()
+            }
+            new_keys: set[str] = set()
+            conn.execute("DELETE FROM fin_holdings WHERE item_id = ?", (item_id,))
+            for h in hold_res.get("holdings") or []:
+                aid = h.get("account_id") or ""
+                sid = h.get("security_id") or ""
+                if not aid or not sid:
+                    continue
+                hkey = f"{aid}::{sid}"
+                new_keys.add(hkey)
+                conn.execute(
+                    """
+                    INSERT INTO fin_holdings(
+                        holding_key, account_id, item_id, security_id, quantity,
+                        institution_price, institution_value, cost_basis,
+                        vested_quantity, vested_value, institution_price_as_of,
+                        iso_currency, updated_at
+                    )
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(holding_key) DO UPDATE SET
+                        quantity=excluded.quantity, institution_price=excluded.institution_price,
+                        institution_value=excluded.institution_value, cost_basis=excluded.cost_basis,
+                        vested_quantity=excluded.vested_quantity, vested_value=excluded.vested_value,
+                        institution_price_as_of=excluded.institution_price_as_of, updated_at=excluded.updated_at
+                    """,
+                    (
+                        hkey, aid, item_id, sid,
+                        _safe_float(h.get("quantity"), 0.0) or 0.0,
+                        _safe_float(h.get("institution_price"), 0.0) or 0.0,
+                        _safe_float(h.get("institution_value"), 0.0) or 0.0,
+                        _safe_float(h.get("cost_basis"), None),
+                        _safe_float(h.get("vested_quantity"), None),
+                        _safe_float(h.get("vested_value"), None),
+                        h.get("institution_price_as_of") or "",
+                        h.get("iso_currency_code") or "USD", now,
+                    ),
+                )
+                stats["holdings"] += 1
+            for closed_key in prev_keys - new_keys:
+                record_tombstone(conn, "fin_holding", closed_key)
+        except PlaidAPIError as exc:
+            if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_INVESTMENT_ACCOUNTS", "NO_ACCOUNTS"):
+                stats["warnings"].append(f"holdings: {exc.error_code or exc}")
+
+        try:
+            end_d = local_today_iso()
+            start_d = (datetime.now().astimezone().date() - timedelta(days=max(30, min(inv_days, 730)))).strftime("%Y-%m-%d")
+            itx_res = client.get_investments_transactions_all(access_token, start_d, end_d)
+            _upsert_securities(conn, itx_res.get("securities") or [])
+            for tx in itx_res.get("investment_transactions") or []:
+                itid = tx.get("investment_transaction_id")
+                if not itid:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO fin_investment_txns(
+                        inv_tx_id, account_id, item_id, security_id, date, name,
+                        tx_type, subtype, quantity, price, fees, amount, iso_currency, updated_at
+                    )
+                    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(inv_tx_id) DO UPDATE SET
+                        date=excluded.date, name=excluded.name, tx_type=excluded.tx_type,
+                        subtype=excluded.subtype, quantity=excluded.quantity, price=excluded.price,
+                        fees=excluded.fees, amount=excluded.amount, updated_at=excluded.updated_at
+                    """,
+                    (
+                        itid, tx.get("account_id") or "", item_id, tx.get("security_id") or "",
+                        tx.get("date") or end_d, tx.get("name") or "",
+                        (tx.get("type") or "").lower(), (tx.get("subtype") or "").lower(),
+                        _safe_float(tx.get("quantity"), 0.0) or 0.0,
+                        _safe_float(tx.get("price"), 0.0) or 0.0,
+                        _safe_float(tx.get("fees"), 0.0) or 0.0,
+                        _safe_float(tx.get("amount"), 0.0) or 0.0,
+                        tx.get("iso_currency_code") or "USD", now,
+                    ),
+                )
+                stats["inv_txns"] += 1
+        except PlaidAPIError as exc:
+            if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_INVESTMENT_ACCOUNTS", "NO_ACCOUNTS"):
+                stats["warnings"].append(f"inv_txns: {exc.error_code or exc}")
+
+    # 6. Liabilities (Credit Card APRs, Next Due Dates, Min Payments — e.g., Robinhood Gold Card)
+    if not products or "liabilities" in products:
+        try:
+            liab_res = client.get_liabilities(access_token)
+            liab = liab_res.get("liabilities") or {}
+            for cc in liab.get("credit") or []:
+                aid = cc.get("account_id")
+                if not aid:
+                    continue
+                apr = None
+                for a_obj in cc.get("aprs") or []:
+                    if a_obj.get("apr_type") == "purchase_apr":
+                        apr = _safe_float(a_obj.get("apr_percentage"), None)
+                        break
+                if apr is None and cc.get("aprs"):
+                    apr = _safe_float((cc["aprs"][0] or {}).get("apr_percentage"), None)
+                conn.execute(
+                    """
+                    UPDATE fin_accounts
+                    SET apr_pct = COALESCE(?, apr_pct),
+                        min_payment = COALESCE(?, min_payment),
+                        next_due_date = CASE WHEN ? != '' THEN ? ELSE next_due_date END,
+                        last_statement_balance = COALESCE(?, last_statement_balance),
+                        updated_at = ?
+                    WHERE account_id = ?
+                    """,
+                    (
+                        apr,
+                        _safe_float(cc.get("minimum_payment_amount"), None),
+                        cc.get("next_payment_due_date") or "",
+                        cc.get("next_payment_due_date") or "",
+                        _safe_float(cc.get("last_statement_balance"), None),
+                        now,
+                        aid,
+                    ),
+                )
+                stats["liabilities_updated"] += 1
+        except PlaidAPIError as exc:
+            if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_LIABILITY_ACCOUNTS", "NO_ACCOUNTS"):
+                stats["warnings"].append(f"liabilities: {exc.error_code or exc}")
+
+    # Update item record
+    conn.execute(
+        """
+        UPDATE fin_items
+        SET products_json = ?, status = 'active', error_code = '', error_message = '',
+            tx_cursor = ?, last_sync_at = ?, updated_at = ?
+        WHERE item_id = ?
+        """,
+        (json.dumps(products), tx_cursor, now, now, item_id),
+    )
+    conn.commit()
+    return stats
+
+
+def _fetch_yahoo_quote(ticker: str, sec_type: str = "") -> Optional[Tuple[float, Optional[float]]]:
+    sym = (ticker or "").strip().upper()
+    if not sym or len(sym) > 12 or " " in sym or sym.startswith("CUR:"):
+        return None
+    if sec_type in ("cash", "derivative") or re.match(r"^[A-Z]{1,6}\d{6}[CP]\d+", sym):
+        return None
+    y_sym = f"{sym}-USD" if (sec_type == "cryptocurrency" or sym in CRYPTO_TICKERS) else sym.replace(".", "-")
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y_sym)}?range=1d&interval=1d"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 LifeOS/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        meta = (((payload.get("chart") or {}).get("result") or [{}])[0] or {}).get("meta") or {}
+        price = _safe_float(meta.get("regularMarketPrice"), None)
+        prev = _safe_float(meta.get("previousClose") or meta.get("chartPreviousClose"), None)
+        if price is None or price <= 0:
+            return None
+        chg_pct = round(((price - prev) / prev) * 100.0, 3) if (prev and prev > 0) else None
+        return (round(price, 6), chg_pct)
+    except Exception:
+        return None
+
+
+def refresh_live_quotes(conn: sqlite3.Connection) -> Dict[str, Any]:
+    ensure_finance_schema(conn)
+    rows = conn.execute(
+        """
+        SELECT DISTINCT s.security_id, s.ticker, s.sec_type
+        FROM fin_holdings h
+        JOIN fin_securities s ON s.security_id = h.security_id
+        WHERE h.quantity > 0 AND s.ticker != ''
+        """
+    ).fetchall()
+    if not rows:
+        return {"ok": True, "updated": 0, "tickers": []}
+
+    results: Dict[str, Tuple[float, Optional[float]]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        fut_map = {ex.submit(_fetch_yahoo_quote, r["ticker"], r["sec_type"]): (r["security_id"], r["ticker"]) for r in rows}
+        for fut in concurrent.futures.as_completed(fut_map):
+            sid, tkr = fut_map[fut]
+            q = fut.result()
+            if q is not None:
+                results[sid] = q
+
+    now = utc_now_iso()
+    updated_tickers: List[str] = []
+    for r in rows:
+        sid = r["security_id"]
+        if sid in results:
+            price, chg = results[sid]
+            conn.execute(
+                "UPDATE fin_securities SET live_price = ?, live_change_pct = ?, live_updated_at = ?, updated_at = ? WHERE security_id = ?",
+                (price, chg, now, now, sid),
+            )
+            updated_tickers.append(r["ticker"])
+    conn.commit()
+    return {"ok": True, "updated": len(updated_tickers), "tickers": sorted(updated_tickers)}
+
+
+def sync_all_items(
+    conn: sqlite3.Connection,
+    *,
+    item_id: str = "",
+    refresh_quotes: bool = False,
+    inv_days: int = 730,
+) -> Dict[str, Any]:
+    ensure_finance_schema(conn)
+    cfg = load_secrets()
+    sec_items = cfg.get("items") or {}
+    target_ids = [item_id] if item_id else list(sec_items.keys())
+
+    item_results: List[Dict[str, Any]] = []
+    for iid in target_ids:
+        item_results.append(sync_item(conn, iid, inv_days=inv_days))
+
+    quote_res = refresh_live_quotes(conn) if refresh_quotes else None
+    snap = record_net_worth_snapshot(conn)
+
+    # Record into Life OS sync_state ribbon
+    ok_cnt = sum(1 for r in item_results if r.get("ok"))
+    err_msgs = [f"{r.get('institution_name', r.get('item_id'))}: {r.get('error')}" for r in item_results if not r.get("ok")]
+    status_str = "ok" if (item_results and ok_cnt == len(item_results)) else ("skipped" if not item_results else ("warn" if ok_cnt > 0 else "error"))
+    total_tx = conn.execute("SELECT COUNT(*) FROM fin_transactions").fetchone()[0]
+    total_delta = sum(int(r.get("tx_added", 0)) + int(r.get("inv_txns", 0)) for r in item_results)
+    conn.execute(
+        """
+        INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
+        VALUES('plaid', ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(source) DO UPDATE SET
+            cursor=excluded.cursor, total_ingested=excluded.total_ingested,
+            last_delta_count=excluded.last_delta_count, last_status=excluded.last_status,
+            last_error=excluded.last_error, last_sync_at=excluded.last_sync_at, host=excluded.host
+        """,
+        (f"{ok_cnt}/{len(item_results)} items", total_tx, total_delta, status_str, "; ".join(err_msgs)[:300], utc_now_iso(), _host_label()),
+    )
+    conn.commit()
+    return {
+        "ok": len(err_msgs) == 0,
+        "synced_items": len(item_results),
+        "items": item_results,
+        "quotes": quote_res,
+        "snapshot": snap,
+    }
+
+
+def run_auto_finance_tick(conn: sqlite3.Connection, min_interval_minutes: int = 240) -> Dict[str, Any]:
+    """Gentle scheduled Plaid refresh (default every 4h) — skips cleanly if unconfigured or fresh."""
+    ensure_finance_schema(conn)
+    cfg = load_secrets()
+    if not (cfg.get("items") or {}):
+        return {"skipped": True, "reason": "no_plaid_items"}
+    row = conn.execute("SELECT last_sync_at FROM sync_state WHERE source = 'plaid'").fetchone()
+    if row and row["last_sync_at"]:
+        try:
+            prev = datetime.strptime(row["last_sync_at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - prev) < timedelta(minutes=min_interval_minutes):
+                return {"skipped": True, "reason": "fresh"}
+        except Exception:
+            pass
+    return sync_all_items(conn, refresh_quotes=True)
+
+
+# ==============================================================================
+# 5. Manual Accounts, Budgets, CSV Importer, & Email Wallet Signals
+# ==============================================================================
+
+
+def upsert_manual_account(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    ensure_finance_schema(conn)
+    name = (data.get("name") or "").strip()
+    if not name:
+        raise ValueError("name is required")
+    inst = (data.get("institution_name") or "Manual").strip()
+    aid = (data.get("account_id") or "").strip() or (
+        "manual-" + re.sub(r"[^a-z0-9]+", "-", f"{inst}-{name}".lower()).strip("-")[:48]
+    )
+    acct_type = (data.get("type") or "depository").strip().lower()
+    if acct_type not in ("depository", "investment", "credit", "loan", "other"):
+        acct_type = "depository"
+    bal = _safe_float(data.get("current_balance"), 0.0) or 0.0
+    avail = _safe_float(data.get("available_balance"), bal if acct_type == "depository" else None)
+    lim = _safe_float(data.get("credit_limit"), None)
+    now = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO fin_accounts(
+            account_id, item_id, institution_name, name, official_name, mask,
+            type, subtype, current_balance, available_balance, credit_limit,
+            iso_currency, apr_pct, min_payment, next_due_date, is_manual, notes, updated_at
+        )
+        VALUES(?, 'manual', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'USD', ?, ?, ?, 1, ?, ?)
+        ON CONFLICT(account_id) DO UPDATE SET
+            institution_name=excluded.institution_name, name=excluded.name,
+            mask=excluded.mask, type=excluded.type, subtype=excluded.subtype,
+            current_balance=excluded.current_balance, available_balance=excluded.available_balance,
+            credit_limit=excluded.credit_limit, apr_pct=excluded.apr_pct,
+            min_payment=excluded.min_payment, next_due_date=excluded.next_due_date,
+            notes=excluded.notes, updated_at=excluded.updated_at
+        """,
+        (
+            aid, inst, name, data.get("official_name") or name, (data.get("mask") or "")[:4],
+            acct_type, (data.get("subtype") or acct_type).lower(), bal, avail, lim,
+            _safe_float(data.get("apr_pct"), None), _safe_float(data.get("min_payment"), None),
+            data.get("next_due_date") or "", data.get("notes") or "", now,
+        ),
+    )
+    conn.commit()
+    record_net_worth_snapshot(conn)
+    return dict(conn.execute("SELECT * FROM fin_accounts WHERE account_id = ?", (aid,)).fetchone())
+
+
+def _parse_date_any(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return local_today_iso()
+    if re.match(r"^\d{4}-\d{2}-\d{2}", s):
+        return s[:10]
+    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%b %d, %Y", "%m-%d-%Y"):
+        try:
+            return datetime.strptime(s.split(" ")[0], fmt).strftime("%Y-%m-%d")
+        except Exception:
+            pass
+    return local_today_iso()
+
+
+def import_csv_transactions(
+    conn: sqlite3.Connection,
+    *,
+    account_id: str,
+    csv_text: str,
+    default_category: str = "UNCATEGORIZED",
+) -> Dict[str, Any]:
+    """Auto-detecting CSV importer for Robinhood, Chime, Venmo, PayPal, & generic bank exports."""
+    ensure_finance_schema(conn)
+    if not account_id or not csv_text.strip():
+        raise ValueError("account_id and csv_text are required")
+
+    # Skip Venmo-style preamble rows before actual CSV header
+    lines = csv_text.splitlines()
+    start_idx = 0
+    for i, ln in enumerate(lines[:10]):
+        low = ln.lower()
+        if any(h in low for h in ("date", "datetime", "activity date")) and "," in ln:
+            start_idx = i
+            break
+    reader = csv.DictReader(io.StringIO("\n".join(lines[start_idx:])))
+    if not reader.fieldnames:
+        raise ValueError("Could not detect CSV column headers")
+
+    norm_cols = {c.strip().lower(): c for c in reader.fieldnames if c}
+
+    def pick_col(*cands: str) -> Optional[str]:
+        for c in cands:
+            if c in norm_cols:
+                return norm_cols[c]
+        for k, orig in norm_cols.items():
+            for c in cands:
+                if c in k:
+                    return orig
+        return None
+
+    c_date = pick_col("activity date", "datetime", "date", "posted date", "transaction date")
+    c_name = pick_col("description", "name", "merchant", "note", "instrument", "counterparty", "to")
+    c_amt = pick_col("amount (total)", "net amount", "net", "amount", "gross")
+    c_debit = pick_col("debit", "outflow")
+    c_credit = pick_col("credit", "inflow")
+    c_cat = pick_col("category", "type", "trans code")
+    c_from = pick_col("from")
+    c_to = pick_col("to")
+
+    now = utc_now_iso()
+    imported = 0
+    skipped = 0
+    for idx, row in enumerate(reader):
+        raw_date = (row.get(c_date) or "").strip() if c_date else ""
+        if not raw_date:
+            skipped += 1
+            continue
+        dt = _parse_date_any(raw_date)
+        name = (row.get(c_name) or "").strip() if c_name else ""
+        if c_from and c_to and (row.get(c_from) or row.get(c_to)):
+            peer = f"{(row.get(c_from) or '').strip()} -> {(row.get(c_to) or '').strip()}".strip(" ->")
+            name = f"{peer}: {name}".strip(": ") if name else peer
+        if not name:
+            name = "CSV Transaction"
+        amt = _safe_float(row.get(c_amt), None) if c_amt else None
+        if amt is None and (c_debit or c_credit):
+            d_v = abs(_safe_float(row.get(c_debit), 0.0) or 0.0) if c_debit else 0.0
+            c_v = abs(_safe_float(row.get(c_credit), 0.0) or 0.0) if c_credit else 0.0
+            amt = round(c_v - d_v, 2)
+        if amt is None:
+            skipped += 1
+            continue
+        cat = ((row.get(c_cat) or default_category).strip() if c_cat else default_category).upper() or "UNCATEGORIZED"
+        sig = hashlib.sha1(f"{account_id}|{dt}|{name}|{amt:.2f}|{idx}".encode("utf-8")).hexdigest()[:16]
+        tid = f"csv-{sig}"
+        conn.execute(
+            """
+            INSERT INTO fin_transactions(
+                transaction_id, account_id, item_id, date, name, merchant_name,
+                amount, iso_currency, category_primary, pending, is_transfer, source, updated_at
+            )
+            VALUES(?, ?, 'manual', ?, ?, ?, ?, 'USD', ?, 0, ?, 'csv', ?)
+            ON CONFLICT(transaction_id) DO NOTHING
+            """,
+            (tid, account_id, dt, name[:180], name[:90], round(amt, 2), cat[:60], _is_transfer_category(cat, "", name), now),
+        )
+        imported += 1
+    conn.commit()
+    return {"ok": True, "account_id": account_id, "imported": imported, "skipped": skipped}
+
+
+def scan_email_wallet_signals(conn: sqlite3.Connection, limit: int = 25) -> List[Dict[str, Any]]:
+    """Surface recent Robinhood, Chime, Venmo, PayPal, and Google Wallet/Pay notices from Life OS correspondence."""
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, source, timestamp, sender_or_owner, title_or_subject,
+                   substr(snippet_or_body, 1, 220) AS snippet, url
+            FROM correspondence_index
+            WHERE (
+                lower(sender_or_owner) LIKE '%robinhood%' OR lower(title_or_subject) LIKE '%robinhood%' OR
+                lower(sender_or_owner) LIKE '%chime%' OR lower(title_or_subject) LIKE '%chime%' OR
+                lower(sender_or_owner) LIKE '%venmo%' OR lower(title_or_subject) LIKE '%venmo%' OR
+                lower(sender_or_owner) LIKE '%paypal%' OR lower(title_or_subject) LIKE '%paypal%' OR
+                lower(sender_or_owner) LIKE '%google pay%' OR lower(title_or_subject) LIKE '%google wallet%' OR
+                lower(title_or_subject) LIKE '%google pay%'
+            )
+              AND lower(title_or_subject) NOT LIKE '%verification code%'
+              AND lower(title_or_subject) NOT LIKE '%security code%'
+            ORDER BY timestamp DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            txt = f"{d.get('title_or_subject','')} {d.get('snippet','')}"
+            m = re.search(r"\$([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)", txt)
+            d["detected_amount"] = _safe_float(m.group(1), None) if m else None
+            low = (d.get("sender_or_owner", "") + " " + d.get("title_or_subject", "")).lower()
+            d["provider"] = (
+                "Robinhood" if "robinhood" in low else
+                "Chime" if "chime" in low else
+                "Venmo" if "venmo" in low else
+                "PayPal" if "paypal" in low else
+                "Google Wallet"
+            )
+            out.append(d)
+        return out
+    except Exception:
+        return []
+
+
+# ==============================================================================
+# 6. Portfolio Analytics & Complete Financial Dashboard Snapshot
+# ==============================================================================
+
+
+def build_portfolio_report(conn: sqlite3.Connection, inv_tx_limit: int = 120) -> Dict[str, Any]:
+    ensure_finance_schema(conn)
+    rows = conn.execute(
+        """
+        SELECT h.*, s.ticker, s.name AS security_name, s.sec_type, s.subtype AS sec_subtype,
+               s.sector, s.industry, s.close_price, s.close_price_as_of,
+               s.live_price, s.live_change_pct, s.live_updated_at, s.option_json,
+               a.name AS account_name, a.institution_name, a.mask AS account_mask, a.subtype AS account_subtype
+        FROM fin_holdings h
+        JOIN fin_securities s ON s.security_id = h.security_id
+        LEFT JOIN fin_accounts a ON a.account_id = h.account_id
+        WHERE h.quantity != 0 OR h.institution_value != 0
+        """
+    ).fetchall()
+
+    holdings: List[Dict[str, Any]] = []
+    total_val = 0.0
+    total_cost = 0.0
+    cost_covered_val = 0.0
+    total_day_gain = 0.0
+    by_type: Dict[str, float] = {}
+    by_sector: Dict[str, float] = {}
+
+    for r in rows:
+        qty = float(r["quantity"] or 0.0)
+        inst_price = float(r["institution_price"] or 0.0)
+        live_price = _safe_float(r["live_price"], None)
+        eff_price = live_price if (live_price is not None and live_price > 0) else (inst_price or _safe_float(r["close_price"], 0.0) or 0.0)
+        mkt_val = round(qty * eff_price, 2) if (live_price is not None and live_price > 0 and qty > 0) else round(float(r["institution_value"] or (qty * eff_price)), 2)
+        cost = _safe_float(r["cost_basis"], None)
+        avg_cost = round(cost / qty, 4) if (cost is not None and qty > 0) else None
+        ugain = round(mkt_val - cost, 2) if cost is not None else None
+        ugain_pct = round((ugain / cost) * 100.0, 2) if (ugain is not None and cost and cost > 0) else None
+        chg_pct = _safe_float(r["live_change_pct"], None)
+        day_gain = round(mkt_val - (mkt_val / (1.0 + chg_pct / 100.0)), 2) if (chg_pct is not None and chg_pct != -100.0) else None
+
+        total_val += mkt_val
+        if cost is not None:
+            total_cost += cost
+            cost_covered_val += mkt_val
+        if day_gain is not None:
+            total_day_gain += day_gain
+
+        sec_type = (r["sec_type"] or "other").lower()
+        t_label = (
+            "Crypto" if sec_type == "cryptocurrency" else
+            "Options" if sec_type == "derivative" else
+            "Cash / Sweep" if sec_type == "cash" else
+            "ETFs" if sec_type == "etf" else
+            "Mutual Funds" if sec_type == "mutual fund" else
+            "Fixed Income" if sec_type == "fixed income" else
+            "Equities" if sec_type == "equity" else "Other"
+        )
+        by_type[t_label] = round(by_type.get(t_label, 0.0) + mkt_val, 2)
+        sec_lbl = r["sector"] or ("Cryptocurrency" if sec_type == "cryptocurrency" else ("Cash" if sec_type == "cash" else t_label))
+        by_sector[sec_lbl] = round(by_sector.get(sec_lbl, 0.0) + mkt_val, 2)
+
+        try:
+            opt_c = json.loads(r["option_json"] or "{}")
+        except Exception:
+            opt_c = {}
+
+        holdings.append({
+            "holding_key": r["holding_key"],
+            "account_id": r["account_id"],
+            "account_name": r["account_name"] or "Brokerage",
+            "institution_name": r["institution_name"] or "",
+            "account_mask": r["account_mask"] or "",
+            "security_id": r["security_id"],
+            "ticker": r["ticker"] or (r["security_name"] or "")[:10],
+            "security_name": r["security_name"] or r["ticker"] or "Security",
+            "sec_type": sec_type,
+            "type_label": t_label,
+            "sector": sec_lbl,
+            "quantity": round(qty, 6),
+            "institution_price": round(inst_price, 4),
+            "live_price": live_price,
+            "effective_price": round(eff_price, 4),
+            "live_change_pct": chg_pct,
+            "market_value": mkt_val,
+            "cost_basis": round(cost, 2) if cost is not None else None,
+            "avg_cost": avg_cost,
+            "unrealized_gain": ugain,
+            "unrealized_gain_pct": ugain_pct,
+            "day_gain": day_gain,
+            "option_contract": opt_c if opt_c else None,
+            "price_as_of": r["live_updated_at"] or r["institution_price_as_of"] or r["close_price_as_of"] or "",
+        })
+
+    holdings.sort(key=lambda x: x["market_value"], reverse=True)
+    for h in holdings:
+        h["weight_pct"] = round((h["market_value"] / total_val) * 100.0, 2) if total_val > 0 else 0.0
+
+    # Investment transactions + dividend analytics
+    inv_txns = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT t.*, s.ticker, s.name AS security_name, a.name AS account_name, a.institution_name
+            FROM fin_investment_txns t
+            LEFT JOIN fin_securities s ON s.security_id = t.security_id
+            LEFT JOIN fin_accounts a ON a.account_id = t.account_id
+            ORDER BY t.date DESC, t.inv_tx_id DESC
+            LIMIT ?
+            """,
+            (inv_tx_limit,),
+        ).fetchall()
+    ]
+
+    today = datetime.now().astimezone().date()
+    ytd_start = f"{today.year}-01-01"
+    d12m_start = (today - timedelta(days=365)).strftime("%Y-%m-%d")
+    div_rows = conn.execute(
+        """
+        SELECT date, amount, subtype, tx_type FROM fin_investment_txns
+        WHERE (lower(tx_type) = 'cash' AND (lower(subtype) LIKE '%dividend%' OR lower(subtype) LIKE '%interest%'))
+           OR lower(subtype) LIKE '%dividend%'
+           OR lower(name) LIKE '%dividend%'
+        """
+    ).fetchall()
+    div_ytd = 0.0
+    div_12m = 0.0
+    div_by_month: Dict[str, float] = {}
+    for dr in div_rows:
+        amt = abs(float(dr["amount"] or 0.0))
+        dt = (dr["date"] or "")[:10]
+        if dt >= ytd_start:
+            div_ytd += amt
+        if dt >= d12m_start:
+            div_12m += amt
+            ym = dt[:7]
+            div_by_month[ym] = round(div_by_month.get(ym, 0.0) + amt, 2)
+
+    total_ugain = round(cost_covered_val - total_cost, 2) if total_cost > 0 else None
+    total_ugain_pct = round((total_ugain / total_cost) * 100.0, 2) if (total_ugain is not None and total_cost > 0) else None
+    brokerage_cash = round(sum(h["market_value"] for h in holdings if h["sec_type"] == "cash"), 2)
+    invested_val = round(max(0.0, total_val - brokerage_cash), 2)
+    day_base = invested_val - total_day_gain if invested_val > 0 else (total_val - total_day_gain)
+    day_gain_pct = round((total_day_gain / day_base) * 100.0, 2) if day_base > 0 else 0.0
+
+    alloc_type = [
+        {"label": k, "value": v, "pct": round((v / total_val) * 100.0, 1) if total_val > 0 else 0.0}
+        for k, v in sorted(by_type.items(), key=lambda kv: kv[1], reverse=True)
+    ]
+    alloc_sector = [
+        {"label": k, "value": v, "pct": round((v / total_val) * 100.0, 1) if total_val > 0 else 0.0}
+        for k, v in sorted(by_sector.items(), key=lambda kv: kv[1], reverse=True)
+    ]
+
+    return {
+        "total_value": round(total_val, 2),
+        "invested_value": invested_val,
+        "brokerage_cash": brokerage_cash,
+        "cost_covered_value": round(cost_covered_val, 2),
+        "total_cost_basis": round(total_cost, 2) if total_cost > 0 else None,
+        "unrealized_gain": total_ugain,
+        "unrealized_gain_pct": total_ugain_pct,
+        "day_gain": round(total_day_gain, 2),
+        "day_gain_pct": day_gain_pct,
+        "dividends_ytd": round(div_ytd, 2),
+        "dividends_12m": round(div_12m, 2),
+        "dividends_by_month": [{"month": k, "amount": v} for k, v in sorted(div_by_month.items())[-12:]],
+        "holding_count": len(holdings),
+        "holdings": holdings,
+        "allocation": {"by_type": alloc_type, "by_sector": alloc_sector},
+        "investment_txns": inv_txns,
+    }
+
+
+def _safe_fin_fts(raw: str) -> str:
+    toks = [t for t in re.findall(r"[A-Za-z0-9_@.-]+", raw or "") if len(t) >= 2]
+    return " AND ".join(f'"{t}"*' for t in toks[:10]) if toks else ""
+
+
+def query_transactions(
+    conn: sqlite3.Connection,
+    *,
+    query: str = "",
+    account_id: str = "",
+    category: str = "",
+    direction: str = "",
+    pending_only: bool = False,
+    start_date: str = "",
+    end_date: str = "",
+    limit: int = 120,
+) -> List[Dict[str, Any]]:
+    ensure_finance_schema(conn)
+    lim = max(1, min(int(limit or 120), 500))
+    clauses: List[str] = []
+    params: List[Any] = []
+    fts_join = ""
+    q_str = query.strip()
+    use_fts = False
+    if q_str:
+        fts_expr = _safe_fin_fts(q_str)
+        if fts_expr:
+            use_fts = True
+            fts_join = "JOIN fin_transactions_fts f ON f.rowid = t.rowid"
+            clauses.append("fin_transactions_fts MATCH ?")
+            params.append(fts_expr)
+    if account_id.strip():
+        clauses.append("t.account_id = ?")
+        params.append(account_id.strip())
+    if category.strip():
+        clauses.append("(COALESCE(NULLIF(t.user_category, ''), t.category_primary) = ?)")
+        params.append(category.strip().upper())
+    if direction == "outflow":
+        clauses.append("t.amount < 0")
+    elif direction == "inflow":
+        clauses.append("t.amount > 0")
+    if pending_only:
+        clauses.append("t.pending = 1")
+    if start_date.strip():
+        clauses.append("t.date >= ?")
+        params.append(start_date.strip()[:10])
+    if end_date.strip():
+        clauses.append("t.date <= ?")
+        params.append(end_date.strip()[:10])
+
+    def _run(join_sql: str, cl: List[str], prms: List[Any]) -> List[Dict[str, Any]]:
+        where = f"WHERE {' AND '.join(cl)}" if cl else ""
+        return [
+            dict(r)
+            for r in conn.execute(
+                f"""
+                SELECT t.*, COALESCE(NULLIF(t.user_category, ''), t.category_primary) AS effective_category,
+                       a.name AS account_name, a.custom_name AS account_custom_name,
+                       a.institution_name, a.mask AS account_mask, a.type AS account_type
+                FROM fin_transactions t
+                {join_sql}
+                LEFT JOIN fin_accounts a ON a.account_id = t.account_id
+                {where}
+                ORDER BY t.date DESC, t.pending DESC, t.transaction_id DESC
+                LIMIT ?
+                """,
+                prms + [lim],
+            ).fetchall()
+        ]
+
+    if use_fts:
+        try:
+            res = _run(fts_join, clauses, params)
+            if res:
+                return res
+        except Exception:
+            pass
+        # Fallback to LIKE for partial substring/symbol queries
+        q_like = f"%{q_str}%"
+        like_clauses = ["(t.name LIKE ? OR t.merchant_name LIKE ? OR t.category_primary LIKE ? OR t.user_category LIKE ? OR t.notes LIKE ?)"] + clauses[1:]
+        like_params = [q_like, q_like, q_like, q_like, q_like] + params[1:]
+        return _run("", like_clauses, like_params)
+
+    return _run("", clauses, params)
+
+
+_INCOME_CATS = {"INCOME", "PAYROLL", "DIVIDEND", "INTEREST", "UNEMPLOYMENT", "TAX_REFUND"}
+
+
+def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Dict[str, Any]:
+    ensure_finance_schema(conn)
+    cfg_status = get_public_config_status(conn)
+    items = [dict(r) for r in conn.execute("SELECT * FROM fin_items ORDER BY institution_name ASC").fetchall()]
+    for it in items:
+        try:
+            it["products"] = json.loads(it.get("products_json") or "[]")
+        except Exception:
+            it["products"] = []
+
+    all_accts_raw = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT * FROM fin_accounts
+            ORDER BY is_hidden ASC,
+                     CASE type WHEN 'depository' THEN 1 WHEN 'investment' THEN 2 WHEN 'credit' THEN 3 WHEN 'loan' THEN 4 ELSE 5 END,
+                     institution_name ASC, current_balance DESC
+            """
+        ).fetchall()
+    ]
+    accounts: List[Dict[str, Any]] = []
+    hidden_accounts: List[Dict[str, Any]] = []
+    for a in all_accts_raw:
+        a["display_name"] = clean_account_display(
+            a.get("institution_name", ""),
+            a.get("name", ""),
+            a.get("custom_name", ""),
+            a.get("mask", ""),
+        )
+        if a.get("is_hidden"):
+            hidden_accounts.append(a)
+        else:
+            accounts.append(a)
+
+    total_cash = 0.0
+    plaid_inv_bal = 0.0
+    manual_inv_bal = 0.0
+    total_cc = 0.0
+    total_cc_lim = 0.0
+    total_loans = 0.0
+    other_assets = 0.0
+    upcoming_bills: List[Dict[str, Any]] = []
+    today = datetime.now().astimezone().date()
+    today_iso = today.strftime("%Y-%m-%d")
+    in_21d = (today + timedelta(days=21)).strftime("%Y-%m-%d")
+
+    for a in accounts:
+        t = (a["type"] or "").lower()
+        bal = float(a["current_balance"] or 0.0)
+        if t == "depository":
+            total_cash += bal
+        elif t == "investment":
+            if a.get("is_manual"):
+                manual_inv_bal += bal
+            else:
+                plaid_inv_bal += bal
+        elif t == "credit":
+            cur_cc = abs(bal)
+            total_cc += cur_cc
+            if a.get("credit_limit"):
+                total_cc_lim += float(a["credit_limit"])
+                a["utilization_pct"] = round((cur_cc / float(a["credit_limit"])) * 100.0, 1) if float(a["credit_limit"]) > 0 else 0.0
+            if a.get("next_due_date") and a["next_due_date"] >= today_iso and cur_cc > 0.01:
+                stmt_bal = _safe_float(a.get("last_statement_balance"), None)
+                min_pay = _safe_float(a.get("min_payment"), None)
+                # Don't alarm with an already-paid stale statement balance higher than current balance
+                eff_due = min_pay if (min_pay is not None and min_pay > 0) else (min(cur_cc, stmt_bal) if (stmt_bal is not None and stmt_bal > 0) else cur_cc)
+                inst_lbl = (a.get("institution_name") or "").strip()
+                disp = a["display_name"]
+                bill_label = f"{inst_lbl} {disp}".strip() if (inst_lbl and not disp.lower().startswith(inst_lbl.lower())) else disp
+                if a.get("mask"):
+                    bill_label += f" ••{a['mask']}"
+                upcoming_bills.append({
+                    "kind": "credit_card",
+                    "name": f"{bill_label} Payment Due",
+                    "due_date": a["next_due_date"],
+                    "amount": round(float(eff_due), 2),
+                    "current_balance": round(cur_cc, 2),
+                    "statement_balance": round(stmt_bal, 2) if stmt_bal is not None else None,
+                })
+        elif t == "loan":
+            total_loans += abs(bal)
+        else:
+            other_assets += bal
+
+    portfolio = build_portfolio_report(conn, inv_tx_limit=80)
+    # Include manual investment/crypto accounts alongside live Plaid holdings!
+    plaid_eff_inv = portfolio["total_value"] if portfolio["total_value"] > 0 else round(plaid_inv_bal, 2)
+    effective_inv = round(plaid_eff_inv + manual_inv_bal, 2)
+    net_worth = round(total_cash + effective_inv + other_assets - total_cc - total_loans, 2)
+
+    # Most recent 90 days of Net Worth snapshots (never frozen on oldest 90!)
+    nw_hist = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM (SELECT * FROM fin_net_worth_snapshots ORDER BY snap_date DESC LIMIT 90) ORDER BY snap_date ASC"
+        ).fetchall()
+    ]
+    nw_delta = None
+    nw_delta_pct = None
+    if len(nw_hist) >= 2:
+        prev_nw = float(nw_hist[-2]["net_worth_usd"] or 0.0)
+        nw_delta = round(net_worth - prev_nw, 2)
+        if abs(prev_nw) > 0.01:
+            nw_delta_pct = round((nw_delta / abs(prev_nw)) * 100.0, 2)
+
+    # 30-day Cashflow & 6-month Cashflow & Category Spending (netting refunds against spend!)
+    d30 = (today - timedelta(days=30)).strftime("%Y-%m-%d")
+    mtd_start = today.strftime("%Y-%m-01")
+    d6m = (today - timedelta(days=185)).strftime("%Y-%m-%d")
+
+    tx_6m = conn.execute(
+        """
+        SELECT t.date, t.amount, t.is_transfer,
+               COALESCE(NULLIF(t.user_category, ''), t.category_primary) AS cat,
+               COALESCE(a.type, 'depository') AS acct_type
+        FROM fin_transactions t
+        LEFT JOIN fin_accounts a ON a.account_id = t.account_id
+        WHERE t.date >= ?
+        """,
+        (d6m,),
+    ).fetchall()
+
+    inc_30d = 0.0
+    spend_30d = 0.0
+    cat_30d: Dict[str, float] = {}
+    cat_mtd: Dict[str, float] = {}
+    by_month: Dict[str, Dict[str, float]] = {}
+
+    for tr in tx_6m:
+        if tr["is_transfer"]:
+            continue
+        amt = float(tr["amount"] or 0.0)
+        dt = (tr["date"] or "")[:10]
+        ym = dt[:7]
+        cat = (tr["cat"] or "UNCATEGORIZED").upper()
+        acct_type = (tr["acct_type"] or "depository").lower()
+        if ym not in by_month:
+            by_month[ym] = {"income": 0.0, "spend": 0.0}
+        if amt > 0:
+            # Credit card credits or non-income category refunds offset spending instead of inflating Income
+            is_refund = (acct_type == "credit" and cat not in _INCOME_CATS) or (cat not in _INCOME_CATS and cat != "UNCATEGORIZED" and acct_type != "depository")
+            if is_refund:
+                by_month[ym]["spend"] = max(0.0, by_month[ym]["spend"] - amt)
+                if dt >= d30:
+                    spend_30d = max(0.0, spend_30d - amt)
+                    cat_30d[cat] = round(max(0.0, cat_30d.get(cat, 0.0) - amt), 2)
+                if dt >= mtd_start:
+                    cat_mtd[cat] = round(max(0.0, cat_mtd.get(cat, 0.0) - amt), 2)
+            else:
+                by_month[ym]["income"] += amt
+                if dt >= d30:
+                    inc_30d += amt
+        elif amt < 0:
+            out_abs = abs(amt)
+            by_month[ym]["spend"] += out_abs
+            if dt >= d30:
+                spend_30d += out_abs
+                cat_30d[cat] = round(cat_30d.get(cat, 0.0) + out_abs, 2)
+            if dt >= mtd_start:
+                cat_mtd[cat] = round(cat_mtd.get(cat, 0.0) + out_abs, 2)
+
+    cashflow_by_month = [
+        {"month": ym, "income": round(v["income"], 2), "spend": round(v["spend"], 2), "net": round(v["income"] - v["spend"], 2)}
+        for ym, v in sorted(by_month.items())[-6:]
+    ]
+    net_30d = round(inc_30d - spend_30d, 2)
+    savings_rate_30d = round((net_30d / inc_30d) * 100.0, 1) if inc_30d > 0 else None
+
+    # Budgets + MTD progress
+    budget_rows = [dict(r) for r in conn.execute("SELECT * FROM fin_budgets ORDER BY category ASC").fetchall()]
+    budget_map = {b["category"].upper(): b for b in budget_rows}
+    budgets_out = []
+    for b in budget_rows:
+        cat = b["category"].upper()
+        lim_u = float(b["monthly_limit_usd"] or 0.0)
+        sp_u = round(cat_mtd.get(cat, 0.0), 2)
+        budgets_out.append({
+            "category": cat,
+            "monthly_limit_usd": lim_u,
+            "spent_mtd_usd": sp_u,
+            "pct_used": round((sp_u / lim_u) * 100.0, 1) if lim_u > 0 else 0.0,
+            "notes": b.get("notes") or "",
+        })
+
+    spending_by_cat = [
+        {
+            "category": k,
+            "spent_30d": round(v, 2),
+            "spent_mtd": round(cat_mtd.get(k, 0.0), 2),
+            "pct_of_spend": round((v / spend_30d) * 100.0, 1) if spend_30d > 0 else 0.0,
+            "budget_limit": budget_map[k]["monthly_limit_usd"] if k in budget_map else None,
+        }
+        for k, v in sorted(cat_30d.items(), key=lambda kv: kv[1], reverse=True)[:12]
+        if v > 0
+    ]
+
+    # Recurring streams — deduplicate duplicate active merchant streams (e.g. ANTHROPIC* vs Anthropic*)
+    raw_recurring = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM fin_recurring WHERE is_active = 1 AND COALESCE(is_muted, 0) = 0 "
+            "ORDER BY direction DESC, last_date DESC, average_amount DESC LIMIT 100"
+        ).fetchall()
+    ]
+    freq_mult = {"WEEKLY": 4.333, "BIWEEKLY": 2.167, "SEMI_MONTHLY": 2.0, "MONTHLY": 1.0, "ANNUALLY": 1.0 / 12.0}
+    dedup_rec: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    for rc in raw_recurring:
+        rc["average_amount"] = round(float(rc.get("average_amount") or 0.0), 2)
+        rc["last_amount"] = round(float(rc.get("last_amount") or 0.0), 2)
+        raw_name = (rc.get("merchant_name") or rc.get("description") or "Subscription").strip()
+        norm_key = re.sub(r"[^a-z0-9]+", "", raw_name.lower())[:24] or rc["stream_id"]
+        dkey = (norm_key, (rc.get("direction") or "outflow").lower(), (rc.get("frequency") or "MONTHLY").upper())
+        if dkey in dedup_rec:
+            dedup_rec[dkey].setdefault("merged_stream_ids", [dedup_rec[dkey]["stream_id"]]).append(rc["stream_id"])
+            dedup_rec[dkey]["merged_count"] = len(dedup_rec[dkey]["merged_stream_ids"])
+            continue
+        rc["merged_stream_ids"] = [rc["stream_id"]]
+        rc["merged_count"] = 1
+        dedup_rec[dkey] = rc
+
+    recurring_rows = sorted(dedup_rec.values(), key=lambda x: (0 if x["direction"] == "outflow" else 1, -x["average_amount"]))
+    rec_out_mo = 0.0
+    rec_in_mo = 0.0
+    for rc in recurring_rows:
+        mult = freq_mult.get((rc.get("frequency") or "MONTHLY").upper(), 1.0)
+        mo_est = round(float(rc["average_amount"] or 0.0) * mult, 2)
+        rc["monthly_estimate"] = mo_est
+        if rc["direction"] == "outflow":
+            rec_out_mo += mo_est
+            nd = rc.get("next_expected_date") or ""
+            if nd and today_iso <= nd <= in_21d:
+                upcoming_bills.append({
+                    "kind": "recurring",
+                    "name": rc.get("merchant_name") or rc.get("description") or "Subscription",
+                    "due_date": nd,
+                    "amount": round(float(rc.get("average_amount") or rc.get("last_amount") or 0.0), 2),
+                })
+        else:
+            rec_in_mo += mo_est
+
+    upcoming_bills.sort(key=lambda x: x.get("due_date") or "9999-99-99")
+    recent_txns = query_transactions(conn, limit=tx_limit)
+    wallet_signals = scan_email_wallet_signals(conn, limit=20)
+    monthly_burn_ref = spend_30d if spend_30d > 50 else rec_out_mo
+    cash_runway_months = round(total_cash / monthly_burn_ref, 1) if (monthly_burn_ref > 0 and total_cash > 0) else None
+
+    return {
+        "config": cfg_status,
+        "kpis": {
+            "net_worth": net_worth,
+            "net_worth_delta": nw_delta,
+            "net_worth_delta_pct": nw_delta_pct,
+            "total_cash": round(total_cash, 2),
+            "total_investments": round(effective_inv, 2),
+            "brokerage_cash": portfolio["brokerage_cash"],
+            "invested_value": portfolio["invested_value"],
+            "total_cost_basis": portfolio["total_cost_basis"],
+            "unrealized_gain": portfolio["unrealized_gain"],
+            "unrealized_gain_pct": portfolio["unrealized_gain_pct"],
+            "day_gain": portfolio["day_gain"],
+            "day_gain_pct": portfolio["day_gain_pct"],
+            "total_credit_debt": round(total_cc, 2),
+            "total_credit_limit": round(total_cc_lim, 2),
+            "credit_utilization_pct": round((total_cc / total_cc_lim) * 100.0, 1) if total_cc_lim > 0 else 0.0,
+            "total_loan_debt": round(total_loans, 2),
+            "other_assets": round(other_assets, 2),
+            "income_30d": round(inc_30d, 2),
+            "spend_30d": round(spend_30d, 2),
+            "net_cashflow_30d": net_30d,
+            "savings_rate_30d": savings_rate_30d,
+            "cash_runway_months": cash_runway_months,
+            "recurring_monthly_outflow": round(rec_out_mo, 2),
+            "recurring_monthly_inflow": round(rec_in_mo, 2),
+            "dividends_ytd": portfolio["dividends_ytd"],
+            "dividends_12m": portfolio["dividends_12m"],
+            "account_count": len(accounts),
+            "hidden_account_count": len(hidden_accounts),
+            "item_count": len(items),
+            "holding_count": portfolio["holding_count"],
+        },
+        "items": items,
+        "accounts": accounts,
+        "hidden_accounts": hidden_accounts,
+        "portfolio": portfolio,
+        "recent_transactions": recent_txns,
+        "spending_by_category_30d": spending_by_cat,
+        "cashflow_by_month": cashflow_by_month,
+        "net_worth_history": nw_hist,
+        "recurring": recurring_rows,
+        "budgets": budgets_out,
+        "upcoming_bills": upcoming_bills[:15],
+        "wallet_signals": wallet_signals,
+    }
+
+
+# ==============================================================================
+# 7. CLI Entrypoint (Interactive Key Setup, Institution Search, Sync, Sandbox)
+# ==============================================================================
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Life OS Money Manager & Plaid CLI")
+    parser.add_argument("--data-dir", default=os.environ.get("LIFE_OS_DATA_DIR") or os.path.expanduser("~/.gemini/cortex"))
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_cfg = sub.add_parser("configure", help="Save & verify Plaid credentials locally (~/.config/life-os/plaid_secrets.json)")
+    p_cfg.add_argument("--client-id", default="")
+    p_cfg.add_argument("--production-secret", default="")
+    p_cfg.add_argument("--sandbox-secret", default="")
+    p_cfg.add_argument("--env", default="production", choices=["production", "sandbox", "development"])
+    p_cfg.add_argument("--redirect-uri", default=None)
+    p_cfg.add_argument("--backup-1password", action="store_true")
+    p_cfg.add_argument("--no-validate", action="store_true")
+
+    p_srch = sub.add_parser("search", help="Free pre-flight Plaid institution search (0 Trial slots used)")
+    p_srch.add_argument("query")
+    p_srch.add_argument("--env", default="")
+
+    p_sync = sub.add_parser("sync", help="Sync all connected Plaid accounts, transactions & Robinhood holdings")
+    p_sync.add_argument("--item-id", default="")
+    p_sync.add_argument("--quotes", action="store_true")
+
+    sub.add_parser("status", help="Show masked Plaid configuration and Net Worth summary")
+
+    p_sb = sub.add_parser("sandbox-demo", help="Connect Plaid Sandbox demo institution (0 Production slots used)")
+    p_sb.add_argument("--institution-id", default="ins_109508")
+
+    ns = parser.parse_args()
+    data_dir = Path(ns.data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(data_dir / "life_os.db"), timeout=25.0)
+    conn.row_factory = sqlite3.Row
+    ensure_finance_schema(conn)
+
+    try:
+        if ns.cmd == "configure":
+            cid = ns.client_id or input("Plaid client_id: ").strip()
+            psec = ns.production_secret
+            if not psec and ns.env == "production":
+                import getpass
+                psec = getpass.getpass("Plaid production secret (hidden): ").strip()
+            res = configure_plaid(
+                client_id=cid,
+                production_secret=psec,
+                sandbox_secret=ns.sandbox_secret,
+                env=ns.env,
+                redirect_uri=ns.redirect_uri,
+                validate=not ns.no_validate,
+                backup_1password=ns.backup_1password,
+            )
+            print(json.dumps(res, indent=2))
+            return 0 if res.get("ok") else 1
+        if ns.cmd == "search":
+            client = get_client(env=ns.env or None)
+            print(json.dumps(client.search_institutions(ns.query), indent=2))
+            return 0
+        if ns.cmd == "sync":
+            print(json.dumps(sync_all_items(conn, item_id=ns.item_id, refresh_quotes=ns.quotes), indent=2))
+            return 0
+        if ns.cmd == "status":
+            dash = build_finance_dashboard(conn, tx_limit=10)
+            print(json.dumps({"config": dash["config"], "kpis": dash["kpis"], "items": dash["items"]}, indent=2))
+            return 0
+        if ns.cmd == "sandbox-demo":
+            client = get_client(env="sandbox")
+            pt = client.sandbox_create_public_token(ns.institution_id)
+            res = register_linked_item(conn, public_token=pt, env="sandbox", institution_id=ns.institution_id, auto_sync=True)
+            print(json.dumps(res, indent=2))
+            return 0
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -5,7 +5,7 @@ Antigravity <-> Grok Bot Sovereign Bridge Core & CLI (`agy-bridge` v1.0.0).
 Pure Python 3.9+ stdlib (zero external dependencies), 100% cross-platform (Windows 11 + macOS).
 Provides:
   - ask             : Run Antigravity (`agy -p`) locally or on a mesh peer via Peer Mesh daemon (:18789/:8443)
-                      with full installed plugin & custom-skill loading, multi-turn conversation_id, and optional --async.
+                      with full 45-plugin & custom-skill loading, multi-turn conversation_id, and optional --async.
   - skill           : Invoke any installed Antigravity custom skill by name (`deep-research`, `council`, `life-os`, etc.).
   - deep-research   : Run Antigravity `/deep-research`, Google `gemini-api` managed Deep Research
                       (`deep-research-max-preview-04-2026` / `deep-research-preview-04-2026`), or `both`,
@@ -36,6 +36,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -56,7 +57,7 @@ if hasattr(sys.stderr, "reconfigure"):
     except Exception:
         pass
 
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "1.1.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 
@@ -82,7 +83,7 @@ LIFE_OS_DB = CORTEX_DIR / "life_os.db"
 SECRET_PATTERNS = [
     re.compile(r"(Authorization\s*:\s*Bearer\s+)[^\s\"']+", re.IGNORECASE),
     re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+/=]{16,}", re.IGNORECASE),
-    re.compile(r"\b(?:ops_eyJ[A-Za-z0-9_\-]{16,}|whsec_[A-Za-z0-9+/=_\-]{12,}|crsr_[0-9a-fA-F]{24,}|agy_mcp_[A-Za-z0-9_\-]{20,}|AIza[0-9A-Za-z_\-]{25,}|gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_\-]{20,}|tskey-[A-Za-z0-9_\-]{16,})"),
+    re.compile(r"\b(?:ops_eyJ[A-Za-z0-9_\-]{16,}|whsec_[A-Za-z0-9+/=_\-]{12,}|AIza[0-9A-Za-z_\-]{25,}|gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_\-]{20,}|tskey-[A-Za-z0-9_\-]{16,})"),
 ]
 
 
@@ -147,12 +148,11 @@ def enriched_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     env["PYTHONUTF8"] = "1"
     home = str(Path.home())
     if IS_WINDOWS:
-        py_dir = str(Path(sys.executable).resolve().parent)
         prepend = [
             rf"{home}\.local\bin",
             rf"{home}\AppData\Local\agy\bin",
-            py_dir,
-            rf"{py_dir}\Scripts",
+            rf"{home}\AppData\Local\Programs\Python\Python313",
+            rf"{home}\AppData\Local\Programs\Python\Python313\Scripts",
             rf"{home}\AppData\Local\Microsoft\WinGet\Links",
             r"C:\Program Files\nodejs",
             r"C:\Program Files\Git\cmd",
@@ -1001,7 +1001,7 @@ def _run_gemini_api_deep_research(
     if not env.get("GEMINI_API_KEY") and gemini_op_ref:
         try:
             op_env = dict(env)
-            tok_file = Path(os.environ.get("OP_SERVICE_ACCOUNT_TOKEN_FILE", str(Path.home() / ".config" / "op" / "bot-service-token")))
+            tok_file = Path.home() / ".config" / "op" / "bot-service-token"
             if not op_env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
                 op_env["OP_SERVICE_ACCOUNT_TOKEN"] = tok_file.read_text(encoding="utf-8").strip()
             op_bin = find_bin("op", op_env) or "op"
@@ -1672,6 +1672,465 @@ def life_search(query: str, limit: int = 15) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Scoped Life OS Write-Back Helpers (Allowlisted; Reuses life_mcp + Async Sync)
+# ---------------------------------------------------------------------------
+
+ALLOWED_LIFE_ACTION_STATUSES = {"open", "in_progress", "waiting", "blocked", "snoozed", "done", "dismissed"}
+ALLOWED_LIFE_PRIORITIES = {"P0", "P1", "P2", "P3"}
+ALLOWED_LIFE_OWNERS = {"mischa", "agent", "external"}
+ALLOWED_LIFE_RUN_STATUSES = {"completed", "needs_input", "failed"}
+ALLOWED_ACTION_UPSERT_KEYS = {
+    "slug", "title", "domain", "priority", "status", "due_date", "amount_usd",
+    "summary", "next_step", "owner", "tags", "source_refs", "snooze_until",
+    "event_note", "merge_refs",
+}
+ALLOWED_OBLIGATION_UPSERT_KEYS = {
+    "slug", "category", "name", "identifier", "status", "key_date",
+    "portal_url", "drive_file_id", "contact_info", "details", "event_note",
+}
+FORBIDDEN_LIFE_SCOPE_PATTERNS = (
+    "plaid_secrets",
+    "life_finance_",
+    "life_cleaner_",
+    "life_agent_run",
+    "life_agent_batch",
+    "life_plaid",
+)
+
+_LIFE_SYNC_LOCK = threading.Lock()
+_LIFE_SYNC_RUNNING = False
+_LIFE_SYNC_PENDING = False
+_LIFE_SYNC_LAST: Dict[str, Any] = {}
+
+
+def _resolve_life_scripts_dir() -> Path:
+    sibling = Path(__file__).resolve().parents[2] / "life-os" / "scripts"
+    if (sibling / "life_mcp.py").exists():
+        return sibling
+    installed = PLUGINS_DIR / "life-os" / "scripts"
+    if (installed / "life_mcp.py").exists():
+        return installed
+    raise FileNotFoundError(f"life-os plugin scripts not found (checked {sibling} and {installed})")
+
+
+def _load_life_modules() -> Tuple[Any, Any]:
+    sdir = _resolve_life_scripts_dir()
+    if str(sdir) not in sys.path:
+        sys.path.insert(0, str(sdir))
+    import life_mcp as lm  # type: ignore
+    import life_sync as ls  # type: ignore
+    return lm, ls
+
+
+def _resolve_life_data_dir(data_dir: Optional[Path] = None) -> Path:
+    if data_dir is not None:
+        return Path(data_dir)
+    env_dir = (os.environ.get("LIFE_OS_DATA_DIR") or "").strip()
+    if env_dir:
+        return Path(env_dir)
+    return CORTEX_DIR
+
+
+def _assert_safe_life_scope(payload: Any) -> Optional[str]:
+    """Server-side scope guard blocking inbox cleaner, Plaid/finance, life_agent_run, or secrets."""
+    def _walk(obj: Any) -> Optional[str]:
+        if isinstance(obj, str):
+            low = obj.lower()
+            for pat in FORBIDDEN_LIFE_SCOPE_PATTERNS:
+                if pat in low:
+                    return f"Forbidden: input references blocked Life OS scope ('{pat}')."
+        elif isinstance(obj, dict):
+            for k, v in obj.items():
+                err = _walk(str(k)) or _walk(v)
+                if err:
+                    return err
+        elif isinstance(obj, (list, tuple)):
+            for item in obj:
+                err = _walk(item)
+                if err:
+                    return err
+        return None
+    return _walk(payload)
+
+
+def _prefix_grok_note(note: str, actor: str, default_text: str) -> str:
+    txt = (note or "").strip() or default_text
+    if actor.lower() in ("grok-bot", "grokbot") and not txt.lower().startswith("grok bot:"):
+        return f"Grok Bot: {txt}"
+    return txt
+
+
+def _trigger_life_peer_sync(
+    data_dir: Path,
+    *,
+    mode: str = "thread",
+    timeout: float = 5.0,
+) -> Dict[str, Any]:
+    """Run Life OS peer sync without blocking MCP responses (coalescing background thread or detached CLI)."""
+    global _LIFE_SYNC_RUNNING, _LIFE_SYNC_PENDING, _LIFE_SYNC_LAST
+    req_timeout = max(2, int(round(timeout or 5.0)))
+
+    if mode == "none":
+        return {"scheduled": False, "mode": "none"}
+
+    if mode == "wait":
+        try:
+            _, ls = _load_life_modules()
+            res = ls.sync_with_peer(data_dir, timeout=req_timeout)
+            _LIFE_SYNC_LAST = {"ts": utc_now(), "result": res}
+            return {"scheduled": True, "mode": "wait", "result": res}
+        except Exception as exc:
+            return {"scheduled": False, "mode": "wait", "error": redact(str(exc))}
+
+    if mode == "detached":
+        try:
+            sync_script = _resolve_life_scripts_dir() / "life_sync.py"
+            cmd = [
+                sys.executable,
+                "-X",
+                "utf8",
+                str(sync_script),
+                "--data-dir",
+                str(data_dir),
+                "--timeout",
+                str(req_timeout),
+                "--json",
+            ]
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=enriched_env(),
+                **detached_kwargs(),
+            )
+            return {"scheduled": True, "mode": "detached", "pid": proc.pid, "timeout_sec": req_timeout}
+        except Exception as exc:
+            return {"scheduled": False, "mode": "detached", "error": redact(str(exc))}
+
+    # Default: coalescing daemon background thread for long-lived HTTP MCP server
+    with _LIFE_SYNC_LOCK:
+        if _LIFE_SYNC_RUNNING:
+            _LIFE_SYNC_PENDING = True
+            return {"scheduled": True, "mode": "thread", "coalesced": True, "timeout_sec": req_timeout}
+        _LIFE_SYNC_RUNNING = True
+        _LIFE_SYNC_PENDING = False
+
+    def _bg_worker() -> None:
+        global _LIFE_SYNC_RUNNING, _LIFE_SYNC_PENDING, _LIFE_SYNC_LAST
+        try:
+            _, ls = _load_life_modules()
+            while True:
+                try:
+                    res = ls.sync_with_peer(data_dir, timeout=req_timeout)
+                    _LIFE_SYNC_LAST = {"ts": utc_now(), "ok": bool(res.get("ok")), "peer": res.get("peer", "")}
+                except Exception as exc:
+                    _LIFE_SYNC_LAST = {"ts": utc_now(), "ok": False, "error": redact(str(exc))}
+                with _LIFE_SYNC_LOCK:
+                    if _LIFE_SYNC_PENDING:
+                        _LIFE_SYNC_PENDING = False
+                        continue
+                    _LIFE_SYNC_RUNNING = False
+                    break
+        except Exception:
+            with _LIFE_SYNC_LOCK:
+                _LIFE_SYNC_RUNNING = False
+                _LIFE_SYNC_PENDING = False
+
+    t = threading.Thread(target=_bg_worker, name="life-os-peer-sync", daemon=True)
+    t.start()
+    return {"scheduled": True, "mode": "thread", "coalesced": False, "timeout_sec": req_timeout}
+
+
+def life_action_upsert(
+    data: Dict[str, Any],
+    *,
+    actor: str = "grok-bot",
+    idempotency_key: str = "",
+    require_idempotency_key: bool = False,
+    data_dir: Optional[Path] = None,
+    sync_mode: str = "thread",
+    sync_timeout: float = 5.0,
+) -> Dict[str, Any]:
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "Payload must be a JSON object"}
+    scope_err = _assert_safe_life_scope(data)
+    if scope_err:
+        return {"ok": False, "error": scope_err, "rejected": True}
+
+    ikey = (idempotency_key or str(data.get("idempotency_key") or "")).strip()
+    if require_idempotency_key and not ikey:
+        return {"ok": False, "error": "idempotency_key is required for Life OS write operations"}
+
+    lm, _ = _load_life_modules()
+    clean: Dict[str, Any] = {k: v for k, v in data.items() if k in ALLOWED_ACTION_UPSERT_KEYS}
+
+    if "status" in clean and clean["status"] is not None and str(clean["status"]).strip():
+        st = str(clean["status"]).strip().lower()
+        if st not in ALLOWED_LIFE_ACTION_STATUSES:
+            return {"ok": False, "error": f"Invalid status '{st}'. Allowed: {sorted(ALLOWED_LIFE_ACTION_STATUSES)}"}
+        clean["status"] = st
+    if "priority" in clean and clean["priority"] is not None and str(clean["priority"]).strip():
+        pr = str(clean["priority"]).strip().upper()
+        if pr not in ALLOWED_LIFE_PRIORITIES:
+            return {"ok": False, "error": f"Invalid priority '{pr}'. Allowed: {sorted(ALLOWED_LIFE_PRIORITIES)}"}
+        clean["priority"] = pr
+    if "domain" in clean and clean["domain"] is not None and str(clean["domain"]).strip():
+        dom = str(clean["domain"]).strip()
+        if dom not in lm.DOMAINS:
+            return {"ok": False, "error": f"Invalid domain '{dom}'. Allowed: {lm.DOMAINS}"}
+        clean["domain"] = dom
+    if "owner" in clean and clean["owner"] is not None and str(clean["owner"]).strip():
+        own = str(clean["owner"]).strip().lower()
+        if own not in ALLOWED_LIFE_OWNERS:
+            return {"ok": False, "error": f"Invalid owner '{own}'. Allowed: {sorted(ALLOWED_LIFE_OWNERS)}"}
+        clean["owner"] = own
+
+    actor_val = (actor or "grok-bot").strip() or "grok-bot"
+    clean["actor"] = actor_val
+    clean["event_note"] = _prefix_grok_note(
+        str(clean.get("event_note") or ""),
+        actor_val,
+        f"Upserted action '{clean.get('title') or clean.get('slug') or ''}'",
+    )
+    if ikey:
+        clean["idempotency_key"] = ikey
+        clean["event_id"] = lm.derive_idempotent_id("ev-act-upsert", ikey)
+
+    ddir = _resolve_life_data_dir(data_dir)
+    conn = lm.init_db(ddir)
+    try:
+        row = lm.upsert_action_item(conn, clean)
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc))}
+    finally:
+        conn.close()
+
+    sync_info = (
+        {"scheduled": False, "reason": "idempotent_replay"}
+        if row.get("idempotent_replay")
+        else _trigger_life_peer_sync(ddir, mode=sync_mode, timeout=sync_timeout)
+    )
+    return {
+        "ok": True,
+        "host": self_host(),
+        "actor": actor_val,
+        "idempotency_key": ikey,
+        "event_id": row.get("event_id", ""),
+        "idempotent_replay": bool(row.get("idempotent_replay", False)),
+        "action_item": row,
+        "peer_sync": sync_info,
+    }
+
+
+def life_action_complete(
+    slug: str,
+    *,
+    status: str = "done",
+    note: str = "",
+    snooze_until: str = "",
+    actor: str = "grok-bot",
+    idempotency_key: str = "",
+    require_idempotency_key: bool = False,
+    data_dir: Optional[Path] = None,
+    sync_mode: str = "thread",
+    sync_timeout: float = 5.0,
+) -> Dict[str, Any]:
+    slug_clean = (slug or "").strip()
+    if not slug_clean:
+        return {"ok": False, "error": "slug is required"}
+    scope_err = _assert_safe_life_scope({"slug": slug_clean, "status": status, "note": note, "snooze_until": snooze_until})
+    if scope_err:
+        return {"ok": False, "error": scope_err, "rejected": True}
+
+    ikey = (idempotency_key or "").strip()
+    if require_idempotency_key and not ikey:
+        return {"ok": False, "error": "idempotency_key is required for Life OS write operations"}
+
+    st = (status or "done").strip().lower()
+    if st not in ALLOWED_LIFE_ACTION_STATUSES:
+        return {"ok": False, "error": f"Invalid status '{st}'. Allowed: {sorted(ALLOWED_LIFE_ACTION_STATUSES)}"}
+
+    lm, _ = _load_life_modules()
+    ddir = _resolve_life_data_dir(data_dir)
+    actor_val = (actor or "grok-bot").strip() or "grok-bot"
+    ev_note = _prefix_grok_note(note, actor_val, f"Marked {st}")
+
+    conn = lm.init_db(ddir)
+    try:
+        exists = conn.execute("SELECT slug FROM action_items WHERE slug = ?", (slug_clean,)).fetchone()
+        if not exists:
+            return {"ok": False, "error": f"Action item not found: {slug_clean}"}
+        payload: Dict[str, Any] = {
+            "slug": slug_clean,
+            "status": st,
+            "snooze_until": (snooze_until or "").strip(),
+            "event_note": ev_note,
+            "actor": actor_val,
+        }
+        if ikey:
+            payload["idempotency_key"] = ikey
+            payload["event_id"] = lm.derive_idempotent_id("ev-act-complete", ikey)
+        row = lm.upsert_action_item(conn, payload)
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc))}
+    finally:
+        conn.close()
+
+    sync_info = (
+        {"scheduled": False, "reason": "idempotent_replay"}
+        if row.get("idempotent_replay")
+        else _trigger_life_peer_sync(ddir, mode=sync_mode, timeout=sync_timeout)
+    )
+    return {
+        "ok": True,
+        "host": self_host(),
+        "actor": actor_val,
+        "idempotency_key": ikey,
+        "event_id": row.get("event_id", ""),
+        "idempotent_replay": bool(row.get("idempotent_replay", False)),
+        "action_item": row,
+        "peer_sync": sync_info,
+    }
+
+
+def life_obligation_upsert(
+    data: Dict[str, Any],
+    *,
+    actor: str = "grok-bot",
+    idempotency_key: str = "",
+    require_idempotency_key: bool = False,
+    data_dir: Optional[Path] = None,
+    sync_mode: str = "thread",
+    sync_timeout: float = 5.0,
+) -> Dict[str, Any]:
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "Payload must be a JSON object"}
+    scope_err = _assert_safe_life_scope(data)
+    if scope_err:
+        return {"ok": False, "error": scope_err, "rejected": True}
+
+    ikey = (idempotency_key or str(data.get("idempotency_key") or "")).strip()
+    if require_idempotency_key and not ikey:
+        return {"ok": False, "error": "idempotency_key is required for Life OS write operations"}
+
+    lm, _ = _load_life_modules()
+    clean: Dict[str, Any] = {k: v for k, v in data.items() if k in ALLOWED_OBLIGATION_UPSERT_KEYS}
+    actor_val = (actor or "grok-bot").strip() or "grok-bot"
+    clean["actor"] = actor_val
+    clean["event_note"] = _prefix_grok_note(
+        str(clean.get("event_note") or ""),
+        actor_val,
+        f"Upserted vault card '{clean.get('name') or clean.get('slug') or ''}'",
+    )
+    if ikey:
+        clean["idempotency_key"] = ikey
+        clean["event_id"] = lm.derive_idempotent_id("ev-obl", ikey)
+
+    ddir = _resolve_life_data_dir(data_dir)
+    conn = lm.init_db(ddir)
+    try:
+        row = lm.upsert_obligation(conn, clean)
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc))}
+    finally:
+        conn.close()
+
+    sync_info = (
+        {"scheduled": False, "reason": "idempotent_replay"}
+        if row.get("idempotent_replay")
+        else _trigger_life_peer_sync(ddir, mode=sync_mode, timeout=sync_timeout)
+    )
+    return {
+        "ok": True,
+        "host": self_host(),
+        "actor": actor_val,
+        "idempotency_key": ikey,
+        "event_id": row.get("event_id", ""),
+        "idempotent_replay": bool(row.get("idempotent_replay", False)),
+        "obligation": row,
+        "peer_sync": sync_info,
+    }
+
+
+def life_log_run(
+    action_slug: str,
+    note: str,
+    *,
+    action_title: str = "",
+    handoff_md: str = "",
+    status: str = "completed",
+    conversation_id: str = "",
+    duration_ms: Optional[int] = None,
+    idempotency_key: str = "",
+    require_idempotency_key: bool = False,
+    data_dir: Optional[Path] = None,
+    sync_mode: str = "thread",
+    sync_timeout: float = 5.0,
+) -> Dict[str, Any]:
+    slug_clean = (action_slug or "").strip()
+    note_clean = (note or "").strip()
+    if not slug_clean or not note_clean:
+        return {"ok": False, "error": "action_slug and note are required"}
+
+    scope_err = _assert_safe_life_scope(
+        {"action_slug": slug_clean, "note": note_clean, "action_title": action_title, "handoff_md": handoff_md}
+    )
+    if scope_err:
+        return {"ok": False, "error": scope_err, "rejected": True}
+
+    ikey = (idempotency_key or "").strip()
+    if require_idempotency_key and not ikey:
+        return {"ok": False, "error": "idempotency_key is required for Life OS write operations"}
+
+    st = (status or "completed").strip().lower()
+    if st not in ALLOWED_LIFE_RUN_STATUSES:
+        return {"ok": False, "error": f"Invalid run status '{st}'. Allowed: {sorted(ALLOWED_LIFE_RUN_STATUSES)}"}
+
+    lm, _ = _load_life_modules()
+    ddir = _resolve_life_data_dir(data_dir)
+    conn = lm.init_db(ddir)
+    try:
+        row = lm.log_agent_run(
+            conn,
+            {
+                "action_slug": slug_clean,
+                "action_title": (action_title or "").strip(),
+                "result_md": redact(note_clean),
+                "handoff_md": redact((handoff_md or "").strip()),
+                "host": "grok-bot",
+                "playbook": "grok",
+                "execution_mode": "chat",
+                "status": st,
+                "conversation_id": (conversation_id or "").strip(),
+                "duration_ms": duration_ms,
+                "idempotency_key": ikey,
+            },
+        )
+    except Exception as exc:
+        return {"ok": False, "error": redact(str(exc))}
+    finally:
+        conn.close()
+
+    sync_info = (
+        {"scheduled": False, "reason": "idempotent_replay"}
+        if row.get("idempotent_replay")
+        else _trigger_life_peer_sync(ddir, mode=sync_mode, timeout=sync_timeout)
+    )
+    return {
+        "ok": True,
+        "host": self_host(),
+        "run_host": "grok-bot",
+        "idempotency_key": ikey,
+        "run_id": row.get("run_id", ""),
+        "event_id": row.get("event_id", ""),
+        "idempotent_replay": bool(row.get("idempotent_replay", False)),
+        "agent_run": row,
+        "peer_sync": sync_info,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Grok Bot Webhooks (Standard Webhooks HMAC-SHA256) & `grokbot://` Deep Links
 # ---------------------------------------------------------------------------
 
@@ -1738,7 +2197,7 @@ def _resolve_webhook_secrets(name: str, entry: Dict[str, Any]) -> Tuple[str, str
     def _op_read(ref: str) -> str:
         try:
             env = enriched_env()
-            tok_file = Path(os.environ.get("OP_SERVICE_ACCOUNT_TOKEN_FILE", str(Path.home() / ".config" / "op" / "bot-service-token")))
+            tok_file = Path.home() / ".config" / "op" / "bot-service-token"
             if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
                 env["OP_SERVICE_ACCOUNT_TOKEN"] = tok_file.read_text(encoding="utf-8").strip()
             op_bin = find_bin("op", env) or "op"
@@ -1903,7 +2362,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     # ask
-    p_ask = sub.add_parser("ask", help="Run an Antigravity prompt with all installed plugins & custom skills")
+    p_ask = sub.add_parser("ask", help="Run an Antigravity prompt with all 45 plugins & custom skills")
     p_ask.add_argument("prompt", help="Prompt text")
     p_ask.add_argument("--node", default="", help="Target node: local or configured Peer Mesh hostname")
     p_ask.add_argument("--model", default="", help="Model override (e.g. gemini-4-neon-xhigh)")
@@ -1918,7 +2377,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # skill
     p_sk = sub.add_parser("skill", help="Invoke a named Antigravity custom skill")
-    p_sk.add_argument("skill_name", help="Skill name (e.g. council, life-os, privacy-sweep, routine)")
+    p_sk.add_argument("skill_name", help="Skill name (e.g. deep-research, council, health-brief, life-os, lean-audit)")
     p_sk.add_argument("prompt", help="Prompt/request for the skill")
     p_sk.add_argument("--node", default="")
     p_sk.add_argument("--model", default="")
@@ -1984,13 +2443,71 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_cxa.add_argument("--limit", type=int, default=15)
 
     # life
-    p_lf = sub.add_parser("life", help="Direct Life OS access")
+    p_lf = sub.add_parser("life", help="Direct Life OS access (briefing, search, allowlisted writes)")
     lf_sub = p_lf.add_subparsers(dest="lf_cmd", required=True)
     p_lfb = lf_sub.add_parser("briefing")
     p_lfb.add_argument("--limit", type=int, default=20)
     p_lfs = lf_sub.add_parser("search")
     p_lfs.add_argument("query")
     p_lfs.add_argument("--limit", type=int, default=15)
+
+    def _add_life_common_args(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--json", dest="json_payload", default="", help="JSON object payload (merged with CLI flags)")
+        sp.add_argument("--json-file", default="", help="Path to JSON object payload file")
+        sp.add_argument("--idempotency-key", default="", help="Client idempotency key (auto-generated UUID if omitted)")
+        sp.add_argument("--actor", default="grok-bot", help="Audit actor tag (default grok-bot)")
+        sp.add_argument("--data-dir", default="", help="Optional override for life_os.db directory")
+        sp.add_argument("--sync-wait", action="store_true", help="Wait synchronously for peer sync instead of detached background")
+        sp.add_argument("--no-sync", action="store_true", help="Skip background peer sync")
+
+    p_lfau = lf_sub.add_parser("action-upsert", help="Create or update a Life OS action item")
+    _add_life_common_args(p_lfau)
+    p_lfau.add_argument("--slug", default="")
+    p_lfau.add_argument("--title", default="")
+    p_lfau.add_argument("--domain", default="")
+    p_lfau.add_argument("--priority", default="")
+    p_lfau.add_argument("--status", default="")
+    p_lfau.add_argument("--due-date", default="")
+    p_lfau.add_argument("--amount-usd", type=float, default=None)
+    p_lfau.add_argument("--summary", default="")
+    p_lfau.add_argument("--next-step", default="")
+    p_lfau.add_argument("--owner", default="")
+    p_lfau.add_argument("--tags", default="")
+    p_lfau.add_argument("--snooze-until", default="")
+    p_lfau.add_argument("--event-note", default="")
+
+    p_lfac = lf_sub.add_parser("action-complete", help="Update an existing Life OS action item status and log audit note")
+    _add_life_common_args(p_lfac)
+    p_lfac.add_argument("slug_pos", nargs="?", default="", help="Action item slug")
+    p_lfac.add_argument("--slug", default="")
+    p_lfac.add_argument("--status", default="done")
+    p_lfac.add_argument("--note", default="")
+    p_lfac.add_argument("--snooze-until", default="")
+
+    p_lfou = lf_sub.add_parser("obligation-upsert", help="Create or update a Life Vault card (logs to action_events)")
+    _add_life_common_args(p_lfou)
+    p_lfou.add_argument("--slug", default="")
+    p_lfou.add_argument("--category", default="")
+    p_lfou.add_argument("--name", default="")
+    p_lfou.add_argument("--identifier", default="")
+    p_lfou.add_argument("--status", default="")
+    p_lfou.add_argument("--key-date", default="")
+    p_lfou.add_argument("--portal-url", default="")
+    p_lfou.add_argument("--drive-file-id", default="")
+    p_lfou.add_argument("--contact-info", default="")
+    p_lfou.add_argument("--details", default="")
+    p_lfou.add_argument("--event-note", default="")
+
+    p_lflr = lf_sub.add_parser("log-run", help="Record a completed agent_runs activity trace row")
+    _add_life_common_args(p_lflr)
+    p_lflr.add_argument("slug_pos", nargs="?", default="", help="Target action_slug")
+    p_lflr.add_argument("--slug", default="")
+    p_lflr.add_argument("--note", default="")
+    p_lflr.add_argument("--title", default="")
+    p_lflr.add_argument("--handoff", default="")
+    p_lflr.add_argument("--status", default="completed")
+    p_lflr.add_argument("--conversation-id", default="")
+    p_lflr.add_argument("--duration-ms", type=int, default=None)
 
     # webhook-set / notify-grokbot / open-grokbot
     p_ws = sub.add_parser("webhook-set", help="Register a Grok Bot Webhook Routine")
@@ -2180,9 +2697,77 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "life":
         if args.lf_cmd == "briefing":
             _print_json(life_briefing(args.limit))
-        elif args.lf_cmd == "search":
+            return 0
+        if args.lf_cmd == "search":
             _print_json(life_search(args.query, args.limit))
-        return 0
+            return 0
+
+        payload: Dict[str, Any] = {}
+        if getattr(args, "json_file", ""):
+            payload.update(json.loads(Path(args.json_file).read_text(encoding="utf-8")))
+        if getattr(args, "json_payload", ""):
+            payload.update(json.loads(args.json_payload))
+
+        smode = "none" if getattr(args, "no_sync", False) else ("wait" if getattr(args, "sync_wait", False) else "detached")
+        ddir = Path(args.data_dir) if getattr(args, "data_dir", "") else None
+        ikey = (getattr(args, "idempotency_key", "") or str(payload.get("idempotency_key") or "")).strip() or f"cli-{uuid.uuid4().hex[:16]}"
+        actor = getattr(args, "actor", "grok-bot") or "grok-bot"
+
+        if args.lf_cmd == "action-upsert":
+            for arg_name, key in (
+                ("slug", "slug"), ("title", "title"), ("domain", "domain"), ("priority", "priority"),
+                ("status", "status"), ("due_date", "due_date"), ("summary", "summary"),
+                ("next_step", "next_step"), ("owner", "owner"), ("tags", "tags"),
+                ("snooze_until", "snooze_until"), ("event_note", "event_note"),
+            ):
+                val = getattr(args, arg_name, "")
+                if val:
+                    payload[key] = val
+            if args.amount_usd is not None:
+                payload["amount_usd"] = args.amount_usd
+            res = life_action_upsert(payload, actor=actor, idempotency_key=ikey, data_dir=ddir, sync_mode=smode)
+            _print_json(res)
+            return 0 if res.get("ok") else 1
+
+        if args.lf_cmd == "action-complete":
+            slug = (args.slug or args.slug_pos or str(payload.get("slug") or "")).strip()
+            status = (args.status if args.status != "done" or "status" not in payload else str(payload.get("status") or "done"))
+            note = args.note or str(payload.get("note") or "")
+            snooze = args.snooze_until or str(payload.get("snooze_until") or "")
+            res = life_action_complete(slug, status=status, note=note, snooze_until=snooze, actor=actor, idempotency_key=ikey, data_dir=ddir, sync_mode=smode)
+            _print_json(res)
+            return 0 if res.get("ok") else 1
+
+        if args.lf_cmd == "obligation-upsert":
+            for arg_name, key in (
+                ("slug", "slug"), ("category", "category"), ("name", "name"),
+                ("identifier", "identifier"), ("status", "status"), ("key_date", "key_date"),
+                ("portal_url", "portal_url"), ("drive_file_id", "drive_file_id"),
+                ("contact_info", "contact_info"), ("details", "details"), ("event_note", "event_note"),
+            ):
+                val = getattr(args, arg_name, "")
+                if val:
+                    payload[key] = val
+            res = life_obligation_upsert(payload, actor=actor, idempotency_key=ikey, data_dir=ddir, sync_mode=smode)
+            _print_json(res)
+            return 0 if res.get("ok") else 1
+
+        if args.lf_cmd == "log-run":
+            slug = (args.slug or args.slug_pos or str(payload.get("action_slug") or payload.get("slug") or "")).strip()
+            note = args.note or str(payload.get("note") or payload.get("result_md") or "")
+            title = args.title or str(payload.get("action_title") or payload.get("title") or "")
+            handoff = args.handoff or str(payload.get("handoff_md") or "")
+            status = (args.status if args.status != "completed" or "status" not in payload else str(payload.get("status") or "completed"))
+            conv_id = args.conversation_id or str(payload.get("conversation_id") or "")
+            dur_ms = args.duration_ms if args.duration_ms is not None else payload.get("duration_ms")
+            res = life_log_run(
+                slug, note, action_title=title, handoff_md=handoff, status=status,
+                conversation_id=conv_id, duration_ms=dur_ms, idempotency_key=ikey,
+                data_dir=ddir, sync_mode=smode,
+            )
+            _print_json(res)
+            return 0 if res.get("ok") else 1
+        return 1
 
     if args.cmd == "webhook-set":
         _print_json(save_webhook_routine(args.name, args.url, secret=args.secret, op_ref=args.op_ref, bearer_token=args.bearer, set_default=args.set_default))

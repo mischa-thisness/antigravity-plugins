@@ -24,10 +24,10 @@ Stores reusable Routines in `~/.gemini/cortex/cortex.db` (SQLite WAL mode, synce
 ## Hooks (`hooks.json`)
 
 - **`sovereign-safety-guard` (`PreToolUse` on `run_command` -> `scripts/safety_guard.py`)**:
-  - **Hard Deny** across macOS, Windows, and Linux: recursive root/home/system wipes (`rm` flag-order-independent on `/`, `~`, `$HOME`, `/Users`, `/home`, the current user's home directory, and quoted paths; Windows `Remove-Item`/`ri`/`del`/`erase`/`rd`/`rmdir` on drive roots, `C:\Windows`, `C:\Users`, the current user's home directory, `Program Files`, `$env:USERPROFILE`, `%USERPROFILE%`), `mkfs`, raw `dd` to block devices, `Format-Volume`/`Clear-Disk`/`Initialize-Disk`/`Remove-Partition`, `format X:`, scripted or destructive `diskpart`, `bcdedit /delete`, `manage-bde -off`/`Disable-BitLocker`, `vssadmin delete shadows`, `reg delete HKLM\SYSTEM|SAM|SECURITY`, POSIX and batch (`%0|%0`) fork bombs.
+  - **Hard Deny** across macOS, Windows, and Linux: recursive root/home/system wipes (`rm` flag-order-independent on `/`, `~`, `$HOME`, quoted paths; Windows `Remove-Item`/`ri`/`del`/`erase`/`rd`/`rmdir` on `C:\`, `V:\`, `C:\Windows`, `C:\Users`, `C:\Users\<user>`, `Program Files`, `$env:USERPROFILE`, `%USERPROFILE%`), `mkfs`, raw `dd` to block devices, `Format-Volume`/`Clear-Disk`/`Initialize-Disk`/`Remove-Partition`, `format X:`, scripted or destructive `diskpart`, `bcdedit /delete`, `manage-bde -off`/`Disable-BitLocker`, `vssadmin delete shadows`, `reg delete HKLM\SYSTEM|SAM|SECURITY`, POSIX and batch (`%0|%0`) fork bombs.
   - **Force Ask** across macOS, Windows, and Linux: macOS Keychain dumps/plaintext lookups (`security dump-keychain`, `security find-*-password -w`), Windows Credential Manager/DPAPI/Registry credential saves (`cmdkey`, `VaultCmd`, `ProtectedData::Unprotect`, `reg save HKLM\SAM|SYSTEM|SECURITY`), Linux `secret-tool`, shell reads of SSH keys / AWS credentials / `.netrc` / mesh or 1Password tokens, and echoing `OP_SERVICE_ACCOUNT_TOKEN`.
 
 ## Skills & Agents
 
-- **Skills**: `/routine`, `/evolve`, `/council`, `/bootstrap-stack` (macOS, Windows, and Linux).
+- **Skills**: `/routine`, `/evolve`, `/council`, `/bootstrap-stack` (macOS `mac-host`, Windows `win-host`, Linux `linux-host`).
 - **Agents**: `chief-of-staff` (cross-platform executive orchestrator using `macos_notify`, `win_notify`, or `notify-send`) and `red-team-verifier`.

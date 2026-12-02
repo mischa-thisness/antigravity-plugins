@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Windows Native Bridge MCP Server v2.0.0 for Antigravity.
-Pure Python 3.9+ stdlib + Win32 ctypes + CoreAudio PowerShell helper (zero pip deps).
+Windows Native Bridge MCP Server v2.0.0 for Antigravity on win-host.
+Pure Python 3.13 stdlib + Win32 ctypes + CoreAudio PowerShell helper (zero pip deps).
 
-Exposes 8 native Windows 11 tools (full parity with macos-bridge):
+Exposes 8 native Windows 11 sovereign tools (full parity with macos-bridge):
   1. win_desktop_state  - Frontmost app/window, monitors (EDID names/Hz/DPI), CoreAudio, battery, RAM, disks
   2. win_window_manage  - List, focus, snap, move, minimize/maximize/restore windows across displays
   3. win_notify         - Native Windows 11 Toast & non-activating floating Agent HUD banner + SAPI voice
@@ -488,7 +488,7 @@ def _get_fixed_drives() -> List[str]:
         except Exception:
             pass
     if not drives:
-        for drv in ("C:\\", "D:\\"):
+        for drv in ("C:\\", "V:\\"):
             if os.path.exists(drv):
                 drives.append(drv)
     return drives
@@ -530,7 +530,7 @@ def _query_display_metadata() -> Dict[str, Dict[str, Any]]:
             is_internal = tech in INTERNAL_TECHS
             friendly = tgt.monitorFriendlyDeviceName.strip()
             if not friendly:
-                friendly = "Built-in Display" if is_internal else gdi_name.replace("\\\\.\\", "")
+                friendly = "Legion Built-in Display" if is_internal else gdi_name.replace("\\\\.\\", "")
             num = p.targetInfo.refreshRate.Numerator
             den = p.targetInfo.refreshRate.Denominator or 1
             hz = round(num / den, 2) if num else None
@@ -570,7 +570,6 @@ def get_monitors() -> List[Dict[str, Any]]:
                 "name": m.get("friendly_name") or dev.replace("\\\\.\\", ""),
                 "primary": bool(mi.dwFlags & 1),
                 "is_internal": bool(m.get("is_internal", False)),
-                "output_technology": m.get("output_technology"),
                 "refresh_hz": m.get("refresh_hz"),
                 "dpi": int(dpi_x.value),
                 "scale_pct": int(round((dpi_x.value / 96.0) * 100)),
@@ -587,7 +586,7 @@ def resolve_monitor(selector: str, monitors: List[Dict[str, Any]]) -> Optional[D
     sel = (selector or "").strip().lower()
     if not sel or not monitors:
         return None
-    if sel in ("primary", "main"):
+    if sel == "primary":
         return next((m for m in monitors if m["primary"]), monitors[0])
     if sel == "secondary":
         return next((m for m in monitors if not m["primary"]), monitors[0])
@@ -595,33 +594,24 @@ def resolve_monitor(selector: str, monitors: List[Dict[str, Any]]) -> Optional[D
         idx = int(sel)
         if 1 <= idx <= len(monitors):
             return monitors[idx - 1]
-    # Exact device or friendly EDID name match
+    # Exact device or friendly name match
     for m in monitors:
         if sel == m["device"].lower() or sel == m["name"].lower():
             return m
-    # Generic role aliases (internal/built-in, external, virtual)
-    if sel in ("internal", "builtin", "built-in", "laptop"):
-        hit = next(
-            (m for m in monitors if m.get("is_internal") or "built-in" in m["name"].lower() or "internal" in m["name"].lower()),
-            None,
-        )
+    # Friendly aliases (PG32UCDP/Swift, Legion/Lenovo/internal, android-phone/Pixel)
+    if any(k in sel for k in ("pg32", "swift", "asus", "main")):
+        hit = next((m for m in monitors if "pg32" in m["name"].lower() or "asus" in m["name"].lower()), None)
         if hit:
             return hit
-    if sel == "external":
-        hit = next(
-            (m for m in monitors if not m.get("is_internal") and "virtual" not in m["name"].lower() and m.get("output_technology") not in (15, 16, 17)),
-            None,
-        )
+    if any(k in sel for k in ("legion", "lenovo", "builtin", "built-in", "internal", "laptop")):
+        hit = next((m for m in monitors if m["is_internal"] or "legion" in m["name"].lower() or "lenovo" in m["name"].lower()), None)
         if hit:
             return hit
-    if sel == "virtual":
-        hit = next(
-            (m for m in monitors if "virtual" in m["name"].lower() or m.get("output_technology") in (15, 16, 17)),
-            None,
-        )
+    if any(k in sel for k in ("pixel", "apollo", "artemis", "virtual")):
+        hit = next((m for m in monitors if "pixel" in m["name"].lower()), None)
         if hit:
             return hit
-    # Generic case-insensitive substring match against live EDID monitor name or GDI device
+    # Generic substring fallback
     return next((m for m in monitors if sel in m["name"].lower() or sel in m["device"].lower()), None)
 
 
@@ -1460,7 +1450,7 @@ TOOLS = [
     },
     {
         "name": "win_window_manage",
-        "description": "List top-level visible Windows, focus/activate, snap (left, right, top, bottom, max, center, quadrants), minimize/maximize/restore, or move a window to a target display (e.g. 'primary', 'secondary', 'internal', 'external', 'virtual', '1', '2', or an EDID monitor name substring).",
+        "description": "List top-level visible Windows, focus/activate, snap (left, right, top, bottom, max, center, quadrants), minimize/maximize/restore, or move a window to a target display (e.g. 'PG32UCDP'/'Swift', 'Legion', 'android-phone', 'primary').",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1476,7 +1466,7 @@ TOOLS = [
                     "enum": ["left", "right", "top", "bottom", "max", "center", "top_left", "top_right", "bottom_left", "bottom_right"],
                     "description": "Target snap slot when action='snap'.",
                 },
-                "display": {"type": "string", "description": "Target monitor alias/name/device (e.g. 'primary', 'secondary', 'internal', 'external', 'virtual', '1', '2', or EDID monitor name substring)."},
+                "display": {"type": "string", "description": "Target monitor alias/name/device (e.g. 'PG32UCDP', 'Swift', 'Legion', 'android-phone', 'primary', '1', '2')."},
                 "limit": {"type": "integer", "default": 50, "description": "Max windows returned for action='list'."},
             },
             "required": ["action"],
@@ -1535,7 +1525,7 @@ TOOLS = [
             "properties": {
                 "output_path": {"type": "string", "description": "Optional destination .png path (auto-generated in %TEMP% if omitted)."},
                 "target": {"type": "string", "enum": ["primary", "monitor", "all", "window"], "default": "primary"},
-                "display": {"type": "string", "description": "Monitor name/alias when target='monitor' (e.g. 'primary', 'secondary', 'internal', 'external', 'virtual', '1', '2', or EDID monitor name substring)."},
+                "display": {"type": "string", "description": "Monitor name/alias when target='monitor' (e.g. 'PG32UCDP', 'Legion', 'android-phone')."},
                 "hwnd": {"type": "integer", "description": "Window handle when target='window'."},
                 "title": {"type": "string", "description": "Window title substring when target='window'."},
                 "process": {"type": "string", "description": "Process name substring when target='window'."},
@@ -1545,14 +1535,14 @@ TOOLS = [
     },
     {
         "name": "win_audio_guard",
-        "description": "Windows AudioGuard (Hammerspoon AudioGuard counterpart): inspect Bluetooth headphones (WH-1000XM4, AirPods, Bose, Beats) & CoreAudio default playback/capture devices, pin a non-Bluetooth microphone across all 3 CoreAudio roles to keep stereo A2DP intact, disable HFP degradation, or switch playback output.",
+        "description": "Windows AudioGuard (Hammerspoon AudioGuard counterpart): inspect Bluetooth headphones (WH-1000XM4, AirPods) & CoreAudio default playback/capture devices, pin a non-Bluetooth Realtek mic across all 3 CoreAudio roles to keep stereo A2DP intact, disable HFP degradation, or switch playback output.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["status", "pin_mic", "disable_hfp", "set_output"], "default": "status"},
-                "mic_match": {"type": "string", "description": "Optional microphone substring to pin (auto-selects a non-Bluetooth microphone if omitted)."},
+                "mic_match": {"type": "string", "description": "Optional microphone substring to pin (auto-selects non-BT Realtek mic if omitted)."},
                 "out_match": {"type": "string", "description": "Output playback device substring when action='set_output'."},
-                "device_pattern": {"type": "string", "default": "WH-1000XM4|AirPods|Bose|Beats|Hands-Free|HFP"},
+                "device_pattern": {"type": "string", "default": "WH-1000XM4|AirPods|Hands-Free|HFP"},
             },
         },
     },

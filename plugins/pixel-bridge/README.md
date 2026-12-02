@@ -5,24 +5,18 @@
 </tr></table>
 <!-- sovereign-studio:plugin-header:end -->
 
-# Android / Pixel Sovereign Bridge
+# Pixel 10 Pro XL Sovereign Bridge
 
-Cross-platform (macOS, Windows, and Linux) remote control MCP bridge for Android / Google Pixel devices over USB, Home Wi-Fi, and Tailscale WAN, built with pure Python 3.9+ stdlib.
-
-## Configuration
-1. Copy [`config.example.json`](config.example.json) to `~/.config/pixel-bridge/config.json` and optionally set `usb_serial`, `tailscale_ip`, `lan_ip`, `termux_user`, and `mac_peer`.
-2. Environment variable overrides (take precedence over `config.json`): `PIXEL_ADB_SERIAL`, `PIXEL_LAN_IP`, `PIXEL_TAILSCALE_IP`, `PIXEL_MAC_PEER`.
-3. When `usb_serial` / `PIXEL_ADB_SERIAL` is unset, `pixel_mcp.py` automatically detects connected USB and wireless ADB devices via `adb devices` and `adb mdns services`.
-4. Store optional Tasker HTTP auth tokens in `~/.config/pixel-bridge/secrets.json` (`{"tasker_token": "..."}`).
+Cross-platform (macOS, Windows, and Linux) remote control MCP bridge for Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN, built with pure Python 3.9+ stdlib.
 
 ## 3-Tier Execution Architecture
 1. **Tier 0 — Deterministic Zero-UI (10–80 ms):** Authenticated Tasker HTTP (`:1821`), Termux OpenSSH (`:8022`) + Termux:API, and pinned Platform-Tools `adb` / `adb.exe` with cross-platform `adb mdns services` wireless discovery.
 2. **Tier 1 — Fast Structured Accessibility Tree (50–150 ms):** Mobilerun Portal HTTP (`:8080`) / ContentProvider with fallback to Google `android-cli` (`android layout --no-idle`) and guaranteed valid-JSON node truncation.
-3. **Tier 2 — Vision & Hardware Mirroring:** `android screen capture --annotate` (with automatic `adb exec-out screencap -p` fallback when `annotate=false` and `android-cli` is absent) plus `scrcpy` (`flex_display`, `full_mirror`, `wan_5g`, `camera`, `audio_beam`).
+3. **Tier 2 — Vision & Hardware Mirroring:** `android screen capture --annotate` (with automatic `adb exec-out screencap -p` fallback when `annotate=false` and `android-cli` is absent) plus `scrcpy v5.0.1` (`flex_display`, `full_mirror`, `wan_5g`, `camera`, `audio_beam`).
 
 ## Platform-Optimal Pipelines
-- **macOS:** Defaults to `--video-codec=h264 --hwdec=disabled --render-driver=opengl` to avoid AppleAVD/Metal hardware-decode flicker on high-refresh DSC displays.
-- **Windows:** Defaults to `--video-codec=av1` with native D3D11/NVDEC hardware decode; prefers WinGet/SDK `adb.exe` before `~/.local/bin/adb.cmd`.
+- **macOS (`mac-host`):** Defaults to `--video-codec=h264 --hwdec=disabled --render-driver=opengl` for flicker-free PG32UCDP 240Hz OLED operation; pairs with `/Applications/Pixel.app`, `/Applications/Beam.app`, and `/Applications/WarpKM.app`.
+- **Windows (`win-host`):** Defaults to `--video-codec=av1` with native D3D11/NVDEC hardware decode; prefers real WinGet/SDK `adb.exe` before `~/.local/bin/adb.cmd`; pairs with `PixelWin`, `BeamWin`, and `WarpKMWin`.
 - **Linux:** Defaults to `--video-codec=h264` with native SDL rendering (no macOS-only AppleAVD flags); supports `pixel_airpods_handoff(direction="to_pixel")` natively via Tasker.
 
 ## Security Posture

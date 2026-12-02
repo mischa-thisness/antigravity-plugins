@@ -582,7 +582,7 @@ def _extract_caller(headers, client_addr: str, request_path: str = "") -> dict:
             header_client = "python-client"
         elif "undici" in ua.lower() or "node" in ua.lower():
             header_client = "node-client"
-        elif "cfnetwork" in ua.lower() or "darwin" in ua.lower():
+        elif "cfnetwork" in ua.lower() or "darwin" in ua.lower() or "desklux" in ua.lower():
             header_client = "macos-native"
         elif ua:
             header_client = ua[:40]
@@ -614,14 +614,8 @@ def _classify_event(kind: str, client: str, text_blob: str) -> str:
         return "cortex-sync"
     if "cortex_artifacts" in low or "antigravity-reports" in low or cl == "cortex-artifacts":
         return "cortex-artifacts"
-    extra_util = [
-        p.strip().lower()
-        for p in os.environ.get("PEER_MESH_UTILITY_PATTERNS", "").split(",")
-        if p.strip()
-    ]
-    util_keywords = ("betterdisplay", "displayplacer", *extra_util)
-    if (extra_util and cl in extra_util) or any(k in low for k in util_keywords):
-        return "utility"
+    if cl in ("desklux", "desk-off") or any(k in low for k in ("desklux", "desk-off", "desk-brightness", "betterdisplay", "displayplacer", "display-off")):
+        return "display-desk"
     if kind == "pixel" or cl == "pixel-bridge":
         return "pixel-bridge"
     if cl == "beeper-bridge" or "beeper" in low:
@@ -1431,6 +1425,7 @@ def _android_peers_cfg() -> dict[str, dict]:
 
 
 def _resolve_pinned_adb() -> str | None:
+    """Resolve the single pinned Google Platform-Tools adb binary without spawning conflicting wrappers."""
     if IS_WINDOWS:
         local_app = os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
         candidates = [
@@ -1479,6 +1474,7 @@ def _is_scrcpy_running() -> bool:
 
 
 def _inspect_mobile_links() -> dict[str, dict]:
+    """Cached 15s passive check of local USB/wireless ADB attachments & scrcpy for configured Android peers."""
     android_peers = _android_peers_cfg()
     if not android_peers:
         return {}
@@ -1542,6 +1538,7 @@ def _inspect_mobile_links() -> dict[str, dict]:
 
 
 def _read_pixel_audit_events(limit: int = 60) -> list[dict]:
+    """Read & cache local ~/.local/state/pixel-bridge/audit.jsonl as normalized Mesh Monitor events."""
     if not PIXEL_AUDIT_FILE.exists():
         return []
     android_peers = _android_peers_cfg()
@@ -1577,6 +1574,7 @@ def _read_pixel_audit_events(limit: int = 60) -> list[dict]:
         ok = status_raw == "ok"
         detail_txt = _redact(str(row.get("detail") or ""))
 
+        # Build concise redacted summary
         arg_preview = ""
         for k in ("command", "action", "target", "mode", "path", "package", "direction", "method", "title"):
             val = raw_args.get(k)

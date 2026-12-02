@@ -1,0 +1,19 @@
+{
+  "command-deck-auto-router": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/auto_route_hook.py",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/jit_plugins.py stop-hook",
+        "timeout": 5
+      }
+    ]
+  }
+}

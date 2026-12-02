@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
 """
-Life OS Multi-Source Full & Incremental Delta Ingestion Engine (v2.1.0).
-100% Cross-Platform (macOS, Windows & Linux, Python 3.9+ stdlib only).
+Life OS Multi-Source Full & Incremental Delta Ingestion Engine (v1.0.0).
+100% Cross-Platform (macOS + Windows, Python 3.9+ stdlib only).
 
 Sources:
-  1. Fastmail JMAP (via FASTMAIL_API_TOKEN env var, falling back to optional op://${OP_VAULT}/Fastmail/jmap_token)
+  1. Fastmail JMAP (you@example.com + *@example.com via op://Bot/Fastmail/jmap_token)
      - Full archive pagination (Inbox, Sent, Drafts, Archive) + fast incremental delta.
-  2. Beeper SMS / RCS / Matrix (BeeperTexts/index.db read-only SQLite + optional Peer Mesh fallback).
+  2. Beeper SMS / RCS / Matrix (BeeperTexts/index.db read-only SQLite + Peer Mesh fallback on Windows).
   3. Google Keep (local keep-bridge state.json cache).
   4. Gmail (via Antigravity-managed `gmail` CLI when present in PATH).
-     - Full sweep across INBOX, DRAFT, STARRED, non-promo years, plus optional extra queries from rules.json.
+     - Full sweep across INBOX, DRAFT, STARRED, Vallecitos, Privacy-Sweep, SENT, & non-promo years.
      - Fast incremental delta via timestamp watermark.
   5. Google Drive (via Antigravity-managed `gdrive` CLI when present in PATH).
-     - Full catalog of recent/starred Docs/Sheets/Slides/PDFs/folders plus optional folders from rules.json
-       + text preview indexing for key documents; fast `--modified-after` delta.
+     - Full catalog of personal/project/Vallecitos/Inbox folders + Docs/Sheets/Slides/PDFs/Markdown
+       + text preview indexing for key personal documents; fast `--modified-after` delta.
   6. Google Calendar (via Antigravity-managed `gcalendar` CLI when present in PATH).
-
-User-defined category matchers, campaign-to-action linkers, Gmail label queries, and Drive folders
-can be configured in ~/.config/life-os/rules.json (or $LIFE_OS_RULES_FILE). See rules.example.json.
 """
 from __future__ import annotations
 
@@ -29,7 +26,6 @@ import html
 import json
 import os
 import re
-import shlex
 import shutil
 import sqlite3
 import ssl
@@ -64,9 +60,15 @@ IS_WIN = sys.platform == "win32"
 NO_WIN = 0x08000000 if IS_WIN else 0
 
 OTP_PATTERNS = re.compile(
-    r"\b(verification code|one-time passcode|one-time code|security code|login code|"
-    r"amazon otp|2fa code|auth code|sign-in code|passkey created|unsubscribe request sent|"
-    r"do not share (it|this code)|never ask you for this code)\b",
+    r"\b(verification code|one-?time passcode|one-?time code|security code|login code|"
+    r"amazon otp|2fa code|auth code|sign-?in code|passkey created|unsubscribe request sent|"
+    r"do not share (it|this code|your code)|don['’]t share (it|this code|your code)|"
+    r"never share this code|never ask you for this code|is your code for login|"
+    r"your [a-z0-9 ._-]{0,24}code is\s+\d{4,8}|code is\s+\d{4,8}\b.*expires)\b",
+    re.I,
+)
+BEEPER_BOT_NOISE_RE = re.compile(
+    r"(@[a-z0-9_.-]*bot:beeper\.local|\bwas removed from the chat\b|\bleft the chat\b|\bjoined the chat\b)",
     re.I,
 )
 PROMO_PATTERNS = re.compile(
@@ -75,172 +77,124 @@ PROMO_PATTERNS = re.compile(
     re.I,
 )
 
+# Generic defaults kept clean in repo; user-specific rules/anchors/folders load from ~/.config/life-os/ingest_rules.json
+USER_INGEST_RULES_PATH = Path.home() / ".config" / "life-os" / "ingest_rules.json"
+
+
+def _load_user_ingest_rules() -> Dict[str, Any]:
+    try:
+        if USER_INGEST_RULES_PATH.is_file():
+            data = json.loads(USER_INGEST_RULES_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+_USER_RULES = _load_user_ingest_rules()
+
 CATEGORY_RULES: List[Tuple[str, int, re.Pattern]] = [
     (
-        "deadlines",
-        84,
+        "legal_gov",
+        86,
         re.compile(
-            r"\b(deadline|due date|due by|final notice|expires|expiring|hearing|"
-            r"appointment|scheduled|rsvp|cutoff|renewal date|respond by)\b",
+            r"\b(unemployment|dws\.nm\.gov|login\.gov|idverify|consumer law|fdcpa|rosenthal|summons|"
+            r"default judgment|writ of execution|settlement communication|wahealthplanfinder|"
+            r"washingtonconnection|apple health|dshs|basic food|snap|medi-cal|benefitscal|"
+            r"dol\.wa\.gov|enhanced driver|dmv\.|irs\.gov|1099-nec|"
+            r"worksourcewa|votewa|chexsystems|experian|equifax|transunion|annualcreditreport)\b",
             re.I,
         ),
     ),
     (
-        "government_and_records",
+        "foia_records",
         82,
         re.compile(
-            r"\b(foia|public records|records request|dmv|driver'?s? license|passport|"
-            r"irs|tax return|1099|w-2|unemployment|benefits|medicaid|medicare|snap|"
-            r"social security|voter registration|login\.gov|identity verification)\b",
+            r"\b(ipra|foia|govqa|justfoia|nextrequest|public records|pra request|records request|"
+            r"4506-b|6104\(d\)|disclosure request)\b",
             re.I,
         ),
     ),
     (
-        "legal_and_privacy",
-        80,
+        "financial",
+        74,
         re.compile(
-            r"\b(ccpa|cpra|gdpr|data deletion|data erasure|opt-out|opt out|suppression|"
-            r"data subject|dsar|dpo@|privacy@|summons|subpoena|court|attorney|counsel|"
-            r"settlement|fdcpa|debt collection|credit report|fraud alert|data breach|"
-            r"unauthorized|two-factor authentication has been turned off|"
-            r"security info was deleted|billing address has been changed|"
-            r"password changed|suspicious|account locked)\b",
+            r"\b(autopay|past due|overdraft|insufficient funds|shortfall|chargeback|refund|"
+            r"venmo|robinhood|chime|paypal|paychex|"
+            r"invoice|receipt|billing|renewal|statement is available|direct deposit|wire transfer)\b",
             re.I,
         ),
     ),
     (
-        "billing_and_banking",
-        76,
-        re.compile(
-            r"\b(autopay|past due|overdraft|insufficient funds|shortfall|chargeback|"
-            r"refund|invoice|receipt|billing|renewal|statement is available|"
-            r"direct deposit|wire transfer|payment failed|dispute|account balance)\b",
-            re.I,
-        ),
-    ),
-    (
-        "travel_and_appointments",
+        "health",
         72,
         re.compile(
-            r"\b(flight|itinerary|reservation|boarding pass|hotel|ferry|car rental|"
-            r"auto insurance|insurance policy|bill of sale|release of liability|"
-            r"doctor|clinic|dental|vision|medical|lab results|prescription|pharmacy)\b",
+            r"\b(function health|quest diagnostics|lab results|biomarker|healthcare|"
+            r"coordinated care|prescription|pharmacy|doctor|clinic|dental|vision|medical)\b",
             re.I,
         ),
     ),
     (
-        "deliveries",
-        64,
+        "travel_auto",
+        70,
         re.compile(
-            r"\b(out for delivery|package delivered|shipment|tracking number|"
-            r"usps|ups|fedex|dhl|informed delivery|card has shipped|order shipped)\b",
+            r"\b(auto insurance|aaa|insurance policy|bill of sale|release of liability|"
+            r"flight|itinerary|reservation|ferry|hotel)\b",
             re.I,
         ),
     ),
     (
-        "projects",
+        "security_alert",
+        68,
+        re.compile(
+            r"\b(unauthorized|two-factor authentication has been turned off|security info was deleted|"
+            r"billing address has been changed|password changed|suspicious|account locked|"
+            r"fraud alert|data breach|waiting for you to confirm|confirm .* 1password)\b",
+            re.I,
+        ),
+    ),
+    (
+        "privacy_dsar",
+        58,
+        re.compile(
+            r"\b(ccpa|cpra|gdpr|data deletion|data erasure|opt-out|opt out|suppression|"
+            r"data subject|dsar|dpo@|privacy@|drop registry)\b",
+            re.I,
+        ),
+    ),
+    (
+        "project",
         52,
         re.compile(
-            r"\b(github|pull request|cloudflare|tailscale|colab|antigravity|"
-            r"deployment|build failed|ci/cd)\b",
+            r"\b(physproof|colab|antigravity|cloudflare|tailscale|mullvad|github|lean 4|mathlib)\b",
             re.I,
         ),
     ),
 ]
 
+for _rc in _USER_RULES.get("category_rules") or []:
+    try:
+        if isinstance(_rc, dict) and _rc.get("category") and _rc.get("pattern"):
+            CATEGORY_RULES.append((str(_rc["category"]), int(_rc.get("score") or 70), re.compile(str(_rc["pattern"]), re.I)))
+    except Exception:
+        pass
+
 ACTION_URGENCY_RE = re.compile(
     r"\b(action required|urgent|deadline|due by|due date|expires|expiring|final notice|"
-    r"past due|respond by|please confirm|needs attention|further information needed|"
+    r"past due|respond by|please confirm|waiting for you to (confirm|approve|accept|verify)|"
+    r"confirm .* account|needs attention|further information needed|"
     r"verify your|appeal|rfi|determination|hearing|appointment|scheduled)\b",
     re.I,
 )
 
-DEFAULT_RULES_FILE = Path(
-    os.environ.get("LIFE_OS_RULES_FILE") or os.path.expanduser("~/.config/life-os/rules.json")
-)
-_RULES_CACHE: Dict[str, Any] = {"mtime": None, "path": "", "data": None}
-
-
-def _compile_pattern_list(patterns: Any) -> Optional[re.Pattern]:
-    if isinstance(patterns, str):
-        patterns = [patterns]
-    if not isinstance(patterns, list):
-        return None
-    parts = [str(p).strip() for p in patterns if str(p).strip()]
-    if not parts:
-        return None
+CASE_ANCHORS: List[Tuple[str, re.Pattern]] = []
+for _ca in _USER_RULES.get("case_anchors") or []:
     try:
-        return re.compile("|".join(f"(?:{p})" for p in parts), re.I)
-    except re.error:
-        return None
-
-
-def load_user_rules() -> Dict[str, Any]:
-    """Load optional user-defined classification rules & campaigns from ~/.config/life-os/rules.json."""
-    rules_path = lm._expand_path(os.environ.get("LIFE_OS_RULES_FILE") or str(DEFAULT_RULES_FILE))
-    mtime: Optional[float] = None
-    try:
-        if rules_path.exists():
-            mtime = rules_path.stat().st_mtime
+        if isinstance(_ca, dict) and _ca.get("slug") and _ca.get("pattern"):
+            CASE_ANCHORS.append((str(_ca["slug"]), re.compile(str(_ca["pattern"]), re.I)))
     except Exception:
-        mtime = None
-
-    if _RULES_CACHE["data"] is not None and _RULES_CACHE["path"] == str(rules_path) and _RULES_CACHE["mtime"] == mtime:
-        return _RULES_CACHE["data"]
-
-    cat_rules: List[Tuple[str, int, re.Pattern]] = list(CATEGORY_RULES)
-    campaigns: List[Tuple[str, re.Pattern]] = []
-    gmail_extra: List[Tuple[str, str, int]] = []
-    gdrive_folders: List[Tuple[str, str]] = []
-
-    if mtime is not None:
-        try:
-            raw = json.loads(rules_path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                for entry in raw.get("categories") or []:
-                    if not isinstance(entry, dict):
-                        continue
-                    cname = str(entry.get("name") or "").strip()
-                    score = int(entry.get("score") or 70)
-                    pat = _compile_pattern_list(entry.get("patterns") or entry.get("pattern"))
-                    if cname and pat:
-                        cat_rules.append((cname, max(0, min(score, 100)), pat))
-
-                for camp in raw.get("campaigns") or []:
-                    if not isinstance(camp, dict):
-                        continue
-                    slug = str(camp.get("slug") or "").strip()
-                    pat = _compile_pattern_list(camp.get("patterns") or camp.get("pattern"))
-                    if slug and pat:
-                        campaigns.append((slug, pat))
-
-                for gq in raw.get("gmail_extra_queries") or []:
-                    if not isinstance(gq, dict):
-                        continue
-                    tag = str(gq.get("tag") or "").strip()
-                    query = str(gq.get("query") or "").strip()
-                    lim = max(1, min(int(gq.get("max") or 150), 500))
-                    if tag and query:
-                        gmail_extra.append((tag, query, lim))
-
-                for gf in raw.get("gdrive_folders") or []:
-                    if not isinstance(gf, dict):
-                        continue
-                    fid = str(gf.get("id") or "").strip()
-                    fname = str(gf.get("name") or fid).strip()
-                    if fid and not fid.upper().startswith("REPLACE_"):
-                        gdrive_folders.append((fid, fname))
-        except Exception:
-            pass
-
-    parsed = {
-        "category_rules": cat_rules,
-        "campaign_anchors": campaigns,
-        "gmail_extra_queries": gmail_extra,
-        "gdrive_folders": gdrive_folders,
-    }
-    _RULES_CACHE.update({"mtime": mtime, "path": str(rules_path), "data": parsed})
-    return parsed
+        pass
 
 
 def strip_html(text: str) -> str:
@@ -262,9 +216,19 @@ def parse_any_date(raw: str) -> str:
         return datetime.fromtimestamp(int(s) / 1000.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if re.match(r"^\d{10}$", s):
         return datetime.fromtimestamp(int(s), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    if re.match(r"^\d{4}-\d{2}-\d{2}", s):
-        # Clamp bogus future dates like 2049-04-16 to reasonable display if needed? Keep raw ISO.
-        return s[:20] + ("Z" if len(s) == 19 else "")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return s
+    if re.match(r"^\d{4}-\d{2}-\d{2}[T ]", s):
+        try:
+            iso = s.replace(" ", "T")
+            if iso.endswith("Z"):
+                iso = iso[:-1] + "+00:00"
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            return s[:25]
     try:
         dt = email.utils.parsedate_to_datetime(s)
         if dt.tzinfo is None:
@@ -287,8 +251,10 @@ def classify_item(
     lbl_low = (labels or "").lower()
     snd_low = (sender or "").lower()
 
-    # Noise suppression: OTPs & shortcodes & bulk media blobs
+    # Noise suppression: OTPs & shortcodes & bridge bot chatter & bulk media blobs
     if source == "beeper":
+        if BEEPER_BOT_NOISE_RE.search(hay):
+            return ("noise", 10)
         if OTP_PATTERNS.search(hay) or (re.fullmatch(r"\d{4,6}", (sender or "").strip()) and not ACTION_URGENCY_RE.search(hay)):
             if not re.search(r"(billing address|two-step|lab results|appointment|parking|fraud|unauthorized)", hay, re.I):
                 return ("noise", 10)
@@ -299,20 +265,20 @@ def classify_item(
         mt = (mime_type or "").lower()
         if any(mt.startswith(p) for p in ("audio/", "video/", "image/")) and not re.search(r"(insurance|license|passport|receipt|title|bill of sale)", title, re.I):
             return ("noise", 12)
-        if re.match(r"^\+1\d{10}", title or "") or "/takeout" in lbl_low:
+        if re.match(r"^\+1\d{10}", title or "") or "photos_backup_v0.2" in lbl_low or "/takeout" in lbl_low:
             return ("noise", 15)
 
     if "category_promotions" in lbl_low or "category_social" in lbl_low or "newsletter" in lbl_low or "spam" in lbl_low:
         if not ACTION_URGENCY_RE.search(title):
             return ("noise", 12)
 
-    if OTP_PATTERNS.search(title) and not re.search(r"(turned off|deleted|unauthorized|address has been changed)", hay, re.I):
+    if OTP_PATTERNS.search(hay) and not re.search(r"(turned off|deleted|unauthorized|address has been changed)", hay, re.I):
         return ("noise", 15)
 
     best_cat = "reference_doc"
     best_score = 32
 
-    for cat, base_score, pat in load_user_rules()["category_rules"]:
+    for cat, base_score, pat in CATEGORY_RULES:
         if pat.search(hay):
             if base_score > best_score:
                 best_cat = cat
@@ -327,7 +293,7 @@ def classify_item(
             best_score = 18
 
     if source == "gcalendar":
-        best_cat = "deadlines"
+        best_cat = "deadline"
         best_score = 88
 
     if source == "keep":
@@ -354,7 +320,7 @@ def classify_item(
 
 
 def detect_linked_action(hay: str) -> str:
-    for slug, pat in load_user_rules()["campaign_anchors"]:
+    for slug, pat in CASE_ANCHORS:
         if pat.search(hay):
             return slug
     return ""
@@ -394,6 +360,10 @@ def upsert_correspondence(
     recent_cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
     if existing:
         triage = existing["triage_status"]
+        if cat == "noise" and triage == "new":
+            triage = "archived"
+        elif is_sent_by_me and triage == "new":
+            triage = "triaged"
         linked_final = existing["linked_action_slug"] or linked
         conn.execute(
             """
@@ -407,8 +377,9 @@ def upsert_correspondence(
                 labels_or_path = CASE WHEN ? != '' THEN ? ELSE labels_or_path END,
                 url = CASE WHEN ? != '' THEN ? ELSE url END,
                 mime_type = CASE WHEN ? != '' THEN ? ELSE mime_type END,
-                importance_score = MAX(importance_score, ?),
-                category = CASE WHEN category = 'reference_doc' THEN ? ELSE category END,
+                importance_score = CASE WHEN ? = 'noise' THEN ? ELSE MAX(importance_score, ?) END,
+                category = CASE WHEN ? = 'noise' OR category = 'reference_doc' THEN ? ELSE category END,
+                triage_status = ?,
                 linked_action_slug = ?,
                 updated_at = ?
             WHERE id = ?
@@ -417,13 +388,15 @@ def upsert_correspondence(
                 thread_id, thread_id, ts, ts, sender_or_owner, sender_or_owner,
                 recipients, recipients, title_or_subject, title_or_subject,
                 clean_body, clean_body, labels_or_path, labels_or_path,
-                url, url, mime_type, mime_type, score, cat, linked_final, now_ts, existing["id"],
+                url, url, mime_type, mime_type, cat, score, score, cat, cat, triage, linked_final, now_ts, existing["id"],
             ),
         )
         return ("updated", linked_final)
 
     if cat == "noise":
         triage = "archived"
+    elif is_sent_by_me:
+        triage = "triaged"
     elif "draft" in (labels_or_path or "").lower():
         triage = "new"
     elif (is_delta_run or (ts and ts >= recent_cutoff)) and score >= 55 and source != "gdrive":
@@ -451,7 +424,7 @@ def upsert_correspondence(
     # Auto-attach fresh delta updates onto matching open action items!
     if is_delta_run and linked and ts >= recent_cutoff and cat != "noise":
         act = conn.execute(
-            "SELECT slug, status, source_refs FROM action_items WHERE slug = ? AND status NOT IN ('done','dismissed')",
+            "SELECT slug, status, source_refs, updated_at FROM action_items WHERE slug = ? AND status NOT IN ('done','dismissed')",
             (linked,),
         ).fetchone()
         if act:
@@ -462,13 +435,18 @@ def upsert_correspondence(
             ref_obj = {"source": source, "id": external_id, "url": url, "label": (title_or_subject or clean_body[:60])[:80]}
             if not any(r.get("source") == source and r.get("id") == external_id for r in refs):
                 refs.append(ref_obj)
+                upd_ts = lm.monotonic_utc_iso(act["updated_at"])
                 conn.execute(
                     "UPDATE action_items SET source_refs = ?, updated_at = ? WHERE slug = ?",
-                    (json.dumps(refs[-12:]), now_ts, linked),
+                    (json.dumps(refs[-12:]), upd_ts, linked),
                 )
-                conn.execute(
-                    "INSERT INTO action_events(action_slug, event_type, detail, created_at) VALUES(?, 'signal_linked', ?, ?)",
-                    (linked, f"[{source.upper()}] {sender_or_owner}: {(title_or_subject or clean_body[:100])[:140]}", now_ts),
+                lm.log_action_event(
+                    conn,
+                    linked,
+                    "signal_linked",
+                    f"[{source.upper()}] {sender_or_owner}: {(title_or_subject or clean_body[:100])[:140]}",
+                    actor="life-ingest",
+                    created_at=upd_ts,
                 )
     return ("inserted", linked)
 
@@ -482,7 +460,10 @@ def record_sync_state(
     error: str = "",
 ) -> None:
     total = conn.execute("SELECT COUNT(*) FROM correspondence_index WHERE source = ?", (source,)).fetchone()[0]
-    existing = conn.execute("SELECT cursor FROM sync_state WHERE source = ?", (source,)).fetchone()
+    existing = conn.execute("SELECT cursor, last_status, last_sync_at FROM sync_state WHERE source = ?", (source,)).fetchone()
+    # Don't clobber an existing healthy sync status when running a local-only sweep where Google OAuth CLIs aren't in PATH
+    if status == "cli_unavailable" and existing and existing["last_status"] == "ok" and existing["last_sync_at"]:
+        return
     cur_val = cursor if cursor is not None else (existing["cursor"] if existing else "")
     conn.execute(
         """
@@ -499,9 +480,84 @@ def record_sync_state(
 
 
 # ---------------------------------------------------------------------------
-# 1. FASTMAIL JMAP INGESTOR (Cross-Platform macOS + Windows + Linux)
+# 1. FASTMAIL JMAP INGESTOR (Cross-Platform macOS + Windows)
 # ---------------------------------------------------------------------------
+OP_BOT_VAULT_ID = (os.environ.get("OP_BOT_VAULT_ID") or "").strip()
+FASTMAIL_LOCAL_TOKEN_FILE = Path.home() / ".config" / "fastmail-bridge" / "jmap_token"
+OP_COOLDOWN_FILE = Path.home() / ".cache" / "life-os" / "op_ratelimit_until.txt"
+
+
+def _restrict_owner_only(path: Path) -> None:
+    try:
+        if IS_WIN:
+            user = (os.environ.get("USERNAME") or "").strip()
+            if user:
+                subprocess.run(
+                    ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=8,
+                    creationflags=NO_WIN,
+                )
+        else:
+            os.chmod(path, 0o600)
+    except Exception:
+        pass
+
+
+def _write_local_fastmail_token(token: str) -> None:
+    tok = (token or "").strip()
+    if not tok:
+        return
+    try:
+        FASTMAIL_LOCAL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        if not IS_WIN:
+            try:
+                os.chmod(FASTMAIL_LOCAL_TOKEN_FILE.parent, 0o700)
+            except OSError:
+                pass
+        tmp = FASTMAIL_LOCAL_TOKEN_FILE.with_suffix(".tmp")
+        tmp.write_text(tok + "\n", encoding="utf-8")
+        _restrict_owner_only(tmp)
+        os.replace(tmp, FASTMAIL_LOCAL_TOKEN_FILE)
+        _restrict_owner_only(FASTMAIL_LOCAL_TOKEN_FILE)
+    except Exception:
+        pass
+
+
+def _read_local_fastmail_token() -> str:
+    try:
+        if FASTMAIL_LOCAL_TOKEN_FILE.is_file():
+            return FASTMAIL_LOCAL_TOKEN_FILE.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        pass
+    return ""
+
+
+def _op_in_cooldown() -> float:
+    """Return remaining cooldown seconds if 1Password SA recently returned 429, else 0."""
+    try:
+        if OP_COOLDOWN_FILE.is_file():
+            until = float(OP_COOLDOWN_FILE.read_text(encoding="utf-8").strip())
+            rem = until - time.time()
+            if rem > 0:
+                return rem
+    except Exception:
+        pass
+    return 0.0
+
+
+def _set_op_cooldown(seconds: int = 3600) -> None:
+    try:
+        OP_COOLDOWN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        OP_COOLDOWN_FILE.write_text(str(time.time() + max(60, int(seconds))), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def _get_op_secret(ref: str) -> str:
+    if _op_in_cooldown() > 0:
+        return ""
     env = dict(os.environ)
     tok_file = Path.home() / ".config" / "op" / "bot-service-token"
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
@@ -525,9 +581,32 @@ def _get_op_secret(ref: str) -> str:
             stdin=subprocess.DEVNULL,
             capture_output=True, text=True, env=env, timeout=10, creationflags=NO_WIN,
         )
-        return proc.stdout.strip() if proc.returncode == 0 else ""
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+        err_low = (proc.stderr or proc.stdout or "").lower()
+        if "429" in err_low or "too many requests" in err_low or "rate limit" in err_low or "maximum number" in err_low:
+            _set_op_cooldown(3600)
+        return ""
     except Exception:
         return ""
+
+
+def _get_fastmail_jmap_token(force_refresh: bool = False) -> Tuple[str, str]:
+    """Return (token, source). Prefers env & ACL-restricted local cache to avoid burning 1P SA quota."""
+    env_tok = (os.environ.get("FASTMAIL_API_TOKEN") or "").strip()
+    if env_tok and not force_refresh:
+        return env_tok, "env"
+    if not force_refresh:
+        local_tok = _read_local_fastmail_token()
+        if local_tok:
+            return local_tok, "local_cache"
+    if _op_in_cooldown() > 0:
+        return "", "op_cooldown"
+    op_tok = _get_op_secret(f"op://{OP_BOT_VAULT_ID}/Fastmail/jmap_token")
+    if op_tok:
+        _write_local_fastmail_token(op_tok)
+        return op_tok, "1password_cached"
+    return "", "missing"
 
 
 def _jmap_post(token: str, api_url: str, calls: List[Any]) -> Dict[str, Any]:
@@ -550,20 +629,37 @@ def _jmap_post(token: str, api_url: str, calls: List[Any]) -> Dict[str, Any]:
 
 
 def ingest_fastmail(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any]:
-    op_vault = (os.environ.get("OP_VAULT") or "Bot").strip() or "Bot"
-    op_ref = f"op://{op_vault}/Fastmail/jmap_token"
-    token = (os.environ.get("FASTMAIL_API_TOKEN") or "").strip() or _get_op_secret(op_ref)
+    token, tok_src = _get_fastmail_jmap_token(force_refresh=False)
     if not token:
-        record_sync_state(conn, "fastmail", "skipped", 0, error=f"No Fastmail JMAP token in FASTMAIL_API_TOKEN or {op_ref}")
-        return {"source": "fastmail", "status": "skipped", "reason": "No JMAP token"}
+        msg = (
+            "1Password SA rate-limited (cooldown active) and ~/.config/fastmail-bridge/jmap_token not cached yet"
+            if tok_src == "op_cooldown"
+            else "No Fastmail JMAP token in ~/.config/fastmail-bridge/jmap_token or 1Password Bot/Fastmail"
+        )
+        record_sync_state(conn, "fastmail", "skipped", 0, error=msg)
+        return {"source": "fastmail", "status": "skipped", "reason": msg}
 
     try:
-        sreq = urllib.request.Request(
-            "https://api.fastmail.com/jmap/session",
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-        )
-        with urllib.request.urlopen(sreq, timeout=20) as resp:
-            sess = json.loads(resp.read().decode("utf-8", errors="replace"))
+        def _open_session(tok: str) -> Dict[str, Any]:
+            sreq = urllib.request.Request(
+                "https://api.fastmail.com/jmap/session",
+                headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(sreq, timeout=20) as resp:
+                return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+        try:
+            sess = _open_session(token)
+        except urllib.error.HTTPError as http_err:
+            if http_err.code == 401 and tok_src == "local_cache":
+                fresh_tok, _ = _get_fastmail_jmap_token(force_refresh=True)
+                if fresh_tok and fresh_tok != token:
+                    token = fresh_tok
+                    sess = _open_session(token)
+                else:
+                    raise
+            else:
+                raise
         api_url = sess["apiUrl"]
         acct_id = sess["primaryAccounts"]["urn:ietf:params:jmap:mail"]
 
@@ -679,14 +775,129 @@ def ingest_fastmail(conn: sqlite3.Connection, full: bool = False) -> Dict[str, A
 
 
 # ---------------------------------------------------------------------------
-# 2. BEEPER TEXTS / SMS / RCS / MATRIX INGESTOR (Local SQLite + Peer Mesh fallback)
+# 2. BEEPER TEXTS / SMS / RCS / MATRIX INGESTOR (Mac local + Win Mesh fallback)
 # ---------------------------------------------------------------------------
-def _local_beeper_db_path() -> Path:
-    if IS_WIN:
-        return Path.home() / "AppData" / "Roaming" / "BeeperTexts" / "index.db"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "BeeperTexts" / "index.db"
-    return Path.home() / ".config" / "BeeperTexts" / "index.db"
+def _beeper_db_path() -> Path:
+    return (
+        Path.home() / "AppData" / "Roaming" / "BeeperTexts" / "index.db"
+        if IS_WIN
+        else Path.home() / "Library" / "Application Support" / "BeeperTexts" / "index.db"
+    )
+
+
+def _format_beeper_phone(raw: str) -> str:
+    s = (raw or "").strip()
+    digits = re.sub(r"[\s().-]", "", s)
+    m = re.fullmatch(r"\+?1?(\d{3})(\d{3})(\d{4})", digits)
+    if m:
+        return f"({m.group(1)}) {m.group(2)}-{m.group(3)}"
+    return s
+
+
+def _beeper_proto_label(raw_proto: str, account_id: str = "") -> str:
+    hay = f"{raw_proto or ''} {account_id or ''}".lower()
+    if "gmessages" in hay or "sms" in hay or "rcs" in hay:
+        return "SMS"
+    if "whatsapp" in hay:
+        return "WhatsApp"
+    if "signal" in hay:
+        return "Signal"
+    if "imessage" in hay:
+        return "iMessage"
+    if "telegram" in hay:
+        return "Telegram"
+    if "instagram" in hay:
+        return "Instagram"
+    if "messenger" in hay or "facebook" in hay:
+        return "Messenger"
+    if "discord" in hay:
+        return "Discord"
+    return (raw_proto or "Beeper").strip() or "Beeper"
+
+
+def _is_raw_matrix_id(s: str) -> bool:
+    t = (s or "").strip()
+    return bool(t.startswith("@") and (":beeper." in t or ":matrix." in t or ":messages." in t))
+
+
+def _load_beeper_maps(c: sqlite3.Connection) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
+    """Return (room_title_map, room_proto_map, sender_name_map) from BeeperTexts index.db."""
+    ident_by_key: Dict[Tuple[str, str], str] = {}
+    ident_by_pid: Dict[str, str] = {}
+    try:
+        for r in c.execute("SELECT account_id, participant_id, identifier, identifier_type FROM participant_identifiers"):
+            pid = (r["participant_id"] or "").strip()
+            aid = (r["account_id"] or "").strip()
+            ident = _format_beeper_phone(r["identifier"] or "")
+            if pid and ident:
+                if (aid, pid) not in ident_by_key or r["identifier_type"] == "phone":
+                    ident_by_key[(aid, pid)] = ident
+                if pid not in ident_by_pid or r["identifier_type"] == "phone":
+                    ident_by_pid[pid] = ident
+    except Exception:
+        pass
+
+    sender_name_map: Dict[str, str] = {}
+    room_members: Dict[str, List[str]] = {}
+    try:
+        for r in c.execute(
+            "SELECT account_id, room_id, id, full_name, nickname, is_self, is_network_bot FROM participants"
+        ):
+            pid = (r["id"] or "").strip()
+            aid = (r["account_id"] or "").strip()
+            rid = (r["room_id"] or "").strip()
+            is_self = bool(r["is_self"])
+            is_bot = bool(r["is_network_bot"])
+            disp = (r["full_name"] or "").strip() or (r["nickname"] or "").strip()
+            if not disp or _is_raw_matrix_id(disp):
+                disp = ident_by_key.get((aid, pid)) or ident_by_pid.get(pid) or ""
+            if pid and disp and not is_bot:
+                if pid not in sender_name_map or (r["full_name"] or "").strip():
+                    sender_name_map[pid] = disp
+            if rid and not is_self and not is_bot and disp:
+                lst = room_members.setdefault(rid, [])
+                if disp not in lst:
+                    lst.append(disp)
+    except Exception:
+        pass
+
+    room_title_map: Dict[str, str] = {
+        "!<note-to-self-room-id>": "Note to self",
+    }
+    room_proto_map: Dict[str, str] = {}
+    try:
+        for r in c.execute("SELECT threadID, accountID, thread FROM threads"):
+            tid = (r["threadID"] or "").strip()
+            aid = (r["accountID"] or "").strip()
+            if not tid:
+                continue
+            room_proto_map[tid] = _beeper_proto_label("", aid)
+            if tid in room_title_map:
+                continue
+            t_obj: Dict[str, Any] = {}
+            try:
+                t_obj = json.loads(r["thread"] or "{}")
+            except Exception:
+                t_obj = {}
+            cand = (
+                (t_obj.get("title") or "").strip()
+                or (t_obj.get("name") or "").strip()
+                or (t_obj.get("displayName") or "").strip()
+            )
+            if cand and not _is_raw_matrix_id(cand):
+                room_title_map[tid] = cand
+                continue
+            members = room_members.get(tid) or []
+            if members:
+                room_title_map[tid] = ", ".join(members[:3]) + (f" +{len(members) - 3}" if len(members) > 3 else "")
+                continue
+            ch_disp = ((((t_obj.get("extra") or {}).get("bridge") or {}).get("channel") or {}).get("displayname") or "").strip()
+            if ch_disp and not _is_raw_matrix_id(ch_disp):
+                room_title_map[tid] = ch_disp
+    except Exception:
+        pass
+
+    return room_title_map, room_proto_map, sender_name_map
 
 
 def _query_beeper_sqlite(db_path: Path, limit: int = 1000, since_ms: int = 0) -> List[Dict[str, Any]]:
@@ -696,6 +907,7 @@ def _query_beeper_sqlite(db_path: Path, limit: int = 1000, since_ms: int = 0) ->
     c = sqlite3.connect(uri, uri=True, timeout=8.0)
     c.row_factory = sqlite3.Row
     try:
+        room_titles, room_protos, sender_names = _load_beeper_maps(c)
         rows = c.execute(
             """
             SELECT
@@ -706,10 +918,8 @@ def _query_beeper_sqlite(db_path: Path, limit: int = 1000, since_ms: int = 0) ->
                 m.isSentByMe AS isSentByMe,
                 m.protocol AS protocol,
                 m.timestamp AS timestampMs,
-                coalesce(m.text_content, json_extract(m.message, '$.text'), '') AS text,
-                coalesce(json_extract(t.thread, '$.title'), m.senderContactID, '') AS chatTitle
+                coalesce(m.text_content, json_extract(m.message, '$.text'), '') AS text
             FROM mx_room_messages m
-            LEFT JOIN threads t ON t.threadID = m.roomID
             WHERE m.isDeleted = 0
               AND m.timestamp > ?
               AND coalesce(m.text_content, json_extract(m.message, '$.text'), '') != ''
@@ -718,64 +928,57 @@ def _query_beeper_sqlite(db_path: Path, limit: int = 1000, since_ms: int = 0) ->
             """,
             (since_ms, limit),
         ).fetchall()
-        return [dict(r) for r in rows]
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            cid = str(d.get("chatID") or "")
+            sid = str(d.get("senderID") or "")
+            d["chatTitle"] = room_titles.get(cid) or sender_names.get(sid) or sid or "Unknown"
+            d["senderName"] = sender_names.get(sid) or d["chatTitle"]
+            d["protocol"] = _beeper_proto_label(str(d.get("protocol") or ""), room_protos.get(cid, ""))
+            out.append(d)
+        return out
     finally:
         c.close()
 
 
-def _select_mesh_peer(peers_cfg: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
-    self_peer = (peers_cfg.get("self") or lm.hostname_id()).strip()
-    peers_map = peers_cfg.get("peers") or {}
-    preferred = (os.environ.get("LIFE_OS_PEER") or "").strip()
-    if preferred and preferred in peers_map and preferred != self_peer:
-        info = peers_map[preferred]
-        if isinstance(info, dict) and info.get("url"):
-            return preferred, info
-    for name, info in peers_map.items():
-        if name != self_peer and isinstance(info, dict) and info.get("url"):
-            return name, info
-    return "", None
-
-
-def _query_beeper_via_mesh(limit: int = 300, since_ms: int = 0) -> Tuple[Optional[List[Dict[str, Any]]], str]:
+def _query_beeper_via_mesh(limit: int = 300, since_ms: int = 0) -> Optional[List[Dict[str, Any]]]:
     mesh_dir = Path.home() / ".config" / "antigravity-mesh"
     peers_f = mesh_dir / "peers.json"
     tok_f = mesh_dir / "token"
-    env_token = (os.environ.get("PEER_MESH_TOKEN") or "").strip()
-    if not peers_f.exists() or (not env_token and not tok_f.exists()):
-        return None, ""
+    if not peers_f.exists() or not tok_f.exists():
+        return None
     try:
         peers = json.loads(peers_f.read_text(encoding="utf-8"))
-        token = env_token or tok_f.read_text(encoding="utf-8").strip()
-        peer_name, peer_info = _select_mesh_peer(peers)
-        if not peer_info or not peer_info.get("url"):
-            return None, ""
-        peer_url = str(peer_info["url"]).rstrip("/")
-        remote_os = (peer_info.get("os") or "").strip().lower()
-        is_remote_win = remote_os == "windows"
-        remote_py = (peer_info.get("python") or "").strip() or ("python" if is_remote_win else "python3")
-
+        token = tok_f.read_text(encoding="utf-8").strip()
+        mac_url = (peers.get("peers", {}).get("mac-host", {}).get("url") or "https://mac-host.your-tailnet.ts.net:8443").rstrip("/")
         py_code = (
-            "import json,os,sqlite3,sys\n"
-            "if sys.platform=='win32': p=os.path.expanduser('~/AppData/Roaming/BeeperTexts/index.db')\n"
-            "elif sys.platform=='darwin': p=os.path.expanduser('~/Library/Application Support/BeeperTexts/index.db')\n"
-            "else: p=os.path.expanduser('~/.config/BeeperTexts/index.db')\n"
-            "if not os.path.exists(p): print('null'); raise SystemExit(0)\n"
-            "m='mode=ro' if os.path.exists(p+'-shm') else 'immutable=1'\n"
-            "c=sqlite3.connect(f'file:{p.replace(chr(92), \"/\")}?{m}',uri=True);c.row_factory=sqlite3.Row\n"
-            f"r=[dict(x) for x in c.execute(\"SELECT m.id row_id,m.roomID chatID,m.eventID messageID,m.senderContactID senderID,m.isSentByMe isSentByMe,m.protocol protocol,m.timestamp timestampMs,coalesce(m.text_content,json_extract(m.message,'$.text'),'') text,coalesce(json_extract(t.thread,'$.title'),m.senderContactID,'') chatTitle FROM mx_room_messages m LEFT JOIN threads t ON t.threadID=m.roomID WHERE m.isDeleted=0 AND m.timestamp>{int(since_ms)} AND coalesce(m.text_content,json_extract(m.message,'$.text'),'')!='' ORDER BY m.timestamp DESC LIMIT {int(limit)}\").fetchall()]\n"
-            "print(json.dumps(r))\n"
+            "import json,os,sqlite3;p=os.path.expanduser('~/Library/Application Support/BeeperTexts/index.db');"
+            "m='mode=ro' if os.path.exists(p+'-shm') else 'immutable=1';"
+            "c=sqlite3.connect(f'file:{p}?{m}',uri=True);c.row_factory=sqlite3.Row;"
+            "ids={r['participant_id']:r['identifier'] for r in c.execute('SELECT participant_id,identifier FROM participant_identifiers') if r['participant_id'] and r['identifier']};"
+            "pm={};rm={};"
+            "\nfor r in c.execute('SELECT room_id,id,full_name,nickname,is_self,is_network_bot FROM participants'):\n"
+            " d=(r['full_name'] or r['nickname'] or ids.get(r['id']) or '').strip()\n"
+            " if r['id'] and d and not r['is_network_bot']: pm[r['id']]=d\n"
+            " if r['room_id'] and not r['is_self'] and not r['is_network_bot'] and d: rm.setdefault(r['room_id'],[]).append(d)\n"
+            "rt={};rp={}\n"
+            "for r in c.execute('SELECT threadID,accountID,thread FROM threads'):\n"
+            " tid=r['threadID'];rp[tid]=r['accountID'] or ''\n"
+            " try: o=json.loads(r['thread'] or '{}')\n"
+            " except Exception: o={}\n"
+            " cand=(o.get('title') or o.get('name') or '').strip()\n"
+            " if cand and not cand.startswith('@'): rt[tid]=cand\n"
+            " elif rm.get(tid): rt[tid]=', '.join(dict.fromkeys(rm[tid][:3]))\n"
+            " else: rt[tid]=((((o.get('extra') or {}).get('bridge') or {}).get('channel') or {}).get('displayname') or '').strip()\n"
+            f"out=[]\nfor x in c.execute(\"SELECT m.id row_id,m.roomID chatID,m.eventID messageID,m.senderContactID senderID,m.isSentByMe isSentByMe,m.protocol protocol,m.timestamp timestampMs,coalesce(m.text_content,json_extract(m.message,'$.text'),'') text FROM mx_room_messages m WHERE m.isDeleted=0 AND m.timestamp>{int(since_ms)} AND coalesce(m.text_content,json_extract(m.message,'$.text'),'')!='' ORDER BY m.timestamp DESC LIMIT {int(limit)}\").fetchall():\n"
+            " d=dict(x);cid=d['chatID'] or '';sid=d['senderID'] or ''\n"
+            " d['chatTitle']=rt.get(cid) or pm.get(sid) or sid;d['senderName']=pm.get(sid) or d['chatTitle'];d['protocol']=d['protocol'] or rp.get(cid,'');out.append(d)\n"
+            "print(json.dumps(out))"
         )
-        b64 = base64.b64encode(py_code.encode("utf-8")).decode("ascii")
-        runner_expr = f"import base64;exec(base64.b64decode('{b64}').decode('utf-8'))"
-        if is_remote_win:
-            ps_q = "'" + remote_py.replace("'", "''") + "'"
-            cmd = f"& {ps_q} -X utf8 -c \"{runner_expr}\""
-        else:
-            cmd = f"{shlex.quote(remote_py)} -X utf8 -c {shlex.quote(runner_expr)}"
-        payload = json.dumps({"command": cmd, "timeout": 15}).encode("utf-8")
+        payload = json.dumps({"command": f"/opt/homebrew/bin/python3 -c {json.dumps(py_code)}", "timeout": 15}).encode("utf-8")
         req = urllib.request.Request(
-            f"{peer_url}/v1/exec",
+            f"{mac_url}/v1/exec",
             data=payload,
             headers={
                 "Authorization": f"Bearer {token}",
@@ -789,13 +992,13 @@ def _query_beeper_via_mesh(limit: int = 300, since_ms: int = 0) -> Tuple[Optiona
         with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         stdout = (data.get("stdout") or "").strip()
-        return (json.loads(stdout) if stdout.startswith("[") else None), peer_name
+        return json.loads(stdout) if stdout.startswith("[") else None
     except Exception:
-        return None, ""
+        return None
 
 
 def ingest_beeper(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any]:
-    db_path = _local_beeper_db_path()
+    db_path = _beeper_db_path()
     existing = conn.execute("SELECT cursor FROM sync_state WHERE source = 'beeper'").fetchone()
     since_ms = 0
     if not full and existing and (existing["cursor"] or "").isdigit():
@@ -806,9 +1009,9 @@ def ingest_beeper(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
         via = "local_sqlite"
         if db_path.exists():
             rows = _query_beeper_sqlite(db_path, limit=2500 if full else 400, since_ms=since_ms)
-        else:
-            rows, mesh_peer = _query_beeper_via_mesh(limit=1000 if full else 300, since_ms=since_ms)
-            via = f"mesh:{mesh_peer}" if mesh_peer else "mesh"
+        elif IS_WIN:
+            via = "mesh_m-book"
+            rows = _query_beeper_via_mesh(limit=1000 if full else 300, since_ms=since_ms)
 
         if rows is None:
             record_sync_state(conn, "beeper", "skipped", 0, error="Beeper index.db not found locally or via mesh")
@@ -823,11 +1026,12 @@ def ingest_beeper(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
             txt = (r.get("text") or "").strip()
             if not txt:
                 continue
-            chat_title = (r.get("chatTitle") or r.get("senderID") or "Unknown").strip()
+            chat_title = (r.get("chatTitle") or r.get("senderName") or r.get("senderID") or "Unknown").strip()
+            sender_name = (r.get("senderName") or chat_title).strip()
             is_me = bool(r.get("isSentByMe"))
-            proto = (r.get("protocol") or "beeper").strip()
+            proto = _beeper_proto_label(str(r.get("protocol") or ""), "")
             ext_id = str(r.get("messageID") or r.get("row_id"))
-            sender_disp = f"Me → {chat_title}" if is_me else chat_title
+            sender_disp = f"Me → {chat_title}" if is_me else sender_name
             st, _ = upsert_correspondence(
                 conn,
                 source="beeper",
@@ -836,12 +1040,12 @@ def ingest_beeper(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
                 timestamp=str(ts_ms),
                 sender_or_owner=sender_disp,
                 recipients=chat_title,
-                title_or_subject=f"[{proto}] {chat_title}",
+                title_or_subject=f"{chat_title} ({proto})" if proto and proto.lower() != "beeper" else chat_title,
                 snippet_or_body=txt,
-                labels_or_path=f"beeper,{proto}",
+                labels_or_path=f"beeper,{proto.lower()}",
                 url="",
                 mime_type="text/plain",
-                raw_meta={"protocol": proto, "isSentByMe": is_me, "chatID": r.get("chatID")},
+                raw_meta={"protocol": proto, "isSentByMe": is_me, "chatID": r.get("chatID"), "senderID": r.get("senderID"), "chatTitle": chat_title},
                 is_delta_run=not full,
                 is_sent_by_me=is_me,
             )
@@ -1003,8 +1207,9 @@ def ingest_gmail(conn: sqlite3.Connection, full: bool = False, max_hydrate: int 
                 ("2025_real", "after:2025/01/01 before:2026/01/01 -category:promotions -category:social -in:spam -in:trash", 400),
                 ("2024_real", "after:2024/01/01 before:2025/01/01 -category:promotions -category:social -in:spam -in:trash", 300),
                 ("pre2024_imp", "before:2024/01/01 (is:important OR is:starred OR in:sent) -category:promotions -category:social -in:spam -in:trash", 300),
+                ("vallecitos", "label:Vallecitos", 250),
+                ("privacy", "label:Privacy-Sweep", 200),
             ]
-            queries.extend(load_user_rules()["gmail_extra_queries"])
         else:
             queries = [
                 ("delta_recent", "newer_than:5d -category:promotions -category:social -in:spam -in:trash", 120),
@@ -1190,8 +1395,13 @@ def ingest_gdrive(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
             _run_gdrive(["readonly", "starred", "--json"], "starred")
             for ftype in ("document", "spreadsheet", "presentation", "pdf", "folder"):
                 _run_gdrive(["readonly", "search", "--type", ftype, "--max", "250", "--json"], f"type:{ftype}")
-            # Optionally sweep user-configured Drive folders from ~/.config/life-os/rules.json
-            for fid, fname in load_user_rules()["gdrive_folders"]:
+            # Sweep any user-configured top-level folders from ~/.config/life-os/ingest_rules.json
+            key_folders = [
+                (str(f["id"]), str(f["name"]))
+                for f in (_USER_RULES.get("gdrive_folders") or [])
+                if isinstance(f, dict) and f.get("id") and f.get("name")
+            ]
+            for fid, fname in key_folders:
                 _run_gdrive(["readonly", "ls", fid, "--max", "200", "--json"], f"folder:{fname}")
         else:
             since = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1263,55 +1473,231 @@ def ingest_gdrive(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
 # ---------------------------------------------------------------------------
 # 6. GOOGLE CALENDAR INGESTOR (via Antigravity-managed `gcalendar` CLI)
 # ---------------------------------------------------------------------------
+def _find_gcalendar_bin() -> Optional[str]:
+    found = shutil.which("gcalendar")
+    if found:
+        return found
+    cand = (
+        Path.home() / ".gemini" / "antigravity" / "bin" / ("gcalendar.cmd" if IS_WIN else "gcalendar")
+    )
+    return str(cand) if cand.is_file() else None
+
+
 def ingest_gcalendar(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any]:
-    gcal_bin = shutil.which("gcalendar")
+    gcal_bin = _find_gcalendar_bin()
     if not gcal_bin:
         record_sync_state(conn, "gcalendar", "cli_unavailable", 0, error="gcalendar CLI only available inside Antigravity agent/automation shell")
         return {"source": "gcalendar", "status": "cli_unavailable"}
     try:
         start = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT00:00:00Z")
-        end = (datetime.now(timezone.utc) + timedelta(days=120)).strftime("%Y-%m-%dT23:59:59Z")
-        proc = subprocess.run(
-            [gcal_bin, "readonly", "events", "--start", start, "--end", end, "--max", "100", "--json"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WIN,
+        end = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%dT23:59:59Z")
+
+        # Discover selected non-holiday calendars (Life, Family, etc.); fallback to primary
+        calendars: List[Dict[str, Any]] = []
+        cal_proc = subprocess.run(
+            [gcal_bin, "readonly", "calendars", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25, creationflags=NO_WIN,
         )
-        if proc.returncode != 0:
-            raise RuntimeError(proc.stderr.strip()[:200])
-        events = json.loads(proc.stdout or "[]")
-        inserted, updated = 0, 0
-        for ev in events:
-            eid = ev.get("id") or ""
-            if not eid:
-                continue
-            start_obj = ev.get("start") or {}
-            when = start_obj.get("dateTime") or start_obj.get("date") or ""
-            loc = ev.get("location") or ""
-            desc = ev.get("description") or ""
-            body = f"Location: {loc}\n{desc}".strip() if loc else desc
-            st, _ = upsert_correspondence(
-                conn,
-                source="gcalendar",
-                external_id=eid,
-                timestamp=when,
-                sender_or_owner=loc or "Google Calendar",
-                title_or_subject=ev.get("summary") or "(Untitled Event)",
-                snippet_or_body=body,
-                labels_or_path="calendar,upcoming",
-                url=ev.get("htmlLink") or "",
-                mime_type="text/calendar",
-                raw_meta={"start": start_obj, "end": ev.get("end"), "location": loc},
-                is_delta_run=False,
+        if cal_proc.returncode == 0 and (cal_proc.stdout or "").strip().startswith("["):
+            try:
+                for cal in json.loads(cal_proc.stdout):
+                    cid = str(cal.get("id") or "")
+                    if not cid or "#holiday@" in cid:
+                        continue
+                    if cal.get("selected") or cal.get("primary") or cal.get("accessRole") in ("owner", "writer"):
+                        calendars.append({
+                            "id": cid,
+                            "name": cal.get("summary") or ("Primary" if cal.get("primary") else cid),
+                            "color": cal.get("backgroundColor") or "",
+                        })
+            except Exception:
+                calendars = []
+        if not calendars:
+            calendars = [{"id": "primary", "name": "Primary", "color": ""}]
+
+        inserted, updated, scanned = 0, 0, 0
+        for cal in calendars:
+            cmd = [gcal_bin, "readonly", "events", "--start", start, "--end", end, "--max", "100", "--json"]
+            if cal["id"] != "primary":
+                cmd += ["--cal", cal["id"]]
+            proc = subprocess.run(
+                cmd,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WIN,
             )
-            if st == "inserted":
-                inserted += 1
-            else:
-                updated += 1
+            if proc.returncode != 0:
+                if cal["id"] == calendars[0]["id"]:
+                    raise RuntimeError((proc.stderr or proc.stdout or "gcalendar failed").strip()[:220])
+                continue
+            events = json.loads(proc.stdout or "[]")
+            if not isinstance(events, list):
+                continue
+            scanned += len(events)
+            for ev in events:
+                eid = ev.get("id") or ""
+                if not eid:
+                    continue
+                start_obj = ev.get("start") or {}
+                when = start_obj.get("dateTime") or start_obj.get("date") or ""
+                loc = ev.get("location") or ""
+                desc = ev.get("description") or ""
+                body = f"Location: {loc}\n{desc}".strip() if loc else desc
+                st, _ = upsert_correspondence(
+                    conn,
+                    source="gcalendar",
+                    external_id=eid,
+                    timestamp=when,
+                    sender_or_owner=loc or cal["name"] or "Google Calendar",
+                    title_or_subject=ev.get("summary") or "(Untitled Event)",
+                    snippet_or_body=body,
+                    labels_or_path=f"calendar,upcoming,{cal['name']}",
+                    url=ev.get("htmlLink") or "",
+                    mime_type="text/calendar",
+                    raw_meta={
+                        "start": start_obj,
+                        "end": ev.get("end"),
+                        "location": loc,
+                        "calendar_name": cal["name"],
+                        "calendar_color": cal["color"],
+                        "event_type": ev.get("eventType") or "default",
+                    },
+                    is_delta_run=False,
+                )
+                if st == "inserted":
+                    inserted += 1
+                else:
+                    updated += 1
         conn.commit()
         record_sync_state(conn, "gcalendar", "ok", inserted, cursor=lm.utc_now_iso())
-        return {"source": "gcalendar", "status": "ok", "scanned": len(events), "inserted": inserted, "updated": updated}
+        return {"source": "gcalendar", "status": "ok", "calendars": len(calendars), "scanned": scanned, "inserted": inserted, "updated": updated}
     except Exception as exc:
         record_sync_state(conn, "gcalendar", "error", 0, error=str(exc))
         return {"source": "gcalendar", "status": "error", "error": str(exc)}
+
+
+def rescore_and_repair_correspondence(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """Backfill Beeper contact names, fix Calendar ISO timestamps, suppress SENT/OTP noise, and surface newly urgent Inbox items."""
+    now_ts = lm.utc_now_iso()
+    recent_cutoff = (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stats = {"beeper_renamed": 0, "noise_archived": 0, "sent_triaged": 0, "urgent_promoted": 0, "cal_fixed": 0}
+
+    # 1. Backfill Beeper contact display names directly from BeeperTexts/index.db
+    bp = _beeper_db_path()
+    room_titles: Dict[str, str] = {}
+    room_protos: Dict[str, str] = {}
+    sender_names: Dict[str, str] = {}
+    if bp.exists():
+        shm = Path(str(bp) + "-shm")
+        mode = "mode=ro" if shm.exists() else "immutable=1"
+        bc = sqlite3.connect(f"file:{bp.as_posix()}?{mode}", uri=True, timeout=8.0)
+        bc.row_factory = sqlite3.Row
+        try:
+            room_titles, room_protos, sender_names = _load_beeper_maps(bc)
+        finally:
+            bc.close()
+
+    rows = conn.execute(
+        """
+        SELECT id, source, external_id, thread_id, timestamp, sender_or_owner, recipients,
+               title_or_subject, snippet_or_body, labels_or_path, mime_type,
+               importance_score, category, triage_status, raw_meta_json
+        FROM correspondence_index
+        """
+    ).fetchall()
+
+    for r in rows:
+        src = r["source"]
+        sender = r["sender_or_owner"] or ""
+        title = r["title_or_subject"] or ""
+        body = r["snippet_or_body"] or ""
+        lbls = r["labels_or_path"] or ""
+        ts = r["timestamp"] or ""
+        triage = r["triage_status"] or "triaged"
+        score = int(r["importance_score"] or 0)
+        cat = r["category"] or "reference_doc"
+        meta: Dict[str, Any] = {}
+        try:
+            meta = json.loads(r["raw_meta_json"] or "{}")
+        except Exception:
+            meta = {}
+
+        new_sender, new_title, new_ts, new_lbls = sender, title, ts, lbls
+        is_sent = False
+
+        if src == "beeper":
+            is_sent = bool(meta.get("isSentByMe")) or sender.startswith("Me →")
+            cid = str(r["thread_id"] or meta.get("chatID") or "")
+            raw_sid = str(meta.get("senderID") or "")
+            if not raw_sid and sender.startswith("@"):
+                raw_sid = sender
+            chat_t = room_titles.get(cid) or sender_names.get(raw_sid) or ""
+            snd_n = sender_names.get(raw_sid) or chat_t
+            proto = _beeper_proto_label(str(meta.get("protocol") or ""), room_protos.get(cid, ""))
+            if chat_t:
+                cand_sender = f"Me → {chat_t}" if is_sent else (snd_n or chat_t)
+                cand_title = f"{chat_t} ({proto})" if proto and proto.lower() != "beeper" else chat_t
+                if cand_sender != sender or cand_title != title:
+                    new_sender = cand_sender
+                    new_title = cand_title
+                    new_lbls = f"beeper,{proto.lower()}"
+                    stats["beeper_renamed"] += 1
+        elif src == "gmail":
+            lbl_parts = {p.strip().upper() for p in lbls.split(",") if p.strip()}
+            is_sent = "SENT" in lbl_parts and "INBOX" not in lbl_parts
+        elif src == "fastmail":
+            lbl_parts = {p.strip().lower() for p in lbls.split(",") if p.strip()}
+            is_sent = "sent" in lbl_parts and "inbox" not in lbl_parts
+        elif src == "gcalendar":
+            st_obj = meta.get("start") or {}
+            raw_when = st_obj.get("dateTime") or st_obj.get("date") or ts
+            fixed_ts = parse_any_date(raw_when)
+            if fixed_ts and fixed_ts != ts:
+                new_ts = fixed_ts
+                stats["cal_fixed"] += 1
+
+        new_cat, new_score = classify_item(src, new_sender, new_title, body, new_lbls, r["mime_type"] or "", is_sent)
+        new_triage = triage
+
+        if new_cat == "noise" and triage == "new":
+            new_triage = "archived"
+            stats["noise_archived"] += 1
+        elif is_sent and triage == "new":
+            new_triage = "triaged"
+            stats["sent_triaged"] += 1
+        elif (
+            src in ("gmail", "fastmail")
+            and not is_sent
+            and "inbox" in new_lbls.lower()
+            and new_ts >= recent_cutoff
+            and new_score >= 78
+            and score < 60
+            and triage == "triaged"
+        ):
+            new_triage = "new"
+            stats["urgent_promoted"] += 1
+
+        final_score = new_score if new_cat == "noise" else max(score, new_score)
+        final_cat = new_cat if (new_cat == "noise" or cat == "reference_doc" or new_score > score) else cat
+
+        if (
+            new_sender != sender
+            or new_title != title
+            or new_ts != ts
+            or new_lbls != lbls
+            or final_score != score
+            or final_cat != cat
+            or new_triage != triage
+        ):
+            conn.execute(
+                """
+                UPDATE correspondence_index
+                SET sender_or_owner = ?, title_or_subject = ?, timestamp = ?, labels_or_path = ?,
+                    importance_score = ?, category = ?, triage_status = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (new_sender, new_title, new_ts, new_lbls, final_score, final_cat, new_triage, now_ts, r["id"]),
+            )
+    conn.commit()
+    return stats
 
 
 def run_ingestion(
@@ -1320,6 +1706,7 @@ def run_ingestion(
     local_only: bool = False,
     sources: Optional[List[str]] = None,
     max_gmail: int = 350,
+    rescore: bool = False,
 ) -> Dict[str, Any]:
     conn = lm.init_db(data_dir)
     all_sources = ["fastmail", "beeper", "keep"] if local_only else ["fastmail", "beeper", "keep", "gmail", "gdrive", "gcalendar"]
@@ -1339,6 +1726,8 @@ def run_ingestion(
     for s in all_sources:
         if s in dispatch:
             results[s] = dispatch[s]()
+    if rescore:
+        results["rescore"] = rescore_and_repair_correspondence(conn)
 
     total_indexed = conn.execute("SELECT COUNT(*) FROM correspondence_index").fetchone()[0]
     new_signals = conn.execute(
@@ -1364,16 +1753,18 @@ def main() -> None:
     parser.add_argument("--local-only", action="store_true", help="Only directly accessible sources (Fastmail, Beeper, Keep)")
     parser.add_argument("--sources", default="", help="Comma-separated subset: fastmail,beeper,keep,gmail,gdrive,gcalendar")
     parser.add_argument("--max-gmail", type=int, default=350, help="Max Gmail messages to hydrate in full mode")
+    parser.add_argument("--rescore", action="store_true", help="Backfill Beeper contact names and re-score existing correspondence")
     parser.add_argument("--json", action="store_true")
     ns = parser.parse_args()
 
     srcs = [s for s in ns.sources.split(",") if s.strip()] if ns.sources else None
     out = run_ingestion(
-        lm._expand_path(ns.data_dir),
+        Path(ns.data_dir),
         full=ns.full,
         local_only=ns.local_only,
         sources=srcs,
         max_gmail=ns.max_gmail,
+        rescore=ns.rescore,
     )
     print(json.dumps(out, indent=2))
 

@@ -231,7 +231,7 @@ def _load_bridge_token() -> str:
     if op_ref:
         try:
             env = agy_bridge.enriched_env()
-            tok_file = Path(os.environ.get("OP_SERVICE_ACCOUNT_TOKEN_FILE", str(Path.home() / ".config" / "op" / "bot-service-token")))
+            tok_file = Path.home() / ".config" / "op" / "bot-service-token"
             if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
                 env["OP_SERVICE_ACCOUNT_TOKEN"] = tok_file.read_text(encoding="utf-8").strip()
             op_bin = agy_bridge.find_bin("op", env) or "op"

@@ -1,6 +1,6 @@
 ---
 name: wrap
-description: End-of-session closeout trigger (/wrap). Distills durable facts, architectural decisions, preferences, file paths, and lessons learned from the current conversation into Cortex Memory and Knowledge Graph, indexes any new Markdown reports/audits, and bidirectionally syncs Cortex across configured mesh peers before archiving.
+description: End-of-session closeout trigger (/wrap). Distills durable facts, architectural decisions, preferences, file paths, and lessons learned from the current conversation into Cortex Memory and Knowledge Graph, indexes any new Markdown reports/audits, and bidirectionally syncs Cortex between win-host and mac-host before archiving.
 ---
 
 # Session Closeout & Shared Cortex Sync (`/wrap`)
@@ -13,8 +13,8 @@ Run this 3-step closeout procedure whenever the user invokes `/wrap` or says the
    - If the session produced a major Markdown report, audit, blueprint, or dossier, call `artifact_scan` (with `mirror: true`) or `artifact_upsert` (with `link_entity` / `link_predicate`) so it is FTS5-indexed, mirrored in `~/Documents/Antigravity-Reports/`, and linked to its parent entity in the Knowledge Graph.
    - If `memory_store` is disabled in the current session's MCP tool filter, note it clearly so the user can toggle it on in Plugins/MCP settings.
 
-2. **Bidirectional Peer Sync**:
-   - Call `cortex_sync` (on `cortex-memory_vault`) or run `cortex_sync.py --sync` so all configured mesh peers immediately hold the exact same unified `cortex.db` (`memories`, `entities`, `relations`, `artifacts`, `standing_intents`) and profile docs (`SOUL.md`, `USER.md`, `HEARTBEAT.md`).
+2. **Bidirectional Peer Sync (`win-host` ↔ `mac-host`)**:
+   - Call `cortex_sync` (on `cortex-memory_vault`) or run `cortex_sync.py --sync` so both `win-host` and `mac-host` immediately hold the exact same unified `cortex.db` (`memories`, `entities`, `relations`, `artifacts`, `standing_intents`) and profile docs (`SOUL.md`, `USER.md`, `HEARTBEAT.md`).
 
 3. **Concise Handoff Confirmation**:
-   - Summarize in 3–5 bullets what was saved to Cortex, the unified memory/KG/report counts synced across configured peers, and any 1-click user actions left before archiving.
+   - Summarize in 3–5 bullets what was saved to Cortex, the unified memory/KG/report counts synced across `win-host` and `mac-host`, and any 1-click user actions left before archiving.

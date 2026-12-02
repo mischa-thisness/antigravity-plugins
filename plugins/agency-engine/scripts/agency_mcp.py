@@ -374,16 +374,8 @@ def serve_stdio(data_dir: Path) -> None:
             _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
 
 
-def _expand_path(raw: str) -> Path:
-    expanded = os.path.expandvars(os.path.expanduser(raw))
-    if "${HOME}" in expanded or "$HOME" in expanded:
-        home = os.path.expanduser("~")
-        expanded = expanded.replace("${HOME}", home).replace("$HOME", home)
-    return Path(os.path.expanduser(expanded))
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default=os.path.expanduser("~/.gemini/cortex"))
     ns = parser.parse_args()
-    serve_stdio(_expand_path(ns.data_dir))
+    serve_stdio(Path(ns.data_dir))

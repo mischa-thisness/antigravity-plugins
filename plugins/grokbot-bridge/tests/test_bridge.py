@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,6 +20,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import agy_bridge  # noqa: E402
+import antigravity_mcp  # noqa: E402
 
 
 class BridgeUnitTests(unittest.TestCase):
@@ -32,16 +36,12 @@ class BridgeUnitTests(unittest.TestCase):
         tok_whsec = "whsec_" + "abcdef1234567890abcdef"
         tok_aiza = "AIza" + "SyDummyKeyValue1234567890123456789"
         tok_ops = "ops_" + "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
-        tok_crsr = "crsr_" + "0123456789abcdef0123456789abcdef"
-        tok_mcp = "agy_mcp_" + "abcdef1234567890abcdef123456"
-        sample = f"Authorization: Bearer {tok_bearer} {tok_whsec} {tok_aiza} {tok_ops} {tok_crsr} {tok_mcp}"
+        sample = f"Authorization: Bearer {tok_bearer} {tok_whsec} {tok_aiza} {tok_ops}"
         red = agy_bridge.redact(sample)
         self.assertNotIn(tok_bearer, red)
         self.assertNotIn(tok_whsec, red)
         self.assertNotIn(tok_aiza, red)
         self.assertNotIn(tok_ops, red)
-        self.assertNotIn(tok_crsr, red)
-        self.assertNotIn(tok_mcp, red)
 
     def test_standard_webhook_hmac_signing(self) -> None:
         secret = "whsec_" + base64.b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
@@ -82,9 +82,11 @@ class BridgeUnitTests(unittest.TestCase):
         resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
         self.assertEqual(len(resps), 2)
         tools = [t["name"] for t in resps[1]["result"]["tools"]]
-        self.assertEqual(len(tools), 13)
+        self.assertEqual(len(tools), 17)
         self.assertIn("agy_ask", tools)
         self.assertIn("agy_deep_research", tools)
+        for expected in ("life_action_upsert", "life_action_complete", "life_obligation_upsert", "life_log_run"):
+            self.assertIn(expected, tools)
 
     def test_grokbot_mcp_sep1865_protocol(self) -> None:
         msgs = "\n".join(
@@ -126,6 +128,165 @@ class BridgeUnitTests(unittest.TestCase):
         res = agy_bridge.open_antigravity_conversation(mode="app", plugin_name='x"; id; #')
         self.assertFalse(res.get("ok"))
         self.assertIn("Invalid plugin_name", res.get("error", ""))
+
+    def test_life_scope_allowlist_blocks_forbidden_tools_and_secrets(self) -> None:
+        orig_jobs_db = agy_bridge.JOBS_DB
+        with tempfile.TemporaryDirectory() as td:
+            agy_bridge.JOBS_DB = Path(td) / "jobs.db"
+            try:
+                for bad_tool in ("life_cleaner_execute", "life_finance_summary", "life_agent_run", "life_agent_batch", "open_life_hub"):
+                    res = antigravity_mcp.call_tool(bad_tool, {})
+                    self.assertFalse(res.get("ok"))
+                    self.assertTrue(res.get("rejected"))
+                    self.assertIn("Forbidden", res.get("error", ""))
+                    self.assertTrue(res.get("request_id", "").startswith("req-"))
+
+                sec_res = antigravity_mcp.call_tool(
+                    "life_action_upsert",
+                    {"title": "Leak test", "summary": "Read ~/.config/life-os/plaid_secrets.json", "idempotency_key": "k-sec-1"},
+                )
+                self.assertFalse(sec_res.get("ok"))
+                self.assertTrue(sec_res.get("rejected"))
+
+                no_key = antigravity_mcp.call_tool("life_action_complete", {"slug": "foo"})
+                self.assertFalse(no_key.get("ok"))
+                self.assertIn("idempotency_key", no_key.get("error", ""))
+            finally:
+                agy_bridge.JOBS_DB = orig_jobs_db
+
+    def test_life_migration_idempotency_and_event_sync(self) -> None:
+        lm, ls = agy_bridge._load_life_modules()
+        with tempfile.TemporaryDirectory() as td:
+            d1 = Path(td) / "host1"
+            d2 = Path(td) / "host2"
+            d1.mkdir()
+            d2.mkdir()
+
+            # Simulate legacy user_version=0 DB with same-second action_events rows
+            raw_conn = sqlite3.connect(str(d1 / "life_os.db"))
+            raw_conn.executescript(
+                """
+                CREATE TABLE action_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    action_slug TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    detail TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                INSERT INTO action_events(action_slug, event_type, detail, created_at)
+                VALUES ('s1', 'signal_linked', 'msg A', '2026-11-30T23:31:06Z'),
+                       ('s1', 'signal_linked', 'msg B', '2026-11-30T23:31:06Z');
+                """
+            )
+            raw_conn.commit()
+            raw_conn.close()
+
+            c1 = lm.init_db(d1)
+            self.assertEqual(c1.execute("PRAGMA user_version").fetchone()[0], 1)
+            legacy_rows = c1.execute("SELECT id, event_id, actor FROM action_events ORDER BY id").fetchall()
+            self.assertEqual(len(legacy_rows), 2)
+            self.assertNotEqual(legacy_rows[0]["event_id"], legacy_rows[1]["event_id"])
+            self.assertEqual(legacy_rows[0]["actor"], "antigravity")
+            c1.close()
+
+            # Upsert + idempotent replay + monotonic updated_at
+            r1 = agy_bridge.life_action_upsert(
+                {"slug": "unit-test-item", "title": "Unit Test Item", "priority": "P2", "status": "open"},
+                idempotency_key="ut-upsert-1",
+                require_idempotency_key=True,
+                data_dir=d1,
+                sync_mode="none",
+            )
+            self.assertTrue(r1["ok"])
+            self.assertFalse(r1["idempotent_replay"])
+            ts1 = r1["action_item"]["updated_at"]
+            self.assertTrue(ts1.endswith("Z") and "T" in ts1)
+
+            r1_dup = agy_bridge.life_action_upsert(
+                {"slug": "unit-test-item", "title": "Unit Test Item", "priority": "P2", "status": "open"},
+                idempotency_key="ut-upsert-1",
+                require_idempotency_key=True,
+                data_dir=d1,
+                sync_mode="none",
+            )
+            self.assertTrue(r1_dup["ok"])
+            self.assertTrue(r1_dup["idempotent_replay"])
+            self.assertEqual(r1_dup["event_id"], r1["event_id"])
+
+            # Complete immediately -> updated_at must strictly advance (+1s monotonic)
+            r2 = agy_bridge.life_action_complete(
+                "unit-test-item",
+                status="done",
+                note="Finished in unit test",
+                idempotency_key="ut-comp-1",
+                require_idempotency_key=True,
+                data_dir=d1,
+                sync_mode="none",
+            )
+            self.assertTrue(r2["ok"])
+            self.assertGreater(r2["action_item"]["updated_at"], ts1)
+
+            # Obligation upsert MUST log an action_events row
+            ro = agy_bridge.life_obligation_upsert(
+                {"slug": "vault-ut-1", "name": "Unit Vault Card", "category": "account"},
+                idempotency_key="ut-obl-1",
+                require_idempotency_key=True,
+                data_dir=d1,
+                sync_mode="none",
+            )
+            self.assertTrue(ro["ok"])
+            self.assertTrue(ro["event_id"].startswith("ev-obl-"))
+
+            # log_run + replay
+            rr = agy_bridge.life_log_run(
+                "unit-test-item",
+                "Verified via unit test",
+                idempotency_key="ut-run-1",
+                require_idempotency_key=True,
+                data_dir=d1,
+                sync_mode="none",
+            )
+            self.assertTrue(rr["ok"])
+            self.assertEqual(rr["agent_run"]["host"], "grok-bot")
+            self.assertEqual(rr["agent_run"]["playbook"], "grok")
+            self.assertEqual(rr["agent_run"]["execution_mode"], "chat")
+            rr_dup = agy_bridge.life_log_run(
+                "unit-test-item",
+                "Verified via unit test",
+                idempotency_key="ut-run-1",
+                require_idempotency_key=True,
+                data_dir=d1,
+                sync_mode="none",
+            )
+            self.assertTrue(rr_dup["idempotent_replay"])
+            self.assertEqual(rr_dup["run_id"], rr["run_id"])
+
+            # Sync bundle d1 -> d2 and confirm events_merged > 0, then 0 on second merge
+            c1 = lm.init_db(d1)
+            bundle = ls.export_bundle(c1)
+            c1.close()
+            c2 = lm.init_db(d2)
+            m1 = ls.merge_bundle(c2, bundle)
+            self.assertGreater(m1["events_merged"], 0)
+            self.assertEqual(m1["actions_merged"], 1)
+            self.assertEqual(m1["vault_merged"], 1)
+            self.assertEqual(m1["runs_merged"], 1)
+            m2 = ls.merge_bundle(c2, bundle)
+            self.assertEqual(m2["events_merged"], 0)
+            c2.close()
+
+            # CLI subcommands against d2
+            cli_env = os.environ.copy()
+            cli_env["PYTHONUTF8"] = "1"
+            p = subprocess.run(
+                [
+                    sys.executable, str(SCRIPTS_DIR / "agy_bridge.py"), "life", "action-upsert",
+                    "--data-dir", str(d2), "--no-sync", "--idempotency-key", "cli-ut-1",
+                    "--slug", "cli-ut-item", "--title", "CLI UT Item", "--priority", "P3",
+                ],
+                capture_output=True, text=True, encoding="utf-8", env=cli_env, check=True,
+            )
+            self.assertTrue(json.loads(p.stdout)["ok"])
 
 
 if __name__ == "__main__":

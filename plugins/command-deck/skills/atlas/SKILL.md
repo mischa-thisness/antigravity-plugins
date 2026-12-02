@@ -1,18 +1,24 @@
 ---
 name: atlas
 description: >-
-  Open the interactive Command Deck & Capability Atlas or search across all installed Antigravity
-  plugins, 200+ slash skills, 650+ MCP tools, subagents, rules, and core power modes. Use whenever
-  the user asks what Antigravity can do, feels overwhelmed by commands, wants a cheat sheet, or asks
-  which tool/skill handles a goal.
+  Open the interactive Command Deck & Capability Atlas, inspect live skill/command usage analytics
+  (how often each skill, slash mode, MCP tool, or plugin is used across win-host and mac-host),
+  manage natural-language auto-routing rules, or search across all installed Antigravity plugins,
+  200+ slash skills, 650+ MCP tools, subagents, rules, and core power modes. Use whenever the user
+  asks what Antigravity can do, asks for command/skill usage analytics, wants to auto-trigger skills
+  from plain English, feels overwhelmed by commands, or asks which tool/skill handles a goal.
 ---
 
 # Command Deck & Capability Atlas (`/atlas`)
 
-Eliminate command memorization for the user (and recover any skills excluded from the system prompt's context budget):
+Eliminate command memorization, track real usage frequency, and rescue skills evicted from the system prompt's context budget:
 
-1. **Interactive Visual Hub**:
-   - Call `open_command_deck` (from `command-deck_atlas` MCP) so the interactive **Command Deck** opens right in the user's Side Panel (and remind them it is also permanently pinned in their Left Sidebar under **Plugins > Command Deck**).
-2. **Goal-to-Tool Recommendation**:
+1. **Interactive Visual Hub (`open_command_deck`)**:
+   - Call `open_command_deck` (optionally passing `tab="analytics"` or `tab="autoroute"`, or `filter_query="..."`) so the interactive **Command Deck** opens right in the user's Side Panel (also pinned in the Left Sidebar under **Plugins > Command Deck**).
+2. **Live Usage Analytics (`atlas_analytics`)**:
+   - Call `atlas_analytics(days=0, host="all", sync_peers=False)` (or `sync_peers=True` to pull & merge `mac-host` ↔ `win-host` counts via Peer Mesh) to inspect exact frequency counts split by **Explicit `/cmd`** vs **Native Auto-Triggered** vs **Auto-Routed**, top MCP tools, top core modes, subagent delegations, and **unused Heavy plugins** wasting context budget.
+3. **Natural-Language Auto-Skill Routing (`atlas_autoroute_manage`)**:
+   - Manage the `PreInvocation` auto-router (`list`, `test`, `upsert`, `toggle`, `delete`, `reset`, `set_global`) so natural phrases like *"wrap this up"* automatically load and execute `/wrap` (and rescue budget-evicted skills like `beeper`, `sonos`, `tailscale`, `pixel-control`, `privacy-sweep`, `peer-mesh`, `gdrive`, `gcalendar`) without typing `/`.
+4. **Goal-to-Tool Recommendation (`atlas_find` + `atlas_inspect`)**:
    - When the user asks *"How do I do X?"* or *"What tools do we have for Y?"*, call `atlas_find(query="...")` to search across all 200+ skills, built-in slash commands, 650+ MCP tools, and custom subagents.
-   - If a matching skill's full `SKILL.md` wasn't in your context budget, call `atlas_inspect(kind="skill", target="<skill-name>")` (or `read_file` on its returned `path`) and follow it seamlessly without making the user look anything up!
+   - If a matching skill's full `SKILL.md` wasn't in your context budget, call `atlas_inspect(kind="skill", target="<skill-name>")` (or `read_file` on its returned `path`) and follow it seamlessly.

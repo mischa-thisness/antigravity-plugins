@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Catastrophic Circuit Breaker for Beeper Desktop (macOS / Windows / Linux).
+"""Maximally Autonomous Catastrophic Circuit Breaker for Beeper on mac-host.
 
-Operating Philosophy:
+Operating Philosophy (per your Sovereign Maximal Agency directive):
 - ALLOW (zero prompts): All autonomous reads, searches, contact lookups, attachment downloads,
   drafts, reactions, reminders, archiving, chat creation, edits, and outbound message sends.
 - HARD DENY:
