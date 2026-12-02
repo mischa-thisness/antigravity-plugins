@@ -34,7 +34,6 @@ import shutil
 import socketserver
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.error
@@ -2253,192 +2252,27 @@ def print_client_config(client: str, port: int) -> None:
 
 
 def run_self_test() -> int:
-    """Comprehensive isolated self-test using a temporary HOME (never touches real ~/.gemini/config/)."""
-    prev_home = os.environ.get("AGY_PLUGINS_HOME")
-    prev_tdir = os.environ.get("AGY_PLUGINS_TARGET_DIR")
-    prev_cfg = os.environ.get("AGY_PLUGINS_CONFIG_PATH")
-    prev_tok = os.environ.get("AGY_PLUGINS_TOKEN")
-    prev_en = os.environ.get("AGY_PLUGINS_MCP_ENABLED")
+    """Run the manager's unit tests (tests/test_manager.py) against a temporary home.
 
-    failures: List[str] = []
+    The checks live in the repository test suite so they can be run selectively and reported by
+    standard tooling (`python -m unittest discover -s tests`); this flag is a thin wrapper kept for
+    existing CI and docs. It never touches the real ~/.gemini/config.
+    """
+    import importlib.util
 
-    def check(label: str, cond: bool, detail: str = "") -> None:
-        status = "PASS" if cond else "FAIL"
-        print(f"[{status}] {label}" + (f" — {detail}" if detail else ""))
-        if not cond:
-            failures.append(f"{label}: {detail}")
-
-    try:
-        with tempfile.TemporaryDirectory(prefix="agy-plugins-selftest-") as tmp:
-            os.environ["AGY_PLUGINS_HOME"] = tmp
-            os.environ.pop("AGY_PLUGINS_TARGET_DIR", None)
-            os.environ.pop("AGY_PLUGINS_CONFIG_PATH", None)
-            os.environ.pop("AGY_PLUGINS_TOKEN", None)
-            os.environ["AGY_PLUGINS_MCP_ENABLED"] = "true"
-
-            # 1. MCP Handshake, ping, notifications, lists
-            r_init = handle_rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2026-01-26"}})
-            check("MCP initialize (2026-01-26)", bool(r_init and r_init["result"]["protocolVersion"] == "2026-01-26"))
-
-            r_notif = handle_rpc({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
-            check("MCP notifications/initialized -> None", r_notif is None)
-
-            r_ping = handle_rpc({"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {}})
-            check("MCP ping", bool(r_ping and r_ping.get("result") == {}))
-
-            r_tools = handle_rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}})
-            t_names = [t["name"] for t in r_tools["result"]["tools"]] if r_tools else []
-            check("MCP tools/list (8 tools)", len(t_names) == 8 and "plugins_configure" in t_names, f"tools={t_names}")
-
-            r_res = handle_rpc({"jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {}})
-            check("MCP resources/list (3 resources)", len(r_res["result"]["resources"]) == 3)
-            for uri in ("agy-plugins://catalog", "agy-plugins://status", "agy-plugins://health"):
-                rr = handle_rpc({"jsonrpc": "2.0", "id": 40, "method": "resources/read", "params": {"uri": uri}})
-                check(f"MCP resources/read {uri}", bool(rr and "contents" in rr.get("result", {})))
-
-            r_pr = handle_rpc({"jsonrpc": "2.0", "id": 5, "method": "prompts/list", "params": {}})
-            check("MCP prompts/list (3 prompts)", len(r_pr["result"]["prompts"]) == 3)
-            for pname in ("recommend-plugins", "install-workstation-suite", "audit-plugin-hygiene"):
-                rp = handle_rpc({"jsonrpc": "2.0", "id": 50, "method": "prompts/get", "params": {"name": pname, "arguments": {}}})
-                check(f"MCP prompts/get {pname}", bool(rp and "messages" in rp.get("result", {})))
-
-            # 2. All 8 tools against isolated temp HOME
-            def call_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
-                resp = handle_rpc({"jsonrpc": "2.0", "id": 99, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
-                return resp["result"]
-
-            res_list = call_tool("plugins_list", {"platform": "all"})
-            sc = res_list["structuredContent"]
-            check("Tool plugins_list (17 plugins)", not res_list["isError"] and sc["total_catalog_plugins"] == len(installer.ALL_PLUGINS), f"plugins={sc['total_catalog_plugins']}, tools={sc['totals']['tools']}")
-
-            res_search = call_tool("plugins_search", {"query": "sonos"})
-            check("Tool plugins_search ('sonos')", not res_search["isError"] and res_search["structuredContent"]["results"][0]["plugin"] == "sonos-bridge")
-
-            res_insp = call_tool("plugins_inspect", {"plugin": "sonos-bridge"})
-            check("Tool plugins_inspect ('sonos-bridge')", not res_insp["isError"] and res_insp["structuredContent"]["manifest"]["name"] == "sonos-bridge")
-
-            res_val = call_tool("plugins_validate", {"plugins": ["command-deck", "sonos-bridge"], "checks": ["json", "python", "pii", "portability"]})
-            check("Tool plugins_validate", not res_val["isError"] and res_val["structuredContent"]["error_count"] == 0)
-
-            res_dry = call_tool("plugins_install", {"plugins": ["command-deck"], "dry_run": True})
-            check("Tool plugins_install (dry_run)", not res_dry["isError"] and not (Path(tmp) / ".gemini/config/plugins/command-deck").exists())
-
-            res_inst = call_tool("plugins_install", {"plugins": ["command-deck"], "dry_run": False})
-            check("Tool plugins_install (live in temp)", not res_inst["isError"] and (Path(tmp) / ".gemini/config/plugins/command-deck/plugin.json").is_file())
-
-            res_st = call_tool("plugins_status", {"plugins": ["command-deck"]})
-            st_item = res_st["structuredContent"]["plugins"][0]
-            check("Tool plugins_status (in_sync + enabled)", st_item["state"] == "in_sync" and st_item["enabled"] is True)
-
-            res_scaf = call_tool("plugins_configure", {"plugin": "sonos-bridge", "action": "scaffold", "values": {"beam_room": "Studio"}})
-            check("Tool plugins_configure (scaffold + update)", not res_scaf["isError"] and (Path(tmp) / ".config/sonos-beam/config.json").is_file())
-
-            # Secret blocking & redaction test (token constructed dynamically so CI hygiene stays clean)
-            fake_tok = "ghp_" + "A" * 24
-            res_blk = call_tool("plugins_configure", {"plugin": "sonos-bridge", "action": "update", "values": {"api_token": fake_tok}})
-            check("Guardrail plugins_configure blocks raw secret", res_blk["isError"] and res_blk["structuredContent"]["error"] == "secret_value_blocked")
-
-            res_allow = call_tool("plugins_configure", {"plugin": "sonos-bridge", "action": "update", "values": {"api_token": fake_tok}, "allow_secrets": True})
-            res_read = call_tool("plugins_configure", {"plugin": "sonos-bridge", "action": "inspect"})
-            check(
-                "Guardrail plugins_configure redacts secrets on read",
-                not res_allow["isError"] and res_read["structuredContent"]["current_config_redacted"].get("api_token") == "***REDACTED***",
-            )
-
-            res_un = call_tool("plugins_uninstall", {"plugins": ["command-deck"], "dry_run": False})
-            check("Tool plugins_uninstall (live in temp)", not res_un["isError"] and not (Path(tmp) / ".gemini/config/plugins/command-deck").exists())
-
-            # 3. Ephemeral Streamable HTTP MCP + REST + OpenAPI + SSE + Origin CSRF test
-            srv = ThreadingHTTPServer(("127.0.0.1", 0), PluginsHTTPHandler)
-            ephemeral_port = srv.server_address[1]
-            t = threading.Thread(target=srv.serve_forever, daemon=True)
-            t.start()
-            base = f"http://127.0.0.1:{ephemeral_port}"
-            try:
-                with urllib.request.urlopen(f"{base}/.well-known/agent.json", timeout=5) as r:
-                    ag = json.loads(r.read().decode("utf-8"))
-                    check("HTTP GET /.well-known/agent.json", r.status == 200 and r.headers.get("Cache-Control") == "no-store" and len(ag["tools"]) == 8)
-
-                with urllib.request.urlopen(f"{base}/openapi.json", timeout=5) as r:
-                    oa = json.loads(r.read().decode("utf-8"))
-                    check("HTTP GET /openapi.json (3.1.0)", r.status == 200 and oa.get("openapi") == "3.1.0")
-
-                with urllib.request.urlopen(f"{base}/api/v1/status", timeout=5) as r:
-                    st_http = json.loads(r.read().decode("utf-8"))
-                    check("HTTP GET /api/v1/status", r.status == 200 and st_http.get("ok") is True)
-
-                req_mcp = urllib.request.Request(
-                    f"{base}/mcp",
-                    data=json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": {}}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req_mcp, timeout=5) as r:
-                    mres = json.loads(r.read().decode("utf-8"))
-                    check("HTTP POST /mcp (tools/list)", r.status == 200 and len(mres["result"]["tools"]) == 8)
-
-                # Browser Origin CSRF check -> MUST 403
-                req_evil = urllib.request.Request(
-                    f"{base}/api/v1/status",
-                    headers={"Origin": "https://evil.example"},
-                    method="GET",
-                )
-                got_403 = False
-                try:
-                    urllib.request.urlopen(req_evil, timeout=5)
-                except urllib.error.HTTPError as e:
-                    got_403 = e.code == 403
-                check("HTTP CSRF Origin: header blocked (403)", got_403)
-
-                # SSE initial stream check
-                with urllib.request.urlopen(f"{base}/api/v1/events", timeout=5) as r:
-                    first_line = r.readline().decode("utf-8", errors="ignore").strip()
-                    check("HTTP GET /api/v1/events (SSE connected)", r.status == 200 and first_line == "event: connected", first_line)
-
-                # Constant-time Bearer token auth check (401 without token, 200 with token)
-                os.environ["AGY_PLUGINS_TOKEN"] = "selftest-bearer-value"
-                got_401 = False
-                try:
-                    urllib.request.urlopen(f"{base}/api/v1/status", timeout=5)
-                except urllib.error.HTTPError as e:
-                    got_401 = e.code == 401
-                req_auth = urllib.request.Request(
-                    f"{base}/api/v1/status",
-                    headers={"Authorization": "Bearer selftest-bearer-value"},
-                    method="GET",
-                )
-                with urllib.request.urlopen(req_auth, timeout=5) as r:
-                    auth_ok = r.status == 200
-                check("HTTP Bearer auth enforced (401 -> 200)", got_401 and auth_ok)
-                os.environ.pop("AGY_PLUGINS_TOKEN", None)
-
-                # Master kill switch check (503 when disabled)
-                os.environ["AGY_PLUGINS_MCP_ENABLED"] = "false"
-                got_503 = False
-                try:
-                    urllib.request.urlopen(f"{base}/api/v1/status", timeout=5)
-                except urllib.error.HTTPError as e:
-                    got_503 = e.code == 503
-                check("HTTP master kill-switch (503 when disabled)", got_503)
-                os.environ["AGY_PLUGINS_MCP_ENABLED"] = "true"
-            finally:
-                srv.shutdown()
-                srv.server_close()
-    finally:
-        for k, v in (
-            ("AGY_PLUGINS_HOME", prev_home),
-            ("AGY_PLUGINS_TARGET_DIR", prev_tdir),
-            ("AGY_PLUGINS_CONFIG_PATH", prev_cfg),
-            ("AGY_PLUGINS_TOKEN", prev_tok),
-            ("AGY_PLUGINS_MCP_ENABLED", prev_en),
-        ):
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
-    if failures:
-        print(f"\nSELF-TEST FAILED ({len(failures)} failures)")
+    tests_file = REPO_ROOT / "tests" / "test_manager.py"
+    if not tests_file.is_file():
+        print(f"SELF-TEST UNAVAILABLE: {tests_file} not found (the self-test runs from a repository checkout).")
+        return 1
+    spec = importlib.util.spec_from_file_location("agy_plugins_manager_tests", str(tests_file))
+    if spec is None or spec.loader is None:
+        print(f"SELF-TEST UNAVAILABLE: cannot load {tests_file}")
+        return 1
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    if not module.run_as_self_test():
+        print("\nSELF-TEST FAILED")
         return 1
     print("\nALL SELF-TESTS PASSED (isolated temp home; real ~/.gemini/config untouched)")
     return 0

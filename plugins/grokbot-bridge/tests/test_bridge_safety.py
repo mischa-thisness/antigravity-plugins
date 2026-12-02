@@ -16,13 +16,14 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 from unittest import mock
 
-PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+TESTS_DIR = Path(__file__).resolve().parent
+PLUGIN_ROOT = TESTS_DIR.parent
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
-if not SCRIPTS_DIR.is_dir():
-    SCRIPTS_DIR = PLUGIN_ROOT / "plugin" / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+for _p in (TESTS_DIR, SCRIPTS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+import hermetic_home  # noqa: E402,F401  (isolates HOME before agy_bridge resolves its paths)
 import agy_bridge  # noqa: E402
 import antigravity_mcp  # noqa: E402
 

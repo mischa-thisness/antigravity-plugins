@@ -9,14 +9,27 @@ import sys
 import unittest
 from pathlib import Path
 
-PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+TESTS_DIR = Path(__file__).resolve().parent
+PLUGIN_ROOT = TESTS_DIR.parent
 SCRIPTS_DIR = PLUGIN_ROOT / "scripts"
-if not SCRIPTS_DIR.is_dir():
-    SCRIPTS_DIR = PLUGIN_ROOT / "plugin" / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+for _p in (TESTS_DIR, SCRIPTS_DIR):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
+# Must run before agy_bridge is imported: it resolves its runtime paths from the home directory.
+import hermetic_home  # noqa: E402
 import agy_bridge  # noqa: E402
+
+
+class HermeticSetupTests(unittest.TestCase):
+    def test_runtime_paths_live_in_temp_home(self) -> None:
+        for attr in ("BRIDGE_DIR", "JOBS_DB", "TOKEN_FILE", "MESH_TOKEN_FILE", "MESH_PEERS_FILE", "CORTEX_DB", "PLUGINS_DIR"):
+            with self.subTest(attr=attr):
+                hermetic_home.assert_isolated(str(getattr(agy_bridge, attr)))
+
+    def test_inherited_credentials_are_scrubbed(self) -> None:
+        for key in ("ANTIGRAVITY_BRIDGE_TOKEN", "PEER_MESH_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN"):
+            self.assertNotIn(key, hermetic_home.SUBPROCESS_ENV)
 
 
 class BridgeUnitTests(unittest.TestCase):
@@ -78,6 +91,7 @@ class BridgeUnitTests(unittest.TestCase):
             capture_output=True,
             timeout=15,
             check=True,
+            env=hermetic_home.SUBPROCESS_ENV,
         )
         resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
         self.assertEqual(len(resps), 2)
@@ -109,6 +123,7 @@ class BridgeUnitTests(unittest.TestCase):
             capture_output=True,
             timeout=15,
             check=True,
+            env=hermetic_home.SUBPROCESS_ENV,
         )
         resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
         self.assertEqual(len(resps), 4)
