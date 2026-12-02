@@ -636,6 +636,24 @@ def _job_age_seconds(row: Dict[str, Any]) -> float:
     return (datetime.now(timezone.utc) - created).total_seconds()
 
 
+def pending_approvals(limit: int = 50) -> List[Dict[str, Any]]:
+    """Jobs waiting for approval, with the FULL prompt and target: approving runs all of it, not a preview."""
+    out: List[Dict[str, Any]] = []
+    for j in jobs_list(limit=limit, status=PENDING_APPROVAL):
+        full = job_get(str(j.get("id") or "")) or {}
+        try:
+            meta = json.loads(full.get("meta_json") or "{}")
+        except ValueError:
+            meta = {}
+        j.pop("prompt_preview", None)
+        j["prompt"] = full.get("prompt") or ""
+        j["prompt_chars"] = len(j["prompt"])
+        j["cwd"] = str(meta.get("cwd") or "") if isinstance(meta, dict) else ""
+        j["origin"] = str(meta.get("origin") or "") if isinstance(meta, dict) else ""
+        out.append(j)
+    return out
+
+
 def job_approve(job_id: str) -> Dict[str, Any]:
     """Local, out-of-band approval of an agent job requested over the remote MCP transport."""
     row = job_get(job_id)
@@ -2235,7 +2253,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "pending":
-        _print_json({"ok": True, "jobs": jobs_list(limit=50, status=PENDING_APPROVAL)})
+        _print_json({"ok": True, "jobs": pending_approvals(limit=50)})
         return 0
 
     if args.cmd in ("approve", "deny"):

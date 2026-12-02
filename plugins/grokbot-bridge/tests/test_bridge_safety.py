@@ -307,6 +307,16 @@ class ApprovalTests(_IsolatedBridge):
         self.assertEqual(self.spawn.call_count, 1)
         self.assertFalse(agy_bridge.job_approve("agyjob-missing")["ok"])
 
+    def test_pending_list_shows_the_full_prompt(self) -> None:
+        # A 160-char preview would let a benign opening hide the rest of what gets approved.
+        prompt = "Summarize my notes. " * 12 + "THEN delete the backups"
+        jid = antigravity_mcp.call_tool("agy_ask", {"prompt": prompt, "cwd": "/tmp/x"}, HTTP_AGENT)["job_id"]
+        pending = {j["id"]: j for j in agy_bridge.pending_approvals()}
+        self.assertEqual(pending[jid]["prompt"], prompt)
+        self.assertEqual(pending[jid]["prompt_chars"], len(prompt))
+        self.assertEqual(pending[jid]["cwd"], "/tmp/x")
+        self.assertEqual(pending[jid]["origin"], agy_bridge.ORIGIN_MCP_HTTP)
+
     def test_expired_request_cannot_be_approved(self) -> None:
         jid = antigravity_mcp.call_tool("agy_ask", {"prompt": "old"}, HTTP_AGENT)["job_id"]
         agy_bridge.job_update(jid, created_at="2020-01-01T00:00:00Z")
