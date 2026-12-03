@@ -35,3 +35,17 @@ config.json
 config.env
 !*.example.json
 !*.example.env
+
+# Plugin runtime state & personal configs. These live outside the repo (~/.config/<plugin>/,
+# ~/.gemini/...) and are scaffolded from the tracked *.example.json templates; a copy dropped into
+# the tree by mistake must not be committed.
+peers.json
+sync_peers.json
+webhooks.json
+access.json
+privacy_profile.json
+rules.json
+credits.json
+*_state.json
+*_cache.json
+*.jsonl
