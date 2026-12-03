@@ -135,7 +135,9 @@ curl -s http://127.0.0.1:18437/api/v1/status
 curl -s "http://127.0.0.1:18437/api/v1/search?q=sonos"
 
 # Dry-run install a subset of plugins
+# (write endpoints need the server's bearer token, even from loopback)
 curl -s -X POST http://127.0.0.1:18437/api/v1/install \
+  -H "Authorization: Bearer $AGY_PLUGINS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"plugins":["agency-engine","cortex-memory"],"dry_run":true}'
 
@@ -154,12 +156,16 @@ curl -N http://127.0.0.1:18437/api/v1/events
 | `AGY_PLUGINS_TOKEN` | *(empty)* | Optional Bearer token (constant-time `hmac.compare_digest` check via `Authorization: Bearer <token>`). Also reads `agent_remote_token` in `~/.config/antigravity-plugins/config.json`. |
 | `AGY_PLUGINS_MCP_ENABLED` | `true` | Master kill switch (`false` returns `503 agent_mcp_disabled`). Also reads `agent_mcp_enabled` in `~/.config/antigravity-plugins/config.json`. |
 | `AGY_PLUGINS_URL` | *(empty)* | Optional live HTTP server URL for stdio-to-HTTP proxying (falls back to direct local execution if unreachable) |
+| `AGY_PLUGINS_ALLOW_ANY_TARGET_DIR` | *(unset)* | Set to `1` (or start the manager with `--allow-any-target-dir`) to let tool callers pass a `target_dir` outside `~/.gemini/config/plugins` and `AGY_PLUGINS_TARGET_DIR`. Leave unset for agent use. |
+| `AGY_PLUGINS_TARGET_DIR` | *(unset)* | Operator-chosen plugins directory; used as the default and also allowed as a `target_dir` root. |
 | `AGY_PLUGINS_ALLOW_SECRET_WRITES` | *(unset)* | Set to `1` to let `plugins_configure` honour `allow_secrets: true` (raw secrets and token-bearing endpoint fields). Leave unset for agent use. |
 | `AGY_PLUGINS_HOME` | `$HOME` | Optional isolated home directory override (used by `--self-test` and sandboxed CI runs) |
 
 ### Security Guarantees
 
 - **Loopback-Only Default & DNS-Rebinding Defense:** Binds to `127.0.0.1` by default, blocks non-loopback requests unless `AGY_PLUGINS_TOKEN` is configured, and rejects suspicious `Host:` headers in loopback mode.
+- **Writes Require a Token over HTTP:** `plugins_install`, `plugins_uninstall` and `plugins_configure` (via `/mcp`, `/api/v1/install|uninstall|configure` or `/api/v1/tool/...`) are refused with `403 token_required_for_writes` unless `AGY_PLUGINS_TOKEN` (or `agent_remote_token`) is configured and sent as `Authorization: Bearer <token>`, even from loopback. Read-only tools keep working without a token, and the stdio transport is unaffected. **Upgrading:** if you drive writes over `--http` (or through `AGY_PLUGINS_URL` proxying), set the same `AGY_PLUGINS_TOKEN` for the server and the client.
+- **Confined `target_dir`:** `plugins_install`, `plugins_uninstall` and `plugins_status` accept a `target_dir` only inside `~/.gemini/config/plugins` (or `AGY_PLUGINS_TARGET_DIR`); anything else returns `target_dir_not_allowed` unless the operator started the manager with `--allow-any-target-dir` / `AGY_PLUGINS_ALLOW_ANY_TARGET_DIR=1`. `install.py --target-dir` is a human-run CLI and is not restricted.
 - **Browser CSRF Protection:** Every HTTP endpoint rejects any request carrying a browser `Origin:` header (`403 browser_origin_forbidden`) and sends `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 - **Secret Blocking & Automatic Redaction:** `plugins_configure` rejects raw secret keys/tokens (`secret_value_blocked`) and automatically redacts secret fields (`***REDACTED***`) in all inspection/read responses. For the `peer-mesh`, `grokbot-bridge` and `pixel-bridge` configs, whose URLs and addresses receive a bearer token, it also rejects any endpoint field (`url`, `*_url`, `tailscale_ip`, `lan_ip`, `ssh`, ...) with `endpoint_change_blocked`; edit those files by hand. `allow_secrets: true` is honoured only when the person running the manager set `AGY_PLUGINS_ALLOW_SECRET_WRITES=1`, so a model cannot lift either guard by itself.
 - **Zero-Mutation Self-Test:** Run `python3 mcp/antigravity_plugins_mcp.py --self-test` at any time — it runs the manager's unit tests in [`tests/test_manager.py`](../tests/test_manager.py) (stdio protocol, tools, guardrails, HTTP, OpenAPI, CSRF, Host-header, loopback, auth, kill-switch and SSE checks), each inside its own temporary home, without touching your live `~/.gemini/config/`. The same tests run with `python3 -m unittest discover -s tests` and can be selected individually.

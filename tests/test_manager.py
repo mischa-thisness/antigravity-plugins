@@ -141,14 +141,41 @@ class ManagerToolTests(_IsolatedHome):
         self.assertFalse((self.plugins_dir / "command-deck").exists())
 
     def test_custom_target_dir_stays_inside_it_and_leaves_host_config_alone(self) -> None:
+        # Outside the plugins root only with the operator opt-in (SEC-27).
         target = hermetic.fresh_dir("mgr-target-")
-        res = call_tool("plugins_install", {"plugins": ["command-deck"], "target_dir": str(target)})
+        with mock.patch.dict(os.environ, {mgr.ALLOW_ANY_TARGET_DIR_ENV: "1"}):
+            res = call_tool("plugins_install", {"plugins": ["command-deck"], "target_dir": str(target)})
         self.assertFalse(res["isError"])
         sc = res["structuredContent"]
         self.assertFalse(sc["config_updated"])
         self.assertTrue((target / "command-deck" / "plugin.json").is_file())
         self.assertFalse(self.plugins_dir.exists())
         self.assertFalse((self.home / ".gemini" / "config" / "config.json").exists())
+
+    def test_target_dir_is_confined_to_the_plugins_root(self) -> None:
+        # SEC-27: target_dir is model-settable, so writes and deletes stay under the plugins root.
+        outside = hermetic.fresh_dir("mgr-outside-")
+        (outside / "command-deck").mkdir()
+        (outside / "command-deck" / "keep.txt").write_text("keep\n", encoding="utf-8")
+        traversal = str(self.plugins_dir / ".." / ".." / "elsewhere")
+        for tool, extra in (("plugins_install", {}), ("plugins_uninstall", {}), ("plugins_status", {})):
+            for tdir in (str(outside), traversal):
+                with self.subTest(tool=tool, target_dir=tdir):
+                    res = call_tool(tool, {"plugins": ["command-deck"], "target_dir": tdir, **extra})
+                    self.assertTrue(res["isError"])
+                    self.assertEqual(res["structuredContent"]["error"], "target_dir_not_allowed")
+        self.assertTrue((outside / "command-deck" / "keep.txt").exists())
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ["command-deck"])
+        res = call_tool("plugins_install", {"plugins": ["command-deck"], "target_dir": 42})
+        self.assertEqual(res["structuredContent"]["error"], "invalid_target_dir")
+
+        inside = self.plugins_dir / "staging"
+        res = call_tool("plugins_install", {"plugins": ["command-deck"], "target_dir": str(inside)})
+        self.assertFalse(res["isError"], res)
+        self.assertTrue((inside / "command-deck" / "plugin.json").is_file())
+        with mock.patch.dict(os.environ, {"AGY_PLUGINS_TARGET_DIR": str(outside)}):
+            res = call_tool("plugins_status", {"plugins": ["command-deck"], "target_dir": str(outside)})
+        self.assertFalse(res["isError"], res)
 
     def test_install_rejects_unknown_and_traversal_names(self) -> None:
         for bad in (["no-such-plugin"], ["../outside"], ["command-deck/../../x"]):
@@ -437,6 +464,52 @@ class HttpServerTests(_IsolatedHome):
     def test_kill_switch_returns_503(self) -> None:
         os.environ["AGY_PLUGINS_MCP_ENABLED"] = "false"
         self.assertEqual(self.get("/api/v1/status")[0], 503)
+
+    def post(self, path: str, body: Any, headers: Optional[Dict[str, str]] = None) -> Tuple[int, Any]:
+        req = urllib.request.Request(
+            f"{self.base}{path}",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", **(headers or {})},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_writes_need_a_token_even_from_loopback(self) -> None:
+        # SEC-27: without a configured token every loopback process could install, uninstall or configure.
+        install_args = {"plugins": ["command-deck"], "dry_run": True}
+        for path, body in (
+            ("/api/v1/install", install_args),
+            ("/api/v1/uninstall", {"plugins": ["command-deck"], "dry_run": True}),
+            ("/api/v1/configure", {"plugin": "sonos-bridge", "action": "inspect"}),
+            ("/api/v1/tool/plugins_install", install_args),
+        ):
+            with self.subTest(path=path):
+                code, data = self.post(path, body)
+                self.assertEqual(code, 403)
+                self.assertEqual(data["error"], "token_required_for_writes")
+        code, data = self.post("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "plugins_install", "arguments": install_args}})
+        self.assertEqual(code, 200)
+        self.assertTrue(data["result"]["isError"])
+        self.assertEqual(data["result"]["structuredContent"]["error"], "token_required_for_writes")
+        # Read-only tools still work without a token.
+        code, data = self.post("/api/v1/tool/plugins_status", {"plugins": ["command-deck"]})
+        self.assertEqual(code, 200)
+        self.assertFalse(self.plugins_dir.exists())
+
+        os.environ["AGY_PLUGINS_TOKEN"] = "selftest-bearer-value"
+        code, data = self.post("/api/v1/install", install_args, {"Authorization": "Bearer selftest-bearer-value"})
+        self.assertEqual(code, 200, data)
+        self.assertIs(data["ok"], True)
+
+    def test_handler_exception_returns_json_500(self) -> None:
+        with mock.patch.object(mgr, "tool_plugins_list", side_effect=RuntimeError("boom")):
+            code, _, body = self.get("/api/v1/plugins")
+        self.assertEqual(code, 500)
+        self.assertEqual(json.loads(body)["error"], "internal_error")
 
 
 def run_as_self_test(stream: Optional[io.TextIOBase] = None) -> bool:

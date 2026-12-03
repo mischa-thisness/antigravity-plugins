@@ -134,6 +134,11 @@ ENDPOINT_KEY_RE = re.compile(
 # allow_secrets is an argument the calling model sets itself, so it only takes effect when the person
 # running the manager has opted in out-of-band with this environment variable.
 ALLOW_SECRET_WRITES_ENV = "AGY_PLUGINS_ALLOW_SECRET_WRITES"
+# target_dir is also model-settable: install/uninstall/status stay inside the plugins root (and
+# AGY_PLUGINS_TARGET_DIR) unless the operator passes --allow-any-target-dir or sets this variable.
+ALLOW_ANY_TARGET_DIR_ENV = "AGY_PLUGINS_ALLOW_ANY_TARGET_DIR"
+# Tools that write to disk. Over HTTP they require a configured bearer token, even from loopback.
+WRITE_TOOLS = frozenset({"plugins_install", "plugins_uninstall", "plugins_configure"})
 
 ENV_NOISE_WORDS = {
     "PATH", "HOME", "PLUGIN_ROOT", "PYTHONUTF8", "JSON", "HTTP", "HTTPS", "MCP",
@@ -166,6 +171,44 @@ def default_target_dir(custom: Optional[str] = None) -> Path:
     if env_dir:
         return Path(env_dir).expanduser().resolve()
     return effective_home() / ".gemini" / "config" / "plugins"
+
+
+def allowed_target_roots() -> List[Path]:
+    roots = [effective_home() / ".gemini" / "config" / "plugins"]
+    env_dir = os.environ.get("AGY_PLUGINS_TARGET_DIR", "").strip()
+    if env_dir:
+        roots.append(Path(env_dir).expanduser().resolve())
+    return roots
+
+
+def any_target_dir_opted_in() -> bool:
+    return os.environ.get(ALLOW_ANY_TARGET_DIR_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+def resolve_target_dir(custom: Any) -> Tuple[Optional[Path], Optional[Dict[str, Any]]]:
+    """default_target_dir() for a caller-supplied target_dir, confined to the allowed roots.
+
+    Returns (path, None) or (None, error payload).
+    """
+    if custom is not None and not isinstance(custom, str):
+        return None, {"ok": False, "error": "invalid_target_dir", "hint": "target_dir must be a string path."}
+    tdir = default_target_dir(custom or None)
+    if not custom or any_target_dir_opted_in():
+        return tdir, None
+    for root in allowed_target_roots():
+        root = root.resolve()
+        if tdir == root or root in tdir.parents:
+            return tdir, None
+    return None, {
+        "ok": False,
+        "error": "target_dir_not_allowed",
+        "target_dir": str(tdir),
+        "allowed_roots": [str(r) for r in allowed_target_roots()],
+        "hint": (
+            "target_dir must be inside the plugins directory. The person running the manager can allow "
+            f"other directories with --allow-any-target-dir or {ALLOW_ANY_TARGET_DIR_ENV}=1."
+        ),
+    }
 
 
 def gemini_config_path() -> Path:
@@ -935,7 +978,9 @@ def tool_plugins_status(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         return False, {"ok": False, "error": "invalid_platform", "allowed": ["auto", "darwin", "windows", "linux", "all"]}
     host_os = installer.detect_platform("auto")
     target_os = host_os if plat_arg in ("auto", "all") else plat_arg
-    tdir = default_target_dir(args.get("target_dir"))
+    tdir, err = resolve_target_dir(args.get("target_dir"))
+    if err:
+        return False, err
     bins = installer.resolve_bins(target_os, tdir, home_dir=effective_home())
     gcfg = _load_gemini_config()
 
@@ -1080,7 +1125,9 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         return False, {"ok": False, "error": "invalid_platform", "allowed": ["auto", "darwin", "windows", "linux"]}
     target_os = installer.detect_platform(plat_arg)
     custom_dir = args.get("target_dir")
-    tdir = default_target_dir(custom_dir)
+    tdir, err = resolve_target_dir(custom_dir)
+    if err:
+        return False, err
     dry_run = bool(args.get("dry_run", False))
     prune_extras = bool(args.get("prune_extras", False))
     enable_req = bool(args.get("enable", True))
@@ -1145,7 +1192,9 @@ def tool_plugins_uninstall(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     if not explicit:
         return False, {"ok": False, "error": "missing_plugins", "hint": "Provide a non-empty list of plugin names to uninstall."}
     custom_dir = args.get("target_dir")
-    tdir = default_target_dir(custom_dir)
+    tdir, err = resolve_target_dir(custom_dir)
+    if err:
+        return False, err
     # Catalog plugins, retired plugins and directories carrying an install manifest; anything else
     # (including path-like names) is refused before touching the filesystem.
     unknown = [p for p in explicit if not installer.removable_plugin(p, tdir)]
@@ -1601,6 +1650,8 @@ def build_health_snapshot() -> Dict[str, Any]:
             "remote_token_configured": bool(configured_remote_token()),
             "secret_rejection_default": True,
             "browser_origin_blocked": True,
+            "http_writes_require_token": True,
+            "target_dir_confined": not any_target_dir_opted_in(),
         },
         "install_summary": status_data.get("summary", {}),
     }
@@ -1705,6 +1756,8 @@ def build_agent_manifest(base_url: str) -> Dict[str, Any]:
             "loopback_only_default": True,
             "browser_origin_blocked": True,
             "optional_bearer_auth": True,
+            "writes_require_bearer_token": True,
+            "target_dir_confined": not any_target_dir_opted_in(),
             "secret_redaction": True,
             "secret_write_blocked_by_default": True,
         },
@@ -1822,7 +1875,18 @@ def build_openapi_spec(base_url: str) -> Dict[str, Any]:
 # MCP JSON-RPC 2.0 Dispatcher
 # ---------------------------------------------------------------------------
 
-def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
+WRITE_TOKEN_REQUIRED: Dict[str, Any] = {
+    "ok": False,
+    "error": "token_required_for_writes",
+    "hint": (
+        "Over HTTP, plugins_install, plugins_uninstall and plugins_configure need a bearer token. "
+        "Set AGY_PLUGINS_TOKEN (or agent_remote_token in ~/.config/antigravity-plugins/config.json) "
+        "for the server and send Authorization: Bearer <token>, or use the stdio transport."
+    ),
+}
+
+def handle_rpc(req: Any, allow_writes: bool = True) -> Optional[Dict[str, Any]]:
+    """Dispatch one JSON-RPC request. allow_writes=False refuses WRITE_TOOLS (HTTP without a token)."""
     if not isinstance(req, dict):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     method = str(req.get("method", ""))
@@ -1870,10 +1934,13 @@ def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
         handler = TOOL_HANDLERS.get(tname)
         if not handler:
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"Unknown tool: {tname}"}}
-        try:
-            ok, payload = handler(targs)
-        except Exception as exc:
-            ok, payload = False, {"ok": False, "error": "internal_tool_error", "detail": str(exc)}
+        if tname in WRITE_TOOLS and not allow_writes:
+            ok, payload = False, WRITE_TOKEN_REQUIRED
+        else:
+            try:
+                ok, payload = handler(targs)
+            except Exception as exc:
+                ok, payload = False, {"ok": False, "error": "internal_tool_error", "detail": str(exc)}
         return {
             "jsonrpc": "2.0",
             "id": rid,
@@ -2004,10 +2071,39 @@ class PluginsHTTPHandler(http.server.BaseHTTPRequestHandler):
         except Exception as exc:
             return False, {"ok": False, "error": "invalid_json", "detail": str(exc)}
 
+    def _writes_allowed(self) -> bool:
+        # _check_security has already verified the bearer token when one is configured.
+        return bool(configured_remote_token())
+
+    def _internal_error(self, exc: BaseException) -> None:
+        if os.environ.get("AGY_PLUGINS_DEBUG") == "1":
+            sys.stderr.write(f"[agy-plugins-http] internal error: {exc!r}\n")
+        try:
+            self._send_json(500, {"ok": False, "error": "internal_error", "type": type(exc).__name__})
+        except OSError:
+            pass
+
     def do_GET(self) -> None:  # noqa: N802
         if not self._check_security():
             return
+        try:
+            self._route_get()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:  # a handler bug must not drop the connection without a response
+            self._internal_error(exc)
 
+    def do_POST(self) -> None:  # noqa: N802
+        if not self._check_security():
+            return
+        try:
+            self._route_post()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:
+            self._internal_error(exc)
+
+    def _route_get(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
         qs = urllib.parse.parse_qs(parsed.query)
@@ -2093,12 +2189,10 @@ class PluginsHTTPHandler(http.server.BaseHTTPRequestHandler):
 
         self._send_json(404, {"ok": False, "error": "not_found", "path": path})
 
-    def do_POST(self) -> None:  # noqa: N802
-        if not self._check_security():
-            return
-
+    def _route_post(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path.rstrip("/") or "/"
+        allow_writes = self._writes_allowed()
 
         ok_body, body = self._read_json_body()
         if not ok_body:
@@ -2107,7 +2201,7 @@ class PluginsHTTPHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/mcp":
             if isinstance(body, list):
-                responses = [r for r in (handle_rpc(item) for item in body) if r is not None]
+                responses = [r for r in (handle_rpc(item, allow_writes) for item in body) if r is not None]
                 if not responses:
                     self.send_response(202)
                     self.send_header("Content-Length", "0")
@@ -2116,7 +2210,7 @@ class PluginsHTTPHandler(http.server.BaseHTTPRequestHandler):
                     return
                 self._send_json(200, responses, {"MCP-Protocol-Version": "2025-11-25"})
                 return
-            resp = handle_rpc(body)
+            resp = handle_rpc(body, allow_writes)
             if resp is None:
                 self.send_response(202)
                 self.send_header("Content-Length", "0")
@@ -2131,6 +2225,13 @@ class PluginsHTTPHandler(http.server.BaseHTTPRequestHandler):
 
         if not isinstance(body, dict):
             self._send_json(400, {"ok": False, "error": "body_must_be_object"})
+            return
+
+        rest_tool = {"/api/v1/install": "plugins_install", "/api/v1/uninstall": "plugins_uninstall", "/api/v1/configure": "plugins_configure"}.get(path)
+        if path.startswith("/api/v1/tool/"):
+            rest_tool = urllib.parse.unquote(path[len("/api/v1/tool/"):])
+        if rest_tool in WRITE_TOOLS and not allow_writes:
+            self._send_json(403, WRITE_TOKEN_REQUIRED)
             return
 
         if path == "/api/v1/install":
@@ -2195,6 +2296,11 @@ def serve_http(host: str, port: int) -> int:
         sys.stderr.write(
             "[antigravity-plugins-mcp] WARNING: Binding to non-loopback host without AGY_PLUGINS_TOKEN; "
             "non-loopback clients will receive 403 until a token is configured.\n"
+        )
+    if not configured_remote_token():
+        sys.stderr.write(
+            "[antigravity-plugins-mcp] No AGY_PLUGINS_TOKEN configured: HTTP clients can read but "
+            "plugins_install / plugins_uninstall / plugins_configure are refused (403 token_required_for_writes).\n"
         )
     server = ThreadingHTTPServer((host, port), PluginsHTTPHandler)
     actual_host, actual_port = server.server_address[:2]
@@ -2330,7 +2436,14 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("AGY_PLUGINS_MCP_PORT", str(DEFAULT_PORT))), help=f"Bind port (default: {DEFAULT_PORT})")
     parser.add_argument("--print-config", choices=["http", "stdio", "claude", "cursor", "antigravity", "codex", "vscode"], help="Print ready-to-paste MCP client configuration JSON")
     parser.add_argument("--self-test", action="store_true", help="Run isolated end-to-end self-test (does not modify ~/.gemini/config)")
+    parser.add_argument(
+        "--allow-any-target-dir",
+        action="store_true",
+        help=f"Let tool callers pass a target_dir outside the plugins directory (same as {ALLOW_ANY_TARGET_DIR_ENV}=1)",
+    )
     args = parser.parse_args()
+    if args.allow_any_target_dir:
+        os.environ[ALLOW_ANY_TARGET_DIR_ENV] = "1"
 
     if args.print_config:
         print_client_config(args.print_config, args.port)

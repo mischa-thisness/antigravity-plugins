@@ -121,7 +121,7 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 When running with `--http` on `http://127.0.0.1:18437`:
 - **Discovery & Live Stream:** `GET /.well-known/agent.json`, `GET /openapi.json` (OpenAPI 3.1.0), `GET /api/v1/health`, `GET /api/v1/status`, `GET /api/v1/plugins`, `GET /api/v1/plugins/{name}`, `GET /api/v1/search?q=...`, `GET /api/v1/validate`, `GET /api/v1/events` (`text/event-stream` SSE).
-- **Control (`POST`):** `/api/v1/install`, `/api/v1/uninstall`, `/api/v1/configure`, `/api/v1/tool/{tool_name}`.
+- **Control (`POST`):** `/api/v1/install`, `/api/v1/uninstall`, `/api/v1/configure`, `/api/v1/tool/{tool_name}`. Write tools (install, uninstall, configure) require `AGY_PLUGINS_TOKEN` over HTTP, even from loopback; without a token they return `403 token_required_for_writes`.
 
 ```bash
 # Inspect installed vs repo sync status
@@ -131,7 +131,9 @@ curl -s http://127.0.0.1:18437/api/v1/status
 curl -s "http://127.0.0.1:18437/api/v1/search?q=tailscale"
 
 # Dry-run install selected plugins
+# (write endpoints need the server's bearer token, even from loopback)
 curl -s -X POST http://127.0.0.1:18437/api/v1/install \
+  -H "Authorization: Bearer $AGY_PLUGINS_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"plugins":["agency-engine","cortex-memory"],"dry_run":true}'
 
