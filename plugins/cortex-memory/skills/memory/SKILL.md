@@ -19,7 +19,7 @@ Use the `cortex-memory_vault` MCP tools to give Antigravity permanent, compoundi
 2. **Search Semantic Vault, Indexed Reports & Past Trajectories**:
    - Call `memory_search` for instant SQLite FTS5 BM25 retrieval of durable memories.
    - Call `artifact_search` to FTS5-search all indexed Markdown reports, audits, blueprints, and research dossiers across all synced machines (mirrored locally in `~/Documents/Antigravity-Reports/`).
-   - Call `artifact_upsert` to register a newly authored Markdown report/audit (optionally passing `link_entity` and `link_predicate` such as `audited_by` or `blueprinted_in` to attach it to a core Knowledge Graph entity).
+   - Call `artifact_upsert` to register a newly authored Markdown report/audit (optionally passing `link_entity` and `link_predicate` such as `audited_by` or `blueprinted_in` to attach it to a core Knowledge Graph entity). It reads the file only if it is a `.md` file under the brain folder or a `CORTEX_ARTIFACT_ROOTS` folder; other existing files are refused.
    - Call `artifact_scan` to auto-discover new `~/.gemini/antigravity/brain/<conv>/*.md` reports, mirror them to `~/Documents/Antigravity-Reports/`, and optionally sync mirrors across peers (`sync_peers: true`).
    - Call `transcript_search` to time-travel across prior `~/.gemini/antigravity/brain/*` conversation logs when exact commands, discussions, or outputs are needed.
 3. **Link Entities in the Knowledge Graph**:
