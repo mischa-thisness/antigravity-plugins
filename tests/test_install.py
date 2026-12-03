@@ -127,6 +127,38 @@ class NormalizeBehaviourTests(unittest.TestCase):
         cmd = next(iter(_commands(json.loads(text))))
         self.assertTrue(cmd.startswith('"/opt/my tools/python3" '), cmd)
 
+    def test_source_hook_commands_use_plugin_root_not_cwd(self) -> None:
+        # ENG-16 / SEC-26: a cwd-relative `./scripts/x.py` would run the workspace's script, not the plugin's.
+        for hf in sorted(install.REPO_PLUGINS.glob("*/hooks.json")):
+            for cmd in install.iter_hook_commands(json.loads(hf.read_text(encoding="utf-8"))):
+                with self.subTest(file=f"{hf.parent.name}/hooks.json", cmd=cmd):
+                    scripts = install.hook_script_paths(cmd)
+                    self.assertTrue(scripts, cmd)
+                    for script in scripts:
+                        self.assertTrue(script.startswith("${PLUGIN_ROOT}/scripts/"), script)
+                        self.assertTrue((hf.parent / script.replace("${PLUGIN_ROOT}/", "", 1)).is_file(), script)
+
+    def test_installed_hook_commands_use_absolute_plugin_paths(self) -> None:
+        for target_os, bins in PINNED_BINS.items():
+            sep = "\\" if target_os == "windows" else "/"
+            for hf in sorted(install.REPO_PLUGINS.glob("*/hooks.json")):
+                pname = hf.parent.name
+                with self.subTest(os=target_os, plugin=pname):
+                    obj = json.loads(self.normalized(target_os, pname, "hooks.json"))
+                    for cmd in install.iter_hook_commands(obj):
+                        self.assertNotIn("${PLUGIN_ROOT}", cmd)
+                        self.assertNotIn("./scripts", cmd)
+                        for script in install.hook_script_paths(cmd):
+                            self.assertTrue(script.startswith(bins["plugins_dir"] + sep + pname + sep + "scripts" + sep), script)
+
+    def test_installed_hook_path_with_space_is_quoted(self) -> None:
+        bins = dict(PINNED_BINS["linux"], plugins_dir="/home/username/my plugins")
+        src = install.REPO_PLUGINS / "agency-engine" / "hooks.json"
+        text = install.normalize_for_target("hooks.json", src.read_bytes(), "linux", "agency-engine", bins).decode("utf-8")
+        cmd = next(iter(_commands(json.loads(text))))
+        self.assertTrue(cmd.endswith(' "/home/username/my plugins/agency-engine/scripts/safety_guard.py"'), cmd)
+        self.assertEqual(install.hook_script_paths(cmd), ["/home/username/my plugins/agency-engine/scripts/safety_guard.py"])
+
     def test_mcp_env_gets_utf8_and_target_path(self) -> None:
         obj = json.loads(self.normalized("darwin", "beeper-bridge", "mcp_config.json"))
         env = next(iter(obj["mcpServers"].values()))["env"]
@@ -210,6 +242,18 @@ class InstallerCliTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stderr)
                 st = self.run_installer("status", "--platform", target_os, "--plugins", "agency-engine,beeper-bridge", "--target-dir", str(target))
                 self.assertIn("2 in sync, 0 drifted/not installed", st.stdout)
+
+    def test_status_reports_missing_hook_script(self) -> None:
+        target = hermetic.fresh_dir("inst-hookcheck-")
+        res = self.run_installer("install", "--plugins", "agency-engine", "--target-dir", str(target))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        st = self.run_installer("status", "--plugins", "agency-engine", "--target-dir", str(target))
+        self.assertIn("1 in sync, 0 drifted/not installed", st.stdout)
+        (target / "agency-engine" / "scripts" / "safety_guard.py").unlink()
+        st = self.run_installer("status", "--plugins", "agency-engine", "--target-dir", str(target))
+        self.assertIn("!hook", st.stdout)
+        self.assertIn("safety_guard.py", st.stdout)
+        self.assertIn("0 in sync, 1 drifted/not installed", st.stdout)
 
 
 if __name__ == "__main__":

@@ -95,6 +95,19 @@ jobs:
                   )
                   if non_portable:
                       errors.append(f"NON_PORTABLE_CFG {f}: contains {non_portable.group(0)}")
+              if f.name == "hooks.json" and "plugins" in f.parts:
+                  # Hooks must not depend on the host's cwd: reference scripts as ${PLUGIN_ROOT}/scripts/...
+                  hook_cmds = []
+                  for group in data.values():
+                      for entries in (group.values() if isinstance(group, dict) else []):
+                          for entry in (entries if isinstance(entries, list) else []):
+                              if isinstance(entry, dict):
+                                  hook_cmds.append(str(entry.get("command", "")))
+                                  hook_cmds += [str(h.get("command", "")) for h in entry.get("hooks", []) if isinstance(h, dict)]
+                  for cmd in hook_cmds:
+                      for tok in cmd.split():
+                          if tok.endswith((".py", ".mjs", ".js", ".ps1", ".sh")) and not tok.startswith("${PLUGIN_ROOT}/"):
+                              errors.append(f"RELATIVE_HOOK_PATH {f}: {tok} (prefix it with the PLUGIN_ROOT placeholder)")
           print(f"JSON validation OK: {len(json_files)} files ({plugin_manifests} plugins)")
 
           # 4. Secret & PII scan (mirrors .githooks/pre-commit)

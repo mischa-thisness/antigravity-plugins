@@ -242,7 +242,7 @@ On Windows PowerShell:
 python install.py install --plugins agency-engine,cortex-memory,windows-bridge,windows-control
 ```
 
-`install.py` automatically resolves your host's `python3` / `node` / `npx` binaries and `$HOME` paths in `mcp_config.json` and `hooks.json`, copies each plugin into `~/.gemini/config/plugins/<name>`, and enables it in `~/.gemini/config/config.json` (pass `--no-enable` to skip editing `config.json`).
+`install.py` automatically resolves your host's `python3` / `node` / `npx` binaries and `$HOME` paths in `mcp_config.json` and `hooks.json`, pins each hook's `${PLUGIN_ROOT}/scripts/...` path to the plugin's absolute install directory (so safety hooks never depend on the host's working directory), copies each plugin into `~/.gemini/config/plugins/<name>`, and enables it in `~/.gemini/config/config.json` (pass `--no-enable` to skip editing `config.json`).
 
 ### 4. Check status, uninstall, or start the AI Plugin Manager
 ```bash

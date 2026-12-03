@@ -6,7 +6,7 @@
           {
             "hooks": [
               {
-                "command": "/opt/homebrew/bin/python3 ./scripts/safety_guard.py",
+                "command": "/opt/homebrew/bin/python3 /Users/username/.gemini/config/plugins/agency-engine/scripts/safety_guard.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -38,7 +38,7 @@
           {
             "hooks": [
               {
-                "command": "/opt/homebrew/bin/python3 ./scripts/beeper_guard.py",
+                "command": "/opt/homebrew/bin/python3 /Users/username/.gemini/config/plugins/beeper-bridge/scripts/beeper_guard.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -112,7 +112,7 @@
       "cortex-session-boot": {
         "SessionStart": [
           {
-            "command": "/opt/homebrew/bin/python3 ./scripts/session_boot.py",
+            "command": "/opt/homebrew/bin/python3 /Users/username/.gemini/config/plugins/cortex-memory/scripts/session_boot.py",
             "timeout": 10,
             "type": "command"
           }
@@ -184,7 +184,7 @@
       "life-os-session-boot": {
         "SessionStart": [
           {
-            "command": "/opt/homebrew/bin/python3 ./scripts/session_boot.py",
+            "command": "/opt/homebrew/bin/python3 /Users/username/.gemini/config/plugins/life-os/scripts/session_boot.py",
             "timeout": 8,
             "type": "command"
           }
@@ -234,7 +234,7 @@
           {
             "hooks": [
               {
-                "command": "/opt/homebrew/bin/python3 ./scripts/circuit_breaker.py",
+                "command": "/opt/homebrew/bin/python3 /Users/username/.gemini/config/plugins/macos-control/scripts/circuit_breaker.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -354,7 +354,7 @@
           {
             "hooks": [
               {
-                "command": "/opt/homebrew/bin/python3 ./scripts/circuit_breaker.py",
+                "command": "/opt/homebrew/bin/python3 /Users/username/.gemini/config/plugins/windows-control/scripts/circuit_breaker.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -373,7 +373,7 @@
           {
             "hooks": [
               {
-                "command": "/usr/bin/python3 ./scripts/safety_guard.py",
+                "command": "/usr/bin/python3 /home/username/.gemini/config/plugins/agency-engine/scripts/safety_guard.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -405,7 +405,7 @@
           {
             "hooks": [
               {
-                "command": "/usr/bin/python3 ./scripts/beeper_guard.py",
+                "command": "/usr/bin/python3 /home/username/.gemini/config/plugins/beeper-bridge/scripts/beeper_guard.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -479,7 +479,7 @@
       "cortex-session-boot": {
         "SessionStart": [
           {
-            "command": "/usr/bin/python3 ./scripts/session_boot.py",
+            "command": "/usr/bin/python3 /home/username/.gemini/config/plugins/cortex-memory/scripts/session_boot.py",
             "timeout": 10,
             "type": "command"
           }
@@ -551,7 +551,7 @@
       "life-os-session-boot": {
         "SessionStart": [
           {
-            "command": "/usr/bin/python3 ./scripts/session_boot.py",
+            "command": "/usr/bin/python3 /home/username/.gemini/config/plugins/life-os/scripts/session_boot.py",
             "timeout": 8,
             "type": "command"
           }
@@ -601,7 +601,7 @@
           {
             "hooks": [
               {
-                "command": "/usr/bin/python3 ./scripts/circuit_breaker.py",
+                "command": "/usr/bin/python3 /home/username/.gemini/config/plugins/macos-control/scripts/circuit_breaker.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -721,7 +721,7 @@
           {
             "hooks": [
               {
-                "command": "/usr/bin/python3 ./scripts/circuit_breaker.py",
+                "command": "/usr/bin/python3 /home/username/.gemini/config/plugins/windows-control/scripts/circuit_breaker.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -740,7 +740,7 @@
           {
             "hooks": [
               {
-                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/safety_guard.py",
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 C:\\Users\\username\\.gemini\\config\\plugins\\agency-engine\\scripts\\safety_guard.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -772,7 +772,7 @@
           {
             "hooks": [
               {
-                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/beeper_guard.py",
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 C:\\Users\\username\\.gemini\\config\\plugins\\beeper-bridge\\scripts\\beeper_guard.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -846,7 +846,7 @@
       "cortex-session-boot": {
         "SessionStart": [
           {
-            "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/session_boot.py",
+            "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 C:\\Users\\username\\.gemini\\config\\plugins\\cortex-memory\\scripts\\session_boot.py",
             "timeout": 10,
             "type": "command"
           }
@@ -918,7 +918,7 @@
       "life-os-session-boot": {
         "SessionStart": [
           {
-            "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/session_boot.py",
+            "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 C:\\Users\\username\\.gemini\\config\\plugins\\life-os\\scripts\\session_boot.py",
             "timeout": 8,
             "type": "command"
           }
@@ -968,7 +968,7 @@
           {
             "hooks": [
               {
-                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/circuit_breaker.py",
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 C:\\Users\\username\\.gemini\\config\\plugins\\macos-control\\scripts\\circuit_breaker.py",
                 "timeout": 5,
                 "type": "command"
               }
@@ -1088,7 +1088,7 @@
           {
             "hooks": [
               {
-                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 ./scripts/circuit_breaker.py",
+                "command": "\"C:\\Program Files\\Python\\python.exe\" -X utf8 C:\\Users\\username\\.gemini\\config\\plugins\\windows-control\\scripts\\circuit_breaker.py",
                 "timeout": 5,
                 "type": "command"
               }

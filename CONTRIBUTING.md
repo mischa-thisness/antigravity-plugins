@@ -23,6 +23,7 @@ Every plugin in `plugins/<name>/` must follow these conventions:
 - **Manifest (`plugin.json`):** Include valid `name`, `displayName`, `version`, `description`, `author`, and `"license": "MIT"`.
 - **Portable Configs (`mcp_config.json` / `hooks.json`):**
   - Use canonical commands (`python3`, `node`, `npx`) and `${PLUGIN_ROOT}` / `${HOME}` placeholders.
+  - Hook commands must name their script as `${PLUGIN_ROOT}/scripts/<hook>.py`, never `./scripts/...`: the host's working directory for hooks is not guaranteed, and a cwd-relative path could run a workspace's own `scripts/` file instead of the plugin's guard. `install.py` rewrites `${PLUGIN_ROOT}` in `hooks.json` to the plugin's absolute install directory, `install.py status` flags any hook script it cannot resolve (`!hook ...`), and CI rejects relative hook script paths.
   - Never hardcode OS-specific interpreter paths (`/opt/homebrew/bin/...`, `/usr/bin/python3`, `C:\Users\<user>\...\python.exe`).
 - **Zero Hardcoded Personal Data:**
   - Never commit personal emails, private Tailscale `*.ts.net` hostnames, device serials, MAC/RINCON UDNs, 1Password vault/item UUIDs, LAN IPs, or personal usernames.

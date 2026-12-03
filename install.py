@@ -243,6 +243,19 @@ _WIN_PY_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 
+# `${PLUGIN_ROOT}` plus the rest of an unquoted path token, e.g. `${PLUGIN_ROOT}/scripts/safety_guard.py`.
+_PLUGIN_ROOT_PATH_RE = re.compile(r"\$\{PLUGIN_ROOT\}([^\s\"']*)")
+
+
+def hook_script_paths(command: str) -> list[str]:
+    """Script paths (.py/.mjs/.js/.ps1/.sh) named in a hook command, quoted or bare, in order."""
+    out: list[str] = []
+    for m in re.finditer(r'"([^"]+)"|(\S+)', command):
+        tok = m.group(1) or m.group(2)
+        if tok.lower().endswith((".py", ".pyw", ".mjs", ".js", ".ps1", ".sh")):
+            out.append(tok)
+    return out
+
 
 def normalize_for_target(
     rel_path: str, raw: bytes, target_os: str, plugin_name: str, bins: dict[str, str]
@@ -326,6 +339,18 @@ def normalize_for_target(
                 srv["env"]["PATH"] = bins["path"]
 
     elif rel_path == "hooks.json":
+        # Hooks may be started from the workspace directory, so the installed command must not depend on the
+        # cwd: pin ${PLUGIN_ROOT} to this plugin's absolute install directory (quoted when it has spaces).
+        sep = "\\" if is_win else "/"
+        plugin_root = bins["plugins_dir"].rstrip("/\\") + sep + plugin_name
+
+        def pin_plugin_root(cmd: str) -> str:
+            def repl(m: re.Match) -> str:
+                path = plugin_root + m.group(1).replace("/", sep)
+                return f'"{path}"' if " " in path else path
+
+            return _PLUGIN_ROOT_PATH_RE.sub(repl, cmd)
+
         for hook_group in obj.values():
             if not isinstance(hook_group, dict):
                 continue
@@ -336,10 +361,10 @@ def normalize_for_target(
                     if not isinstance(entry, dict):
                         continue
                     if "command" in entry:
-                        entry["command"] = norm_str(str(entry["command"]))
+                        entry["command"] = pin_plugin_root(norm_str(str(entry["command"])))
                     for h in entry.get("hooks", []):
                         if isinstance(h, dict) and "command" in h:
-                            h["command"] = norm_str(str(h["command"]))
+                            h["command"] = pin_plugin_root(norm_str(str(h["command"])))
 
     return (json.dumps(obj, indent=2) + "\n").encode("utf-8")
 
@@ -455,6 +480,42 @@ def cmd_uninstall(args) -> int:
     return 0
 
 
+def iter_hook_commands(hooks_obj: dict):
+    """Every command string in a hooks.json object (flat SessionStart entries and wrapped PreToolUse entries)."""
+    for group in hooks_obj.values():
+        if not isinstance(group, dict):
+            continue
+        for ev_list in group.values():
+            if not isinstance(ev_list, list):
+                continue
+            for entry in ev_list:
+                if not isinstance(entry, dict):
+                    continue
+                if "command" in entry:
+                    yield str(entry["command"])
+                for h in entry.get("hooks", []):
+                    if isinstance(h, dict) and "command" in h:
+                        yield str(h["command"])
+
+
+def missing_hook_scripts(installed_plugin_dir: Path) -> list[str]:
+    """Hook script paths in an installed hooks.json that are relative or do not exist on disk."""
+    hf = installed_plugin_dir / "hooks.json"
+    if not hf.is_file():
+        return []
+    try:
+        obj = json.loads(hf.read_text(encoding="utf-8"))
+    except Exception:
+        return ["hooks.json (unparseable)"]
+    missing = []
+    for cmd in iter_hook_commands(obj):
+        for script in hook_script_paths(cmd):
+            p = Path(script)
+            if not p.is_absolute() or not p.is_file():
+                missing.append(script)
+    return missing
+
+
 def cmd_status(args) -> int:
     target_os = detect_platform(args.platform)
     target_dir = Path(args.target_dir).expanduser().resolve() if args.target_dir else DEFAULT_LOCAL_PLUGINS
@@ -478,6 +539,8 @@ def cmd_status(args) -> int:
                 diffs.append(f"+{rel}")
             elif hashlib.sha256(expected).hexdigest() != hashlib.sha256(local_fp.read_bytes()).hexdigest():
                 diffs.append(f"~{rel}")
+        if target_os == detect_platform("auto"):
+            diffs.extend(f"!hook {p}" for p in missing_hook_scripts(dst))
         if diffs:
             print(f"  {pname:24s} DRIFT ({len(diffs)}): {', '.join(diffs[:5])}")
             drifted += 1

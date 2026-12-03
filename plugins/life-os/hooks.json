@@ -4,7 +4,7 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "python3 ./scripts/session_boot.py",
+        "command": "python3 ${PLUGIN_ROOT}/scripts/session_boot.py",
         "timeout": 8
       }
     ]

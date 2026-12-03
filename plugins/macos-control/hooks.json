@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./scripts/circuit_breaker.py",
+            "command": "python3 ${PLUGIN_ROOT}/scripts/circuit_breaker.py",
             "timeout": 5
           }
         ]
