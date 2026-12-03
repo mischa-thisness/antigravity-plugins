@@ -460,7 +460,11 @@ def get_foreground_info(serial: Optional[str] = None) -> Dict[str, Any]:
 _OTP_CONTEXT_RE = re.compile(
     r"(?i)(code|otp|passcode|password|verif|2fa|two[- ]factor|one[- ]time|\bpin\b|security|log[- ]?in|sign[- ]?in|authenticat)"
 )
-_OTP_CODE_RE = re.compile(r"(?<![\w.:/-])(?:[A-Z]{1,3}-)?\d{4,8}(?![\w.:/-])|(?<![\w.:/-])\d{3}[- ]\d{3}(?![\w.:/-])")
+# A code may end a sentence ("... is 482913."); only a "." or ":" followed by more word characters (1234.56,
+# 1.2.3, 12:3456) marks the digits as part of a larger token.
+_OTP_CODE_RE = re.compile(
+    r"(?<![\w.:/-])(?:[A-Z]{1,3}-)?\d{4,8}(?![\w/-]|[.:]\w)|(?<![\w.:/-])\d{3}[- ]\d{3}(?![\w/-]|[.:]\w)"
+)
 OTP_MASK = "[code hidden]"
 
 
@@ -538,7 +542,7 @@ TOOLS = [
     },
     {
         "name": "pixel_sms_list",
-        "description": "List recent SMS messages from the Android/Pixel device via Tasker HTTP (:1821) or Termux:API (termux-sms-list over Tailscale SSH :8022).",
+        "description": "List recent SMS messages from the Android/Pixel device via Tasker HTTP (:1821) or Termux:API (termux-sms-list over Tailscale SSH :8022). One-time codes are masked unless the user set unredacted_notifications in ~/.config/pixel-bridge/config.json.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -938,16 +942,23 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "pixel_sms_list":
         limit = int(args.get("limit", 15))
         sms_type = args.get("type", "all")
+        # SMS bodies carry the same one-time codes as notifications: masked unless unredacted_notifications is true.
+        sms_unredacted = bool(cfg.get("unredacted_notifications", False))
         try:
             _, lan_warn = _resolve_http_host(cfg)
             res = tasker_request(f"/sms/list?limit={limit}&type={urllib.parse.quote(sms_type)}", method="GET", timeout=4.0)
-            payload: Dict[str, Any] = {"source": "tasker", "messages": res}
+            payload: Dict[str, Any] = {"source": "tasker", "messages": res if sms_unredacted else mask_notification_codes(res)}
             if lan_warn:
                 payload["transport_warning"] = lan_warn
             audit_log(name, args, "ok", "tasker")
             return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}]}
         except Exception:
             raw = termux_ssh(f"termux-sms-list -l {limit} -t {shlex.quote(sms_type)}", timeout=10.0)
+            if not sms_unredacted:
+                try:
+                    raw = json.dumps(mask_notification_codes(json.loads(raw)), indent=2)
+                except ValueError:
+                    raw = "\n".join(mask_otp_text(ln) for ln in raw.splitlines())
             audit_log(name, args, "ok", "termux")
             return {"content": [{"type": "text", "text": raw}]}
 

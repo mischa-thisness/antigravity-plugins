@@ -194,6 +194,16 @@ def export_bundle(conn: sqlite3.Connection, since: Optional[Dict[str, str]] = No
     return bundle
 
 
+def _masked_meta_json(raw: Any) -> str:
+    """A peer's raw_meta_json with one-time codes masked (peers on older versions send them unmasked)."""
+    if not isinstance(raw, str):
+        raw = json.dumps(raw if raw is not None else {}, default=str)
+    try:
+        return json.dumps(lm.mask_otp_codes(json.loads(raw)), ensure_ascii=False, default=str)
+    except ValueError:
+        return lm.mask_otp_text(raw)
+
+
 def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, int]:
     counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "briefings_merged": 0, "runs_merged": 0, "cleaner_merged": 0}
     excluded = sync_excluded_tables()
@@ -296,7 +306,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
                     c.get("labels_or_path", ""), c.get("url", ""), c.get("mime_type", ""),
                     int(c.get("importance_score") or 0), c.get("category", "reference_doc"),
                     c.get("triage_status", "triaged"), c.get("linked_action_slug", ""),
-                    c.get("raw_meta_json", "{}"), c.get("ingested_at") or lm.utc_now_iso(),
+                    _masked_meta_json(c.get("raw_meta_json", "{}")), c.get("ingested_at") or lm.utc_now_iso(),
                     c.get("updated_at") or lm.utc_now_iso(),
                 ),
             )

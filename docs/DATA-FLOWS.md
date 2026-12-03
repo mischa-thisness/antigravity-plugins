@@ -23,7 +23,7 @@ directories, see [SECURITY.md](../SECURITY.md)); on Windows the user profile ACL
 **One-time codes.** Life OS masks OTP-like codes (a 4-8 digit code in text that mentions a code, PIN, verification or
 sign-in) in subjects, bodies and message metadata before it stores them, so they are not synced to peers or read
 into agent context. Set `LIFE_OS_KEEP_OTP_CODES=1` to store them unmasked. Pixel Bridge masks the same pattern in
-notifications and reads ADB notifications without `--noredact` unless `unredacted_notifications` is `true` in
+notifications and in `pixel_sms_list` results, and reads ADB notifications without `--noredact` unless `unredacted_notifications` is `true` in
 `~/.config/pixel-bridge/config.json`.
 
 **Retention.** Correspondence rows are kept until you delete them. Set `LIFE_OS_CORRESPONDENCE_RETENTION_DAYS`

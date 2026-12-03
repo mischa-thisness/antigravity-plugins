@@ -35,6 +35,12 @@ class OtpMasking(unittest.TestCase):
         self.assertEqual(lm.mask_otp_text("G-123456 is your sign-in code"), "[code hidden] is your sign-in code")
         self.assertEqual(lm.mask_otp_text("Login PIN: 123 456"), "Login PIN: [code hidden]")
 
+    def test_codes_ending_a_sentence_are_masked(self) -> None:
+        self.assertEqual(lm.mask_otp_text("Your verification code is 482913."), "Your verification code is [code hidden].")
+        self.assertEqual(lm.mask_otp_text("Your OTP is 556677. Do not share"), "Your OTP is [code hidden]. Do not share")
+        self.assertEqual(lm.mask_otp_text("Sign-in code: 123 456."), "Sign-in code: [code hidden].")
+        self.assertEqual(lm.mask_otp_text("Promo code saves 1234.50"), "Promo code saves 1234.50")
+
     def test_other_numbers_are_kept(self) -> None:
         for text in ("Order 12345678 shipped", "Meeting moved to 1530", "see https://example.com/code/123456",
                      "Your code expires, call 555-123-4567"):
@@ -108,10 +114,12 @@ class SyncExclusions(unittest.TestCase):
             remote = {"correspondence_index": [{
                 "source": "beeper", "external_id": "p1", "updated_at": _iso(0),
                 "title_or_subject": "Verification code", "snippet_or_body": "Your verification code is 551177",
+                "raw_meta_json": '{"preview": "Your verification code is 551177."}',
             }]}
             ls.merge_bundle(conn, remote)
-            body = conn.execute("SELECT snippet_or_body FROM correspondence_index WHERE external_id = 'p1'").fetchone()[0]
-            self.assertNotIn("551177", body)
+            row = conn.execute("SELECT snippet_or_body, raw_meta_json FROM correspondence_index WHERE external_id = 'p1'").fetchone()
+            for value in row:
+                self.assertNotIn("551177", value)
         finally:
             conn.close()
 

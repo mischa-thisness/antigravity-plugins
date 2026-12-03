@@ -82,6 +82,24 @@ class PixelNotifications(unittest.TestCase):
             res = self.px.handle_tool("pixel_notifications", {"source": "termux"})
         self.assertNotIn("1234", res["content"][0]["text"])
 
+    def test_sms_list_is_masked_on_both_transports(self) -> None:
+        cfg = dict(self.px.DEFAULT_CONFIG)
+        tasker = [{"number": "+15550000000", "body": "Your verification code is 482913."}]
+        with mock.patch.object(self.px, "load_config", return_value=cfg),                 mock.patch.object(self.px, "audit_log"),                 mock.patch.object(self.px, "_resolve_http_host", return_value=("127.0.0.1", None)),                 mock.patch.object(self.px, "tasker_request", return_value=tasker):
+            res = self.px.handle_tool("pixel_sms_list", {})
+        self.assertNotIn("482913", res["content"][0]["text"])
+        self.assertIn("+15550000000", res["content"][0]["text"])
+        termux = json.dumps([{"number": "+15550000000", "body": "G-551177 is your sign-in code"}])
+        with mock.patch.object(self.px, "load_config", return_value=cfg),                 mock.patch.object(self.px, "audit_log"),                 mock.patch.object(self.px, "_resolve_http_host", side_effect=self.px.TaskerUnavailable("no host")),                 mock.patch.object(self.px, "termux_ssh", return_value=termux):
+            res = self.px.handle_tool("pixel_sms_list", {})
+        self.assertNotIn("551177", res["content"][0]["text"])
+        with mock.patch.object(self.px, "load_config", return_value=dict(cfg, unredacted_notifications=True)),                 mock.patch.object(self.px, "audit_log"),                 mock.patch.object(self.px, "_resolve_http_host", side_effect=self.px.TaskerUnavailable("no host")),                 mock.patch.object(self.px, "termux_ssh", return_value=termux):
+            res = self.px.handle_tool("pixel_sms_list", {})
+        self.assertIn("551177", res["content"][0]["text"])
+
+    def test_code_at_end_of_sentence_is_masked(self) -> None:
+        self.assertNotIn("482913", self.px.mask_otp_text("Your verification code is 482913."))
+
 
 class OsintSweepEgress(unittest.TestCase):
     @classmethod

@@ -94,7 +94,11 @@ def utc_now_iso() -> str:
 _OTP_CONTEXT_RE = re.compile(
     r"(?i)(code|otp|passcode|password|verif|2fa|two[- ]factor|one[- ]time|\bpin\b|security|log[- ]?in|sign[- ]?in|authenticat)"
 )
-_OTP_CODE_RE = re.compile(r"(?<![\w.:/-])(?:[A-Z]{1,3}-)?\d{4,8}(?![\w.:/-])|(?<![\w.:/-])\d{3}[- ]\d{3}(?![\w.:/-])")
+# A code may end a sentence ("... is 482913."); only a "." or ":" followed by more word characters (1234.56,
+# 1.2.3, 12:3456) marks the digits as part of a larger token.
+_OTP_CODE_RE = re.compile(
+    r"(?<![\w.:/-])(?:[A-Z]{1,3}-)?\d{4,8}(?![\w/-]|[.:]\w)|(?<![\w.:/-])\d{3}[- ]\d{3}(?![\w/-]|[.:]\w)"
+)
 OTP_MASK = "[code hidden]"
 
 
