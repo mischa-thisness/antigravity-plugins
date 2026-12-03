@@ -586,6 +586,25 @@ def _has_scope(principal: dict | None, scope: str) -> bool:
     return "*" in scopes or scope in scopes
 
 
+def _agy_checked_run_error(body: dict, principal: dict | None) -> str:
+    """"" when a permission-checked /v1/agy body cannot lift its own checks, else the reason.
+
+    For credentials without agy.skip_permissions: "env" overrides the agent's environment (PATH,
+    NODE_OPTIONS, BASH_ENV, ...), which runs arbitrary code, so it needs the exec scope; and option
+    values starting with "-" could be parsed by agy as extra flags.
+    """
+    if body.get("env") and not _has_scope(principal, "exec"):
+        return "the 'env' field needs the 'exec' scope (environment overrides can run arbitrary code)"
+    for field in ("model", "effort", "conversation_id"):
+        val = body.get(field)
+        if isinstance(val, str) and val.strip().startswith("-"):
+            return f"'{field}' may not start with '-'"
+    for extra_dir in body.get("add_dirs") or []:
+        if str(extra_dir).strip().startswith("-"):
+            return "'add_dirs' entries may not start with '-'"
+    return ""
+
+
 def _required_scope(method: str, path: str) -> str:
     if method == "GET":
         return "read"
@@ -3100,6 +3119,11 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
                     ),
                 })
                 return
+            if parsed.path == "/v1/agy" and not _has_scope(self.principal, "agy.skip_permissions"):
+                agy_err = _agy_checked_run_error(body, self.principal)
+                if agy_err:
+                    self._send_json(403, {"ok": False, "error": f"credential '{self.principal.get('name', '?')}': {agy_err}"})
+                    return
             if parsed.path == "/v1/agy":
                 self._send_json(200, handle_agy(body, caller))
             elif parsed.path == "/v1/exec":

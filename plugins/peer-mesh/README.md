@@ -29,7 +29,7 @@ The shared token is a master key: whoever holds it can run commands, read and wr
 | `exec` | `POST /v1/exec` |
 | `file.read` / `file.write` | `POST /v1/file/read` / `POST /v1/file/write` |
 | `plugins` | `POST /v1/plugins/enable` |
-| `agy` | `POST /v1/agy` with `"skip_permissions": false` (permission-checked runs) |
+| `agy` | `POST /v1/agy` with `"skip_permissions": false` (permission-checked runs; an `env` override also needs `exec`, and `model`/`effort`/`conversation_id`/`add_dirs` may not start with `-`) |
 | `agy.skip_permissions` | `POST /v1/agy` that runs with `--dangerously-skip-permissions` |
 | `*` | everything |
 

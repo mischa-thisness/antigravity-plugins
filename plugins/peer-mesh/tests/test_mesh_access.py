@@ -205,6 +205,20 @@ class MeshAccessTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/v1/exec", AGENT_KEY, {"command": "echo hi"})[0], 403)
         self.assertEqual(self.request("POST", "/v1/agy", FULL_KEY, {"prompt": "hi"})[0], 200)
 
+    def test_agent_key_cannot_lift_permission_checks_through_body_fields(self) -> None:
+        self.standard_access()
+        checked = {"prompt": "hi", "skip_permissions": False}
+        for extra in ({"env": {"NODE_OPTIONS": "--require ./x.js"}}, {"model": "--dangerously-skip-permissions"},
+                      {"effort": " -x"}, {"conversation_id": "-c"}, {"add_dirs": ["/tmp", "--dangerously-skip-permissions"]}):
+            with self.subTest(extra=extra):
+                code, body = self.request("POST", "/v1/agy", AGENT_KEY, dict(checked, **extra))
+                self.assertEqual(code, 403)
+        self.mocks["handle_agy"].assert_not_called()
+        # Ordinary option values still pass, and full credentials keep the env override.
+        ok = dict(checked, model="some-model", conversation_id="abc", add_dirs=["/tmp"])
+        self.assertEqual(self.request("POST", "/v1/agy", AGENT_KEY, ok)[0], 200)
+        self.assertEqual(self.request("POST", "/v1/agy", FULL_KEY, dict(checked, env={"A": "1"}))[0], 200)
+
     def test_credential_name_is_recorded_with_the_caller(self) -> None:
         self.standard_access()
         self.request("POST", "/v1/exec", SYNC_KEY, {"command": "echo hi"})
