@@ -15,5 +15,7 @@ Give the user three complementary ways to reach Antigravity from anywhere:
 2. **Remote Agents (Cloud Computer When Mac Is Asleep)**:
    - Create a **New Remote Project** in the left sidebar or at `https://antigravity.google.com` so tasks keep running even with the laptop lid closed.
 3. **OpenClaw-Style Telegram Bot Sidecar (`telegram_gateway.py`)**:
-   - Ask the user for their `@BotFather` token and numeric Telegram User ID (for strict allowlist security).
-   - Write `~/.gemini/config/sidecars/telegram-gateway/sidecar.json` invoking `python3 ~/.gemini/config/plugins/macos-bridge/scripts/telegram_gateway.py` (expand `~` to your home directory) with `"restart_policy": "always"`, and direct the user to enable it in `[Open Automations Dashboard](sidecar://dashboard)`.
+   - Never ask for the bot token in chat and never write it into `sidecar.json`. Tell the user to save the `@BotFather` token themselves in a terminal, for example `mkdir -p ~/.config/telegram-gateway && umask 077 && pbpaste > ~/.config/telegram-gateway/bot_token` after copying it (or point `TELEGRAM_BOT_TOKEN_FILE` at another file).
+   - Ask only for their numeric Telegram User ID (not a secret) for `TELEGRAM_ALLOWED_USER_IDS`.
+   - Write `~/.gemini/config/sidecars/telegram-gateway/sidecar.json` invoking `python3 ~/.gemini/config/plugins/macos-bridge/scripts/telegram_gateway.py` (expand `~` to your home directory) with `"restart_policy": "always"` and `TELEGRAM_ALLOWED_USER_IDS` in its env, and direct the user to enable it in `[Open Automations Dashboard](sidecar://dashboard)`.
+   - The gateway only routes text the allow-listed user types in a private chat with the bot; forwarded messages, group chats and other senders are ignored. Older setups with `TELEGRAM_BOT_TOKEN` in `sidecar.json` still work, but moving the token into the file is recommended.

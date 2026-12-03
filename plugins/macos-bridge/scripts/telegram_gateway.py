@@ -2,7 +2,18 @@
 """
 OpenClaw / Hermes-Class Telegram <-> Antigravity Sidecar Gateway (Cross-Platform).
 Zero external dependencies (Python 3.9+ stdlib + Antigravity's `agentapi` binary).
-Enforces strict numeric TELEGRAM_ALLOWED_USER_IDS allowlist for security.
+
+Only text the allow-listed user typed themselves in a private chat with the bot is routed:
+- the sender (`from.id`) must be in TELEGRAM_ALLOWED_USER_IDS (numeric, comma-separated; an
+  empty or unparseable list stops the gateway instead of silently ignoring everyone),
+- the chat must be `private` and its id must equal the sender's id (no groups or channels),
+- forwarded messages (`forward_origin` and the older `forward_*` fields), automatic forwards and
+  messages sent via an inline bot are dropped, since their text was written by someone else.
+
+The bot token comes from TELEGRAM_BOT_TOKEN or, preferably, a file the user writes themselves:
+TELEGRAM_BOT_TOKEN_FILE (default ~/.config/telegram-gateway/bot_token). It is never collected
+through the agent's chat. This file is kept byte-identical in macos-bridge and windows-bridge
+(tests/test_telegram_gateway.py checks it).
 """
 from __future__ import annotations
 
@@ -14,6 +25,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any, Dict, Mapping, Optional, Set, Tuple
 
 IS_WIN = os.name == "nt"
 
@@ -44,6 +56,68 @@ def _resolve_agentapi() -> str:
 
 AGENTAPI = _resolve_agentapi()
 STATE_FILE = Path(os.environ.get("GATEWAY_STATE_FILE", os.path.expanduser("~/.gemini/cortex/telegram_gateway_state.json")))
+DEFAULT_TOKEN_FILE = "~/.config/telegram-gateway/bot_token"
+# Message fields that mean the text was written by someone other than the sender.
+FORWARD_FIELDS = (
+    "forward_origin",
+    "forward_from",
+    "forward_from_chat",
+    "forward_from_message_id",
+    "forward_sender_name",
+    "forward_signature",
+    "forward_date",
+    "is_automatic_forward",
+    "via_bot",
+)
+
+
+def parse_allowed_ids(raw: str) -> Set[int]:
+    """Numeric Telegram user ids; ValueError when the list is empty or holds anything else."""
+    parts = [x.strip() for x in str(raw or "").split(",") if x.strip()]
+    if not parts:
+        raise ValueError("TELEGRAM_ALLOWED_USER_IDS is empty")
+    bad = [x for x in parts if not x.isdigit()]
+    if bad:
+        raise ValueError("TELEGRAM_ALLOWED_USER_IDS holds non-numeric entries: " + ", ".join(bad))
+    return {int(x) for x in parts}
+
+
+def load_bot_token(env: Optional[Mapping[str, str]] = None) -> str:
+    """TELEGRAM_BOT_TOKEN, else the contents of TELEGRAM_BOT_TOKEN_FILE (default DEFAULT_TOKEN_FILE)."""
+    env = os.environ if env is None else env
+    token = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    if token:
+        return token
+    path = Path(os.path.expanduser(str(env.get("TELEGRAM_BOT_TOKEN_FILE") or DEFAULT_TOKEN_FILE)))
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def accept_message(upd: Dict[str, Any], allowed_ids: Set[int]) -> Optional[Tuple[str, int, str]]:
+    """(chat_id, user_id, text) for a message the allow-listed user typed in a private chat with
+    the bot, else None."""
+    msg = upd.get("message")
+    if not isinstance(msg, dict):
+        return None
+    sender = msg.get("from") or {}
+    chat = msg.get("chat") or {}
+    uid = sender.get("id")
+    if not isinstance(uid, int) or isinstance(uid, bool) or uid not in allowed_ids or sender.get("is_bot"):
+        return None
+    if chat.get("type") != "private" or chat.get("id") != uid:
+        return None
+    if any(msg.get(field) for field in FORWARD_FIELDS):
+        return None
+    text = msg.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return str(uid), uid, text.strip()
+
+
+def wrap_prompt(uid: int, text: str) -> str:
+    return f"[Telegram message typed by allow-listed user {uid} in a private chat with the gateway bot] {text}"
 
 
 def tg_call(token: str, method: str, payload: dict) -> dict:
@@ -85,13 +159,17 @@ def _run_agentapi(argv: list[str]) -> subprocess.CompletedProcess:
 
 
 def main() -> None:
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    allowed_raw = os.environ.get("TELEGRAM_ALLOWED_USER_IDS", "").strip()
-    if not token or not allowed_raw:
-        sys.stderr.write("Set TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS in sidecar.json env.\n")
+    token = load_bot_token()
+    if not token:
+        sys.stderr.write(
+            f"No bot token: write it to {DEFAULT_TOKEN_FILE} (or TELEGRAM_BOT_TOKEN_FILE) yourself, or set TELEGRAM_BOT_TOKEN.\n"
+        )
         sys.exit(1)
-
-    allowed_ids = {int(x.strip()) for x in allowed_raw.split(",") if x.strip().isdigit()}
+    try:
+        allowed_ids = parse_allowed_ids(os.environ.get("TELEGRAM_ALLOWED_USER_IDS", ""))
+    except ValueError as exc:
+        sys.stderr.write(f"{exc}. Set TELEGRAM_ALLOWED_USER_IDS to your numeric Telegram user id in sidecar.json env.\n")
+        sys.exit(1)
     state = load_state()
 
     while True:
@@ -99,13 +177,11 @@ def main() -> None:
             res = tg_call(token, "getUpdates", {"offset": state["offset"], "timeout": 30})
             for upd in res.get("result", []):
                 state["offset"] = upd["update_id"] + 1
-                msg = upd.get("message") or {}
-                uid = (msg.get("from") or {}).get("id")
-                chat_id = str((msg.get("chat") or {}).get("id", ""))
-                text = (msg.get("text") or "").strip()
-                if not text or uid not in allowed_ids:
+                accepted = accept_message(upd, allowed_ids)
+                if accepted is None:
                     save_state(state)
                     continue
+                chat_id, uid, text = accepted
 
                 if text == "/new":
                     state["chat_conversations"].pop(chat_id, None)
@@ -114,7 +190,7 @@ def main() -> None:
                     continue
 
                 conv_id = state["chat_conversations"].get(chat_id)
-                prompt = f"[Inbound via Telegram from authorized principal] {text}"
+                prompt = wrap_prompt(uid, text)
                 if conv_id:
                     proc = _run_agentapi([AGENTAPI, "send-message", conv_id, prompt])
                     reply = f"Routed to active Antigravity conversation {conv_id}." if proc.returncode == 0 else (proc.stderr or proc.stdout).strip()
