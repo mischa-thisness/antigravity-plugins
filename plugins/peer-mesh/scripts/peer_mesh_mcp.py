@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import errno
 import getpass
 import json
 import os
@@ -131,20 +132,71 @@ def _http_call(
         body = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {exc.code} from {url}: {body[:1000]}") from exc
     except urllib.error.URLError as exc:
+        if _never_delivered(exc.reason):
+            raise MeshUnreachableError(f"Connection failed to {url}: {exc.reason}") from exc
         raise RuntimeError(f"Connection failed to {url}: {exc.reason}") from exc
 
 
-def _ssh_fallback_exec(peer_meta: dict, command: str, timeout: int = 60) -> dict:
+class MeshUnreachableError(RuntimeError):
+    """The daemon was never reached (connection refused, DNS failure, no route): nothing was delivered."""
+
+
+# errno values (POSIX and their WinSock twins) that mean the TCP connection was never established.
+_UNDELIVERED_ERRNOS = {errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH, 10061, 10065, 10051}
+
+
+def _never_delivered(reason: object) -> bool:
+    """True only when a urllib failure proves the request never reached the daemon.
+
+    Timeouts, resets and TLS errors are excluded: the request body may already have been sent,
+    so the daemon may have run the command.
+    """
+    if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
+        return True
+    return isinstance(reason, OSError) and not isinstance(reason, (TimeoutError, socket.timeout)) and (
+        reason.errno in _UNDELIVERED_ERRNOS
+    )
+
+
+def _build_ssh_fallback_command(peer_meta: dict, command: str, cwd: str | None = None, shell: str = "auto") -> str:
+    """Remote command line for the SSH fallback, honouring cwd and shell like the daemon's /v1/exec."""
+    shell_choice = (shell or "auto").lower()
+    cwd = (cwd or "").strip()
+    if (peer_meta.get("os") or "").lower() == "windows":
+        if shell_choice not in ("auto", "powershell", "pwsh"):
+            raise RuntimeError(
+                f"SSH fallback cannot run shell='{shell_choice}' on a Windows peer (only auto, powershell, pwsh)"
+            )
+        script = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        if cwd:
+            lit = cwd.replace("'", "''")
+            script += (
+                f"try {{ Set-Location -LiteralPath '{lit}' -ErrorAction Stop }} "
+                f"catch {{ [Console]::Error.WriteLine('cwd does not exist: {lit}'); exit 1 }}; "
+            )
+        script += command
+        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        ps_bin = "pwsh" if shell_choice == "pwsh" else "powershell"
+        return f"{ps_bin} -NoProfile -NonInteractive -EncodedCommand {encoded}"
+
+    # POSIX (macOS + Linux): ssh hands the line to the user's login shell.
+    script = f"cd -- {shlex.quote(cwd)} && {command}" if cwd else command
+    if shell_choice == "auto":
+        return script
+    if shell_choice in ("bash", "zsh"):
+        return f"{shell_choice} -lc {shlex.quote(script)}"
+    if shell_choice == "sh":
+        return f"/bin/sh -c {shlex.quote(script)}"
+    raise RuntimeError(f"SSH fallback cannot run shell='{shell_choice}' on a POSIX peer")
+
+
+def _ssh_fallback_exec(
+    peer_meta: dict, command: str, timeout: int = 60, *, cwd: str | None = None, shell: str = "auto"
+) -> dict:
     ssh_host = peer_meta.get("ssh")
     if not ssh_host:
         raise RuntimeError("No SSH host configured for fallback")
-    is_win_target = (peer_meta.get("os") or "").lower() == "windows"
-    if is_win_target:
-        utf8_prefix = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-        encoded = base64.b64encode((utf8_prefix + command).encode("utf-16le")).decode("ascii")
-        remote_cmd = f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
-    else:
-        remote_cmd = command
+    remote_cmd = _build_ssh_fallback_command(peer_meta, command, cwd=cwd, shell=shell)
     extra_kw: dict = {}
     if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
         extra_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -162,6 +214,8 @@ def _ssh_fallback_exec(peer_meta: dict, command: str, timeout: int = 60) -> dict
     return {
         "ok": proc.returncode == 0,
         "transport": "ssh-fallback",
+        "cwd": cwd or None,
+        "shell": shell or "auto",
         "returncode": proc.returncode,
         "duration_ms": int((time.time() - t0) * 1000),
         "stdout": (proc.stdout or "")[:100000],
@@ -1352,7 +1406,12 @@ TOOLS = [
     },
     {
         "name": "peer_exec",
-        "description": "Execute a command on a peer machine inside its interactive desktop session (automatically falls back to SSH if daemon is unreachable).",
+        "description": (
+            "Execute a command on a peer machine inside its interactive desktop session. "
+            "Daemon errors (auth, HTTP errors, timeouts) are returned as errors and never retried. "
+            "Only with allow_ssh_fallback=true, and only when the daemon could not be reached at all "
+            "(connection refused, DNS failure, no route, no daemon url), the command runs over SSH instead."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1365,6 +1424,14 @@ TOOLS = [
                     "description": "Optional shell: auto, powershell, pwsh, bash, cmd, zsh, sh.",
                 },
                 "timeout": {"type": "integer", "description": "Timeout in seconds (default 60, max 300)."},
+                "allow_ssh_fallback": {
+                    "type": "boolean",
+                    "description": (
+                        "Default false. Run over SSH (the peer's 'ssh' host, your SSH keys, outside the daemon's "
+                        "auth and activity log) when the daemon was never reached. Never used after the request "
+                        "may have been delivered."
+                    ),
+                },
             },
             "required": ["peer", "command"],
         },
@@ -1742,28 +1809,49 @@ def handle_tool(name: str, args: dict) -> dict:
     if name == "peer_exec":
         pname, meta = _resolve_peer(cfg, args["peer"])
         timeout = min(max(int(args.get("timeout", 60)), 1), 300)
+        allow_fallback = args.get("allow_ssh_fallback") is True
+        undelivered: Exception | None = None
+        res = None
         try:
-            res = _http_call(
-                meta,
-                token,
-                "POST",
-                "/v1/exec",
-                payload={
-                    "command": args["command"],
-                    "cwd": args.get("cwd"),
-                    "shell": args.get("shell", "auto"),
-                    "timeout": timeout,
-                },
-                timeout=timeout + 15,
-                base_url_override=_peer_base_url(cfg, pname, meta),
-                self_name=self_name,
-                client="peer-mesh-mcp",
-            )
-            return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
-        except Exception as http_err:
-            fb = _ssh_fallback_exec(meta, args["command"], timeout=timeout)
-            fb["daemon_error"] = str(http_err)
-            return {"content": [{"type": "text", "text": json.dumps(fb, indent=2, ensure_ascii=False)}]}
+            base = _peer_base_url(cfg, pname, meta)
+        except ValueError as exc:
+            # No daemon url at all: nothing can have been sent. A URL-policy refusal is not retried.
+            if pname == self_name or (meta.get("url") or "").strip():
+                raise
+            undelivered = exc
+        if undelivered is None:
+            try:
+                res = _http_call(
+                    meta,
+                    token,
+                    "POST",
+                    "/v1/exec",
+                    payload={
+                        "command": args["command"],
+                        "cwd": args.get("cwd"),
+                        "shell": args.get("shell", "auto"),
+                        "timeout": timeout,
+                    },
+                    timeout=timeout + 15,
+                    base_url_override=base,
+                    self_name=self_name,
+                    client="peer-mesh-mcp",
+                )
+            except MeshUnreachableError as exc:
+                undelivered = exc
+        if undelivered is not None:
+            if not allow_fallback:
+                raise RuntimeError(
+                    f"{undelivered} (the command was not run; pass allow_ssh_fallback=true to run it over SSH)"
+                ) from undelivered
+            try:
+                res = _ssh_fallback_exec(
+                    meta, args["command"], timeout=timeout, cwd=args.get("cwd"), shell=args.get("shell", "auto")
+                )
+            except Exception as ssh_err:
+                raise RuntimeError(f"Daemon unreachable ({undelivered}); SSH fallback failed: {ssh_err}") from ssh_err
+            res["daemon_error"] = str(undelivered)
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
 
     if name == "peer_read_file":
         pname, meta = _resolve_peer(cfg, args["peer"])
