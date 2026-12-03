@@ -53,7 +53,8 @@ jobs:
 
           repo = Path(".").resolve()
           errors = []
-          PRUNE = {".git", "node_modules", ".venv", "venv"}
+          # __pycache__ too: step 1 deletes those folders, so files listed in them would vanish mid-scan.
+          PRUNE = {".git", "node_modules", ".venv", "venv", "__pycache__"}
 
           def walk_files():
               # os.walk with pruning, so .git and dependency folders are never descended into.
