@@ -8,7 +8,9 @@ on Windows, systemd user service on Linux) so `agy -p` inherits native desktop c
 
 Binds strictly to 127.0.0.1:18789 and is exposed tailnet-only over HTTPS via:
   tailscale serve --bg --https=8443 http://127.0.0.1:18789
-All /v1/* endpoints require constant-time Bearer token auth matching ~/.config/antigravity-mesh/token.
+All /v1/* endpoints require Bearer auth: either a per-caller client key listed (by SHA-256
+fingerprint, with capability scopes) in ~/.config/antigravity-mesh/access.json, or the legacy shared
+token in ~/.config/antigravity-mesh/token (full access unless access.json restricts or disables it).
 
 v2.1.0 Observability, Security & Cross-Platform Parity:
   - Persistent SQLite WAL activity log (~/.config/antigravity-mesh/activity.db, auto-pruned)
@@ -50,10 +52,16 @@ from urllib.parse import parse_qs, urlparse
 
 DAEMON_VERSION = "2.2.0"
 # Optional protocol features advertised on /healthz so clients can check before relying on them.
-DAEMON_FEATURES = ["agy_permission_mode", "cloud_hub_telemetry"]
+DAEMON_FEATURES = ["agy_permission_mode", "cloud_hub_telemetry", "scoped_credentials"]
 IS_WINDOWS = os.name == "nt"
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
 TOKEN_FILE = CONFIG_DIR / "token"
+# Per-caller credentials (SHA-256 fingerprints of client keys, each with its own scopes); see _load_access.
+ACCESS_FILE = CONFIG_DIR / "access.json"
+# This machine's own client key. Mesh clients send it instead of the shared token once it exists;
+# --init-client-key stages a new key in CLIENT_KEY_PENDING_FILE until --activate-client-key.
+CLIENT_KEY_FILE = CONFIG_DIR / "client_key"
+CLIENT_KEY_PENDING_FILE = CONFIG_DIR / "client_key.pending"
 PEERS_FILE = CONFIG_DIR / "peers.json"
 INBOX_FILE = CONFIG_DIR / "inbox.jsonl"
 ACTIVITY_DB = CONFIG_DIR / "activity.db"
@@ -80,6 +88,37 @@ MAX_DB_EVENTS = 2000
 MAX_LIVE_OUTPUT_CHARS = 32768
 
 DEFAULT_NOTIFY_MODE = "interactive"
+
+# Capability scopes a credential can hold. "*" grants everything (the legacy shared token default).
+SCOPES = (
+    "read",  # every GET under /v1 (status, plugins, activity, SSE events, inbox list, settings, telemetry)
+    "inbox",  # POST /v1/inbox/post
+    "control",  # POST /v1/settings (HUD alert mode) and /v1/activity/cancel (kill a running job)
+    "exec",  # POST /v1/exec
+    "agy",  # POST /v1/agy with "skip_permissions": false
+    "agy.skip_permissions",  # POST /v1/agy that runs with --dangerously-skip-permissions
+    "file.read",  # POST /v1/file/read
+    "file.write",  # POST /v1/file/write
+    "plugins",  # POST /v1/plugins/enable
+)
+SCOPE_PRESETS = {
+    "full": ["*"],
+    "monitor": ["read"],
+    "sync": ["read", "inbox", "exec", "file.read", "file.write"],
+    "agent": ["read", "inbox", "agy"],
+}
+POST_SCOPES = {
+    "/v1/agy": "agy",
+    "/v1/exec": "exec",
+    "/v1/file/read": "file.read",
+    "/v1/file/write": "file.write",
+    "/v1/plugins/enable": "plugins",
+    "/v1/inbox/post": "inbox",
+    "/v1/activity/cancel": "control",
+    "/v1/settings": "control",
+}
+_ACCESS_CACHE: dict = {"stamp": None, "data": None}
+_ACCESS_LOCK = threading.Lock()
 
 SILENT_ALLOWED_PATHS = {
     "/healthz",
@@ -141,6 +180,7 @@ SECRET_PATTERNS = [
     re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+/=]{16,}", re.IGNORECASE),
     re.compile(r"(OP_SERVICE_ACCOUNT_TOKEN\s*[=:]\s*[\"']?)[^\s\"']+", re.IGNORECASE),
     re.compile(r"(PEER_MESH_TOKEN\s*[=:]\s*[\"']?)[^\s\"']+", re.IGNORECASE),
+    re.compile(r"(PEER_MESH_KEY\s*[=:]\s*[\"']?)[^\s\"']+", re.IGNORECASE),
     SECRET_RE,
 ]
 
@@ -313,6 +353,423 @@ def _record_auth_failure(key: str, now: float | None = None) -> None:
                 _AUTH_FAILURES.pop(k, None)
 
 
+# ---------------------------------------------------------------------------
+# Per-caller credentials and capability scopes (~/.config/antigravity-mesh/access.json)
+# ---------------------------------------------------------------------------
+#
+# {
+#   "version": 1,
+#   "legacy_token": {"enabled": true, "scopes": ["*"]},      # the shared `token` file / PEER_MESH_TOKEN
+#   "clients": {
+#     "laptop":  {"key_sha256": ["<64 hex>"], "scopes": ["sync"], "file_roots": ["~/.gemini/cortex"]},
+#     "monitor": {"key_sha256": "<64 hex>", "scopes": ["monitor"], "source_ips": ["100.64.0.0/10"]}
+#   }
+# }
+#
+# Only SHA-256 fingerprints of client keys are stored here, never the keys. Optional per entry:
+# "file_roots" (file read/write limited to these directories), "source_ips" (addresses/CIDRs the key
+# may be used from, as seen through `tailscale serve`), "tailscale_logins" (Tailscale-User-Login
+# values set by serve) and "disabled". Without access.json the shared token keeps full access.
+
+
+class AccessConfigError(RuntimeError):
+    """access.json exists but cannot be used; the daemon then refuses every /v1/* request."""
+
+
+def _key_fingerprint(value: str) -> str:
+    return hashlib.sha256((value or "").strip().encode("utf-8")).hexdigest()
+
+
+def _expand_scopes(raw, where: str) -> list[str]:  # noqa: ANN001
+    if isinstance(raw, str):
+        raw = [s for s in raw.split(",")]
+    if not isinstance(raw, list):
+        raise AccessConfigError(f"{where}: scopes must be a list")
+    out: list[str] = []
+    for item in raw:
+        s = str(item).strip()
+        if not s:
+            continue
+        expanded = SCOPE_PRESETS.get(s, [s])
+        for sc in expanded:
+            if sc != "*" and sc not in SCOPES:
+                raise AccessConfigError(f"{where}: unknown scope {sc!r} (known: *, {', '.join(SCOPES)}, presets {', '.join(SCOPE_PRESETS)})")
+            if sc not in out:
+                out.append(sc)
+    return out
+
+
+def _str_list(raw, where: str, field: str) -> list[str]:  # noqa: ANN001
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise AccessConfigError(f"{where}: {field} must be a list of strings")
+    return [x.strip() for x in raw if x.strip()]
+
+
+def _parse_access(data) -> dict:  # noqa: ANN001
+    if not isinstance(data, dict):
+        raise AccessConfigError(f"{ACCESS_FILE} must hold a JSON object")
+    legacy_raw = data.get("legacy_token", {})
+    if legacy_raw is None:
+        legacy_raw = {}
+    if not isinstance(legacy_raw, dict):
+        raise AccessConfigError("legacy_token must be an object")
+    legacy = {
+        "enabled": legacy_raw.get("enabled", True) is not False,
+        "scopes": _expand_scopes(legacy_raw.get("scopes", ["*"]), "legacy_token"),
+        "file_roots": _str_list(legacy_raw.get("file_roots"), "legacy_token", "file_roots"),
+    }
+    clients_raw = data.get("clients", {}) or {}
+    if not isinstance(clients_raw, dict):
+        raise AccessConfigError("clients must be an object keyed by client name")
+    clients: dict[str, dict] = {}
+    for name, ent in clients_raw.items():
+        where = f"clients.{name}"
+        if not isinstance(ent, dict):
+            raise AccessConfigError(f"{where} must be an object")
+        fps = _str_list(ent.get("key_sha256"), where, "key_sha256")
+        fps = [f.lower() for f in fps]
+        if not fps or any(not re.fullmatch(r"[0-9a-f]{64}", f) for f in fps):
+            raise AccessConfigError(f"{where}: key_sha256 must be one or more 64-character hex SHA-256 fingerprints")
+        source_nets = []
+        for s in _str_list(ent.get("source_ips"), where, "source_ips"):
+            try:
+                source_nets.append(ipaddress.ip_network(s, strict=False))
+            except ValueError as exc:
+                raise AccessConfigError(f"{where}: bad source_ips entry {s!r}") from exc
+        clients[str(name)] = {
+            "name": str(name),
+            "key_sha256": fps,
+            "scopes": _expand_scopes(ent.get("scopes", []), where),
+            "file_roots": _str_list(ent.get("file_roots"), where, "file_roots"),
+            "source_nets": source_nets,
+            "tailscale_logins": [x.lower() for x in _str_list(ent.get("tailscale_logins"), where, "tailscale_logins")],
+            "disabled": ent.get("disabled") is True,
+        }
+    return {"legacy": legacy, "clients": clients}
+
+
+def _load_access() -> dict | None:
+    """Parsed access.json (cached by mtime/size), or None when the file does not exist."""
+    try:
+        st = ACCESS_FILE.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise AccessConfigError(f"cannot read {ACCESS_FILE}: {exc}") from exc
+    stamp = (st.st_mtime_ns, st.st_size)
+    with _ACCESS_LOCK:
+        if _ACCESS_CACHE["stamp"] == stamp and _ACCESS_CACHE["data"] is not None:
+            return _ACCESS_CACHE["data"]
+    try:
+        raw = json.loads(ACCESS_FILE.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise AccessConfigError(f"{ACCESS_FILE} is not valid JSON: {exc}") from exc
+    parsed = _parse_access(raw)
+    with _ACCESS_LOCK:
+        _ACCESS_CACHE["stamp"] = stamp
+        _ACCESS_CACHE["data"] = parsed
+    return parsed
+
+
+def _read_access_raw() -> dict:
+    if not ACCESS_FILE.exists():
+        return {"version": 1, "legacy_token": {"enabled": True, "scopes": ["*"]}, "clients": {}}
+    data = json.loads(ACCESS_FILE.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict):
+        raise AccessConfigError(f"{ACCESS_FILE} must hold a JSON object")
+    data.setdefault("version", 1)
+    data.setdefault("clients", {})
+    return data
+
+
+def _write_access_raw(data: dict) -> None:
+    _parse_access(data)  # never write a file the daemon would then refuse
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(ACCESS_FILE, json.dumps(data, indent=2) + "\n")
+    if not IS_WINDOWS:
+        try:
+            os.chmod(ACCESS_FILE, 0o600)
+        except OSError:
+            pass
+    with _ACCESS_LOCK:
+        _ACCESS_CACHE["stamp"] = None
+        _ACCESS_CACHE["data"] = None
+
+
+def _local_client_keys() -> list[str]:
+    keys = []
+    for p in (CLIENT_KEY_FILE, CLIENT_KEY_PENDING_FILE):
+        try:
+            v = p.read_text(encoding="utf-8-sig").strip()
+        except OSError:
+            continue
+        if v:
+            keys.append(v)
+    return keys
+
+
+def _usable_legacy_token() -> str:
+    try:
+        return _load_token()
+    except RuntimeError:
+        return ""
+
+
+def _authenticate(presented: str) -> tuple[dict | None, str]:
+    """Match a presented bearer value. Returns (principal, "") or (None, reason).
+
+    Raises AccessConfigError when access.json is unusable and RuntimeError when no credential at
+    all is configured (both answered with 503 so a broken setup never falls back to "no auth").
+    """
+    access = _load_access()
+    clients = access["clients"] if access else {}
+    legacy_cfg = access["legacy"] if access else {"enabled": True, "scopes": ["*"], "file_roots": []}
+    legacy_tok = _usable_legacy_token() if legacy_cfg["enabled"] else ""
+    if not legacy_tok and not any(not c["disabled"] for c in clients.values()):
+        if legacy_cfg["enabled"]:
+            _load_token()  # raises with the precise reason (missing / empty / too short)
+        raise RuntimeError("no enabled credential: the legacy token is disabled and access.json lists no enabled client")
+    if not presented:
+        return None, "invalid Bearer token"
+    fp = _key_fingerprint(presented)
+    match = None
+    # Compare against every fingerprint so timing does not reveal which entry matched.
+    for ent in clients.values():
+        for known in ent["key_sha256"]:
+            if hmac.compare_digest(fp, known) and match is None:
+                match = ent
+    if match is not None:
+        if match["disabled"]:
+            return None, f"credential '{match['name']}' is disabled"
+        return {
+            "name": match["name"],
+            "scopes": match["scopes"],
+            "file_roots": match["file_roots"],
+            "source_nets": match["source_nets"],
+            "tailscale_logins": match["tailscale_logins"],
+        }, ""
+    if legacy_tok and hmac.compare_digest(presented.encode("utf-8"), legacy_tok.encode("utf-8")):
+        return {
+            "name": "legacy-token",
+            "scopes": legacy_cfg["scopes"],
+            "file_roots": legacy_cfg["file_roots"],
+            "source_nets": [],
+            "tailscale_logins": [],
+        }, ""
+    return None, "invalid Bearer token"
+
+
+def _principal_source_error(principal: dict, caller: dict) -> str:
+    """"" when the principal may be used from this caller's verified address / Tailscale login."""
+    nets = principal.get("source_nets") or []
+    if nets:
+        try:
+            addr = ipaddress.ip_address((caller.get("source_ip") or "").strip().strip("[]"))
+        except ValueError:
+            addr = None
+        if addr is None or not any(addr.version == n.version and addr in n for n in nets):
+            return f"credential '{principal['name']}' is not allowed from this address"
+    logins = principal.get("tailscale_logins") or []
+    if logins and (caller.get("tailscale_login") or "").lower() not in logins:
+        return f"credential '{principal['name']}' is not allowed for this Tailscale identity"
+    return ""
+
+
+def _has_scope(principal: dict | None, scope: str) -> bool:
+    if principal is None:
+        return False
+    scopes = principal.get("scopes") or []
+    return "*" in scopes or scope in scopes
+
+
+def _required_scope(method: str, path: str) -> str:
+    if method == "GET":
+        return "read"
+    return POST_SCOPES.get(path, "")
+
+
+def _path_within_roots(path: Path | str, roots: list[str] | None) -> bool:
+    """True when `path` (after resolving symlinks and ..) lies inside one of `roots`; no roots = unrestricted."""
+    if not roots:
+        return True
+    real = os.path.normcase(os.path.realpath(os.path.expanduser(str(path))))
+    for root in roots:
+        rr = os.path.normcase(os.path.realpath(os.path.expanduser(root)))
+        try:
+            if os.path.commonpath([real, rr]) == rr:
+                return True
+        except ValueError:  # different drives on Windows
+            continue
+    return False
+
+
+def _grant_client(
+    name: str,
+    fingerprint: str,
+    scopes: str | list[str] | None = None,
+    file_roots: list[str] | None = None,
+    source_ips: list[str] | None = None,
+    tailscale_logins: list[str] | None = None,
+) -> str:
+    name = (name or "").strip()
+    fp = (fingerprint or "").strip().lower()
+    if not name:
+        raise AccessConfigError("a client name is required")
+    if not re.fullmatch(r"[0-9a-f]{64}", fp):
+        raise AccessConfigError("the fingerprint must be the 64-character hex value printed by --client-fingerprint")
+    data = _read_access_raw()
+    ent = data["clients"].get(name) or {}
+    fps = ent.get("key_sha256") or []
+    if isinstance(fps, str):
+        fps = [fps]
+    if fp not in fps:
+        fps.append(fp)
+    ent["key_sha256"] = fps
+    if scopes is not None:
+        ent["scopes"] = _expand_scopes(scopes, f"clients.{name}")
+    elif "scopes" not in ent:
+        raise AccessConfigError("--scopes is required when granting a new client")
+    if file_roots is not None:
+        ent["file_roots"] = file_roots
+    if source_ips is not None:
+        ent["source_ips"] = source_ips
+    if tailscale_logins is not None:
+        ent["tailscale_logins"] = tailscale_logins
+    ent.pop("disabled", None)
+    data["clients"][name] = ent
+    _write_access_raw(data)
+    return f"Granted '{name}' scopes {', '.join(ent['scopes']) or '(none)'} with {len(fps)} key fingerprint(s) in {ACCESS_FILE}"
+
+
+def _revoke_client(name: str, fingerprint: str = "") -> str:
+    data = _read_access_raw()
+    ent = data["clients"].get(name)
+    if ent is None:
+        raise AccessConfigError(f"no client named '{name}' in {ACCESS_FILE}")
+    fp = (fingerprint or "").strip().lower()
+    if fp:
+        fps = ent.get("key_sha256") or []
+        if isinstance(fps, str):
+            fps = [fps]
+        remaining = [f for f in fps if f != fp]
+        if len(remaining) == len(fps):
+            raise AccessConfigError(f"client '{name}' has no key with that fingerprint")
+        if remaining:
+            ent["key_sha256"] = remaining
+            _write_access_raw(data)
+            return f"Removed one key from '{name}'; {len(remaining)} key(s) remain"
+    del data["clients"][name]
+    _write_access_raw(data)
+    return f"Revoked client '{name}'"
+
+
+def _set_legacy_token_scopes(scopes: str) -> str:
+    data = _read_access_raw()
+    val = (scopes or "").strip()
+    if val.lower() in ("none", "off", "disabled"):
+        data["legacy_token"] = {"enabled": False}
+        _write_access_raw(data)
+        return "The shared legacy token is no longer accepted by this daemon"
+    data["legacy_token"] = {"enabled": True, "scopes": _expand_scopes(val, "legacy_token")}
+    _write_access_raw(data)
+    return f"The shared legacy token now has scopes: {', '.join(data['legacy_token']['scopes'])}"
+
+
+def _write_secret_file(path: Path, value: str) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(path, value + "\n")
+    if not IS_WINDOWS:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+
+def _init_client_key(force: bool = False) -> tuple[bool, str]:
+    """Stage a new client key for this machine and let the local daemon accept it with full scope."""
+    if CLIENT_KEY_PENDING_FILE.exists() and not force:
+        pending = CLIENT_KEY_PENDING_FILE.read_text(encoding="utf-8-sig").strip()
+        if len(pending) >= MIN_TOKEN_CHARS:
+            return True, (
+                f"A staged key already exists in {CLIENT_KEY_PENDING_FILE}; fingerprint {_key_fingerprint(pending)}. "
+                "Grant it on every peer, then run --activate-client-key"
+            )
+    if CLIENT_KEY_FILE.exists() and not force:
+        active = CLIENT_KEY_FILE.read_text(encoding="utf-8-sig").strip()
+        if len(active) >= MIN_TOKEN_CHARS:
+            return True, (
+                f"{CLIENT_KEY_FILE} already holds this machine's key (fingerprint {_key_fingerprint(active)}); "
+                "use --force to stage a replacement for rotation"
+            )
+    key = secrets.token_urlsafe(32)
+    _write_secret_file(CLIENT_KEY_PENDING_FILE, key)
+    fp = _key_fingerprint(key)
+    _grant_client(_self_peer_name(), fp, scopes=None if _self_peer_name() in _read_access_raw()["clients"] else ["*"])
+    return True, (
+        f"Staged a new client key in {CLIENT_KEY_PENDING_FILE} (this daemon already accepts it).\n"
+        f"Fingerprint: {fp}\n"
+        f"On every other peer run: peer_daemon.py --grant {_self_peer_name()} --fingerprint {fp} --scopes <scopes>\n"
+        "then run --activate-client-key here so local mesh clients start sending it."
+    )
+
+
+def _activate_client_key() -> tuple[bool, str]:
+    if not CLIENT_KEY_PENDING_FILE.exists():
+        return False, f"No staged key at {CLIENT_KEY_PENDING_FILE}; run --init-client-key first"
+    key = CLIENT_KEY_PENDING_FILE.read_text(encoding="utf-8-sig").strip()
+    if len(key) < MIN_TOKEN_CHARS:
+        return False, f"{CLIENT_KEY_PENDING_FILE} is empty or too short; rerun --init-client-key --force"
+    old = ""
+    if CLIENT_KEY_FILE.exists():
+        old = CLIENT_KEY_FILE.read_text(encoding="utf-8-sig").strip()
+    _write_secret_file(CLIENT_KEY_FILE, key)
+    CLIENT_KEY_PENDING_FILE.unlink()
+    msg = f"Mesh clients on this machine now send the key in {CLIENT_KEY_FILE} (fingerprint {_key_fingerprint(key)})"
+    if old and old != key:
+        msg += (
+            f"\nThe previous key (fingerprint {_key_fingerprint(old)}) is still accepted wherever it was granted; "
+            f"remove it with: peer_daemon.py --revoke {_self_peer_name()} --fingerprint {_key_fingerprint(old)}"
+        )
+    return True, msg
+
+
+def _client_fingerprint_report() -> str:
+    lines = []
+    for label, p in (("active", CLIENT_KEY_FILE), ("staged", CLIENT_KEY_PENDING_FILE)):
+        try:
+            v = p.read_text(encoding="utf-8-sig").strip()
+        except OSError:
+            continue
+        if v:
+            lines.append(f"{label}: {_key_fingerprint(v)}  ({p})")
+    return "\n".join(lines) or f"This machine has no client key yet; create one with --init-client-key"
+
+
+def _list_clients_report() -> str:
+    access = _load_access()
+    if access is None:
+        return f"No {ACCESS_FILE}: only the shared legacy token is accepted, with full access."
+    leg = access["legacy"]
+    lines = [f"legacy token: {'scopes ' + ', '.join(leg['scopes']) if leg['enabled'] else 'disabled'}"]
+    for name, ent in sorted(access["clients"].items()):
+        extra = []
+        if ent["file_roots"]:
+            extra.append("file_roots=" + ",".join(ent["file_roots"]))
+        if ent["source_nets"]:
+            extra.append("source_ips=" + ",".join(str(n) for n in ent["source_nets"]))
+        if ent["tailscale_logins"]:
+            extra.append("tailscale_logins=" + ",".join(ent["tailscale_logins"]))
+        if ent["disabled"]:
+            extra.append("DISABLED")
+        fps = ",".join(f[:12] + "..." for f in ent["key_sha256"])
+        lines.append(f"{name}: scopes {', '.join(ent['scopes']) or '(none)'} keys {fps} {' '.join(extra)}".rstrip())
+    return "\n".join(lines)
+
+
 def _load_peers_cfg() -> dict:
     if PEERS_FILE.exists():
         try:
@@ -348,6 +805,9 @@ def _redact(text: str | None) -> str:
             out = out.replace(tok, "[REDACTED_MESH_TOKEN]")
     except Exception:
         pass
+    for key in _local_client_keys():
+        if len(key) >= 12 and key in out:
+            out = out.replace(key, "[REDACTED_MESH_KEY]")
     for pat in SECRET_PATTERNS:
         if pat.groups >= 1:
             out = pat.sub(r"\1[REDACTED]", out)
@@ -713,6 +1173,7 @@ def _extract_caller(headers, client_addr: str, request_path: str = "") -> dict:
         "client": header_client,
         "reason": header_reason[:200],
         "silent": silent,
+        "tailscale_login": ts_login,
     }
 
 
@@ -1793,6 +2254,8 @@ def _begin_job(caller: dict, kind: str, summary: str, detail: dict, classify_blo
         det["claimed_from"] = caller["claimed_from"]
     if caller.get("untrusted_headers"):
         det["untrusted_headers"] = caller["untrusted_headers"]
+    if caller.get("credential"):
+        det["credential"] = caller["credential"]
     ev = {
         "id": job_id,
         "kind": kind,
@@ -1944,6 +2407,8 @@ def _record_instant_event(
         det["claimed_from"] = caller["claimed_from"]
     if caller.get("untrusted_headers"):
         det["untrusted_headers"] = caller["untrusted_headers"]
+    if caller.get("credential"):
+        det["credential"] = caller["credential"]
     ev = {
         "id": job_id,
         "started_at": now,
@@ -2255,6 +2720,10 @@ def handle_file_read(body: dict, caller: dict) -> dict:
     if not raw_path:
         return {"ok": False, "error": "path is required"}
     p = Path(os.path.expanduser(raw_path)).resolve()
+    if not _path_within_roots(p, caller.get("file_roots")):
+        res = {"ok": False, "error": f"path is outside the file roots allowed for credential '{caller.get('credential', '')}'"}
+        _record_instant_event(caller, "file_read", f"read {p} (outside allowed roots)", {"path": str(p)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
+        return res
     if not p.exists():
         res = {"ok": False, "error": f"file not found: {p}"}
         _record_instant_event(caller, "file_read", f"read {p}", {"path": str(p)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
@@ -2283,6 +2752,10 @@ def handle_file_write(body: dict, caller: dict) -> dict:
     if not raw_path:
         return {"ok": False, "error": "path is required"}
     p = Path(os.path.expanduser(raw_path))
+    if not _path_within_roots(p, caller.get("file_roots")):
+        res = {"ok": False, "error": f"path is outside the file roots allowed for credential '{caller.get('credential', '')}'"}
+        _record_instant_event(caller, "file_write", f"write {p} (outside allowed roots)", {"path": str(p)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
+        return res
     p.parent.mkdir(parents=True, exist_ok=True)
     if "base64" in body and body["base64"] is not None:
         raw = base64.b64decode(body["base64"])
@@ -2461,8 +2934,16 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
             pass
 
     def _check_auth(self) -> bool:
+        """Authenticate the bearer value and set self.principal (name, scopes, file_roots, ...)."""
+        self.principal = None
+        hdr = self.headers.get("Authorization", "")
+        got = hdr[7:].strip() if hdr.startswith("Bearer ") else ""
         try:
-            expected = _load_token()
+            principal, reason = _authenticate(got)
+        except AccessConfigError as exc:
+            # Never fall back to "no auth": an unusable access.json disables /v1/* entirely.
+            self._send_json(503, {"ok": False, "error": f"peer mesh access configuration is invalid: {exc}"})
+            return False
         except RuntimeError:
             # Never fall back to "no auth": a missing, empty or weak token disables /v1/* entirely.
             self._send_json(503, {"ok": False, "error": "peer mesh bearer token is not configured on this daemon"})
@@ -2471,14 +2952,29 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
         if _auth_throttled(remote):
             self._send_json(429, {"ok": False, "error": "too many failed auth attempts; retry later"})
             return False
-        hdr = self.headers.get("Authorization", "")
         if not hdr.startswith("Bearer "):
             self._send_json(401, {"ok": False, "error": "missing Bearer token"})
             return False
-        got = hdr[7:].strip()
-        if not got or not expected or not hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
+        if principal is None:
             _record_auth_failure(remote)
-            self._send_json(403, {"ok": False, "error": "invalid Bearer token"})
+            self._send_json(403, {"ok": False, "error": reason or "invalid Bearer token"})
+            return False
+        self.principal = principal
+        return True
+
+    def _authorize(self, method: str, path: str, caller: dict) -> bool:
+        """Enforce the principal's source binding and the scope the endpoint needs; records the credential."""
+        principal = getattr(self, "principal", None) or {}
+        caller["credential"] = principal.get("name", "")
+        caller["file_roots"] = list(principal.get("file_roots") or [])
+        src_err = _principal_source_error(principal, caller)
+        if src_err:
+            _record_auth_failure(caller.get("source_ip") or "")
+            self._send_json(403, {"ok": False, "error": src_err})
+            return False
+        need = _required_scope(method, path)
+        if need and not _has_scope(principal, need):
+            self._send_json(403, {"ok": False, "error": f"credential '{principal.get('name', '?')}' lacks the '{need}' scope for {path}"})
             return False
         return True
 
@@ -2540,6 +3036,8 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
         if not self._check_auth():
             return
         caller = _extract_caller(self.headers, self.address_string(), request_path=parsed.path)
+        if not self._authorize("GET", parsed.path, caller):
+            return
         qs = parse_qs(parsed.query)
         try:
             if parsed.path == "/v1/status":
@@ -2585,8 +3083,23 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
         if not self._check_auth():
             return
         caller = _extract_caller(self.headers, self.address_string(), request_path=parsed.path)
+        if not self._authorize("POST", parsed.path, caller):
+            return
         try:
             body = self._read_json()
+            if (
+                parsed.path == "/v1/agy"
+                and body.get("skip_permissions") is not False
+                and not _has_scope(self.principal, "agy.skip_permissions")
+            ):
+                self._send_json(403, {
+                    "ok": False,
+                    "error": (
+                        f"credential '{self.principal.get('name', '?')}' lacks the 'agy.skip_permissions' scope; "
+                        'send "skip_permissions": false to run with permission checks'
+                    ),
+                })
+                return
             if parsed.path == "/v1/agy":
                 self._send_json(200, handle_agy(body, caller))
             elif parsed.path == "/v1/exec":
@@ -2614,12 +3127,55 @@ def main() -> None:
 
     ap = argparse.ArgumentParser(description="Antigravity Peer Mesh desktop-session daemon")
     ap.add_argument("--init-token", action="store_true", help=f"create {TOKEN_FILE} with a random token and exit")
-    ap.add_argument("--force", action="store_true", help="with --init-token: replace an existing short token")
+    ap.add_argument("--force", action="store_true", help="with --init-token: replace an existing short token; with --init-client-key: stage a replacement key")
+    cred = ap.add_argument_group("per-caller credentials (access.json)")
+    cred.add_argument("--init-client-key", action="store_true", help=f"stage a new key for this machine in {CLIENT_KEY_PENDING_FILE} and print its fingerprint")
+    cred.add_argument("--activate-client-key", action="store_true", help=f"make the staged key active ({CLIENT_KEY_FILE}) so local mesh clients send it")
+    cred.add_argument("--client-fingerprint", action="store_true", help="print the SHA-256 fingerprint of this machine's client key(s)")
+    cred.add_argument("--grant", metavar="NAME", help="accept the key with --fingerprint for client NAME on this daemon")
+    cred.add_argument("--revoke", metavar="NAME", help="stop accepting client NAME (or only its --fingerprint key)")
+    cred.add_argument("--fingerprint", default="", help="with --grant / --revoke: key fingerprint from --client-fingerprint")
+    cred.add_argument("--scopes", default=None, help=f"with --grant: comma list of scopes ({', '.join(SCOPES)}) or presets ({', '.join(SCOPE_PRESETS)})")
+    cred.add_argument("--file-roots", default=None, help="with --grant: comma list of directories file read/write is limited to")
+    cred.add_argument("--source-ips", default=None, help="with --grant: comma list of addresses/CIDRs the key may be used from")
+    cred.add_argument("--tailscale-logins", default=None, help="with --grant: comma list of Tailscale-User-Login values the key may be used by")
+    cred.add_argument("--legacy-token-scopes", metavar="SCOPES", help="scopes for the shared token file / PEER_MESH_TOKEN, or 'none' to stop accepting it")
+    cred.add_argument("--list-clients", action="store_true", help="show the credentials this daemon accepts")
     args = ap.parse_args()
     if args.init_token:
         usable, msg = _init_token_file(force=args.force)
         print(msg)
         sys.exit(0 if usable else 1)
+
+    def _csv(v):  # noqa: ANN001, ANN202
+        return None if v is None else [x.strip() for x in v.split(",") if x.strip()]
+
+    try:
+        if args.init_client_key:
+            usable, msg = _init_client_key(force=args.force)
+            print(msg)
+            sys.exit(0 if usable else 1)
+        if args.activate_client_key:
+            usable, msg = _activate_client_key()
+            print(msg)
+            sys.exit(0 if usable else 1)
+        if args.client_fingerprint:
+            print(_client_fingerprint_report())
+            sys.exit(0)
+        if args.grant:
+            print(_grant_client(args.grant, args.fingerprint, args.scopes, _csv(args.file_roots), _csv(args.source_ips), _csv(args.tailscale_logins)))
+            sys.exit(0)
+        if args.revoke:
+            print(_revoke_client(args.revoke, args.fingerprint))
+            sys.exit(0)
+        if args.legacy_token_scopes is not None:
+            print(_set_legacy_token_scopes(args.legacy_token_scopes))
+            sys.exit(0)
+        if args.list_clients:
+            print(_list_clients_report())
+            sys.exit(0)
+    except (AccessConfigError, ValueError, OSError) as exc:
+        raise SystemExit(f"error: {exc}")
     if not _is_loopback_host(BIND_HOST) and os.environ.get(ALLOW_INSECURE_BIND_ENV, "").strip() != "1":
         raise SystemExit(
             f"Refusing to bind plain-HTTP peer daemon to non-loopback host {BIND_HOST!r}. Keep the default 127.0.0.1 "
@@ -2631,7 +3187,12 @@ def main() -> None:
         sys.stderr = open(CONFIG_DIR / "daemon.log", "a", encoding="utf-8", buffering=1)
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
-    _load_token()  # Fail fast if the token is missing, empty or too short
+    # Fail fast when access.json is unusable or no credential at all is configured
+    # (no client in access.json and a missing, empty or too-short shared token).
+    try:
+        _authenticate("")
+    except (AccessConfigError, RuntimeError) as exc:
+        raise SystemExit(f"Peer mesh daemon cannot start: {exc}")
     _init_db()
     server = ReusableThreadingHTTPServer((BIND_HOST, BIND_PORT), PeerMeshHandler)
 
