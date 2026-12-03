@@ -256,6 +256,59 @@ class InstallerCliTests(unittest.TestCase):
         self.assertIn("0 in sync, 1 drifted/not installed", st.stdout)
 
 
+class OptInPluginTests(unittest.TestCase):
+    """SEC-7: a default install does not enable the high-privilege plugins."""
+
+    def test_opt_in_plugins_are_in_the_catalog(self) -> None:
+        self.assertTrue(set(install.OPT_IN_PLUGINS) <= set(install.ALL_PLUGINS))
+        for name in ("peer-mesh", "grokbot-bridge", "pixel-bridge", "life-os"):
+            self.assertIn(name, install.OPT_IN_PLUGINS)
+
+    def test_default_selection_leaves_opt_in_plugins_disabled(self) -> None:
+        for name in install.OPT_IN_PLUGINS:
+            self.assertEqual(install.config_entry(name, None, explicit=False), {"enabled": False})
+        self.assertEqual(install.config_entry("command-deck", None, explicit=False), {"enabled": True})
+
+    def test_explicit_selection_enables_opt_in_plugins(self) -> None:
+        self.assertEqual(install.config_entry("peer-mesh", None, explicit=True), {"enabled": True})
+        self.assertEqual(install.config_entry("peer-mesh", {"enabled": False}, explicit=True), {"enabled": True})
+
+    def test_existing_choice_is_kept_on_default_reinstall(self) -> None:
+        self.assertEqual(install.config_entry("peer-mesh", {"enabled": True}, explicit=False), {"enabled": True})
+        self.assertEqual(install.config_entry("life-os", {"enabled": False}, explicit=False), {"enabled": False})
+        self.assertEqual(
+            install.config_entry("command-deck", {"enabled": False, "x": 1}, explicit=False), {"enabled": True, "x": 1}
+        )
+
+
+class PinnedLaunchTests(unittest.TestCase):
+    """SEC-7 / PERF-10 / ENG-19: no shipped MCP server launches a floating npm or PyPI version."""
+
+    def test_no_shipped_mcp_server_uses_a_floating_package_version(self) -> None:
+        for cfg in sorted((hermetic.REPO_ROOT / "plugins").glob("*/mcp_config*.json")):
+            obj = json.loads(cfg.read_text(encoding="utf-8"))
+            for name, srv in (obj.get("mcpServers") or {}).items():
+                if Path(str(srv.get("command", ""))).stem.lower() not in ("npx", "uvx", "pnpx", "bunx"):
+                    continue
+                with self.subTest(config=cfg.parent.name + "/" + cfg.name, server=name):
+                    specs = [a for a in srv.get("args", []) if not str(a).startswith("-") and "@" in str(a).lstrip("@")]
+                    self.assertTrue(specs, "package spec needs an exact @version")
+                    for spec in specs:
+                        version = str(spec).lstrip("@").split("@", 1)[1]
+                        self.assertRegex(version, r"^\d+\.\d+\.\d+$", f"{spec}: pin an exact version")
+
+    def test_mobile_mcp_is_not_launched_by_the_default_config(self) -> None:
+        obj = json.loads((hermetic.REPO_ROOT / "plugins" / "pixel-bridge" / "mcp_config.json").read_text(encoding="utf-8"))
+        self.assertNotIn("mobile_mcp", obj["mcpServers"])
+
+    def test_mobile_mcp_example_matches_the_tracked_pin(self) -> None:
+        example = hermetic.REPO_ROOT / "plugins" / "pixel-bridge" / "mcp_config.mobile-mcp.example.json"
+        args = json.loads(example.read_text(encoding="utf-8"))["mcpServers"]["mobile_mcp"]["args"]
+        pkg = json.loads((hermetic.REPO_ROOT / "package.json").read_text(encoding="utf-8"))
+        pinned = pkg["devDependencies"]["@mobilenext/mobile-mcp"]
+        self.assertIn("@mobilenext/mobile-mcp@" + pinned, args)
+
+
 class InstallManifestTests(unittest.TestCase):
     """ENG-2 / SEC-28 / COR-7: manifest, pruning of files dropped upstream, retired plugins."""
 

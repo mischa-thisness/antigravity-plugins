@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "mobile_mcp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@mobilenext/mobile-mcp@1.0.20"
+      ],
+      "env": {
+        "PATH": "${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      }
+    }
+  }
+}

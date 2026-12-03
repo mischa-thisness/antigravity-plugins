@@ -271,17 +271,6 @@
     },
     "pixel-bridge/mcp_config.json": {
       "mcpServers": {
-        "mobile_mcp": {
-          "args": [
-            "-y",
-            "@mobilenext/mobile-mcp@latest"
-          ],
-          "command": "/opt/homebrew/bin/npx",
-          "env": {
-            "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
-            "PYTHONUTF8": "1"
-          }
-        },
         "pixel": {
           "args": [
             "${PLUGIN_ROOT}/scripts/pixel_mcp.py"
@@ -638,17 +627,6 @@
     },
     "pixel-bridge/mcp_config.json": {
       "mcpServers": {
-        "mobile_mcp": {
-          "args": [
-            "-y",
-            "@mobilenext/mobile-mcp@latest"
-          ],
-          "command": "/usr/bin/npx",
-          "env": {
-            "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "PYTHONUTF8": "1"
-          }
-        },
         "pixel": {
           "args": [
             "${PLUGIN_ROOT}/scripts/pixel_mcp.py"
@@ -1005,17 +983,6 @@
     },
     "pixel-bridge/mcp_config.json": {
       "mcpServers": {
-        "mobile_mcp": {
-          "args": [
-            "-y",
-            "@mobilenext/mobile-mcp@latest"
-          ],
-          "command": "C:\\Program Files\\nodejs\\npx.cmd",
-          "env": {
-            "PATH": "C:\\Program Files\\nodejs;C:\\Windows\\System32",
-            "PYTHONUTF8": "1"
-          }
-        },
         "pixel": {
           "args": [
             "${PLUGIN_ROOT}/scripts/pixel_mcp.py"

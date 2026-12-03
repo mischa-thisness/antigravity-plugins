@@ -1154,15 +1154,18 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
             continue
         dst = tdir / pname
         res = installer.install_plugin(pname, dst, target_os, bins, dry_run=dry_run, prune_extras=prune_extras)
+        enabled = False
         if enable_plugins:
-            gcfg["plugins"][pname] = {"enabled": True}
+            entry = installer.config_entry(pname, gcfg["plugins"].get(pname), explicit=bool(explicit))
+            gcfg["plugins"][pname] = entry
+            enabled = bool(entry.get("enabled"))
         results.append(
             {
                 "name": pname,
                 "status": "would_install" if dry_run else "installed",
                 "files": res["files"],
                 "destination": str(dst),
-                "enabled": enable_plugins,
+                "enabled": enabled,
                 "pruned": res["pruned"],
                 "kept_untracked": res["kept_untracked"],
             }
@@ -1527,9 +1530,9 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_install",
         "Install & Enable Antigravity Plugins",
-        "Install selected or all OS-compatible plugins with automatic $HOME/python3/node/npx path resolution in mcp_config.json and hooks.json, optionally enabling them in config.json.",
+        "Install selected or all OS-compatible plugins with automatic $HOME/python3/node/npx path resolution in mcp_config.json and hooks.json, optionally enabling them in config.json. A full install leaves the high-privilege plugins (" + ", ".join(installer.OPT_IN_PLUGINS) + ") disabled unless they are named in `plugins` or already enabled.",
         {
-            "plugins": {"type": "array", "items": {"type": "string"}, "description": "Plugin names to install (omit for all OS-compatible plugins)."},
+            "plugins": {"type": "array", "items": {"type": "string"}, "description": "Plugin names to install (omit for all OS-compatible plugins; high-privilege plugins are then installed but not enabled)."},
             "platform": {"type": "string", "enum": ["auto", "darwin", "windows", "linux"], "description": "Target OS normalization (default: auto)."},
             "target_dir": {"type": "string", "description": "Optional custom target directory (skips ~/.gemini/config/config.json edits)."},
             "enable": {"type": "boolean", "description": "Enable installed plugins in ~/.gemini/config/config.json (default: true)."},

@@ -246,6 +246,8 @@ python install.py install --plugins agency-engine,cortex-memory,windows-bridge,w
 
 `install.py` automatically resolves your host's `python3` / `node` / `npx` binaries and `$HOME` paths in `mcp_config.json` and `hooks.json`, pins each hook's `${PLUGIN_ROOT}/scripts/...` path to the plugin's absolute install directory (so safety hooks never depend on the host's working directory), copies each plugin into `~/.gemini/config/plugins/<name>`, and enables it in `~/.gemini/config/config.json` (pass `--no-enable` to skip editing `config.json`).
 
+The high-privilege plugins `grokbot-bridge`, `life-os`, `peer-mesh` and `pixel-bridge` (remote agent bridge, SessionStart hooks over personal data, cross-machine mesh, phone control over ADB) are opt-in: a full install copies them but writes them as disabled in `config.json`. Enable one by naming it, for example `python3 install.py install --plugins peer-mesh`. A plugin you already enabled stays enabled on reinstall. The third-party `@mobilenext/mobile-mcp` server is no longer started by `pixel-bridge` by default; see [`plugins/pixel-bridge/README.md`](plugins/pixel-bridge/README.md) to opt in with a pinned version.
+
 Each installed plugin gets a `.agy-install.json` manifest (repo commit, target OS and the SHA-256 of every file written). Reinstalling deletes files the previous manifest lists that the repo no longer ships, so renamed or removed scripts and hooks do not keep running. Files you add to a plugin folder yourself are left alone. For folders installed before manifests existed, `status` lists files the repo does not ship as `-path` drift; check that list, then run `install --prune-extras` once to delete them.
 
 ### 4. Check status, uninstall, or start the AI Plugin Manager

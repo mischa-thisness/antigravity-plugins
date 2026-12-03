@@ -59,6 +59,29 @@ ALL_PLUGINS = sorted(PORTABLE_PLUGINS + MACOS_ONLY_PLUGINS + WINDOWS_ONLY_PLUGIN
 # them and `status` flags them, so an existing install can be cleaned up with the normal tools.
 RETIRED_PLUGINS = ["pulse-intelligence", "shortcut-coach"]
 
+# High-privilege plugins: they reach other machines (peer-mesh), a remote agent bridge (grokbot-bridge),
+# a phone over ADB (pixel-bridge) or run SessionStart hooks over personal data (life-os). A default
+# `install` (no --plugins) still copies them but leaves them disabled in config.json; name them in
+# --plugins to enable them. An entry the user already has in config.json is kept as it is.
+OPT_IN_PLUGINS = ["grokbot-bridge", "life-os", "peer-mesh", "pixel-bridge"]
+
+
+def config_entry(pname: str, existing: object, explicit: bool) -> dict:
+    """The config.json `plugins.<pname>` entry an install writes.
+
+    Plugins named explicitly, and every plugin outside OPT_IN_PLUGINS, are enabled. An opt-in plugin
+    installed only because it is part of the default selection keeps the user's existing entry, or is
+    written as disabled when it has none.
+    """
+    base = dict(existing) if isinstance(existing, dict) else {}
+    if explicit or pname not in OPT_IN_PLUGINS:
+        base["enabled"] = True
+        return base
+    if "enabled" in base:
+        return base
+    base["enabled"] = False
+    return base
+
 # Written into every installed plugin directory: repo commit, target OS and the sha256 of each file
 # the installer wrote. A reinstall deletes files the previous manifest lists but the repo no longer
 # ships, and `status` uses it to tell stale installer files from files the user added.
@@ -641,6 +664,7 @@ def cmd_install(args) -> int:
     gcfg.setdefault("plugins", {})
 
     installed = 0
+    left_disabled: list[str] = []
     for pname in plugins:
         src = REPO_PLUGINS / pname
         if not src.is_dir():
@@ -649,7 +673,10 @@ def cmd_install(args) -> int:
         dst = target_dir / pname
         res = install_plugin(pname, dst, target_os, bins, dry_run=args.dry_run, prune_extras=args.prune_extras)
         if enable_plugins:
-            gcfg["plugins"][pname] = {"enabled": True}
+            entry = config_entry(pname, gcfg["plugins"].get(pname), explicit=bool(args.plugins))
+            gcfg["plugins"][pname] = entry
+            if not entry.get("enabled"):
+                left_disabled.append(pname)
         prefix = "[DRY-RUN] INSTALL" if args.dry_run else "INSTALL"
         print(f"{prefix} {pname:24s} -> {res['files']:3d} files ({target_os}) -> {dst}")
         verb = "WOULD PRUNE" if args.dry_run else "PRUNED"
@@ -670,6 +697,11 @@ def cmd_install(args) -> int:
 
     mode = "Dry-run complete:" if args.dry_run else "Installed"
     print(f"{mode} {installed} plugin(s) for {target_os}.")
+    if left_disabled:
+        print(
+            f"NOTE: installed but not enabled (high-privilege, opt-in): {', '.join(left_disabled)}. "
+            f"Enable with: python3 install.py install --plugins {','.join(left_disabled)}"
+        )
     for orphan in find_orphans(target_dir, set(gcfg.get("plugins", {})) if enable_plugins else None):
         print(
             f"NOTE: {orphan['name']} is installed but no longer in the catalog ({orphan['reason']}); "
@@ -797,7 +829,12 @@ def main() -> int:
 
     s_ins = sub.add_parser("install", help="Install plugins into ~/.gemini/config/plugins.")
     s_ins.add_argument("--platform", default="auto", choices=["auto", "darwin", "windows", "linux"])
-    s_ins.add_argument("--plugins", default=None, help="Comma-separated plugin names (default: all for platform).")
+    s_ins.add_argument(
+        "--plugins",
+        default=None,
+        help="Comma-separated plugin names (default: all for platform; the high-privilege plugins "
+        f"{', '.join(OPT_IN_PLUGINS)} are then copied but left disabled unless named here).",
+    )
     s_ins.add_argument("--target-dir", default=None, help="Custom installation directory (disables config.json edits).")
     s_ins.add_argument("--dry-run", action="store_true", help="Preview installation without writing files.")
     s_ins.add_argument("--no-enable", action="store_true", help="Do not modify ~/.gemini/config/config.json.")

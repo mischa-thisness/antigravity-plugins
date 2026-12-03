@@ -140,6 +140,26 @@ class ManagerToolTests(_IsolatedHome):
         self.assertFalse(res["isError"])
         self.assertFalse((self.plugins_dir / "command-deck").exists())
 
+    def test_full_install_leaves_high_privilege_plugins_disabled(self) -> None:
+        # SEC-7: a full install copies the opt-in plugins but only enables them when named or already enabled.
+        cfg_path = self.home / ".gemini" / "config" / "config.json"
+        cfg_path.parent.mkdir(parents=True)
+        cfg_path.write_text(json.dumps({"plugins": {"peer-mesh": {"enabled": True}}}), encoding="utf-8")
+        res = call_tool("plugins_install", {"platform": "linux"})
+        self.assertFalse(res["isError"], res)
+        by_name = {r["name"]: r for r in res["structuredContent"]["results"]}
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))["plugins"]
+        for name in mgr.installer.OPT_IN_PLUGINS:
+            self.assertTrue((self.plugins_dir / name / "plugin.json").is_file())
+            want = name == "peer-mesh"
+            self.assertIs(cfg[name]["enabled"], want, name)
+            self.assertIs(by_name[name]["enabled"], want, name)
+        self.assertIs(cfg["command-deck"]["enabled"], True)
+
+        res = call_tool("plugins_install", {"plugins": ["pixel-bridge"]})
+        self.assertIs(res["structuredContent"]["results"][0]["enabled"], True)
+        self.assertIs(json.loads(cfg_path.read_text(encoding="utf-8"))["plugins"]["pixel-bridge"]["enabled"], True)
+
     def test_custom_target_dir_stays_inside_it_and_leaves_host_config_alone(self) -> None:
         # Outside the plugins root only with the operator opt-in (SEC-27).
         target = hermetic.fresh_dir("mgr-target-")

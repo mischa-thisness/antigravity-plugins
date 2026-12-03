@@ -8,16 +8,6 @@
       "env": {
         "PATH": "${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
       }
-    },
-    "mobile_mcp": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@mobilenext/mobile-mcp@latest"
-      ],
-      "env": {
-        "PATH": "${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-      }
     }
   }
 }

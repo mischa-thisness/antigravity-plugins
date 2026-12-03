@@ -17,7 +17,7 @@
 - `plugins_inspect` (read-only): Full plugin manifest, MCP servers & tool names, skills, agents, rules, hooks, env vars, and redacted config previews
 - `plugins_status` (read-only): SHA-256 sync status vs `~/.gemini/config/plugins` and enabled state in `~/.gemini/config/config.json`
 - `plugins_validate` (read-only): Validate JSON/MIT manifests, portability, Python/Node syntax, and zero-PII/secret hygiene
-- `plugins_install`: Install & enable selected or OS-compatible plugins with `$HOME`/`python3`/`node`/`npx` path normalization (`dry_run` supported)
+- `plugins_install`: Install & enable selected or OS-compatible plugins with `$HOME`/`python3`/`node`/`npx` path normalization (`dry_run` supported); a full install leaves `grokbot-bridge`, `life-os`, `peer-mesh`, `pixel-bridge` disabled unless named
 - `plugins_uninstall`: Remove installed plugins and disable in `~/.gemini/config/config.json` (`dry_run` supported)
 - `plugins_configure`: Inspect (redacted), scaffold from `*.example.*`, or merge non-secret settings (rejects raw secrets unless `allow_secrets=true`)
 

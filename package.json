@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Version pins for third-party npm packages the plugins launch with npx. Not installed; Dependabot proposes bumps here, and tests/test_install.py checks each pin matches the plugin config that launches it.",
+  "devDependencies": {
+    "@mobilenext/mobile-mcp": "1.0.20"
+  }
+}

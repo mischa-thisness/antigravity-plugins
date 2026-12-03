@@ -15,6 +15,13 @@ Cross-platform (macOS, Windows, and Linux) remote control MCP bridge for Android
 3. When `usb_serial` / `PIXEL_ADB_SERIAL` is unset, `pixel_mcp.py` automatically detects connected USB and wireless ADB devices via `adb devices` and `adb mdns services`.
 4. Store optional Tasker HTTP auth tokens in `~/.config/pixel-bridge/secrets.json` (`{"tasker_token": "..."}`).
 
+## Optional: `@mobilenext/mobile-mcp` (opt-in)
+The installed `mcp_config.json` starts only the stdlib `pixel` server. The third-party `mobile_mcp` server (npm package `@mobilenext/mobile-mcp`) runs with your user privileges and ADB access to the phone, so it is not started by default.
+
+To use it, copy the `mobile_mcp` entry from [`mcp_config.mobile-mcp.example.json`](mcp_config.mobile-mcp.example.json) into your host's own MCP server configuration (not into the installed plugin copy, which `install.py` overwrites), replacing `npx` and `${HOME}` with your real paths. Keep the exact version pin: `npx -y` with an exact version does not query the registry for a newer release on every start. To upgrade, review the new release, then bump the version in both the example file and the repository's root `package.json` (Dependabot proposes these bumps; `tests/test_install.py` checks they match).
+
+Do not run `mobile_mcp` at the same time as another `UiAutomation` client (see the Zero-Collision Rule in `rules/AGENTS.md`).
+
 ## 3-Tier Execution Architecture
 1. **Tier 0 — Deterministic Zero-UI (10–80 ms):** Authenticated Tasker HTTP (`:1821`), Termux OpenSSH (`:8022`) + Termux:API, and pinned Platform-Tools `adb` / `adb.exe` with cross-platform `adb mdns services` wireless discovery.
 2. **Tier 1 — Fast Structured Accessibility Tree (50–150 ms):** Mobilerun Portal HTTP (`:8080`) / ContentProvider with fallback to Google `android-cli` (`android layout --no-idle`) and guaranteed valid-JSON node truncation.
