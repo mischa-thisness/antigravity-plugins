@@ -27,7 +27,7 @@ Use the `cortex-memory_vault` MCP tools to give Antigravity permanent, compoundi
 4. **Manage Standing Intents ("Dots")**:
    - Call `intent_manage` (`list`, `create`, `update_status`, `touch_checked`) for multi-day responsibilities and background monitoring goals.
 5. **Cross-Machine Cortex Sync**:
-   - Call `cortex_sync` to bidirectionally merge `memories`, `entities`, `relations`, `artifacts`, `standing_intents`, and `SOUL.md` / `USER.md` / `HEARTBEAT.md` with configured mesh peers. All writes also trigger a background sync automatically.
+   - Call `cortex_sync` to bidirectionally merge `memories`, `entities`, `relations`, `artifacts` and `standing_intents` with configured mesh peers. All writes also trigger a background sync automatically. A peer's copies of `SOUL.md` / `USER.md` / `HEARTBEAT.md` are staged for the user to accept with `cortex_sync.py --accept-docs`, and rows written by a peer or the Grok bridge stay out of the `SessionStart` snapshot until the user adopts them (`cortex_sync.py --review`).
    - Use `/wrap` at the end of a session to distill durable notes, index new Markdown artifacts, and sync immediately before archiving.
 6. **Interactive Control Center**:
    - Call `open_cortex_hub` when the user wants a visual UI to browse or filter Reports & Audits, Knowledge Graph edges, Semantic Vault memories, standing intents, or `SOUL.md` / `USER.md` / `HEARTBEAT.md`.
