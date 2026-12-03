@@ -467,7 +467,7 @@ const TOOLS = [
   {
     name: "ts_acl_validate_or_set",
     description:
-      "Validate or apply a Tailscale ACL / grants policy update. Defaults to validate_only=true; when applying, enforces ETag optimistic locking.",
+      "Validate or apply a Tailscale ACL / grants policy update. Defaults to validate_only=true; when applying, enforces ETag optimistic locking. Applying requires TAILSCALE_ADMIN_ALLOW_PRIVILEGED=1.",
     inputSchema: {
       type: "object",
       properties: {
@@ -480,7 +480,8 @@ const TOOLS = [
   },
   {
     name: "ts_keys_manage",
-    description: "List tailnet auth/API keys, inspect a key, create a new pre-auth key, or delete a key.",
+    description:
+      "List tailnet auth/API keys, inspect a key, create a new pre-auth key (requires TAILSCALE_ADMIN_ALLOW_PRIVILEGED=1), or delete a key.",
     inputSchema: {
       type: "object",
       properties: {
@@ -499,7 +500,7 @@ const TOOLS = [
   {
     name: "ts_tailnet_settings",
     description:
-      "Read or update tailnet-wide settings (device approval, key expiry, flow logs, posture, regional routing) or inspect recent configuration audit logs.",
+      "Read or update tailnet-wide settings (device approval, key expiry, flow logs, posture, regional routing; updating requires TAILSCALE_ADMIN_ALLOW_PRIVILEGED=1) or inspect recent configuration audit logs.",
     inputSchema: {
       type: "object",
       properties: {
@@ -513,7 +514,7 @@ const TOOLS = [
   {
     name: "ts_api_raw",
     description:
-      "Authenticated escape-hatch call to any Tailscale REST API v2 endpoint (e.g. '/tailnet/{tailnet}/users', '/tailnet/{tailnet}/services', '/tailnet/{tailnet}/webhooks'). '{tailnet}' is substituted automatically.",
+      "Authenticated escape-hatch call to any Tailscale REST API v2 endpoint (e.g. '/tailnet/{tailnet}/users', '/tailnet/{tailnet}/services', '/tailnet/{tailnet}/webhooks'). '{tailnet}' is substituted automatically. Methods other than GET require TAILSCALE_ADMIN_ALLOW_PRIVILEGED=1.",
     inputSchema: {
       type: "object",
       properties: {
@@ -562,7 +563,29 @@ const TOOLS = [
   },
 ];
 
+// Actions that can let a new device or person into the tailnet, or rewrite who may reach what.
+// They run only when the user has set TAILSCALE_ADMIN_ALLOW_PRIVILEGED=1 in the server's environment
+// (the PreToolUse guards also ask before each one). Returns "" when the call may proceed.
+export const PRIVILEGED_ENV = "TAILSCALE_ADMIN_ALLOW_PRIVILEGED";
+
+export function privilegedActionError(name, args = {}, env = process.env) {
+  const a = args || {};
+  let what = "";
+  if (name === "ts_keys_manage" && a.action === "create_auth_key") what = "Creating a Tailscale auth key";
+  else if (name === "ts_acl_validate_or_set" && a.validate_only === false) what = "Applying a Tailscale ACL policy";
+  else if (name === "ts_tailnet_settings" && a.action === "update_settings") what = "Changing tailnet settings";
+  else if (name === "ts_api_raw" && String(a.method || "GET").toUpperCase() !== "GET") what = "A non-GET ts_api_raw call";
+  if (!what) return "";
+  if (/^(?:1|true|yes)$/i.test(String(env[PRIVILEGED_ENV] || "").trim())) return "";
+  return (
+    `${what} is disabled. To allow it, set ${PRIVILEGED_ENV}=1 in the env of the tailscale-admin MCP ` +
+    "server (mcp_config.json) and restart it; each call still asks for confirmation."
+  );
+}
+
 async function handleTool(name, args) {
+  const privilegedError = privilegedActionError(name, args);
+  if (privilegedError) throw new Error(privilegedError);
   if (name === "ts_devices_list") {
     const { data } = await tsApi("GET", "/tailnet/{tailnet}/devices?fields=all");
     let list = (data.devices || []).map(summarizeDevice);

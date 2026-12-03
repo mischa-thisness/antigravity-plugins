@@ -11,6 +11,8 @@ import {
   scrubSensitivePrefs,
   validateCliTarget,
   validateCliFiles,
+  privilegedActionError,
+  PRIVILEGED_ENV,
 } from "../../plugins/tailscale-admin/scripts/tailscale_mcp.mjs";
 
 const TAILNET = "example.com";
@@ -112,5 +114,31 @@ test("validateCliFiles rejects empty names and option-looking paths", () => {
   assert.deepEqual(validateCliFiles([" a.txt ", "dir/b.bin"]), ["a.txt", "dir/b.bin"]);
   for (const bad of [[""], ["-rf"], ["--targets"], ["ok.txt", "bad\nname"], [null]]) {
     assert.throws(() => validateCliFiles(bad), Error, `accepted ${JSON.stringify(bad)}`);
+  }
+});
+
+test("privileged tailnet actions need TAILSCALE_ADMIN_ALLOW_PRIVILEGED", () => {
+  const gated = [
+    ["ts_keys_manage", { action: "create_auth_key" }],
+    ["ts_acl_validate_or_set", { policy: "{}", validate_only: false }],
+    ["ts_tailnet_settings", { action: "update_settings", patch: {} }],
+    ["ts_api_raw", { method: "post", path: "/tailnet/{tailnet}/keys" }],
+    ["ts_api_raw", { method: "DELETE", path: "/device/n1" }],
+  ];
+  for (const [name, args] of gated) {
+    assert.match(privilegedActionError(name, args, {}), new RegExp(PRIVILEGED_ENV), `${name} ungated`);
+    assert.match(privilegedActionError(name, args, { [PRIVILEGED_ENV]: "0" }), new RegExp(PRIVILEGED_ENV));
+    assert.equal(privilegedActionError(name, args, { [PRIVILEGED_ENV]: "1" }), "");
+  }
+  const open = [
+    ["ts_keys_manage", { action: "list" }],
+    ["ts_keys_manage", { action: "delete", key_id: "k1" }],
+    ["ts_acl_validate_or_set", { policy: "{}" }],
+    ["ts_tailnet_settings", { action: "get_settings" }],
+    ["ts_api_raw", { path: "/tailnet/{tailnet}/devices" }],
+    ["ts_devices_list", {}],
+  ];
+  for (const [name, args] of open) {
+    assert.equal(privilegedActionError(name, args, {}), "", `${name} should not be gated`);
   }
 });
