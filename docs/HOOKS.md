@@ -52,7 +52,8 @@ All four guards are thin wrappers around one rules engine, `shared/guard_rules.p
 
 - `self` protects the guards themselves: edits to `safety_guard.py`, `guard_rules.py`, `beeper_guard.py`,
   the circuit breakers, any `hooks.json`, `~/.gemini/config/config.json`, `mcp_config.json` or the installed
-  plugins directory, and `install.py uninstall`, all ask the user first.
+  plugins directory, and `install.py uninstall`, all ask the user first. So do `agy-bridge webhook-set`
+  (which adds a webhook host to the allowlist) and edits to `antigravity-bridge/webhooks.json`.
 - `mcp` covers MCP tools that execute commands, write files or change remote state. `peer_exec`,
   `pixel_adb_shell` and `pixel_termux_exec` have their `command` checked exactly like a shell command (a
   `peer_exec` to the local machine is a local shell); `peer_write_file` has its `path` checked like a file
@@ -101,7 +102,11 @@ engine's `extract_tool_call`:
 
 `args` may also be a JSON string holding the object. A bare `{"command": "..."}` is read as a
 `run_command` call. Shell commands are read from `CommandLine`, `command` or `command_line`; file paths
-from `Path`, `TargetFile`, `path`, `target_file` or `file_path`.
+from `Path`, `TargetFile`, `path`, `target_file` or `file_path`. When a call carries several of these keys,
+every one is checked and the strongest decision wins, so a harmless decoy key cannot hide the one the tool
+runs. A working directory in `Cwd`, `cwd`, `WorkingDirectory` or `working_directory`, or a `cd` /
+`Set-Location` / `pushd` earlier in the same command, that is a protected root makes `.` and `*`
+protected targets too (`cd ~ && rm -rf .`).
 
 **Fail closed.** A guard never answers `allow` for something it could not check. An empty or non-JSON
 payload, a payload that is not an object or names no tool, a `toolCall`/`args` that is not an object,

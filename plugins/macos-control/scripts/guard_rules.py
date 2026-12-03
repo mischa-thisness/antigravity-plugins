@@ -45,6 +45,7 @@ FILE_EDIT_TOOLS = frozenset(
 )
 COMMAND_KEYS = ("CommandLine", "command", "command_line")
 PATH_KEYS = ("Path", "TargetFile", "path", "target_file", "file_path")
+CWD_KEYS = ("Cwd", "cwd", "WorkingDirectory", "working_directory")
 
 Decision = Tuple[str, Optional[str]]
 
@@ -93,7 +94,8 @@ _PROTECTED_TARGETS = [
     r"[\\/]+(?:Users|home)(?:[\\/]+[^\\/\s]+)?" + _TAIL,
     r"[\\/]+(?:Applications|System|Library|bin|boot|dev|etc|lib|lib64|opt|private|root|sbin|srv|usr|var|Volumes)"
     + _TAIL,
-    r"(?:~|\$HOME|\$\{HOME\})" + _TAIL,
+    # ~, ~user, $HOME, ${HOME}, ${HOME:?}, ${HOME:-x}, and the same for $USERPROFILE (Git Bash).
+    r"(?:~[a-z0-9_.-]*|\$(?:HOME|USERPROFILE)|\$\{(?:HOME|USERPROFILE)(?::?[-=?+][^}]*)?\})" + _TAIL,
     r"[a-z]:" + _TAIL,
     r"[a-z]:[\\/]+(?:Windows(?:[\\/]+(?:System32|SysWOW64))?|Users(?:[\\/]+[^\\/\s]+)?|Program Files(?: \(x86\))?"
     r"|ProgramData|Recovery|Boot|System Volume Information)" + _TAIL,
@@ -102,12 +104,24 @@ _PROTECTED_TARGETS = [
     r"%(?:USERPROFILE|SystemRoot|WINDIR|HOMEDRIVE|SystemDrive|ProgramFiles|ProgramData|ALLUSERSPROFILE|HOMEPATH)%"
     + _TAIL,
     r"(?:/mnt)?/[a-z]" + _TAIL,  # Git Bash / WSL drive roots: /c, /mnt/c
+    r"(?:/mnt)?/[a-z]/+(?:Windows(?:/+(?:System32|SysWOW64))?|Users(?:/+[^/\s]+)?|Program Files(?: \(x86\))?|ProgramData)"
+    + _TAIL,
 ] + [h + _TAIL for h in _home_patterns()]
 PROTECTED_TARGET_RE = re.compile(r"(?:" + "|".join(_PROTECTED_TARGETS) + r")", re.IGNORECASE)
 
 
 def is_protected_target(token: str) -> bool:
     return bool(PROTECTED_TARGET_RE.fullmatch(_unquote(token)))
+
+
+# The current directory and its contents (`.`, `./`, `*`, `./*`, `.*`): protected when the clause runs
+# in a protected directory (after `cd ~`, or with a tool-call Cwd of `/`, `~` or `C:\`).
+_HERE_RE = re.compile(r"(?:\.[\\/]*|\.?[\\/]*\*|\.\*)")
+_CD_VERBS = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location"})
+
+
+def _is_target(token: str, here_protected: bool) -> bool:
+    return is_protected_target(token) or (here_protected and bool(_HERE_RE.fullmatch(_unquote(token))))
 
 
 # --------------------------------------------------------------------------------------------
@@ -291,6 +305,16 @@ RULES: Tuple[Rule, ...] = (
         "Changing Antigravity's plugin configuration or installed plugins requires explicit human confirmation.",
     ),
     Rule(
+        "webhook-host-approve", "command", "self", ASK,
+        _rx(r"\bagy[-_]bridge(?:\.py)?\b[^\n;&|]*\bwebhook-set\b"),
+        "Adding a webhook destination host to the allowlist requires explicit human confirmation.",
+    ),
+    Rule(
+        "webhook-config-path", "path", "self", ASK,
+        _rx(r"antigravity-bridge[\\/]+webhooks\.json$"),
+        "Changing the webhook routines or their host allowlist requires explicit human confirmation.",
+    ),
+    Rule(
         "plugin-uninstall-shell", "command", "self", ASK,
         _rx(r"\binstall\.py\b[^\n;&|]*\buninstall\b"),
         "Uninstalling plugins (which can remove safety hooks) requires explicit human confirmation.",
@@ -325,7 +349,7 @@ RULES: Tuple[Rule, ...] = (
         "mcp-plugins-uninstall", "tool", "mcp", ASK,
         _rx(r"(?:^|[:_])plugins_uninstall$"),
         "Uninstalling plugins (which can remove safety hooks) requires explicit human confirmation.",
-        when=(("dry_run", r"false|0|no", "false"),),
+        when=(("dry_run", r"(?!true$).*", "false"),),  # the manager uses bool(): only true is a dry run
     ),
     Rule(
         "mcp-sms-send", "tool", "mcp", ASK,
@@ -435,7 +459,7 @@ RULES: Tuple[Rule, ...] = (
 # --------------------------------------------------------------------------------------------
 
 _SPLIT_RE = re.compile(r"(&&|\|\||;|\r?\n|\||&|`|\$\(|\(|\))")
-_TOKEN_RE = re.compile(r"\"[^\"]*\"?|'[^']*'?|\S+")
+_TOKEN_RE = re.compile(r"(?:\"[^\"]*\"?|'[^']*'?|[^\s\"'])+")  # a shell word: "r""m" is one token
 _IFS_RE = re.compile(r"\$\{IFS\}|\$IFS\b")
 _DELETE_VERBS = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
 _CMD_DELETE_VERBS = frozenset({"rmdir", "rd", "del", "erase"})
@@ -673,7 +697,11 @@ def _delete_targets(verb: str, args: Sequence[str]) -> Tuple[bool, List[str]]:
     return recursive, targets
 
 
-def _segment_findings(segment: str, prev: str, sep: str, scopes: Sequence[str], depth: int) -> List[Decision]:
+def _segment_findings(
+    segment: str, prev: str, sep: str, scopes: Sequence[str], depth: int, here: bool = False
+) -> List[Decision]:
+    """Findings for one clause. here=True: the clause runs in a protected directory, so `.` and `*`
+    count as protected targets."""
     out: List[Decision] = []
     verb, toks = _command_word(segment)
     args = [t.text for t in toks]
@@ -690,13 +718,13 @@ def _segment_findings(segment: str, prev: str, sep: str, scopes: Sequence[str], 
         elif depth >= _MAX_DEPTH:
             out.append((ASK, "A command nested this deeply cannot be inspected; it requires explicit human confirmation."))
         else:
-            out.append(evaluate_command(inner, scopes, depth + 1))
+            out.append(evaluate_command(inner, scopes, depth + 1, cwd_protected=here))
     if verb in _DELETE_VERBS:
         recursive, targets = _delete_targets(verb, args)
         # `ls ~ | xargs rm -rf`, `Get-ChildItem C:\ | Remove-Item -Recurse`: targets come down the pipe.
         if recursive and (
-            any(is_protected_target(t) for t in targets)
-            or (not targets and any(is_protected_target(a) for a in prev_args))
+            any(_is_target(t, here) for t in targets)
+            or (not targets and any(_is_target(a, here) for a in prev_args))
         ):
             out.append((DENY, "Blocked catastrophic recursive deletion of a root, system or home directory."))
     elif verb == "find":
@@ -710,11 +738,11 @@ def _segment_findings(segment: str, prev: str, sep: str, scopes: Sequence[str], 
             a in ("-exec", "-execdir", "-ok") and i + 1 < len(low) and _verb_names(low[i + 1])[0] in _DELETE_VERBS
             for i, a in enumerate(low)
         )
-        if deletes and any(is_protected_target(s) for s in starts):
+        if deletes and (any(_is_target(s, here) for s in starts) or (here and not starts)):
             out.append((DENY, "Blocked find -delete over a root, system or home directory."))
     elif verb == "rsync":
         plain = [a for a in args if not a.startswith("-")]
-        if any(a.startswith("--delete") for a in args) and plain and is_protected_target(plain[-1]):
+        if any(a.startswith("--delete") for a in args) and plain and _is_target(plain[-1], here):
             out.append((DENY, "Blocked rsync --delete into a root, system or home directory."))
     elif verb in ("format", "format.com"):
         if any(re.fullmatch(r"[a-z]:\\?", _unquote(a), re.IGNORECASE) for a in args):
@@ -763,7 +791,21 @@ def _match_rules(kind: str, text: str, scopes: Iterable[str]) -> List[Decision]:
     ]
 
 
-def evaluate_command(cmd: str, scopes: Iterable[str], _depth: int = 0) -> Decision:
+def _cd_target(segment: str) -> Optional[str]:
+    """The directory a cd / Set-Location / pushd clause changes to ("~" for a bare cd), else None."""
+    verb, toks = _command_word(segment)
+    if verb not in _CD_VERBS:
+        return None
+    for tok in toks:
+        text = _unquote(tok.text)
+        if text.startswith("-") and len(text) > 1 or text.lower() == "/d":
+            continue  # cd -P, Set-Location -Path, cmd's cd /d
+        return text
+    return "~"
+
+
+def evaluate_command(cmd: str, scopes: Iterable[str], _depth: int = 0, cwd_protected: bool = False) -> Decision:
+    """cwd_protected: the command starts in a protected directory (root, a home or system folder)."""
     scopes = tuple(scopes)
     if not isinstance(cmd, str) or not cmd.strip():
         return (ALLOW, None)
@@ -772,9 +814,13 @@ def evaluate_command(cmd: str, scopes: Iterable[str], _depth: int = 0) -> Decisi
     if "any" in scopes:
         for quoted in (True, False):
             clauses = _split(cmd, quoted)
+            here = cwd_protected
             for idx, (segment, sep) in enumerate(clauses):
                 prev = clauses[idx - 1][0] if idx else ""
-                findings.extend(_segment_findings(segment, prev, sep, scopes, _depth))
+                findings.extend(_segment_findings(segment, prev, sep, scopes, _depth, here))
+                target = _cd_target(segment)
+                if target is not None:
+                    here = is_protected_target(target)
         if _OSASCRIPT_POWER_RE.search(cmd):
             findings.append((ASK, _POWER_REASON))
     findings.extend(_match_rules("command", cmd, scopes))
@@ -793,6 +839,21 @@ def _first_str(args: Dict[str, Any], keys: Sequence[str]) -> str:
         if isinstance(val, str) and val:
             return val
     return ""
+
+
+def _all_strs(args: Dict[str, Any], keys: Sequence[str]) -> List[str]:
+    """Every non-empty string under any of `keys`. All are checked, not just the first: a call carrying
+    a harmless `CommandLine` next to the `command` the tool actually runs must not pass on the first."""
+    return [args[k] for k in keys if isinstance(args.get(k), str) and args[k]]
+
+
+def _check_commands(args: Dict[str, Any], keys: Sequence[str], scopes: Sequence[str]) -> Decision:
+    here = any(is_protected_target(c) for c in _all_strs(args, CWD_KEYS))
+    return _strongest(evaluate_command(c, scopes, cwd_protected=here) for c in _all_strs(args, keys))
+
+
+def _check_paths(args: Dict[str, Any], keys: Sequence[str], scopes: Sequence[str]) -> Decision:
+    return _strongest(evaluate_path(p, scopes) for p in _all_strs(args, keys))
 
 
 def _as_args(val: Any) -> Optional[Dict[str, Any]]:
@@ -845,9 +906,9 @@ def evaluate_mcp(label: str, args: Optional[Dict[str, Any]], scopes: Sequence[st
         elif not _when_matches(rule, args):
             continue
         elif rule.decision == INSPECT_COMMAND:
-            findings.append(evaluate_command(_first_str(args, rule.inspect), scopes))
+            findings.append(_check_commands(args, rule.inspect, scopes))
         elif rule.decision == INSPECT_PATH:
-            findings.append(evaluate_path(_first_str(args, rule.inspect), scopes))
+            findings.append(_check_paths(args, rule.inspect, scopes))
         else:
             findings.append((rule.decision, rule.reason))
     return _strongest(findings)
@@ -858,9 +919,9 @@ def evaluate_tool_call(name: str, args: Dict[str, Any], scopes: Iterable[str]) -
     scopes = tuple(scopes)
     args = args if isinstance(args, dict) else {}
     if name in SHELL_TOOLS:
-        return evaluate_command(_first_str(args, COMMAND_KEYS), scopes)
+        return _check_commands(args, COMMAND_KEYS, scopes)
     if name in FILE_EDIT_TOOLS:
-        return evaluate_path(_first_str(args, PATH_KEYS), scopes)
+        return _check_paths(args, PATH_KEYS, scopes)
     target = mcp_target(name, args)
     if target is not None:
         return evaluate_mcp(target[0], target[1], scopes)
