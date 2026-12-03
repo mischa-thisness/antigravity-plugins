@@ -17,7 +17,7 @@ Real-time Google Colab and Google Cloud (`gcloud`) live telemetry dashboard, pro
 - **Combined Compute Treasury**: Live Google Colab Compute Unit balance (`colab usage`) combined with GCloud credits (manual ledger, recurring monthly auto-accrual with 12-month stacking/expiry, BigQuery Cloud Billing Export live auto-sync, or Cloud Billing Console verified snapshots) and per-GPU/TPU runway hours.
 - **Active Colab Runtimes & Run Progress**: Resolves isolated Colab endpoints back to session names and parses live progress for notebooks (`Executing cell X/Y`), chunked transfers, batch passes, Cycles/GPU renders, and `lake build` (`[X/N] Built ...`) logs across local and Peer Mesh hosts.
 - **GCloud Fleet Monitoring**: Streams active Compute Engine Standard/Spot VMs with estimated `$/hr` burn, Cloud Run Jobs, and open billing accounts via `gcloud`.
-- **Safe Remote Controls**: ANSI-stripped, secret-redacted live log tails (`cloud_run_log`) and confirmed Colab session teardown (`cloud_stop_session`).
+- **Safe Remote Controls**: ANSI-stripped, secret-redacted live log tails (`cloud_run_log`; only `.log`/`.jsonl`/`.txt`/`.md` files whose real path lies under `~/.config/colab-cli`, `~/.config/colab-cloud-hub`, `~/workspace`, `~/repos` or the watched project roots (`COLAB_HUB_SCAN_DIRS`, `~/Projects`, `~/Documents`, `watch_dirs`); symlinks are refused) and confirmed Colab session teardown (`cloud_stop_session`).
 
 ## Polling Cost
 - **Panel**: auto-refresh defaults to 30 s (10 s / 30 s / 60 s / Paused). Only one refresh runs at a time, polling stops while the panel is hidden, and the interval doubles after each failed refresh (up to 5 minutes) until one succeeds.

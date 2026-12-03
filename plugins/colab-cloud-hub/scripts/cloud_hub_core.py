@@ -2604,48 +2604,89 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
 # Safe Interactive Controls: Log Tail Viewer & Stop Colab Session
 # ---------------------------------------------------------------------------
 
-def _is_safe_log_path(path_str: str) -> bool:
-    if not path_str:
+_LOG_EXTENSIONS = (".log", ".jsonl", ".txt", ".md")
+_LOG_FORBIDDEN_WORDS = ("token", "secret", "credential", ".ssh", "id_ed25519", "password")
+
+
+def _log_path_shape_ok(path_str: str) -> bool:
+    """Checks that need no filesystem (also applied to paths on a peer): log extension, no traversal, no secret words."""
+    if not path_str or "\x00" in path_str:
         return False
     low = path_str.replace("\\", "/").lower()
-    if "/../" in low or low.startswith("../") or low.endswith("/.."):
+    if "/../" in low or low.startswith("../") or low.endswith("/..") or low == "..":
         return False
-    allowed_ext = low.endswith((".log", ".jsonl", ".txt", ".md"))
-    markers = [
-        "/.config/colab-cli/",
-        "/.config/colab-cloud-hub/",
-        "/projects/",
-        "/documents/",
-        "/workspace/",
-        "/repos/",
-    ]
-    env_dirs = os.environ.get("COLAB_HUB_SCAN_DIRS", "").strip()
-    if env_dirs:
-        for part in env_dirs.split(os.pathsep):
-            p = os.path.expanduser(part.strip()).replace("\\", "/").rstrip("/").lower()
-            if p:
-                markers.append(p + "/")
+    if not low.endswith(_LOG_EXTENSIONS):
+        return False
+    return not any(bad in low for bad in _LOG_FORBIDDEN_WORDS)
+
+
+def _log_roots() -> List[Path]:
+    """Directories cloud_run_log may read from on this machine, symlinks resolved: the Colab CLI and hub config
+    dirs, ~/workspace, ~/repos, and the watched project roots (COLAB_HUB_SCAN_DIRS, ~/Projects, ~/Documents,
+    watch_dirs in the credits config)."""
     try:
-        for wd in (load_credits_config().get("watch_dirs") or []):
-            p = os.path.expanduser(str(wd).strip()).replace("\\", "/").rstrip("/").lower()
-            if p:
-                markers.append(p + "/")
+        cfg = load_credits_config()
     except Exception:
-        pass
-    allowed_dir = any(marker in low for marker in markers)
-    forbidden = any(bad in low for bad in ("token", "secret", "credential", ".ssh", "id_ed25519", "password"))
-    return allowed_ext and allowed_dir and not forbidden
+        cfg = {}
+    roots: List[Path] = []
+    for cand in [COLAB_CLI_DIR, HUB_CONFIG_DIR, HOME / "workspace", HOME / "repos", *_watched_project_roots(cfg)]:
+        try:
+            if cand.is_dir():
+                real = Path(os.path.realpath(cand))
+                if real not in roots:
+                    roots.append(real)
+        except OSError:
+            continue
+    return roots
+
+
+def _path_within(path: Path, root: Path) -> bool:
+    p, r = os.path.normcase(str(path)), os.path.normcase(str(root))
+    try:
+        return os.path.commonpath([p, r]) == r
+    except ValueError:  # different drives on Windows
+        return False
+
+
+def resolve_safe_log_path(path_str: str) -> Optional[Path]:
+    """The real path of a readable log file under one of _log_roots(), or None.
+
+    The path must be absolute and must not be a symlink itself; after resolving every symlink in its parent
+    directories it must still lie inside a root and still look like a log file.
+    """
+    if not _log_path_shape_ok(path_str):
+        return None
+    p = Path(os.path.expanduser(path_str))
+    if not p.is_absolute():
+        return None
+    try:
+        if p.is_symlink():
+            return None
+        real = Path(os.path.realpath(p))
+    except OSError:
+        return None
+    if not _log_path_shape_ok(str(real)):
+        return None
+    if not any(_path_within(real, root) for root in _log_roots()):
+        return None
+    return real
+
+
+def _is_safe_log_path(path_str: str) -> bool:
+    return resolve_safe_log_path(path_str) is not None
 
 
 def get_run_log(host: str, path_str: str, lines: int = 120) -> Dict[str, Any]:
     lines = max(10, min(400, int(lines or 120)))
-    if not _is_safe_log_path(path_str):
+    local_name = self_host()
+    is_local = not host or host.lower() == local_name.lower()
+    # A peer's path is checked against that peer's own roots when it runs --read-log; here only its shape.
+    if not (_is_safe_log_path(path_str) if is_local else _log_path_shape_ok(path_str)):
         return {"ok": False, "error": "Log path is outside allowed project/colab log directories."}
 
-    local_name = self_host()
-    if not host or host.lower() == local_name.lower():
-        p = Path(path_str)
-        if not p.is_file():
+    if is_local:
+        p = resolve_safe_log_path(path_str)
+        if p is None or not p.is_file():
             return {"ok": False, "error": f"Log file not found: {path_str}"}
         raw = _read_tail_bytes(p, max_bytes=160_000)
         clean = [redact(strip_ansi(ln)) for ln in raw.splitlines()[-lines:]]
