@@ -15,6 +15,7 @@ Optional platform CLI enhancers (used seamlessly when installed, never required)
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -182,6 +183,76 @@ def _split_host_port(target: str) -> Tuple[str, int]:
     return t, SONOS_UPNP_PORT
 
 
+# Where SOAP requests may go: speakers you configured (beam_ip, SONOS_IP, SONOS_DIRECT_IP, SONOS_ALLOWED_HOSTS,
+# host names allowed only this way) or an IP literal in a private, link-local, loopback or Tailscale (100.64/10)
+# range on the UPnP port. Anything else (public hosts, other ports) is refused, so the tool cannot be pointed at
+# arbitrary HTTP services.
+_LOCAL_NETS = tuple(
+    ipaddress.ip_network(n)
+    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "100.64.0.0/10",
+              "fc00::/7", "fe80::/10", "::1/128")
+)
+
+
+def _configured_targets() -> List[str]:
+    out: List[str] = []
+    try:
+        cfg_ip = str(load_beam_cfg().get("beam_ip") or "").strip()
+    except Exception:
+        cfg_ip = ""
+    extra = [h.strip() for h in os.environ.get("SONOS_ALLOWED_HOSTS", "").split(",")]
+    for t in [cfg_ip, os.environ.get("SONOS_IP", "").strip(), os.environ.get("SONOS_DIRECT_IP", "").strip(), *extra]:
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def _is_local_ip(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return any(ip.version == net.version and ip in net for net in _LOCAL_NETS)
+
+
+def sonos_target_error(target: str) -> str:
+    """Why `target` may not receive Sonos SOAP requests, or "" when it may."""
+    host, port = _split_host_port(target)
+    if not host:
+        return "empty speaker address"
+    for conf in _configured_targets():
+        c_host, c_port = _split_host_port(conf)
+        if c_host.lower() == host.lower() and (port == c_port or port in (SONOS_UPNP_PORT, 1400)):
+            return ""
+    if not _is_local_ip(host):
+        return (
+            f"{host} is not a private-network IP or a configured speaker. Add it to SONOS_ALLOWED_HOSTS "
+            "(comma-separated) or set beam_ip in ~/.config/sonos-beam/config.json."
+        )
+    if port not in (SONOS_UPNP_PORT, 1400):
+        return f"port {port} is not the Sonos UPnP port ({SONOS_UPNP_PORT})"
+    return ""
+
+
+def verify_sonos_device(ip: str, timeout: float = 1.5) -> Optional[str]:
+    """Fetch the UPnP device description and return its Sonos UDN (uuid:RINCON_...), or None if it is not one."""
+    if sonos_target_error(ip):
+        return None
+    host, port = _split_host_port(ip)
+    url = f"http://{host}:{port}/xml/device_description.xml"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as resp:
+            body = resp.read(256 * 1024)
+        root = ET.fromstring(body)
+    except Exception:
+        return None
+    manufacturer = _find_child_text(root, "manufacturer")
+    udn = _find_child_text(root, "UDN")
+    if "sonos" not in manufacturer.lower() or not re.fullmatch(r"uuid:RINCON_[0-9A-Fa-f]{12,}", udn):
+        return None
+    return udn
+
+
 def _tcp_reachable(target: str, timeout: float = 0.45) -> bool:
     host, port = _split_host_port(target)
     try:
@@ -191,8 +262,12 @@ def _tcp_reachable(target: str, timeout: float = 0.45) -> bool:
         return False
 
 
-def ssdp_discover_sonos(timeout: float = 1.8) -> List[str]:
-    """Pure-stdlib SSDP M-SEARCH multicast discovery for Sonos ZonePlayers."""
+def ssdp_discover_sonos(timeout: float = 1.8, verify: bool = True) -> List[str]:
+    """Pure-stdlib SSDP M-SEARCH multicast discovery for Sonos ZonePlayers.
+
+    Any LAN device can answer an M-SEARCH, so a responder only counts when it is on a private address and its
+    UPnP device description identifies a Sonos player (manufacturer Sonos, RINCON UDN).
+    """
     msg = (
         "M-SEARCH * HTTP/1.1\r\n"
         "HOST: 239.255.255.250:1900\r\n"
@@ -222,6 +297,8 @@ def ssdp_discover_sonos(timeout: float = 1.8) -> List[str]:
         pass
     finally:
         sock.close()
+    if verify:
+        found = [ip for ip in found if verify_sonos_device(ip)]
     return found
 
 
@@ -275,6 +352,9 @@ class SonosUPnPClient:
     CD_SVC = "urn:schemas-upnp-org:service:ContentDirectory:1"
 
     def __init__(self, target: str, timeout: float = 5.0) -> None:
+        err = sonos_target_error(target)
+        if err:
+            raise ValueError(f"Refusing Sonos target {target!r}: {err}")
         self.host, self.port = _split_host_port(target)
         self.target = f"{self.host}:{self.port}" if self.port != 1400 else self.host
         self.base_url = f"http://{self.host}:{self.port}"

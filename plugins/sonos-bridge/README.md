@@ -18,6 +18,7 @@ Zero-cloud local Sonos MCP bridge with 100% native Windows, macOS, and Linux par
    - `SONOS_ROOM`: Default room name filter.
    - `SONOS_UPNP_PORT`: UPnP port (default `1400`).
    - `SONOS_CLI_BIN`: Optional path to an external Sonos helper CLI for host audio switching, TTS, or chime actions.
+   - `SONOS_ALLOWED_HOSTS`: Optional comma-separated speaker host names or IPs outside the private ranges. SOAP requests only go to configured speakers (`beam_ip`, `SONOS_IP`, `SONOS_DIRECT_IP`, this list) or to private, link-local, loopback or Tailscale (`100.64.0.0/10`) IPs on the UPnP port; anything else is refused.
 
 ## Native UPnP/SOAP Services
 - **RenderingControl:** Volume get/set/relative (`+5`/`-5`), smooth `RampToVolume`, Mute/Toggle, Bass, Treble, Loudness, Night Mode (`NightMode`), Speech Enhancement (`DialogLevel`), Dialog Sync (`AudioDelay`), Height (`HeightChannelLevel`), Sub (`SubEnable`/`SubGain`).
@@ -27,7 +28,7 @@ Zero-cloud local Sonos MCP bridge with 100% native Windows, macOS, and Linux par
 - **ContentDirectory:** Browse and launch Sonos Favorites (`FV:2`) and playback Queue (`Q:0`).
 
 ## Cross-Platform Discovery & Optional Enhancers
-- **Smart IP Resolution:** Explicit `ip` -> Room lookup via `ZoneGroupTopology` -> `~/.config/sonos-beam/config.json` -> `SONOS_DIRECT_IP` / `SONOS_IP` -> SSDP M-SEARCH multicast discovery.
+- **Smart IP Resolution:** Explicit `ip` -> Room lookup via `ZoneGroupTopology` -> `~/.config/sonos-beam/config.json` -> `SONOS_DIRECT_IP` / `SONOS_IP` -> SSDP M-SEARCH multicast discovery. An SSDP responder only counts after its UPnP device description (`/xml/device_description.xml`) shows a Sonos manufacturer and a RINCON UDN, so another LAN device cannot pose as a speaker by answering the search.
 - **Optional Platform Enhancers:** Optionally delegates OS audio-output switching (`tv`/`speakers`/`headphones`/`toggle`), TTS announcements, chimes, and saved scenes to `SONOS_CLI_BIN` (or `sonos-beam` on `PATH`) and `sonos` (`sonoscli`) when installed — seamlessly falling back to native UPnP/SOAP when absent.
 
 ## Tools
