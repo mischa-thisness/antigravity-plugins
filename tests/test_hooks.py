@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hermetic  # noqa: E402
 
+import install  # noqa: E402
+
 CORPUS_FILE = Path(__file__).resolve().parent / "hook_cases.json"
 DECISIONS = {"allow", "deny", "force_ask"}
 SHAPES = ("toolCall", "tool_input")
@@ -117,9 +119,12 @@ class HookCorpusTests(unittest.TestCase):
             for group in data.values():
                 for entry in group.get("PreToolUse", []) if isinstance(group, dict) else []:
                     for h in entry.get("hooks", []):
-                        script = h["command"].split("./", 1)[-1]
-                        rel = (hooks_file.parent / script).relative_to(hermetic.REPO_ROOT).as_posix()
+                        scripts = install.hook_script_paths(h["command"])
                         with self.subTest(hooks_file=str(hooks_file.relative_to(hermetic.REPO_ROOT))):
+                            self.assertEqual(len(scripts), 1, h["command"])
+                            self.assertTrue(scripts[0].startswith("${PLUGIN_ROOT}/"), scripts[0])
+                            script = scripts[0].replace("${PLUGIN_ROOT}/", "", 1)
+                            rel = (hooks_file.parent / script).relative_to(hermetic.REPO_ROOT).as_posix()
                             self.assertIn(rel, covered)
 
 
