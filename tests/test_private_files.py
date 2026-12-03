@@ -148,6 +148,17 @@ class PrivateFilesModes(unittest.TestCase):
         self.assertEqual(_mode(cdir), 0o700)
         self.assertEqual(_mode(cdir / "cortex.db"), 0o600)
 
+    def test_mirrored_reports_are_owner_only(self) -> None:
+        sys.path.insert(0, str(hermetic.PLUGINS_ROOT / "cortex-memory" / "scripts"))
+        try:
+            cortex_artifacts = _load(hermetic.PLUGINS_ROOT / "cortex-memory" / "scripts" / "cortex_artifacts.py", "cortex_artifacts_modes")
+        finally:
+            sys.path.pop(0)
+        dest = self.dir / "Antigravity-Reports" / "host" / "report.md"
+        cortex_artifacts.write_utf8_lf(dest, "line\r\n")
+        self.assertEqual(dest.read_bytes(), b"line\n")
+        self.assertEqual(_mode(dest), 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()

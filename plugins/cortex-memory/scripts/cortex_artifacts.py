@@ -34,7 +34,7 @@ if hasattr(sys.stderr, "reconfigure"):
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mesh_peer_policy import find_mesh_credential, mesh_credential_configured, require_mesh_peer_url  # noqa: E402
-from private_files import connect_private, private_dir  # noqa: E402
+from private_files import connect_private, private_dir, write_private_bytes  # noqa: E402
 
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 BRAIN_DIR = Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR", os.path.expanduser("~/.gemini/antigravity/brain")))
@@ -230,8 +230,8 @@ def canonical_sha256_file(path: Path) -> str:
 
 
 def write_utf8_lf(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(canonical_lf_text(text).encode("utf-8"))
+    # Mirrored reports land in ~/Documents: owner-only (0600) on POSIX like the rest of the personal data.
+    write_private_bytes(path, canonical_lf_text(text).encode("utf-8"))
 
 
 def ensure_artifacts_db(cortex_dir: Path = CORTEX_DIR) -> sqlite3.Connection:
@@ -557,7 +557,7 @@ def scan_local_brain(
                                     need_copy = False
                             if need_copy:
                                 st = md_file.stat()
-                                dest.write_bytes(canonical_lf_bytes(md_file.read_bytes()))
+                                write_private_bytes(dest, canonical_lf_bytes(md_file.read_bytes()))
                                 try:
                                     os.utime(dest, (st.st_atime, st.st_mtime))
                                 except Exception:
