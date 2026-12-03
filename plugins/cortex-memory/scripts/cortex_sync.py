@@ -15,6 +15,7 @@ import http.client
 import json
 import os
 import shlex
+import socket
 import sqlite3
 import ssl
 import sys
@@ -62,6 +63,72 @@ CREATE TABLE IF NOT EXISTS routines (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
+
+
+# Origin tagging. origin_host '' = written on this machine; otherwise the peer the row came from (a peer can
+# never claim to be this machine: merge_snapshot rewrites that to 'peer'). origin_actor '' or 'local' = the user
+# or a local tool; 'bridge' = the Grok bridge. Only rows written here by a local actor are loaded into the
+# SessionStart systemMessage (session_boot.py); everything else is data.
+ORIGIN_TABLES = ("memories", "standing_intents", "routines")
+BRIDGE_ORIGIN_TAG = "origin:grokbot-bridge"
+MAX_CLOCK_SKEW_S = 300  # incoming rows stamped further in the future than this never override local rows
+PENDING_DOCS_DIRNAME = "incoming"  # peer copies of SOUL/USER/HEARTBEAT wait here for --accept-docs
+
+
+def ensure_origin_columns(conn: sqlite3.Connection, tables: Tuple[str, ...] = ORIGIN_TABLES) -> None:
+    for table in tables:
+        if not _table_exists(conn, table):
+            continue
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        for col in ("origin_host", "origin_actor"):
+            if col in cols:
+                continue
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError as exc:  # another process added it first
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
+
+def local_self_name() -> str:
+    try:
+        if PEERS_FILE.exists():
+            s = (json.loads(PEERS_FILE.read_text(encoding="utf-8")).get("self") or "").strip()
+            if s:
+                return s
+    except Exception:
+        pass
+    return socket.gethostname().split(".")[0].strip() or "local"
+
+
+def _clean_label(val: Any, max_len: int = 64) -> str:
+    return "".join(ch for ch in str(val or "") if ch.isalnum() or ch in "._-")[:max_len]
+
+
+def _incoming_origin(row: Dict[str, Any], snapshot_self: str, local_self: str) -> Tuple[str, str]:
+    """(origin_host, origin_actor) to store for a row merged from a peer. Never '' / this machine."""
+    host = _clean_label(row.get("origin_host")) or _clean_label(snapshot_self)
+    if not host or host.lower() == local_self.lower():
+        host = "peer"
+    actor = _clean_label(row.get("origin_actor"), 16).lower() or "local"
+    if BRIDGE_ORIGIN_TAG in str(row.get("tags") or ""):
+        actor = "bridge"
+    return host, actor
+
+
+def _future_limit() -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=MAX_CLOCK_SKEW_S)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _is_future(val: Any, limit: str) -> bool:
+    return _norm_ts(val)[:19] > limit
+
+
+def _clamp_ts(val: Any, limit: str) -> Any:
+    """A timestamp no later than now: future stamps from a peer are replaced by the current time."""
+    if val and _is_future(val, limit):
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    return val
 
 
 def _ensure_standing_intents_updated_at(conn: sqlite3.Connection) -> None:
@@ -178,6 +245,7 @@ def ensure_db(cortex_dir: Path) -> sqlite3.Connection:
         """
     )
     _ensure_standing_intents_updated_at(conn)
+    ensure_origin_columns(conn)
     conn.commit()
     return conn
 
@@ -242,11 +310,12 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR, since: Optional[Dict[str, str
         mark = (since or {}).get(key)
         return _ts_minus(mark, overlap) if mark else None
 
+    self_name = local_self_name()
     conn = ensure_db(cortex_dir)
     try:
         all_mem_rows = conn.execute(
-            "SELECT id, category, title, content, tags, importance, pinned, superseded_by, created_at, updated_at "
-            "FROM memories ORDER BY id ASC"
+            "SELECT id, category, title, content, tags, importance, pinned, superseded_by, created_at, updated_at, "
+            "origin_host, origin_actor FROM memories ORDER BY id ASC"
         ).fetchall()
         id_to_key: Dict[int, str] = {r["id"]: _norm_key(r["title"]) for r in all_mem_rows}
 
@@ -270,6 +339,8 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR, since: Optional[Dict[str, str
                         "superseded_by": None,
                         "created_at": d["created_at"],
                         "updated_at": d["updated_at"],
+                        "origin_host": d["origin_host"] or self_name,
+                        "origin_actor": d["origin_actor"] or "local",
                     }
                 )
             else:
@@ -309,8 +380,8 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR, since: Optional[Dict[str, str
         intents = [
             dict(r)
             for r in conn.execute(
-                "SELECT title, directive, cadence_hint, status, priority, last_checked_at, created_at, updated_at "
-                "FROM standing_intents ORDER BY id ASC"
+                "SELECT title, directive, cadence_hint, status, priority, last_checked_at, created_at, updated_at, "
+                "origin_host, origin_actor FROM standing_intents ORDER BY id ASC"
             ).fetchall()
         ]
         routines: List[Dict[str, Any]] = []
@@ -319,7 +390,8 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR, since: Optional[Dict[str, str
                 dict(r)
                 for r in conn.execute(
                     "SELECT slug, title, description, parameters_json, steps_markdown, verification, "
-                    "schedule_hint, run_count, last_run_at, updated_at FROM routines ORDER BY slug ASC"
+                    "schedule_hint, run_count, last_run_at, updated_at, origin_host, origin_actor "
+                    "FROM routines ORDER BY slug ASC"
                 ).fetchall()
             ]
     finally:
@@ -338,6 +410,10 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR, since: Optional[Dict[str, str
                 "mtime": mtime,
                 "sha256": hashlib.sha256(txt.encode("utf-8")).hexdigest(),
             }
+
+    for row in intents + routines:
+        row["origin_host"] = row.get("origin_host") or self_name
+        row["origin_actor"] = row.get("origin_actor") or "local"
 
     if since is not None:
         b = bound("memories")
@@ -370,6 +446,7 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR, since: Optional[Dict[str, str
         "proto": SYNC_PROTO,
         "delta": since is not None,
         "exported_utc": exported.isoformat(),
+        "origin_self": self_name,
         # Marks the receiver hands back for the next delta: this exporter's clock at export time, the same
         # clock that stamps its own writes. Older peers ignore these keys.
         "high_water": {k: now_mark for k in SNAPSHOT_KEYS},
@@ -390,6 +467,14 @@ def snapshot_row_count(snap: Dict[str, Any]) -> int:
 
 def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
     conn = ensure_db(cortex_dir)
+    local_self = local_self_name()
+    snap_self = str(incoming.get("origin_self") or "")
+    limit = _future_limit()
+    now_s = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    def origin_of(row: Dict[str, Any]) -> Tuple[str, str]:
+        return _incoming_origin(row, snap_self, local_self)
+
     stats = {
         "memories_added": 0,
         "memories_updated": 0,
@@ -402,7 +487,9 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
         "intents_updated": 0,
         "routines_added": 0,
         "routines_updated": 0,
+        "future_dated_skipped": 0,
         "docs_updated": [],
+        "docs_pending": [],
     }
     try:
         # 1. Merge active memories + superseded tombstones so supersessions propagate and never resurrect
@@ -450,8 +537,10 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
             key = (m.get("dedupe_key") or _norm_key(title)).strip()
             csha = m.get("content_sha") or _content_sha(content)
             inc_upd_raw = str(m.get("updated_at") or m.get("created_at") or "")
+            future = _is_future(inc_upd_raw, limit)
+            inc_upd_raw = str(_clamp_ts(inc_upd_raw, limit) or "")
             inc_upd = _norm_ts(inc_upd_raw)
-            inc_crt = str(m.get("created_at") or inc_upd_raw or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+            inc_crt = str(_clamp_ts(m.get("created_at"), limit) or inc_upd_raw or now_s)
 
             # Never resurrect a memory already superseded locally at the same or newer timestamp
             exact_tomb_ts = local_tombstones_exact.get((key, csha), "")
@@ -463,9 +552,11 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
 
             cur = existing_mems.get(key)
             if cur is None:
+                o_host, o_actor = origin_of(m)
                 cur_exec = conn.execute(
-                    """INSERT INTO memories (category, title, content, tags, importance, pinned, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    """INSERT INTO memories (category, title, content, tags, importance, pinned, created_at, updated_at,
+                                             origin_host, origin_actor)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         m.get("category", "fact"),
                         title,
@@ -475,6 +566,8 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                         1 if m.get("pinned") else 0,
                         inc_crt,
                         inc_upd_raw or inc_crt,
+                        o_host,
+                        o_actor,
                     ),
                 )
                 new_row = conn.execute("SELECT * FROM memories WHERE id = ?", (cur_exec.lastrowid,)).fetchone()
@@ -483,15 +576,25 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 stats["memories_added"] += 1
             else:
                 cur_upd = _norm_ts(cur["updated_at"] or cur["created_at"])
+                if future:
+                    # A peer stamping rows in the future must not win every later merge.
+                    stats["future_dated_skipped"] += 1
+                    continue
                 if inc_upd > cur_upd and (
                     cur["content"].strip() != content
                     or (cur["tags"] or "") != (m.get("tags") or "")
                     or int(cur["importance"]) != int(m.get("importance", cur["importance"]))
                     or int(cur["pinned"]) != (1 if m.get("pinned") else 0)
                 ):
+                    # The row becomes the peer's once its text changes; tag/importance-only edits keep its origin.
+                    if cur["content"].strip() != content or m.get("category", cur["category"]) != cur["category"]:
+                        o_host, o_actor = origin_of(m)
+                    else:
+                        o_host, o_actor = cur["origin_host"], cur["origin_actor"]
                     conn.execute(
                         """UPDATE memories
-                           SET category = ?, content = ?, tags = ?, importance = ?, pinned = ?, updated_at = ?
+                           SET category = ?, content = ?, tags = ?, importance = ?, pinned = ?, updated_at = ?,
+                               origin_host = ?, origin_actor = ?
                            WHERE id = ?""",
                         (
                             m.get("category", cur["category"]),
@@ -500,6 +603,8 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                             int(m.get("importance", cur["importance"])),
                             1 if m.get("pinned") else 0,
                             inc_upd_raw,
+                            o_host,
+                            o_actor,
                             cur["id"],
                         ),
                     )
@@ -516,7 +621,10 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
             key = (t.get("dedupe_key") or _norm_key(title)).strip()
             if not key:
                 continue
-            tomb_upd_raw = str(t.get("updated_at") or t.get("created_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+            tomb_upd_raw = str(t.get("updated_at") or t.get("created_at") or now_s)
+            if _is_future(tomb_upd_raw, limit):
+                stats["future_dated_skipped"] += 1
+                continue
             tomb_upd = _norm_ts(tomb_upd_raw)
             tomb_csha = (t.get("content_sha") or "").strip()
             sup_by_key = (t.get("superseded_by_key") or "").strip()
@@ -588,7 +696,7 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
             if not name:
                 continue
             cur = conn.execute("SELECT * FROM entities WHERE name = ?", (name,)).fetchone()
-            inc_upd = str(e.get("updated_at") or "")
+            inc_upd = str(_clamp_ts(e.get("updated_at"), limit) or "")
             inc_sum = (e.get("summary") or "").strip()
             if cur is None:
                 conn.execute(
@@ -621,7 +729,7 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
             if cur is None:
                 conn.execute(
                     "INSERT INTO relations(subject, predicate, object, notes, created_at) VALUES(?, ?, ?, ?, ?)",
-                    (s, p, o, inc_notes, r.get("created_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+                    (s, p, o, inc_notes, _clamp_ts(r.get("created_at"), limit) or now_s),
                 )
                 stats["relations_upserted"] += 1
             elif len(inc_notes) > len((cur["notes"] or "").strip()):
@@ -641,8 +749,13 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 continue
             key = _norm_artifact_key(host, fp)
             inc_upd = str(a.get("updated_at") or a.get("created_at") or "")
-            inc_crt = str(a.get("created_at") or inc_upd or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+            future = _is_future(inc_upd, limit)
+            inc_upd = str(_clamp_ts(inc_upd, limit) or "")
+            inc_crt = str(_clamp_ts(a.get("created_at"), limit) or inc_upd or now_s)
             cur = existing_arts.get(key)
+            if cur is not None and future:
+                stats["future_dated_skipped"] += 1
+                continue
             if cur is None:
                 conn.execute(
                     """INSERT INTO artifacts
@@ -714,14 +827,22 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 continue
             key = _norm_key(title)
             cur = existing_intents.get(key)
-            now_utc_s = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            inc_crt = it.get("created_at") or now_utc_s
+            future = _is_future(it.get("updated_at"), limit) or _is_future(it.get("last_checked_at"), limit)
+            if future and cur is not None:
+                stats["future_dated_skipped"] += 1
+                continue
+            it = dict(it)
+            for ts_key in ("created_at", "updated_at", "last_checked_at"):
+                it[ts_key] = _clamp_ts(it.get(ts_key), limit)
+            inc_crt = it.get("created_at") or now_s
             inc_upd_raw = it.get("updated_at") or it.get("last_checked_at") or inc_crt
             if cur is None:
+                o_host, o_actor = origin_of(it)
                 conn.execute(
                     """INSERT INTO standing_intents
-                       (title, directive, cadence_hint, status, priority, last_checked_at, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (title, directive, cadence_hint, status, priority, last_checked_at, created_at, updated_at,
+                        origin_host, origin_actor)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         title,
                         it.get("directive", ""),
@@ -731,6 +852,8 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                         it.get("last_checked_at"),
                         inc_crt,
                         inc_upd_raw,
+                        o_host,
+                        o_actor,
                     ),
                 )
                 stats["intents_added"] += 1
@@ -740,17 +863,27 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 if inc_ver > cur_ver:
                     best_chk = it.get("last_checked_at") if _norm_ts(it.get("last_checked_at")) >= _norm_ts(cur["last_checked_at"]) else cur["last_checked_at"]
                     best_upd = it.get("updated_at") or it.get("last_checked_at") or cur["updated_at"]
+                    new_directive = it.get("directive") or cur["directive"]
+                    # A peer that rewrites the directive takes ownership (so it stops loading at SessionStart);
+                    # heartbeat and status changes keep the row's origin.
+                    if new_directive != cur["directive"]:
+                        o_host, o_actor = origin_of(it)
+                    else:
+                        o_host, o_actor = cur["origin_host"], cur["origin_actor"]
                     conn.execute(
                         """UPDATE standing_intents
-                           SET directive = ?, cadence_hint = ?, status = ?, priority = ?, last_checked_at = ?, updated_at = ?
+                           SET directive = ?, cadence_hint = ?, status = ?, priority = ?, last_checked_at = ?, updated_at = ?,
+                               origin_host = ?, origin_actor = ?
                            WHERE id = ?""",
                         (
-                            it.get("directive") or cur["directive"],
+                            new_directive,
                             it.get("cadence_hint") or cur["cadence_hint"],
                             it.get("status") or cur["status"],
                             int(it.get("priority", cur["priority"])),
                             best_chk,
                             best_upd,
+                            o_host,
+                            o_actor,
                             cur["id"],
                         ),
                     )
@@ -760,6 +893,7 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
         incoming_routines = incoming.get("routines") or []
         if incoming_routines:
             conn.executescript(ROUTINES_SCHEMA_SQL)
+            ensure_origin_columns(conn, ("routines",))
             existing_routines: Dict[str, sqlite3.Row] = {
                 row["slug"]: row for row in conn.execute("SELECT * FROM routines").fetchall()
             }
@@ -770,13 +904,17 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 if not slug:
                     continue
                 cur = existing_routines.get(slug)
-                inc_upd_raw = str(rt.get("updated_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+                if cur is not None and (_is_future(rt.get("updated_at"), limit) or _is_future(rt.get("last_run_at"), limit)):
+                    stats["future_dated_skipped"] += 1
+                    continue
+                inc_upd_raw = str(_clamp_ts(rt.get("updated_at"), limit) or now_s)
                 if cur is None:
+                    o_host, o_actor = origin_of(rt)
                     conn.execute(
                         """INSERT INTO routines
                            (slug, title, description, parameters_json, steps_markdown, verification,
-                            schedule_hint, run_count, last_run_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            schedule_hint, run_count, last_run_at, updated_at, origin_host, origin_actor)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (
                             slug,
                             rt.get("title") or slug,
@@ -786,8 +924,10 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                             rt.get("verification") or "",
                             rt.get("schedule_hint") or "",
                             int(rt.get("run_count") or 0),
-                            rt.get("last_run_at"),
+                            _clamp_ts(rt.get("last_run_at"), limit),
                             inc_upd_raw,
+                            o_host,
+                            o_actor,
                         ),
                     )
                     stats["routines_added"] += 1
@@ -798,13 +938,17 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                     inc_last_run = rt.get("last_run_at")
                     cur_last_run = cur["last_run_at"]
                     best_last_run = inc_last_run if _norm_ts(inc_last_run) > _norm_ts(cur_last_run) else cur_last_run
-                    playbook_newer = inc_upd > cur_upd
+                    # Routines are playbooks an agent may promote to a skill: a peer never rewrites one saved on
+                    # this machine (only run counters merge); copies that came from a peer follow newer edits.
+                    playbook_newer = inc_upd > cur_upd and bool(cur["origin_host"])
+                    o_host, o_actor = origin_of(rt) if playbook_newer else (cur["origin_host"], cur["origin_actor"])
                     counters_changed = (best_runs != int(cur["run_count"] or 0)) or (best_last_run != cur_last_run)
                     if playbook_newer or counters_changed:
                         conn.execute(
                             """UPDATE routines
                                SET title = ?, description = ?, parameters_json = ?, steps_markdown = ?,
-                                   verification = ?, schedule_hint = ?, run_count = ?, last_run_at = ?, updated_at = ?
+                                   verification = ?, schedule_hint = ?, run_count = ?, last_run_at = ?, updated_at = ?,
+                                   origin_host = ?, origin_actor = ?
                                WHERE slug = ?""",
                             (
                                 (rt.get("title") or cur["title"]) if playbook_newer else cur["title"],
@@ -816,6 +960,8 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                                 best_runs,
                                 best_last_run,
                                 inc_upd_raw if playbook_newer else cur["updated_at"],
+                                o_host,
+                                o_actor,
                                 slug,
                             ),
                         )
@@ -839,16 +985,41 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
     finally:
         conn.close()
 
-    # 7. Merge constitutional markdown docs (newest mtime wins; keep .bak before replacing; LF-normalized)
+    # 7. Profile docs are loaded verbatim into every session's systemMessage, so a peer's copy is staged under
+    # <cortex_dir>/incoming/ for `cortex_sync.py --accept-docs` unless CORTEX_SYNC_PROFILE_DOCS=1 opts back in
+    # to automatic newest-mtime-wins (future mtimes never win; .bak kept before replacing; LF-normalized).
+    auto_docs = _auto_apply_profile_docs()
+    now_epoch = time.time()
     for doc_name, meta in (incoming.get("docs") or {}).items():
         if doc_name not in PROFILE_DOCS or not isinstance(meta, dict):
             continue
         inc_txt = meta.get("content")
-        inc_mtime = float(meta.get("mtime") or 0)
+        try:
+            inc_mtime = float(meta.get("mtime") or 0)
+        except (TypeError, ValueError):
+            inc_mtime = 0.0
         if not isinstance(inc_txt, str) or not inc_txt.strip():
             continue
         inc_norm = _canonical_lf(inc_txt)
         fp = cortex_dir / doc_name
+        if inc_mtime > now_epoch + MAX_CLOCK_SKEW_S:
+            stats["future_dated_skipped"] += 1
+            continue
+        if not auto_docs:
+            cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace")) if fp.exists() else None
+            pending = cortex_dir / PENDING_DOCS_DIRNAME / doc_name
+            if cur_norm == inc_norm:
+                if pending.exists():
+                    pending.unlink()
+                continue
+            if fp.exists() and inc_mtime <= fp.stat().st_mtime + 1.0:
+                continue
+            pending.parent.mkdir(parents=True, exist_ok=True)
+            pending.write_bytes(inc_norm.encode("utf-8"))
+            if inc_mtime > 0:
+                os.utime(pending, (inc_mtime, inc_mtime))
+            stats["docs_pending"].append(doc_name)
+            continue
         if not fp.exists():
             fp.write_bytes(inc_norm.encode("utf-8"))
             os.utime(fp, (inc_mtime or time.time(), inc_mtime or time.time()))
@@ -864,6 +1035,84 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
 
     stats["totals"] = totals
     return stats
+
+
+def _auto_apply_profile_docs() -> bool:
+    return os.environ.get("CORTEX_SYNC_PROFILE_DOCS", "").strip().lower() in ("1", "true", "yes", "auto")
+
+
+def accept_pending_docs(cortex_dir: Path = CORTEX_DIR, names: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Apply staged peer copies of the profile docs (keeping <doc>.bak of the current one)."""
+    pending_dir = cortex_dir / PENDING_DOCS_DIRNAME
+    accepted: List[str] = []
+    for doc_name in PROFILE_DOCS:
+        if names and doc_name not in names:
+            continue
+        src = pending_dir / doc_name
+        if not src.is_file():
+            continue
+        fp = cortex_dir / doc_name
+        if fp.exists():
+            (cortex_dir / f"{doc_name}.bak").write_bytes(fp.read_bytes())
+        fp.write_bytes(_canonical_lf(src.read_text(encoding="utf-8", errors="replace")).encode("utf-8"))
+        src.unlink()
+        accepted.append(doc_name)
+    return {"ok": True, "accepted": accepted}
+
+
+def pending_review(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
+    """What a peer or the bridge wrote that is not trusted at SessionStart until the user adopts it."""
+    pending_dir = cortex_dir / PENDING_DOCS_DIRNAME
+    out: Dict[str, Any] = {
+        "pending_docs": [d for d in PROFILE_DOCS if (pending_dir / d).is_file()],
+        "standing_intents": [],
+        "memories": [],
+    }
+    conn = ensure_db(cortex_dir)
+    try:
+        untrusted = (
+            "(origin_host != '' OR origin_actor NOT IN ('', 'local'))"
+        )
+        out["standing_intents"] = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT id, title, directive, status, origin_host, origin_actor FROM standing_intents WHERE {untrusted} ORDER BY id"
+            ).fetchall()
+        ]
+        out["memories"] = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT id, title, category, pinned, origin_host, origin_actor FROM memories "
+                f"WHERE superseded_by IS NULL AND ({untrusted} OR tags LIKE ?) ORDER BY id",
+                (f"%{BRIDGE_ORIGIN_TAG}%",),
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+    return out
+
+
+def adopt_rows(cortex_dir: Path, table: str, ids: List[int]) -> Dict[str, Any]:
+    """Mark reviewed rows as this machine's own so session_boot loads them (a human-run CLI step)."""
+    if table not in ("standing_intents", "memories"):
+        raise ValueError(f"cannot adopt rows of {table}")
+    conn = ensure_db(cortex_dir)
+    try:
+        changed = 0
+        for row_id in ids:
+            cur = conn.execute(
+                f"UPDATE {table} SET origin_host = '', origin_actor = '' WHERE id = ?", (int(row_id),)
+            )
+            changed += cur.rowcount
+            if table == "memories":
+                row = conn.execute("SELECT tags FROM memories WHERE id = ?", (int(row_id),)).fetchone()
+                if row is not None and BRIDGE_ORIGIN_TAG in (row["tags"] or ""):
+                    tags = ",".join(t for t in (row["tags"] or "").split(",") if t.strip() and t.strip() != BRIDGE_ORIGIN_TAG)
+                    conn.execute("UPDATE memories SET tags = ? WHERE id = ?", (tags, int(row_id)))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True, "table": table, "adopted": changed}
 
 
 def _load_mesh() -> Tuple[Dict[str, Any], str]:
@@ -1325,9 +1574,27 @@ def main() -> int:
     parser.add_argument("--full", action="store_true", help="With --sync: force a full exchange instead of a delta")
     parser.add_argument("--sync-proto", type=int, default=1, help="Internal: sync protocol spoken by the initiating peer")
     parser.add_argument("--since", default="", help="Internal: base64url JSON {section: mark}; export only changes after them")
+    parser.add_argument("--review", action="store_true", help="List staged profile docs and peer/bridge-written intents and memories")
+    parser.add_argument("--accept-docs", nargs="*", metavar="DOC", help="Apply staged peer copies of SOUL.md/USER.md/HEARTBEAT.md (all if none named)")
+    parser.add_argument("--adopt-intent", type=int, nargs="+", metavar="ID", help="Trust reviewed standing intents written by a peer or the bridge")
+    parser.add_argument("--adopt-memory", type=int, nargs="+", metavar="ID", help="Trust reviewed memories written by a peer or the bridge")
     args = parser.parse_args()
 
     cdir = _expand_path(args.cortex_dir)
+
+    if args.review:
+        print(json.dumps(pending_review(cdir), indent=2, ensure_ascii=False))
+        return 0
+    if args.accept_docs is not None or args.adopt_intent or args.adopt_memory:
+        out: Dict[str, Any] = {"ok": True}
+        if args.accept_docs is not None:
+            out["docs"] = accept_pending_docs(cdir, args.accept_docs or None)
+        if args.adopt_intent:
+            out["standing_intents"] = adopt_rows(cdir, "standing_intents", args.adopt_intent)
+        if args.adopt_memory:
+            out["memories"] = adopt_rows(cdir, "memories", args.adopt_memory)
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
 
     if args.sync_proto >= 2 and (args.merge_file or args.out):
         return _serve_peer_request(cdir, args.merge_file or "", args.out or "", args.since)

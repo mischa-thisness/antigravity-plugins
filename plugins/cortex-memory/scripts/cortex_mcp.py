@@ -164,6 +164,9 @@ def init_cortex(cortex_dir: Path) -> sqlite3.Connection:
             "UPDATE standing_intents SET updated_at = COALESCE(last_checked_at, created_at, datetime('now')) "
             "WHERE updated_at IS NULL"
         )
+    import cortex_sync
+
+    cortex_sync.ensure_origin_columns(conn)
     conn.commit()
     return conn
 
@@ -911,7 +914,7 @@ TOOLS = [
     },
     {
         "name": "cortex_sync",
-        "description": "Bidirectionally merge Cortex Memory (memories, entities, relations, artifacts, standing_intents) and profile docs (SOUL.md, USER.md, HEARTBEAT.md) with configured Antigravity mesh peers.",
+        "description": "Bidirectionally merge Cortex Memory (memories, entities, relations, artifacts, standing_intents) with configured Antigravity mesh peers. Peer copies of the profile docs (SOUL.md, USER.md, HEARTBEAT.md) are staged for the user to accept with `cortex_sync.py --accept-docs`.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1262,6 +1265,9 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
             dict(r)
             for r in conn.execute("SELECT * FROM standing_intents ORDER BY status ASC, priority DESC, id ASC").fetchall()
         ]
+        for r in rows:
+            # Intents a peer or the bridge wrote are data to review, not directives (see cortex_sync.py --review).
+            r["trusted"] = not r.get("origin_host") and (r.get("origin_actor") or "local") == "local"
         return {"content": [{"type": "text", "text": json.dumps(rows, indent=2, ensure_ascii=False)}]}
 
     if name == "profile_doc":

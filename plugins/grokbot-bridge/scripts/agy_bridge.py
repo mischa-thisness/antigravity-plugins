@@ -1822,6 +1822,11 @@ def cortex_store(
             (category, title.strip(), redact(content.strip()), tags.strip(), max(1, min(int(importance), 5)), 1 if pinned else 0),
         )
         mem_id = cur.lastrowid
+        if origin != ORIGIN_CLI:
+            # Cortex's origin columns (added by cortex-memory): session_boot never loads bridge rows as instructions.
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(memories)").fetchall()}
+            if "origin_actor" in cols:
+                conn.execute("UPDATE memories SET origin_actor = 'bridge' WHERE id = ?", (mem_id,))
         conn.commit()
     finally:
         conn.close()
