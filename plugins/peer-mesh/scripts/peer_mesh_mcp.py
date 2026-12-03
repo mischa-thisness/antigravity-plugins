@@ -380,6 +380,20 @@ def _rewrite_plugin_for_target(rel_path: str, raw: bytes, target_os: str, target
             if "PATH" in srv["env"]:
                 srv["env"]["PATH"] = target_path
     elif rel_path == "hooks.json":
+        # Same as install.normalize_for_target: pin ${PLUGIN_ROOT} to the plugin's install directory on
+        # the target, so a hook never depends on the host's cwd (which may be the user's workspace).
+        hook_sep = "\\" if is_win else "/"
+
+        def _pin_plugin_root(cmd: str) -> str:
+            if not plugin_name:
+                return cmd
+
+            def _repl(m: "re.Match[str]") -> str:
+                path = target_plugins_dir + hook_sep + plugin_name + m.group(1).replace("/", hook_sep)
+                return f'"{path}"' if " " in path else path
+
+            return re.sub(r"\$\{PLUGIN_ROOT\}([^\s\"']*)", _repl, cmd)
+
         for hook_group in obj.values():
             if not isinstance(hook_group, dict):
                 continue
@@ -390,10 +404,10 @@ def _rewrite_plugin_for_target(rel_path: str, raw: bytes, target_os: str, target
                     if not isinstance(entry, dict):
                         continue
                     if "command" in entry:
-                        entry["command"] = _norm_str(str(entry["command"]), is_shell_cmd=True)
+                        entry["command"] = _pin_plugin_root(_norm_str(str(entry["command"]), is_shell_cmd=True))
                     for h in entry.get("hooks", []):
                         if isinstance(h, dict) and "command" in h:
-                            h["command"] = _norm_str(str(h["command"]), is_shell_cmd=True)
+                            h["command"] = _pin_plugin_root(_norm_str(str(h["command"]), is_shell_cmd=True))
 
     return (json.dumps(obj, indent=2) + "\n").encode("utf-8")
 
