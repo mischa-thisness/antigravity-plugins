@@ -425,14 +425,14 @@ function renderEndpointsCard() {
   const sUrl = cfg.secondary_custom_url ? `${cfg.secondary_custom_url}/mcp` : "";
   let rows = "";
   if (pUrl) {
-    rows += `<div class="code-row"><span><strong>Primary (Tailscale Funnel):</strong> ${esc(pUrl)}</span><button class="btn-ghost" onclick="copyText('${esc(pUrl)}', this)">Copy</button></div>`;
+    rows += `<div class="code-row"><span><strong>Primary (Tailscale Funnel):</strong> ${esc(pUrl)}</span><button class="btn-ghost" data-action="copy" data-text="${esc(pUrl)}">Copy</button></div>`;
   } else {
-    rows += `<div class="code-row"><span><strong>Local MCP HTTP:</strong> http://127.0.0.1:18791/mcp</span><button class="btn-ghost" onclick="copyText('http://127.0.0.1:18791/mcp', this)">Copy</button></div>`;
+    rows += `<div class="code-row"><span><strong>Local MCP HTTP:</strong> http://127.0.0.1:18791/mcp</span><button class="btn-ghost" data-action="copy" data-text="http://127.0.0.1:18791/mcp">Copy</button></div>`;
   }
   if (sUrl) {
-    rows += `<div class="code-row"><span><strong>Secondary (Custom Domain):</strong> ${esc(sUrl)}</span><button class="btn-ghost" onclick="copyText('${esc(sUrl)}', this)">Copy</button></div>`;
+    rows += `<div class="code-row"><span><strong>Secondary (Custom Domain):</strong> ${esc(sUrl)}</span><button class="btn-ghost" data-action="copy" data-text="${esc(sUrl)}">Copy</button></div>`;
   }
-  rows += `<div class="code-row"><span><strong>Antigravity Remote Control UI:</strong> https://antigravity.google.com</span><button class="btn-ghost" onclick="openExternal('https://antigravity.google.com')">Open</button></div>`;
+  rows += `<div class="code-row"><span><strong>Antigravity Remote Control UI:</strong> https://antigravity.google.com</span><button class="btn-ghost" data-action="open-external" data-url="https://antigravity.google.com">Open</button></div>`;
 
   const refs = [cfg.mcp_token_op_ref, cfg.webhook_op_ref].filter(Boolean);
   const refsNote = refs.length
@@ -530,6 +530,23 @@ function renderHeaderAndHealth() {
   `;
 }
 
+// Rendered cards and buttons carry data-action / data-* attributes instead of inline handlers built
+// from interpolated strings, so job ids, paths and conversation ids are never parsed as script.
+document.addEventListener("click", (ev) => {
+  const el = ev.target instanceof Element ? ev.target.closest("[data-action]") : null;
+  if (!el) return;
+  const d = el.dataset;
+  switch (d.action) {
+    case "copy": copyText(d.text || "", el); break;
+    case "open-external": openExternal(d.url || ""); break;
+    case "open-file": openFileInPane(d.path || ""); break;
+    case "cancel-job": cancelJob(d.id || ""); break;
+    case "toggle-job": toggleJob(d.id || ""); break;
+    case "toggle-event": toggleEvent(d.key || ""); break;
+    default: break; // "none": clicks in a drawer or badge row do not toggle the card around it
+  }
+});
+
 function toggleJob(id) {
   if (expandedJobs.has(id)) expandedJobs.delete(id); else expandedJobs.add(id);
   renderJobs();
@@ -550,7 +567,7 @@ function renderJobCard(j, isActive) {
   const durStr = isActive ? `Elapsed ${fmtElapsed(j.created_at)}` : fmtDur(j.duration_ms);
 
   return `
-    <div class="${cls}" ${isActive ? "" : `onclick="toggleJob('${esc(j.id)}')"`}>
+    <div class="${cls}" ${isActive ? "" : `data-action="toggle-job" data-id="${esc(j.id)}"`}>
       <div class="card-head">
         <div class="badges">
           ${statusPill(j.status)}
@@ -560,9 +577,9 @@ function renderJobCard(j, isActive) {
           <span class="pill p-dim">${esc(j.node || "")}</span>
           ${whPill}
         </div>
-        <div class="badges" onclick="event.stopPropagation()">
+        <div class="badges" data-action="none">
           <span style="font-size:11px;color:var(--muted);">${esc(durStr)} · ${fmtRel(j.created_at)}</span>
-          ${isActive ? `<button class="btn-danger" onclick="cancelJob('${esc(j.id)}')">Cancel</button>` : ""}
+          ${isActive ? `<button class="btn-danger" data-action="cancel-job" data-id="${esc(j.id)}">Cancel</button>` : ""}
         </div>
       </div>
       <div class="summary">${esc(j.prompt)}</div>
@@ -573,13 +590,13 @@ function renderJobCard(j, isActive) {
         ${j.report_path ? `<span>Report saved</span>` : ""}
       </div>
       ${exp ? `
-        <div class="drawer" onclick="event.stopPropagation()">
+        <div class="drawer" data-action="none">
           ${j.error ? `<div class="term term-err">${esc(j.error)}</div>` : ""}
           ${j.response ? `<div class="term">${esc(j.response)}</div>` : (isActive ? `<div class="term">Running in background worker on ${esc(j.node || "local")}… Polling live every 2s.</div>` : "")}
           <div class="btn-row">
-            ${j.report_path ? `<button class="btn" onclick="openFileInPane('${esc(j.report_path.replace(/\\/g, "\\\\"))}')">Open Report</button>` : ""}
-            ${j.conversation_id ? `<button class="btn-ghost" onclick="copyText('agy --resume ${esc(j.conversation_id)}', this)">Copy agy --resume</button>` : ""}
-            <button class="btn-ghost" onclick="openExternal('https://antigravity.google.com')">Open Remote Control</button>
+            ${j.report_path ? `<button class="btn" data-action="open-file" data-path="${esc(j.report_path)}">Open Report</button>` : ""}
+            ${j.conversation_id ? `<button class="btn-ghost" data-action="copy" data-text="${esc("agy --resume " + j.conversation_id)}">Copy agy --resume</button>` : ""}
+            <button class="btn-ghost" data-action="open-external" data-url="https://antigravity.google.com">Open Remote Control</button>
           </div>
         </div>
       ` : ""}
@@ -658,7 +675,7 @@ function renderEvents() {
     let prettyDetail = e.detail || "";
     try { prettyDetail = JSON.stringify(JSON.parse(prettyDetail), null, 2); } catch (_) {}
     return `
-      <div class="card expandable ${e.status === "error" || e.status === "timeout" ? "failed" : ""}" onclick="toggleEvent('${esc(e.key)}')">
+      <div class="card expandable ${e.status === "error" || e.status === "timeout" ? "failed" : ""}" data-action="toggle-event" data-key="${esc(e.key)}">
         <div class="card-head">
           <div class="badges">
             ${dirPill(e.direction)}
@@ -669,7 +686,7 @@ function renderEvents() {
           <span style="font-size:11px;color:var(--muted);">${fmtDur(e.duration_ms)} · ${fmtTime(e.ts)} (${fmtRel(e.ts)})</span>
         </div>
         ${e.summary ? `<div class="summary">${esc(e.summary)}</div>` : ""}
-        ${exp ? `<div class="drawer" onclick="event.stopPropagation()"><div class="term">${esc(prettyDetail || "(no extra detail)")}</div></div>` : ""}
+        ${exp ? `<div class="drawer" data-action="none"><div class="term">${esc(prettyDetail || "(no extra detail)")}</div></div>` : ""}
       </div>
     `;
   }).join("") || `<div class="idle-bar"><span>No bridge events match the current filter.</span></div>`;

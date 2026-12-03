@@ -865,6 +865,24 @@ function renderHostFilters() {
   group.innerHTML = btns.join("");
 }
 
+// Rendered cards carry data-action / data-* attributes (HTML-escaped with esc()) instead of inline
+// handlers built from interpolated strings, so session names, hosts and log paths are never parsed as script.
+document.addEventListener("click", (ev) => {
+  const el = ev.target instanceof Element ? ev.target.closest("[data-action]") : null;
+  if (!el) return;
+  const d = el.dataset;
+  switch (d.action) {
+    case "open-log": openLogModal(d.host || "", d.path || "", d.label || ""); break;
+    case "open-local": openLocalFile(d.path || ""); break;
+    case "copy": copyText(d.text || "", el); break;
+    case "toggle-tail": toggleRunTail(d.id || ""); break;
+    case "stop-arm": confirmStopKey = d.key || null; renderSessions(); break;
+    case "stop-cancel": confirmStopKey = null; renderSessions(); break;
+    case "stop-session": executeStopSession(d.session || "", d.host || "", d.config || ""); break;
+    default: break;
+  }
+});
+
 document.getElementById("hostFilterGroup").addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-host-filter]");
   if (btn) setHostFilter(btn.getAttribute("data-host-filter") || "all");
@@ -1025,11 +1043,11 @@ function renderSessions() {
             ${s.region ? `<span class="pill p-dim">${esc(s.region)}</span>` : ""}
           </div>
           <div class="card-actions">
-            ${s.log_path ? `<button class="btn-ghost" onclick="openLogModal(${JSON.stringify(s.host || state.self_host).replace(/"/g, '&quot;')}, ${JSON.stringify(s.log_path).replace(/"/g, '&quot;')}, ${JSON.stringify(s.name).replace(/"/g, '&quot;')})">Tail Log</button>` : ""}
+            ${s.log_path ? `<button class="btn-ghost" data-action="open-log" data-host="${esc(s.host || state.self_host)}" data-path="${esc(s.log_path)}" data-label="${esc(s.name)}">Tail Log</button>` : ""}
             ${confirming
-              ? `<button class="btn-danger" onclick="executeStopSession(${JSON.stringify(s.name).replace(/"/g, '&quot;')}, ${JSON.stringify(s.host || state.self_host).replace(/"/g, '&quot;')}, ${JSON.stringify(s.config_path || '').replace(/"/g, '&quot;')})">Confirm Stop</button>
-                 <button class="btn-ghost" onclick="confirmStopKey=null;renderSessions()">Cancel</button>`
-              : `<button class="btn-danger" onclick="confirmStopKey=${JSON.stringify(key).replace(/"/g, '&quot;')};renderSessions()">Stop VM</button>`
+              ? `<button class="btn-danger" data-action="stop-session" data-session="${esc(s.name)}" data-host="${esc(s.host || state.self_host)}" data-config="${esc(s.config_path || '')}">Confirm Stop</button>
+                 <button class="btn-ghost" data-action="stop-cancel">Cancel</button>`
+              : `<button class="btn-danger" data-action="stop-arm" data-key="${esc(key)}">Stop VM</button>`
             }
           </div>
         </div>
@@ -1083,7 +1101,7 @@ function renderRuns() {
     const isErr = r.status === "failed";
     const isDone = r.status === "completed";
     const pct = r.progress_pct != null ? Math.max(0, Math.min(100, Number(r.progress_pct))) : null;
-    const expanded = expandedRunIds.has(r.id);
+    const expanded = expandedRunIds.has(String(r.id));
     const fillCls = isDone ? "done" : (isErr ? "err" : (pct == null && isLive ? "indet" : ""));
     const canOpenLocal = String(r.host || "").toLowerCase() === String(state.self_host || "").toLowerCase();
 
@@ -1100,9 +1118,9 @@ function renderRuns() {
           </div>
           <div class="card-actions">
             <span class="pill p-dim">${fmtRel(r.updated_at)}</span>
-            <button class="btn-ghost" onclick="toggleRunTail(${JSON.stringify(r.id).replace(/"/g, '&quot;')})">${expanded ? "Hide Preview" : "Preview"}</button>
-            ${r.log_path ? `<button class="btn-ghost" onclick="openLogModal(${JSON.stringify(r.host).replace(/"/g, '&quot;')}, ${JSON.stringify(r.log_path).replace(/"/g, '&quot;')}, ${JSON.stringify(r.project + ' / ' + r.session).replace(/"/g, '&quot;')})">Full Tail</button>` : ""}
-            ${(r.log_path && canOpenLocal) ? `<button class="btn-ghost" onclick="openLocalFile(${JSON.stringify(r.log_path).replace(/"/g, '&quot;')})">Open</button>` : ""}
+            <button class="btn-ghost" data-action="toggle-tail" data-id="${esc(r.id)}">${expanded ? "Hide Preview" : "Preview"}</button>
+            ${r.log_path ? `<button class="btn-ghost" data-action="open-log" data-host="${esc(r.host)}" data-path="${esc(r.log_path)}" data-label="${esc(r.project + ' / ' + r.session)}">Full Tail</button>` : ""}
+            ${(r.log_path && canOpenLocal) ? `<button class="btn-ghost" data-action="open-local" data-path="${esc(r.log_path)}">Open</button>` : ""}
           </div>
         </div>
         <div class="prog-wrap">
@@ -1122,6 +1140,7 @@ function renderRuns() {
 }
 
 function toggleRunTail(id) {
+  id = String(id);
   if (expandedRunIds.has(id)) expandedRunIds.delete(id);
   else expandedRunIds.add(id);
   renderRuns();
@@ -1145,7 +1164,7 @@ function renderGCloud() {
         </p>
         <div class="code-box">
           <span>${esc(setupCmd)}</span>
-          <button class="btn-ghost" onclick="copyText(${JSON.stringify(setupCmd).replace(/"/g, '&quot;')}, this)">Copy Command</button>
+          <button class="btn-ghost" data-action="copy" data-text="${esc(setupCmd)}">Copy Command</button>
         </div>
         <p style="margin:8px 0 0 0;font-size:11px;color:var(--muted);">
           Tip: On Windows, <code>--no-launch-browser</code> prevents Chrome profile lockfile conflicts when running from terminal shells. Your manual GCloud credits in the <strong>Credits &amp; Runway</strong> tab still combine live with Colab CUs right now.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -69,6 +70,9 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertIn("com.google.antigravity/toggle-aux-pane", html)
         self.assertNotIn("<script src=", html)
         self.assertNotIn("<link rel=\"stylesheet\"", html)
+        # Values from jobs and config go into data-* attributes, never into inline JS handlers.
+        self.assertIsNone(re.search(r"\son[a-z]+=\"[^\"]*\$\{", html))
+        self.assertIn('closest("[data-action]")', html)
 
     def test_antigravity_mcp_stdio_handshake(self) -> None:
         msgs = "\n".join(
