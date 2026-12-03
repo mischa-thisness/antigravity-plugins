@@ -96,6 +96,19 @@ class McpProtocolTests(_IsolatedHome):
         r = rpc("no/such/method", req_id=6)
         self.assertIn("error", r)
 
+    def test_http_write_gate_fails_closed_for_tools_not_marked_read_only(self) -> None:
+        # SEC-27: every tool without readOnlyHint needs the HTTP bearer token, listed in WRITE_TOOLS or not.
+        not_read_only = {t["name"] for t in mgr.TOOLS_SPEC if t["annotations"]["readOnlyHint"] is not True}
+        self.assertEqual(set(mgr.WRITE_TOOLS), not_read_only)
+        self.assertFalse(mgr.is_write_tool("plugins_status"))
+        self.assertTrue(mgr.is_write_tool("plugins_future_writer"))
+        calls: List[Dict[str, Any]] = []
+        with mock.patch.dict(mgr.TOOL_HANDLERS, {"plugins_future_writer": lambda a: (calls.append(a) or True, {"ok": True})}):
+            req = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "plugins_future_writer", "arguments": {}}}
+            r = mgr.handle_rpc(req, allow_writes=False)
+        self.assertEqual(r["result"]["structuredContent"]["error"], "token_required_for_writes")
+        self.assertEqual(calls, [])
+
 
 class ManagerToolTests(_IsolatedHome):
     def test_plugins_list_covers_catalog(self) -> None:

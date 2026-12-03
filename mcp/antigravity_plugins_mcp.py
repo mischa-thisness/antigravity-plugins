@@ -1587,6 +1587,14 @@ TOOL_HANDLERS = {
     "plugins_configure": tool_plugins_configure,
 }
 
+# Fail closed: a tool counts as a write unless TOOLS_SPEC marks it readOnlyHint, so a tool added later
+# without updating WRITE_TOOLS still needs the HTTP bearer token.
+_READ_ONLY_TOOLS = frozenset(t["name"] for t in TOOLS_SPEC if t.get("annotations", {}).get("readOnlyHint") is True)
+
+
+def is_write_tool(name: Any) -> bool:
+    return name in WRITE_TOOLS or name not in _READ_ONLY_TOOLS
+
 RESOURCES_SPEC: List[Dict[str, Any]] = [
     {
         "uri": "agy-plugins://catalog",
@@ -1937,7 +1945,7 @@ def handle_rpc(req: Any, allow_writes: bool = True) -> Optional[Dict[str, Any]]:
         handler = TOOL_HANDLERS.get(tname)
         if not handler:
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"Unknown tool: {tname}"}}
-        if tname in WRITE_TOOLS and not allow_writes:
+        if is_write_tool(tname) and not allow_writes:
             ok, payload = False, WRITE_TOKEN_REQUIRED
         else:
             try:
@@ -2233,7 +2241,7 @@ class PluginsHTTPHandler(http.server.BaseHTTPRequestHandler):
         rest_tool = {"/api/v1/install": "plugins_install", "/api/v1/uninstall": "plugins_uninstall", "/api/v1/configure": "plugins_configure"}.get(path)
         if path.startswith("/api/v1/tool/"):
             rest_tool = urllib.parse.unquote(path[len("/api/v1/tool/"):])
-        if rest_tool in WRITE_TOOLS and not allow_writes:
+        if rest_tool is not None and rest_tool in TOOL_HANDLERS and is_write_tool(rest_tool) and not allow_writes:
             self._send_json(403, WRITE_TOKEN_REQUIRED)
             return
 
