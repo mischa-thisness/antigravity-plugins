@@ -114,7 +114,7 @@ FORCE_ASK_CMD = [
     (
         re.compile(
             r"(?:cat|head|tail|less|more|base64|sed)\s+[^\n;&|]*(?:\.ssh/id_|aws/credentials|\.netrc|"
-            r"antigravity[^/\s]*/token|op/[^/\s]*token)",
+            r"antigravity[^/\s]*/(?:token|client_key)|op/[^/\s]*token)",
             re.IGNORECASE,
         ),
         "Reading raw private keys or service/cloud/1Password tokens requires explicit human confirmation.",

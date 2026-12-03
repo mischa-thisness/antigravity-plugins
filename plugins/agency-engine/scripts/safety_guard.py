@@ -115,7 +115,7 @@ FORCE_ASK_PATTERNS = [
     # Reading raw private keys, cloud credentials, or mesh/1Password tokens
     (
         r"(?<![-\w])(?:cat|Get-Content|gc|type|more|head|tail|less|base64|sed)\b[^\n;&|]*"
-        r"(?:\.ssh[\\/]id_|aws[\\/]credentials|\.netrc|antigravity-mesh[\\/]token|op[\\/]bot-service-token)",
+        r"(?:\.ssh[\\/]id_|aws[\\/]credentials|\.netrc|antigravity-mesh[\\/](?:token|client_key)|op[\\/]bot-service-token)",
         "Reading raw private keys or credential files in shell requires explicit approval.",
     ),
     # Printing/echoing 1Password service account token

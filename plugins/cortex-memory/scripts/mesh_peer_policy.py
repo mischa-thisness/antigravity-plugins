@@ -10,6 +10,10 @@ Android peers (os: "android") never run the daemon and never receive the token, 
 Setting PEER_MESH_ALLOW_ANY_PEER_URL=1 lifts the https/Tailscale-host rule (not the Android rule)
 for setups that front the daemon differently.
 
+It also picks the credential a client sends (load_mesh_credential): this machine's own client key
+(PEER_MESH_KEY or ~/.config/antigravity-mesh/client_key), which each daemon maps to per-caller scopes in
+its access.json, and otherwise the legacy shared token (PEER_MESH_TOKEN or ~/.config/antigravity-mesh/token).
+
 Identical copies live in several plugins' scripts/ folders because each plugin installs on its own;
 tests/test_mesh_peer_policy.py keeps them byte-identical.
 """
@@ -18,9 +22,14 @@ from __future__ import annotations
 import ipaddress
 import os
 import urllib.parse
-from typing import Any, Mapping, Optional, Union
+from pathlib import Path
+from typing import Any, Mapping, Optional, Tuple, Union
 
 ALLOW_ANY_PEER_URL_ENV = "PEER_MESH_ALLOW_ANY_PEER_URL"
+CLIENT_KEY_ENV = "PEER_MESH_KEY"
+LEGACY_TOKEN_ENV = "PEER_MESH_TOKEN"
+# Mirrors peer_daemon.MIN_TOKEN_CHARS: daemons refuse shorter shared tokens and never issue shorter keys.
+MIN_CREDENTIAL_CHARS = 32
 _TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
@@ -85,3 +94,56 @@ def require_mesh_peer_url(url: str, meta: Optional[Mapping[str, Any]] = None, pe
         label = f"peer '{peer_name}'" if peer_name else "peer"
         raise ValueError(f"Refusing to send the mesh token to {label}: {err}")
     return (url or "").strip().rstrip("/")
+
+
+def default_mesh_dir() -> Path:
+    return Path.home() / ".config" / "antigravity-mesh"
+
+
+def find_mesh_credential(
+    token_file: Optional[Union[str, Path]] = None, key_file: Optional[Union[str, Path]] = None
+) -> Tuple[str, str]:
+    """Return (credential, source) for the mesh bearer, or ("", "") when none is configured.
+
+    Order: PEER_MESH_KEY, PEER_MESH_TOKEN, the client_key file, the shared token file. `key_file`
+    defaults to "client_key" next to `token_file` (default ~/.config/antigravity-mesh/token).
+    """
+    tok_path = Path(token_file) if token_file else default_mesh_dir() / "token"
+    key_path = Path(key_file) if key_file else tok_path.with_name("client_key")
+    for env in (CLIENT_KEY_ENV, LEGACY_TOKEN_ENV):
+        val = os.environ.get(env, "").strip()
+        if val:
+            return val, env
+    for p in (key_path, tok_path):
+        try:
+            val = p.read_text(encoding="utf-8-sig").strip()
+        except OSError:
+            continue
+        if val:
+            return val, str(p)
+    return "", ""
+
+
+def mesh_credential_configured(
+    token_file: Optional[Union[str, Path]] = None, key_file: Optional[Union[str, Path]] = None
+) -> bool:
+    return bool(find_mesh_credential(token_file, key_file)[0])
+
+
+def load_mesh_credential(
+    token_file: Optional[Union[str, Path]] = None, key_file: Optional[Union[str, Path]] = None
+) -> str:
+    """The bearer value to send to mesh daemons; raises RuntimeError when missing or too short."""
+    cred, source = find_mesh_credential(token_file, key_file)
+    if not cred:
+        tok_path = Path(token_file) if token_file else default_mesh_dir() / "token"
+        raise RuntimeError(
+            f"No Peer Mesh credential: set {CLIENT_KEY_ENV} or create {tok_path.with_name('client_key')} "
+            f"(peer_daemon.py --init-client-key), or use the shared token {tok_path} / {LEGACY_TOKEN_ENV}"
+        )
+    if len(cred) < MIN_CREDENTIAL_CHARS:
+        raise RuntimeError(
+            f"Peer Mesh credential from {source} is shorter than {MIN_CREDENTIAL_CHARS} characters; "
+            "daemons refuse it. Generate a strong one with peer_daemon.py --init-client-key or --init-token"
+        )
+    return cred

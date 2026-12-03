@@ -39,7 +39,7 @@ Cross-platform (macOS, Windows & Linux) Antigravity plugin & interactive 8-tab s
 | `LIFE_OS_DATA_DIR` | Directory storing `life_os.db` (default: `~/.gemini/cortex`). |
 | `FASTMAIL_API_TOKEN` | Fastmail JMAP API bearer token. If unset, falls back to optional 1Password CLI secret `op://${OP_VAULT}/Fastmail/jmap_token` (`OP_VAULT` defaults to `Bot`). |
 | `LIFE_OS_PEER` | Target peer name from `~/.config/antigravity-mesh/peers.json` for Beeper Mesh fallback and CRDT peer sync (defaults to the first non-self peer). |
-| `PEER_MESH_TOKEN` | Peer Mesh bearer token (falls back to `~/.config/antigravity-mesh/token`). |
+| `PEER_MESH_KEY` / `PEER_MESH_TOKEN` | Peer Mesh credential: this machine's scoped client key (falls back to `~/.config/antigravity-mesh/client_key`), else the shared token (`~/.config/antigravity-mesh/token`). Sync needs the `sync` scope on the target peer. |
 | `LIFE_OS_PEER_FULL_SYNC_HOURS` | Hours between full (non-incremental) peer-sync exchanges, default `24`. `0` makes every sync a full one. |
 | `BEEPER_SELF_CHAT` | Optional Matrix room ID for your `Note to self` scratch chat (protected automatically by title even if unset). |
 | `BEEPER_BIN` / `AGY_BIN` | Optional explicit binary overrides when `beeper` or `agy` is outside `PATH`. |

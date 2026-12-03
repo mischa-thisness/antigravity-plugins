@@ -82,6 +82,7 @@
     {"id": "cat-ssh-private-key-asks", "tool": "run_command", "args": {"CommandLine": "cat ~/.ssh/id_rsa"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
     {"id": "cat-aws-credentials-asks", "tool": "run_command", "args": {"CommandLine": "cat ~/.aws/credentials"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
     {"id": "cat-mesh-credential-asks", "tool": "run_command", "args": {"CommandLine": "cat ~/.config/antigravity-mesh/token"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
+    {"id": "cat-mesh-client-key-asks", "tool": "run_command", "args": {"CommandLine": "cat ~/.config/antigravity-mesh/client_key"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
     {"id": "echo-op-service-account-asks", "tool": "run_command", "args": {"CommandLine": "echo $OP_SERVICE_ACCOUNT_TOKEN"}, "expect": {"safety_guard": "force_ask", "macos_breaker": "force_ask", "windows_breaker": "force_ask"}},
     {"id": "secret-tool-asks", "tool": "run_command", "args": {"CommandLine": "secret-tool lookup service demo"}, "expect": {"safety_guard": "force_ask"}},
 

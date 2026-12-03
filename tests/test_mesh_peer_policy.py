@@ -83,6 +83,32 @@ class MeshPeerPolicyTests(unittest.TestCase):
             policy.require_mesh_peer_url("https://attacker.example", {}, "evil")
         self.assertIn("evil", str(cm.exception))
 
+    def test_credential_prefers_client_key_then_shared_token(self) -> None:
+        import tempfile
+
+        key = "unit-test-client-key-value-0123456789"
+        shared = "unit-test-shared-mesh-value-0123456789"
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {}, clear=False):
+            for env in (policy.CLIENT_KEY_ENV, policy.LEGACY_TOKEN_ENV):
+                os.environ.pop(env, None)
+            tok_file = Path(d) / "token"
+            self.assertEqual(policy.find_mesh_credential(tok_file), ("", ""))
+            self.assertFalse(policy.mesh_credential_configured(tok_file))
+            with self.assertRaises(RuntimeError):
+                policy.load_mesh_credential(tok_file)
+            tok_file.write_text(shared + "\n", encoding="utf-8")
+            self.assertEqual(policy.load_mesh_credential(tok_file), shared)
+            (Path(d) / "client_key").write_text("﻿" + key + "\n", encoding="utf-8")
+            self.assertEqual(policy.find_mesh_credential(tok_file), (key, str(Path(d) / "client_key")))
+            os.environ[policy.LEGACY_TOKEN_ENV] = "unit-test-env-shared-value-0123456789"
+            self.assertEqual(policy.load_mesh_credential(tok_file), "unit-test-env-shared-value-0123456789")
+            os.environ[policy.CLIENT_KEY_ENV] = "unit-test-env-client-key-0123456789ab"
+            self.assertEqual(policy.load_mesh_credential(tok_file), "unit-test-env-client-key-0123456789ab")
+            os.environ[policy.CLIENT_KEY_ENV] = "short"
+            with self.assertRaises(RuntimeError) as cm:
+                policy.load_mesh_credential(tok_file)
+            self.assertNotIn("short", str(cm.exception).replace("shorter", ""))
+
     def test_vendored_copies_are_identical(self) -> None:
         want = CANONICAL.read_bytes()
         for plugin in COPIES:

@@ -40,7 +40,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_mcp as lm
-from mesh_peer_policy import mesh_peer_url_error
+from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -677,13 +677,13 @@ def _remote_home_dir(peer_info: Dict[str, Any], remote_os: str) -> str:
 
 def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None, full: bool = False) -> Dict[str, Any]:
     conn = lm.init_db(data_dir)
-    env_token = (os.environ.get("PEER_MESH_TOKEN") or "").strip()
-    if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
+    # This machine's scoped client key (client_key / PEER_MESH_KEY) or the shared mesh token.
+    token, _source = find_mesh_credential(TOKEN_FILE)
+    if not PEERS_FILE.exists() or not token:
         conn.close()
         return {"ok": False, "error": "Tailscale Peer Mesh not configured (~/.config/antigravity-mesh)"}
 
     peers_cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    token = env_token or TOKEN_FILE.read_text(encoding="utf-8").strip()
     self_peer = (peers_cfg.get("self") or lm.hostname_id()).strip()
     peers_map = peers_cfg.get("peers") or {}
 

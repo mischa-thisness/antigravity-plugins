@@ -59,7 +59,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_mcp as lm
-from mesh_peer_policy import mesh_peer_url_error
+from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error
 
 IS_WIN = sys.platform == "win32"
 NO_WIN = 0x08000000 if IS_WIN else 0
@@ -742,12 +742,12 @@ def _query_beeper_via_mesh(limit: int = 300, since_ms: int = 0) -> Tuple[Optiona
     mesh_dir = Path.home() / ".config" / "antigravity-mesh"
     peers_f = mesh_dir / "peers.json"
     tok_f = mesh_dir / "token"
-    env_token = (os.environ.get("PEER_MESH_TOKEN") or "").strip()
-    if not peers_f.exists() or (not env_token and not tok_f.exists()):
+    # This machine's scoped client key (client_key / PEER_MESH_KEY) or the shared mesh token.
+    token, _source = find_mesh_credential(tok_f)
+    if not peers_f.exists() or not token:
         return None, ""
     try:
         peers = json.loads(peers_f.read_text(encoding="utf-8"))
-        token = env_token or tok_f.read_text(encoding="utf-8").strip()
         peer_name, peer_info = _select_mesh_peer(peers)
         if not peer_info or not peer_info.get("url"):
             return None, ""

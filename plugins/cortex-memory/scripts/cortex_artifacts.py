@@ -33,7 +33,7 @@ if hasattr(sys.stderr, "reconfigure"):
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import find_mesh_credential, mesh_credential_configured, require_mesh_peer_url  # noqa: E402
 
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 BRAIN_DIR = Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR", os.path.expanduser("~/.gemini/antigravity/brain")))
@@ -562,9 +562,8 @@ def write_mirror_index(cortex_dir: Path = CORTEX_DIR, mirror_dir: Path = DEFAULT
 
 def _load_mesh() -> Tuple[Dict[str, Any], str]:
     cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    token = os.environ.get("PEER_MESH_TOKEN", "").strip()
-    if not token:
-        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+    # This machine's scoped client key (client_key / PEER_MESH_KEY) or the shared mesh token.
+    token, _source = find_mesh_credential(TOKEN_FILE)
     return cfg, token
 
 
@@ -642,8 +641,7 @@ def sync_mirrors_with_peers(
     timeout: float = 25.0,
 ) -> Dict[str, Any]:
     """Scan local brain, scan remote peer brain(s), and bidirectionally mirror .md files."""
-    env_token = os.environ.get("PEER_MESH_TOKEN", "").strip()
-    if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
+    if not PEERS_FILE.exists() or not mesh_credential_configured(TOKEN_FILE):
         return {"ok": False, "error": "Peer mesh config not found"}
 
     cfg, token = _load_mesh()

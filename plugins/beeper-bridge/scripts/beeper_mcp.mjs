@@ -288,8 +288,26 @@ print(json.dumps(rows, ensure_ascii=False))`;
   return raw ? JSON.parse(raw) : [];
 }
 
+// Same order as mesh_peer_policy.find_mesh_credential: this machine's scoped client key
+// (PEER_MESH_KEY or client_key, mapped to scopes by each daemon's access.json), then the shared token.
+export function findMeshCredential(env = process.env, meshDir = MESH_DIR) {
+  for (const name of ["PEER_MESH_KEY", "PEER_MESH_TOKEN"]) {
+    const val = String(env[name] || "").trim();
+    if (val) return val;
+  }
+  for (const file of ["client_key", "token"]) {
+    try {
+      const val = fs.readFileSync(path.join(meshDir, file), "utf8").replace(/^\uFEFF/, "").trim();
+      if (val) return val;
+    } catch {
+      // missing or unreadable: try the next source
+    }
+  }
+  return "";
+}
+
 function hasMeshConfig() {
-  return fs.existsSync(path.join(MESH_DIR, "peers.json")) && fs.existsSync(path.join(MESH_DIR, "token"));
+  return fs.existsSync(path.join(MESH_DIR, "peers.json")) && Boolean(findMeshCredential());
 }
 
 function isLocalOnlyFilePath(filePath) {
@@ -390,7 +408,10 @@ async function proxyBeeperToPeer(toolName, toolArgs, peer = resolveBeeperPeer())
   if (urlErr) {
     throw new Error(`Refusing to send the mesh token to peer '${peer.name}': ${urlErr}`);
   }
-  const token = fs.readFileSync(path.join(MESH_DIR, "token"), "utf8").trim();
+  const token = findMeshCredential();
+  if (!token) {
+    throw new Error(`No Peer Mesh credential (client_key or token in ${MESH_DIR}, or PEER_MESH_KEY / PEER_MESH_TOKEN)`);
+  }
   const reqPayload = JSON.stringify({
     jsonrpc: "2.0",
     id: 1,

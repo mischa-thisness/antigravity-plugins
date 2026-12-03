@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import find_mesh_credential, require_mesh_peer_url  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -182,7 +182,7 @@ def redact(text: Optional[str]) -> str:
     if not text:
         return ""
     out = str(text)
-    for tok_path in (TOKEN_FILE, MESH_TOKEN_FILE):
+    for tok_path in (TOKEN_FILE, MESH_TOKEN_FILE, MESH_TOKEN_FILE.with_name("client_key")):
         try:
             if tok_path.exists():
                 t = tok_path.read_text(encoding="utf-8").strip()
@@ -691,12 +691,8 @@ def job_deny(job_id: str) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def _mesh_token() -> str:
-    env_tok = os.environ.get("PEER_MESH_TOKEN", "").strip()
-    if env_tok:
-        return env_tok
-    if MESH_TOKEN_FILE.exists():
-        return MESH_TOKEN_FILE.read_text(encoding="utf-8").strip()
-    return ""
+    """This machine's scoped mesh client key (client_key / PEER_MESH_KEY) or the shared mesh token."""
+    return find_mesh_credential(MESH_TOKEN_FILE)[0]
 
 
 def _mesh_peers() -> Dict[str, Any]:

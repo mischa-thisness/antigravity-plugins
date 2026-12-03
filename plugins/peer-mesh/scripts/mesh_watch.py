@@ -30,13 +30,13 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import load_mesh_credential, require_mesh_peer_url  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
-TOKEN_FILE = CONFIG_DIR / "token"
+TOKEN_FILE = CONFIG_DIR / "token"  # shared legacy token; the per-machine client_key sits next to it
 PEERS_FILE = CONFIG_DIR / "peers.json"
 NOISE_CATS = {"health", "cortex-sync", "cortex-artifacts"}
 PRINT_LOCK = threading.Lock()
@@ -130,7 +130,7 @@ def _fmt_dur(ms) -> str:
 
 def _load_cfg() -> tuple[dict, str]:
     cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    tok = os.environ.get("PEER_MESH_TOKEN", "").strip() or TOKEN_FILE.read_text(encoding="utf-8").strip()
+    tok = load_mesh_credential(TOKEN_FILE)
     return cfg, tok
 
 

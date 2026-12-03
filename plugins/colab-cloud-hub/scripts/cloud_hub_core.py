@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import find_mesh_credential, require_mesh_peer_url  # noqa: E402
 
 VERSION = "1.1.0"
 
@@ -2129,9 +2129,8 @@ def _load_mesh_peers() -> Tuple[Dict[str, Any], str, str]:
         if not MESH_PEERS_FILE.exists():
             return {}, self_host(), ""
         cfg = json.loads(MESH_PEERS_FILE.read_text(encoding="utf-8"))
-        token = os.environ.get("PEER_MESH_TOKEN", "").strip()
-        if not token and MESH_TOKEN_FILE.exists():
-            token = MESH_TOKEN_FILE.read_text(encoding="utf-8").strip()
+        # This machine's scoped client key (client_key / PEER_MESH_KEY) or the shared mesh token.
+        token, _source = find_mesh_credential(MESH_TOKEN_FILE)
         return cfg.get("peers") or {}, str(cfg.get("self") or self_host()), token
     except Exception:
         return {}, self_host(), ""

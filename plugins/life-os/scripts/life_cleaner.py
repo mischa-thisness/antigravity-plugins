@@ -42,7 +42,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from mesh_peer_policy import mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -508,11 +508,11 @@ def _local_beeper_bin() -> Optional[str]:
 
 
 def _resolve_beeper_peer() -> Tuple[str, Dict[str, Any], str]:
-    env_token = (os.environ.get("PEER_MESH_TOKEN") or "").strip()
-    if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
+    # This machine's scoped client key (client_key / PEER_MESH_KEY) or the shared mesh token.
+    token, _source = find_mesh_credential(TOKEN_FILE)
+    if not PEERS_FILE.exists() or not token:
         raise RuntimeError("Beeper CLI not found locally and Peer Mesh config (~/.config/antigravity-mesh) is missing")
     peers_cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    token = env_token or TOKEN_FILE.read_text(encoding="utf-8").strip()
     self_peer = (peers_cfg.get("self") or hostname_id()).strip()
     peers_map = peers_cfg.get("peers") or {}
 

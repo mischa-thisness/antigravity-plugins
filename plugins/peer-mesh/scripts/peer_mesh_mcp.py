@@ -31,7 +31,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import load_mesh_credential, mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -44,7 +44,7 @@ SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
-TOKEN_FILE = CONFIG_DIR / "token"
+TOKEN_FILE = CONFIG_DIR / "token"  # shared legacy token; the per-machine client_key sits next to it
 PEERS_FILE = CONFIG_DIR / "peers.json"
 PIXEL_CFG_FILE = Path.home() / ".config" / "pixel-bridge" / "config.json"
 PIXEL_SECRETS_FILE = Path.home() / ".config" / "pixel-bridge" / "secrets.json"
@@ -59,14 +59,8 @@ _MOBILE_TEL_CACHE: dict[str, dict] = {}
 
 def _load_config() -> tuple[dict, str]:
     cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    token = os.environ.get("PEER_MESH_TOKEN", "").strip()
-    if not token:
-        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
-    if len(token) < 32:  # mirrors peer_daemon.MIN_TOKEN_CHARS; daemons refuse shorter tokens
-        raise RuntimeError(
-            f"Peer mesh bearer token is empty or shorter than 32 characters ({TOKEN_FILE} or PEER_MESH_TOKEN); "
-            "generate one with `peer_daemon.py --init-token` and copy it to every peer"
-        )
+    # This machine's client key (scoped per caller by each daemon's access.json) or the shared token.
+    token = load_mesh_credential(TOKEN_FILE)
     return cfg, token
 
 
