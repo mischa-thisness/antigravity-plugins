@@ -87,10 +87,10 @@ python3 mcp/antigravity_plugins_mcp.py --print-config codex
 | `plugins_list` | Yes | No | List all 17 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync status |
 | `plugins_search` | Yes | No | Ranked full-text search across plugin manifests, READMEs, skills, rules, subagents, MCP configs, and tool schemas |
 | `plugins_inspect` | Yes | No | Full manifest, install/sync state, MCP servers & tool lists, skills, agents, rules, hooks, env vars, and redacted configs |
-| `plugins_status` | Yes | No | SHA-256 sync check comparing repo plugins (post OS normalization) against `~/.gemini/config/plugins` & `config.json` |
+| `plugins_status` | Yes | No | SHA-256 sync check comparing repo plugins (post OS normalization) against `~/.gemini/config/plugins` & `config.json`; reports stale files no longer shipped (`-path`) and orphaned retired/off-catalog plugin folders |
 | `plugins_validate` | Yes | No | Validate JSON/MIT manifests, portability, Python syntax, Node.js syntax, and PII/secret hygiene for 1 or all plugins |
-| `plugins_install` | No | No | Install & enable selected or OS-compatible plugins with automatic `$HOME`/`python3`/`node`/`npx` path resolution (`dry_run` supported) |
-| `plugins_uninstall` | No | Yes | Cleanly remove installed plugin folders and disable them in `~/.gemini/config/config.json` (`dry_run` supported) |
+| `plugins_install` | No | No | Install & enable selected or OS-compatible plugins with automatic `$HOME`/`python3`/`node`/`npx` path resolution, writes a `.agy-install.json` manifest and prunes files a previous install wrote that are no longer shipped (`dry_run`, `prune_extras` supported) |
+| `plugins_uninstall` | No | Yes | Cleanly remove installed plugin folders and disable them in `~/.gemini/config/config.json` (`dry_run` supported); also accepts the retired `pulse-intelligence` / `shortcut-coach` and orphan folders reported by `plugins_status` |
 | `plugins_configure` | No | No | Inspect (secrets redacted), scaffold from `*.example.*`, or merge non-secret settings into a plugin's config (blocks raw secrets and token-bearing endpoints unless `AGY_PLUGINS_ALLOW_SECRET_WRITES=1` and `allow_secrets=true`) |
 
 ### 3 Live Resources (`resources/read`)

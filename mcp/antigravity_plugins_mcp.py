@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
-import hashlib
 import hmac
 import http.server
 import json
@@ -583,14 +582,9 @@ def _plugin_sync_status(
         except Exception:
             pass
 
-    diffs: List[str] = []
-    for fp, rel in installer.iter_plugin_files(src):
-        expected = installer.normalize_for_target(rel, fp.read_bytes(), target_os, pname, bins)
-        local_fp = dst / Path(*rel.split("/"))
-        if not local_fp.exists():
-            diffs.append(f"+{rel}")
-        elif hashlib.sha256(expected).hexdigest() != hashlib.sha256(local_fp.read_bytes()).hexdigest():
-            diffs.append(f"~{rel}")
+    # '+rel' missing, '~rel' changed, '-rel' installed by an earlier version but no longer shipped.
+    diffs = installer.plugin_drift(pname, dst, target_os, bins)
+    manifest = installer.read_manifest(dst)
 
     return {
         "name": pname,
@@ -602,6 +596,8 @@ def _plugin_sync_status(
         "state": "drifted" if diffs else "in_sync",
         "diff_count": len(diffs),
         "diffs": diffs[:15],
+        "installed_commit": (manifest or {}).get("repo_commit") or None,
+        "has_install_manifest": manifest is not None,
     }
 
 
@@ -953,12 +949,16 @@ def tool_plugins_status(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         selected = installer.select_plugins(plat_arg if plat_arg == "all" else target_os, None)
 
     statuses = [_plugin_sync_status(p, target_os, tdir, bins, gcfg) for p in selected]
+    # Retired or off-catalog plugin directories (and retired config.json entries) left behind by
+    # earlier releases; only scanned for a full status, not for an explicit subset.
+    orphans = [] if explicit else installer.find_orphans(tdir, set((gcfg.get("plugins") or {})))
     summary = {
         "total": len(statuses),
         "in_sync": sum(1 for s in statuses if s["state"] == "in_sync"),
         "drifted": sum(1 for s in statuses if s["state"] == "drifted"),
         "not_installed": sum(1 for s in statuses if s["state"] == "not_installed"),
         "enabled": sum(1 for s in statuses if s["enabled"]),
+        "orphaned": len(orphans),
     }
     return True, {
         "ok": True,
@@ -968,6 +968,7 @@ def tool_plugins_status(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         "config_path": str(gemini_config_path()),
         "summary": summary,
         "plugins": statuses,
+        "orphans": orphans,
     }
 
 
@@ -1081,6 +1082,7 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     custom_dir = args.get("target_dir")
     tdir = default_target_dir(custom_dir)
     dry_run = bool(args.get("dry_run", False))
+    prune_extras = bool(args.get("prune_extras", False))
     enable_req = bool(args.get("enable", True))
     enable_plugins = enable_req and not custom_dir
 
@@ -1104,25 +1106,18 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
             results.append({"name": pname, "status": "skipped_missing", "files": 0})
             continue
         dst = tdir / pname
-        count = 0
-        for fp, rel in installer.iter_plugin_files(src):
-            raw = installer.normalize_for_target(rel, fp.read_bytes(), target_os, pname, bins)
-            if not dry_run:
-                out_fp = dst / Path(*rel.split("/"))
-                out_fp.parent.mkdir(parents=True, exist_ok=True)
-                out_fp.write_bytes(raw)
-                if os.name != "nt" and (os.access(fp, os.X_OK) or rel.endswith(".sh")):
-                    os.chmod(out_fp, 0o755)
-            count += 1
+        res = installer.install_plugin(pname, dst, target_os, bins, dry_run=dry_run, prune_extras=prune_extras)
         if enable_plugins:
             gcfg["plugins"][pname] = {"enabled": True}
         results.append(
             {
                 "name": pname,
                 "status": "would_install" if dry_run else "installed",
-                "files": count,
+                "files": res["files"],
                 "destination": str(dst),
                 "enabled": enable_plugins,
+                "pruned": res["pruned"],
+                "kept_untracked": res["kept_untracked"],
             }
         )
 
@@ -1138,6 +1133,7 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         "resolved_bins": {k: bins[k] for k in ("py", "node", "npx", "home", "plugins_dir")},
         "installed_count": sum(1 for r in results if r["status"] in ("installed", "would_install")),
         "results": results,
+        "orphans": installer.find_orphans(tdir, set(gcfg.get("plugins") or {}) if enable_plugins else None),
     }
     if not dry_run:
         EVENT_BUS.publish("plugins_installed", {"plugins": [r["name"] for r in results], "platform": target_os})
@@ -1148,12 +1144,13 @@ def tool_plugins_uninstall(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     explicit = _parse_plugin_list_arg(args.get("plugins"))
     if not explicit:
         return False, {"ok": False, "error": "missing_plugins", "hint": "Provide a non-empty list of plugin names to uninstall."}
-    ok, unknown = _validate_plugin_names(explicit)
-    if not ok:
-        return False, {"ok": False, "error": "unknown_plugins", "unknown": unknown}
-
     custom_dir = args.get("target_dir")
     tdir = default_target_dir(custom_dir)
+    # Catalog plugins, retired plugins and directories carrying an install manifest; anything else
+    # (including path-like names) is refused before touching the filesystem.
+    unknown = [p for p in explicit if not installer.removable_plugin(p, tdir)]
+    if unknown:
+        return False, {"ok": False, "error": "unknown_plugins", "unknown": unknown, "retired": list(installer.RETIRED_PLUGINS)}
     dry_run = bool(args.get("dry_run", False))
 
     removed: List[str] = []
@@ -1456,7 +1453,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_status",
         "Check Installed vs Repo Sync Status",
-        "Compare repository plugins against installed plugins in ~/.gemini/config/plugins (SHA-256 after OS path normalization) and enabled state in ~/.gemini/config/config.json.",
+        "Compare repository plugins against installed plugins in ~/.gemini/config/plugins (SHA-256 after OS path normalization; '+' missing, '~' changed, '-' stale file no longer shipped) and enabled state in ~/.gemini/config/config.json. A full status also lists orphaned (retired or off-catalog) plugin directories.",
         {
             "platform": {"type": "string", "enum": ["auto", "darwin", "windows", "linux", "all"], "description": "Target platform normalization (default: auto)."},
             "plugins": {"type": "array", "items": {"type": "string"}, "description": "Optional subset of plugin names to check."},
@@ -1488,6 +1485,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
             "target_dir": {"type": "string", "description": "Optional custom target directory (skips ~/.gemini/config/config.json edits)."},
             "enable": {"type": "boolean", "description": "Enable installed plugins in ~/.gemini/config/config.json (default: true)."},
             "dry_run": {"type": "boolean", "description": "Preview files and resolved paths without writing to disk (default: false)."},
+            "prune_extras": {"type": "boolean", "description": "Also delete installed files the repo does not ship that no install manifest accounts for (cleanup for installs made before manifests existed; default: false). Files a previous manifest lists are always pruned."},
         },
         read_only=False,
         destructive=False,
@@ -1496,9 +1494,9 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_uninstall",
         "Uninstall & Disable Antigravity Plugins",
-        "Cleanly remove installed plugin directories and disable them in ~/.gemini/config/config.json (supports dry_run preview).",
+        "Cleanly remove installed plugin directories and disable them in ~/.gemini/config/config.json (supports dry_run preview). Accepts catalog plugins, retired plugins and installer-created directories reported as orphans by plugins_status.",
         {
-            "plugins": {"type": "array", "items": {"type": "string"}, "description": "Required list of plugin names to uninstall."},
+            "plugins": {"type": "array", "items": {"type": "string"}, "description": "Required list of plugin names to uninstall (catalog, retired, or orphan names from plugins_status)."},
             "target_dir": {"type": "string", "description": "Optional custom installation directory."},
             "dry_run": {"type": "boolean", "description": "Preview removals without deleting files (default: false)."},
         },

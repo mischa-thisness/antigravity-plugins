@@ -6,7 +6,7 @@ Commands:
   python3 install.py list
   python3 install.py status    [--platform auto|darwin|windows|linux] [--plugins a,b,...]
   python3 install.py install   [--platform auto|darwin|windows|linux] [--plugins a,b,...]
-                               [--target-dir PATH] [--dry-run] [--no-enable]
+                               [--target-dir PATH] [--dry-run] [--no-enable] [--prune-extras]
   python3 install.py uninstall --plugins a,b,... [--target-dir PATH] [--dry-run]
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ import os
 import platform
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -53,6 +54,19 @@ WINDOWS_ONLY_PLUGINS = [
 ]
 
 ALL_PLUGINS = sorted(PORTABLE_PLUGINS + MACOS_ONLY_PLUGINS + WINDOWS_ONLY_PLUGINS)
+
+# Plugins an earlier release shipped and the catalog has since dropped. `uninstall` still accepts
+# them and `status` flags them, so an existing install can be cleaned up with the normal tools.
+RETIRED_PLUGINS = ["pulse-intelligence", "shortcut-coach"]
+
+# Written into every installed plugin directory: repo commit, target OS and the sha256 of each file
+# the installer wrote. A reinstall deletes files the previous manifest lists but the repo no longer
+# ships, and `status` uses it to tell stale installer files from files the user added.
+MANIFEST_NAME = ".agy-install.json"
+MANIFEST_SCHEMA = 1
+
+# Directory names `uninstall` may remove when they are not in the catalog (no separators, no dots first).
+_SAFE_PLUGIN_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
 SKIP_DIRS = {".venv", "venv", "node_modules", "__pycache__", ".git", ".pytest_cache"}
 SKIP_EXTS = {".pyc", ".pyo", ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".log", ".bak", ".tmp"}
@@ -232,7 +246,7 @@ def iter_plugin_files(plugin_dir: Path):
     for root, dirs, files in os.walk(plugin_dir):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for fn in sorted(files):
-            if fn == ".DS_Store" or any(fn.endswith(ext) for ext in SKIP_EXTS):
+            if fn in (".DS_Store", MANIFEST_NAME) or any(fn.endswith(ext) for ext in SKIP_EXTS):
                 continue
             fp = Path(root) / fn
             yield fp, fp.relative_to(plugin_dir).as_posix()
@@ -369,6 +383,211 @@ def normalize_for_target(
     return (json.dumps(obj, indent=2) + "\n").encode("utf-8")
 
 
+# ---------------------------------------------------------------------------
+# Install manifest, pruning, drift and orphan detection (shared with mcp/antigravity_plugins_mcp.py)
+# ---------------------------------------------------------------------------
+
+_REPO_COMMIT: list[str] = []
+
+
+def repo_commit() -> str:
+    """HEAD commit of the checkout install.py runs from, or '' outside a git checkout."""
+    if not _REPO_COMMIT:
+        commit = ""
+        try:
+            r = subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+                capture_output=True, text=True, timeout=10,
+            )
+            out = r.stdout.strip()
+            if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", out):
+                commit = out
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _REPO_COMMIT.append(commit)
+    return _REPO_COMMIT[0]
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _safe_child(base: Path, rel: str) -> Path | None:
+    """`base/rel` for a manifest-style relative POSIX path, or None if it could leave `base`."""
+    if not isinstance(rel, str) or not rel or rel.startswith(("/", "\\")) or "\\" in rel or ":" in rel:
+        return None
+    parts = rel.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return None
+    return base.joinpath(*parts)
+
+
+def read_manifest(plugin_dir: Path) -> dict | None:
+    """The install manifest of an installed plugin directory, or None if absent or malformed."""
+    mf = plugin_dir / MANIFEST_NAME
+    if not mf.is_file():
+        return None
+    try:
+        data = json.loads(mf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+        return None
+    data["files"] = {k: v for k, v in data["files"].items() if isinstance(k, str) and isinstance(v, str)}
+    extras = data.get("legacy_untracked")
+    data["legacy_untracked"] = [x for x in extras if isinstance(x, str)] if isinstance(extras, list) else []
+    return data
+
+
+def render_plugin(pname: str, target_os: str, bins: dict[str, str]) -> list[tuple[Path, str, bytes]]:
+    """(source path, relative path, bytes to install) for every file the repo ships for `pname`."""
+    src = REPO_PLUGINS / pname
+    return [(fp, rel, normalize_for_target(rel, fp.read_bytes(), target_os, pname, bins)) for fp, rel in iter_plugin_files(src)]
+
+
+def stale_files(dst: Path, shipped: set[str]) -> list[str]:
+    """Installed files under `dst` the repo no longer ships and the installer is responsible for.
+
+    With a manifest: files it lists (or recorded as untracked legacy files when it was first written) that still
+    exist and are not shipped; files the user added later are left alone. Without one (installs made
+    before manifests existed): every installed file that is not shipped, since there is no record of
+    which files the installer wrote. Runtime state (.venv, *.db, *.log, ...) is never included.
+    """
+    if not dst.is_dir():
+        return []
+    manifest = read_manifest(dst)
+    if manifest is None:
+        candidates = {rel for _, rel in iter_plugin_files(dst)}
+    else:
+        candidates = set(manifest["files"]) | set(manifest["legacy_untracked"])
+    out = []
+    for rel in sorted(candidates - shipped):
+        p = _safe_child(dst, rel)
+        if p is not None and p.is_file() and not any(part in SKIP_DIRS for part in rel.split("/")):
+            out.append(rel)
+    return out
+
+
+def _remove_empty_parents(start: Path, stop: Path) -> None:
+    cur = start
+    while cur != stop and stop in cur.parents:
+        try:
+            cur.rmdir()
+        except OSError:
+            return
+        cur = cur.parent
+
+
+def install_plugin(
+    pname: str,
+    dst: Path,
+    target_os: str,
+    bins: dict[str, str],
+    dry_run: bool = False,
+    prune_extras: bool = False,
+) -> dict:
+    """Install one plugin into `dst`, prune files a previous install left behind, write the manifest.
+
+    Files listed in the previous manifest that the repo no longer ships are always deleted.
+    `prune_extras` also deletes the files recorded as legacy_untracked when the first manifest was written
+    (or, with no manifest yet, every installed file that is not shipped): the cleanup for installs
+    made before manifests existed. Returns {"files", "pruned", "kept_untracked"}.
+    """
+    rendered = render_plugin(pname, target_os, bins)
+    shipped = {rel for _, rel, _ in rendered}
+    previous = read_manifest(dst)
+    stale = stale_files(dst, shipped)
+    if previous is None:
+        to_prune = stale if prune_extras else []
+        untracked = [] if prune_extras else stale
+    else:
+        listed = set(previous["files"])
+        to_prune = [rel for rel in stale if prune_extras or rel in listed]
+        untracked = [rel for rel in stale if rel not in to_prune]
+
+    if not dry_run:
+        for rel in to_prune:
+            p = _safe_child(dst, rel)
+            if p is None:
+                continue
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
+            _remove_empty_parents(p.parent, dst)
+        for fp, rel, raw in rendered:
+            out_fp = dst / Path(*rel.split("/"))
+            out_fp.parent.mkdir(parents=True, exist_ok=True)
+            out_fp.write_bytes(raw)
+            if os.name != "nt" and (os.access(fp, os.X_OK) or rel.endswith(".sh")):
+                os.chmod(out_fp, 0o755)
+        version = ""
+        try:
+            version = str(json.loads((REPO_PLUGINS / pname / "plugin.json").read_text(encoding="utf-8")).get("version", ""))
+        except (OSError, ValueError):
+            pass
+        manifest = {
+            "schema": MANIFEST_SCHEMA,
+            "plugin": pname,
+            "version": version,
+            "repo_commit": repo_commit(),
+            "target_os": target_os,
+            "files": {rel: _sha256(raw) for _, rel, raw in rendered},
+            "legacy_untracked": sorted(untracked),
+        }
+        dst.mkdir(parents=True, exist_ok=True)
+        tmp = dst / (MANIFEST_NAME + ".part")
+        tmp.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        tmp.replace(dst / MANIFEST_NAME)
+    return {"files": len(rendered), "pruned": to_prune, "kept_untracked": sorted(untracked)}
+
+
+def plugin_drift(pname: str, dst: Path, target_os: str, bins: dict[str, str]) -> list[str]:
+    """Drift of an installed plugin: '+rel' missing, '~rel' changed, '-rel' stale (no longer shipped)."""
+    diffs: list[str] = []
+    shipped: set[str] = set()
+    for _, rel, expected in render_plugin(pname, target_os, bins):
+        shipped.add(rel)
+        local_fp = dst / Path(*rel.split("/"))
+        if not local_fp.exists():
+            diffs.append(f"+{rel}")
+        elif _sha256(expected) != _sha256(local_fp.read_bytes()):
+            diffs.append(f"~{rel}")
+    diffs.extend(f"-{rel}" for rel in stale_files(dst, shipped))
+    return diffs
+
+
+def find_orphans(target_dir: Path, configured: set[str] | None = None) -> list[dict]:
+    """Installed plugin directories (and config.json entries) that are not in the catalog.
+
+    A directory counts when it is a known retired plugin or carries an install manifest; entries in
+    `configured` (the host config.json plugin names) count when they name a retired plugin.
+    """
+    found: dict[str, dict] = {}
+    if target_dir.is_dir():
+        for child in sorted(target_dir.iterdir()):
+            name = child.name
+            if name in ALL_PLUGINS or not child.is_dir() or not _SAFE_PLUGIN_NAME_RE.match(name):
+                continue
+            if name in RETIRED_PLUGINS:
+                found[name] = {"name": name, "reason": "retired", "path": str(child)}
+            elif (child / MANIFEST_NAME).is_file():
+                found[name] = {"name": name, "reason": "not_in_catalog", "path": str(child)}
+    for name in sorted(configured or ()):
+        if name in RETIRED_PLUGINS and name not in found:
+            found[name] = {"name": name, "reason": "retired", "path": None}
+    return list(found.values())
+
+
+def removable_plugin(name: str, target_dir: Path) -> bool:
+    """Whether `uninstall` may act on `name`: catalog, retired, or a manifest-carrying install dir."""
+    if name in ALL_PLUGINS or name in RETIRED_PLUGINS:
+        return True
+    if not _SAFE_PLUGIN_NAME_RE.match(name or ""):
+        return False
+    return (target_dir / name / MANIFEST_NAME).is_file()
+
+
 def select_plugins(target_os: str, explicit: str | None) -> list[str]:
     if explicit:
         requested = [p.strip() for p in explicit.split(",") if p.strip()]
@@ -428,20 +647,19 @@ def cmd_install(args) -> int:
             print(f"SKIP {pname} (not in repo)")
             continue
         dst = target_dir / pname
-        count = 0
-        for fp, rel in iter_plugin_files(src):
-            raw = normalize_for_target(rel, fp.read_bytes(), target_os, pname, bins)
-            if not args.dry_run:
-                out_fp = dst / Path(*rel.split("/"))
-                out_fp.parent.mkdir(parents=True, exist_ok=True)
-                out_fp.write_bytes(raw)
-                if os.name != "nt" and (os.access(fp, os.X_OK) or rel.endswith(".sh")):
-                    os.chmod(out_fp, 0o755)
-            count += 1
+        res = install_plugin(pname, dst, target_os, bins, dry_run=args.dry_run, prune_extras=args.prune_extras)
         if enable_plugins:
             gcfg["plugins"][pname] = {"enabled": True}
         prefix = "[DRY-RUN] INSTALL" if args.dry_run else "INSTALL"
-        print(f"{prefix} {pname:24s} -> {count:3d} files ({target_os}) -> {dst}")
+        print(f"{prefix} {pname:24s} -> {res['files']:3d} files ({target_os}) -> {dst}")
+        verb = "WOULD PRUNE" if args.dry_run else "PRUNED"
+        for rel in res["pruned"]:
+            print(f"  {verb} {rel} (no longer shipped)")
+        if res["kept_untracked"]:
+            print(
+                f"  KEPT {len(res['kept_untracked'])} file(s) not shipped by the repo: "
+                f"{', '.join(res['kept_untracked'][:5])} (rerun with --prune-extras to delete them)"
+            )
         installed += 1
 
     if enable_plugins and not args.dry_run:
@@ -452,12 +670,24 @@ def cmd_install(args) -> int:
 
     mode = "Dry-run complete:" if args.dry_run else "Installed"
     print(f"{mode} {installed} plugin(s) for {target_os}.")
+    for orphan in find_orphans(target_dir, set(gcfg.get("plugins", {})) if enable_plugins else None):
+        print(
+            f"NOTE: {orphan['name']} is installed but no longer in the catalog ({orphan['reason']}); "
+            f"remove it with: python3 install.py uninstall --plugins {orphan['name']}"
+            + (f" --target-dir {target_dir}" if args.target_dir else "")
+        )
     return 0
 
 
 def cmd_uninstall(args) -> int:
     target_dir = Path(args.target_dir).expanduser().resolve() if args.target_dir else DEFAULT_LOCAL_PLUGINS
-    plugins = select_plugins("all", args.plugins)
+    plugins = [p.strip() for p in args.plugins.split(",") if p.strip()]
+    unknown = [p for p in plugins if not removable_plugin(p, target_dir)]
+    if unknown:
+        raise SystemExit(
+            f"Unknown plugin(s): {', '.join(unknown)}. Uninstall accepts catalog plugins, retired plugins "
+            f"({', '.join(RETIRED_PLUGINS)}) and directories this installer created. Run `python3 install.py list`."
+        )
     removed = 0
     for pname in plugins:
         dst = target_dir / pname
@@ -525,20 +755,12 @@ def cmd_status(args) -> int:
     in_sync = 0
     drifted = 0
     for pname in plugins:
-        src = REPO_PLUGINS / pname
         dst = target_dir / pname
         if not dst.is_dir():
             print(f"  {pname:24s} NOT_INSTALLED")
             drifted += 1
             continue
-        diffs = []
-        for fp, rel in iter_plugin_files(src):
-            expected = normalize_for_target(rel, fp.read_bytes(), target_os, pname, bins)
-            local_fp = dst / Path(*rel.split("/"))
-            if not local_fp.exists():
-                diffs.append(f"+{rel}")
-            elif hashlib.sha256(expected).hexdigest() != hashlib.sha256(local_fp.read_bytes()).hexdigest():
-                diffs.append(f"~{rel}")
+        diffs = plugin_drift(pname, dst, target_os, bins)
         if target_os == detect_platform("auto"):
             diffs.extend(f"!hook {p}" for p in missing_hook_scripts(dst))
         if diffs:
@@ -547,7 +769,20 @@ def cmd_status(args) -> int:
         else:
             print(f"  {pname:24s} IN_SYNC")
             in_sync += 1
-    print(f"Summary: {in_sync} in sync, {drifted} drifted/not installed")
+    orphans: list[dict] = []
+    if not args.plugins:
+        configured: set[str] = set()
+        if not args.target_dir and DEFAULT_GEMINI_CONFIG.is_file():
+            try:
+                configured = set((json.loads(DEFAULT_GEMINI_CONFIG.read_text(encoding="utf-8")).get("plugins") or {}))
+            except (OSError, ValueError, AttributeError):
+                pass
+        orphans = find_orphans(target_dir, configured)
+    for orphan in orphans:
+        where = "config.json entry only" if orphan["path"] is None else orphan["reason"]
+        print(f"  {orphan['name']:24s} ORPHAN ({where}): python3 install.py uninstall --plugins {orphan['name']}")
+    tail = f", {len(orphans)} orphaned" if orphans else ""
+    print(f"Summary: {in_sync} in sync, {drifted} drifted/not installed{tail}")
     return 0
 
 
@@ -566,9 +801,15 @@ def main() -> int:
     s_ins.add_argument("--target-dir", default=None, help="Custom installation directory (disables config.json edits).")
     s_ins.add_argument("--dry-run", action="store_true", help="Preview installation without writing files.")
     s_ins.add_argument("--no-enable", action="store_true", help="Do not modify ~/.gemini/config/config.json.")
+    s_ins.add_argument(
+        "--prune-extras",
+        action="store_true",
+        help="Also delete installed files the repo does not ship that no manifest accounts for "
+        "(cleanup for installs made before install manifests existed; check `status` first).",
+    )
     s_ins.set_defaults(func=cmd_install)
 
-    s_un = sub.add_parser("uninstall", help="Remove installed plugins.")
+    s_un = sub.add_parser("uninstall", help="Remove installed plugins (catalog, retired, or installer-created).")
     s_un.add_argument("--plugins", required=True, help="Comma-separated plugin names to remove.")
     s_un.add_argument("--target-dir", default=None, help="Custom installation directory.")
     s_un.add_argument("--dry-run", action="store_true", help="Preview removal without deleting files.")

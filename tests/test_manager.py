@@ -171,6 +171,61 @@ class ManagerToolTests(_IsolatedHome):
         self.assertTrue(res["isError"])
         self.assertEqual(res["structuredContent"]["error"], "missing_plugins")
 
+    def test_install_prunes_stale_files_and_status_reports_them(self) -> None:
+        # ENG-2 / SEC-28 / COR-7: a file a previous install wrote and the repo dropped is drift, then pruned.
+        self.assertFalse(call_tool("plugins_install", {"plugins": ["command-deck"]})["isError"])
+        pdir = self.plugins_dir / "command-deck"
+        manifest = mgr.installer.read_manifest(pdir)
+        self.assertIsNotNone(manifest)
+        (pdir / "scripts" / "retired_hook.py").write_text("print('old')\n", encoding="utf-8")
+        manifest["files"]["scripts/retired_hook.py"] = "0" * 64
+        (pdir / mgr.installer.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+
+        item = call_tool("plugins_status", {"plugins": ["command-deck"]})["structuredContent"]["plugins"][0]
+        self.assertEqual(item["state"], "drifted")
+        self.assertIn("-scripts/retired_hook.py", item["diffs"])
+        self.assertIs(item["has_install_manifest"], True)
+
+        res = call_tool("plugins_install", {"plugins": ["command-deck"]})["structuredContent"]
+        self.assertEqual(res["results"][0]["pruned"], ["scripts/retired_hook.py"])
+        self.assertFalse((pdir / "scripts" / "retired_hook.py").exists())
+        item = call_tool("plugins_status", {"plugins": ["command-deck"]})["structuredContent"]["plugins"][0]
+        self.assertEqual(item["state"], "in_sync")
+
+    def test_retired_plugins_are_orphans_and_uninstallable(self) -> None:
+        self.assertFalse(call_tool("plugins_install", {"plugins": ["command-deck"]})["isError"])
+        for name in mgr.installer.RETIRED_PLUGINS:
+            (self.plugins_dir / name).mkdir(parents=True)
+            (self.plugins_dir / name / "plugin.json").write_text("{}\n", encoding="utf-8")
+        cfg_path = self.home / ".gemini" / "config" / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        for name in mgr.installer.RETIRED_PLUGINS:
+            cfg["plugins"][name] = {"enabled": True}
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+        sc = call_tool("plugins_status", {})["structuredContent"]
+        self.assertEqual(sc["summary"]["orphaned"], len(mgr.installer.RETIRED_PLUGINS))
+        self.assertEqual({o["name"] for o in sc["orphans"]}, set(mgr.installer.RETIRED_PLUGINS))
+
+        res = call_tool("plugins_uninstall", {"plugins": list(mgr.installer.RETIRED_PLUGINS)})
+        self.assertFalse(res["isError"], res)
+        for name in mgr.installer.RETIRED_PLUGINS:
+            self.assertFalse((self.plugins_dir / name).exists())
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        for name in mgr.installer.RETIRED_PLUGINS:
+            self.assertNotIn(name, cfg["plugins"])
+        self.assertIn("command-deck", cfg["plugins"])
+        self.assertEqual(call_tool("plugins_status", {})["structuredContent"]["summary"]["orphaned"], 0)
+
+    def test_uninstall_rejects_path_like_and_foreign_names(self) -> None:
+        (self.plugins_dir / "someone-elses-plugin").mkdir(parents=True)
+        for bad in (["../outside"], ["command-deck/../../x"], ["someone-elses-plugin"]):
+            with self.subTest(plugins=bad):
+                res = call_tool("plugins_uninstall", {"plugins": bad})
+                self.assertTrue(res["isError"])
+                self.assertEqual(res["structuredContent"]["error"], "unknown_plugins")
+        self.assertTrue((self.plugins_dir / "someone-elses-plugin").exists())
+
     def test_configure_scaffold_writes_into_isolated_home(self) -> None:
         res = call_tool("plugins_configure", {"plugin": "sonos-bridge", "action": "scaffold", "values": {"beam_room": "Studio"}})
         self.assertFalse(res["isError"])

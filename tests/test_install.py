@@ -256,6 +256,140 @@ class InstallerCliTests(unittest.TestCase):
         self.assertIn("0 in sync, 1 drifted/not installed", st.stdout)
 
 
+class InstallManifestTests(unittest.TestCase):
+    """ENG-2 / SEC-28 / COR-7: manifest, pruning of files dropped upstream, retired plugins."""
+
+    run_installer = InstallerCliTests.run_installer
+
+    def install(self, target: Path, *extra: str) -> subprocess.CompletedProcess:
+        res = self.run_installer("install", "--plugins", "command-deck", "--target-dir", str(target), *extra)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res
+
+    def status(self, target: Path, *extra: str) -> str:
+        return self.run_installer("status", "--target-dir", str(target), *extra).stdout
+
+    def test_install_writes_manifest_with_file_hashes(self) -> None:
+        target = hermetic.fresh_dir("inst-manifest-")
+        self.install(target)
+        manifest = install.read_manifest(target / "command-deck")
+        self.assertIsNotNone(manifest)
+        shipped = {rel for _, rel in install.iter_plugin_files(install.REPO_PLUGINS / "command-deck")}
+        self.assertEqual(set(manifest["files"]), shipped)
+        self.assertNotIn(install.MANIFEST_NAME, manifest["files"])
+        self.assertEqual(manifest["plugin"], "command-deck")
+        for rel, digest in manifest["files"].items():
+            self.assertEqual(digest, install._sha256((target / "command-deck" / rel).read_bytes()), rel)
+
+    def test_reinstall_prunes_file_dropped_from_repo_and_status_flags_it_first(self) -> None:
+        target = hermetic.fresh_dir("inst-prune-")
+        self.install(target)
+        pdir = target / "command-deck"
+        # Simulate a script an earlier version shipped (and recorded) that the repo has since removed.
+        (pdir / "scripts" / "retired_hook.py").write_text("print('old')\n", encoding="utf-8")
+        mf = pdir / install.MANIFEST_NAME
+        data = json.loads(mf.read_text(encoding="utf-8"))
+        data["files"]["scripts/retired_hook.py"] = "0" * 64
+        mf.write_text(json.dumps(data), encoding="utf-8")
+
+        st = self.status(target, "--plugins", "command-deck")
+        self.assertIn("-scripts/retired_hook.py", st)
+        self.assertIn("0 in sync, 1 drifted/not installed", st)
+
+        dry = self.install(target, "--dry-run")
+        self.assertIn("WOULD PRUNE scripts/retired_hook.py", dry.stdout)
+        self.assertTrue((pdir / "scripts" / "retired_hook.py").exists())
+
+        res = self.install(target)
+        self.assertIn("PRUNED scripts/retired_hook.py", res.stdout)
+        self.assertFalse((pdir / "scripts" / "retired_hook.py").exists())
+        self.assertIn("1 in sync, 0 drifted/not installed", self.status(target, "--plugins", "command-deck"))
+
+    def test_files_added_after_install_are_user_files_not_drift(self) -> None:
+        target = hermetic.fresh_dir("inst-userfile-")
+        self.install(target)
+        user_file = target / "command-deck" / "notes.md"
+        user_file.write_text("mine\n", encoding="utf-8")
+        self.assertIn("1 in sync, 0 drifted/not installed", self.status(target, "--plugins", "command-deck"))
+        self.install(target, "--prune-extras")
+        self.assertTrue(user_file.exists())
+
+    def test_legacy_install_without_manifest_reports_extras_until_pruned(self) -> None:
+        target = hermetic.fresh_dir("inst-legacy-")
+        self.install(target)
+        pdir = target / "command-deck"
+        (pdir / install.MANIFEST_NAME).unlink()
+        (pdir / "scripts" / "legacy_tool.py").write_text("print('v2')\n", encoding="utf-8")
+        (pdir / "scripts" / "state.db").write_bytes(b"runtime")  # runtime state is never drift or pruned
+
+        st = self.status(target, "--plugins", "command-deck")
+        self.assertIn("-scripts/legacy_tool.py", st)
+        self.assertNotIn("state.db", st)
+
+        res = self.install(target)  # a plain reinstall keeps unknown files but keeps reporting them
+        self.assertIn("KEPT 1 file(s)", res.stdout)
+        self.assertTrue((pdir / "scripts" / "legacy_tool.py").exists())
+        self.assertIn("-scripts/legacy_tool.py", self.status(target, "--plugins", "command-deck"))
+
+        res = self.install(target, "--prune-extras")
+        self.assertIn("PRUNED scripts/legacy_tool.py", res.stdout)
+        self.assertFalse((pdir / "scripts" / "legacy_tool.py").exists())
+        self.assertTrue((pdir / "scripts" / "state.db").exists())
+        self.assertIn("1 in sync, 0 drifted/not installed", self.status(target, "--plugins", "command-deck"))
+
+    def test_retired_plugin_is_flagged_and_can_be_uninstalled(self) -> None:
+        target = hermetic.fresh_dir("inst-retired-")
+        self.install(target)
+        for name in install.RETIRED_PLUGINS:
+            (target / name / "scripts").mkdir(parents=True)
+            (target / name / "plugin.json").write_text("{}\n", encoding="utf-8")
+        st = self.status(target)
+        for name in install.RETIRED_PLUGINS:
+            self.assertIn(f"{name}", st)
+        self.assertIn(f"{len(install.RETIRED_PLUGINS)} orphaned", st)
+        self.assertIn("NOTE: shortcut-coach", self.install(target).stdout)
+
+        res = self.run_installer("uninstall", "--plugins", ",".join(install.RETIRED_PLUGINS), "--target-dir", str(target))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        for name in install.RETIRED_PLUGINS:
+            self.assertFalse((target / name).exists())
+        self.assertNotIn("orphaned", self.status(target))
+
+    def test_off_catalog_dir_with_manifest_is_an_orphan_and_removable(self) -> None:
+        target = hermetic.fresh_dir("inst-orphan-")
+        (target / "old-plugin").mkdir()
+        (target / "old-plugin" / install.MANIFEST_NAME).write_text('{"files": {}}\n', encoding="utf-8")
+        (target / "someone-elses-plugin").mkdir()
+        st = self.status(target)
+        self.assertIn("old-plugin", st)
+        self.assertNotIn("someone-elses-plugin", st)
+        res = self.run_installer("uninstall", "--plugins", "someone-elses-plugin", "--target-dir", str(target))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertTrue((target / "someone-elses-plugin").exists())
+        res = self.run_installer("uninstall", "--plugins", "old-plugin", "--target-dir", str(target))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((target / "old-plugin").exists())
+
+    def test_manifest_paths_cannot_escape_the_plugin_dir(self) -> None:
+        target = hermetic.fresh_dir("inst-escape-")
+        self.install(target)
+        outside = target / "outside.txt"
+        outside.write_text("keep\n", encoding="utf-8")
+        mf = target / "command-deck" / install.MANIFEST_NAME
+        data = json.loads(mf.read_text(encoding="utf-8"))
+        data["files"].update({"../outside.txt": "0" * 64, "/etc/hosts": "0" * 64, "a\\..\\..\\outside.txt": "0" * 64})
+        mf.write_text(json.dumps(data), encoding="utf-8")
+        self.install(target, "--prune-extras")
+        self.assertTrue(outside.exists())
+
+    def test_uninstall_rejects_path_like_names(self) -> None:
+        target = hermetic.fresh_dir("inst-badname-")
+        for bad in ("../x", "a/b", ".hidden", "A"):
+            with self.subTest(name=bad):
+                res = self.run_installer("uninstall", "--plugins", bad, "--target-dir", str(target))
+                self.assertNotEqual(res.returncode, 0)
+
+
 if __name__ == "__main__":
     if "--update-golden" in sys.argv:
         write_golden()
