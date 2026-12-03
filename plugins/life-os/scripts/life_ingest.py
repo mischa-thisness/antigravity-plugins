@@ -59,7 +59,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_mcp as lm
-from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error
+from mesh_peer_policy import find_mesh_credential, pick_desktop_peer
 
 IS_WIN = sys.platform == "win32"
 NO_WIN = 0x08000000 if IS_WIN else 0
@@ -726,16 +726,14 @@ def _query_beeper_sqlite(db_path: Path, limit: int = 1000, since_ms: int = 0) ->
 
 def _select_mesh_peer(peers_cfg: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
     self_peer = (peers_cfg.get("self") or lm.hostname_id()).strip()
-    peers_map = peers_cfg.get("peers") or {}
     preferred = (os.environ.get("LIFE_OS_PEER") or "").strip()
-    if preferred and preferred in peers_map and preferred != self_peer:
-        info = peers_map[preferred]
-        if isinstance(info, dict) and info.get("url"):
-            return (preferred, info) if not mesh_peer_url_error(str(info["url"]), info) else ("", None)
-    for name, info in peers_map.items():
-        if name != self_peer and isinstance(info, dict) and info.get("url") and not mesh_peer_url_error(str(info["url"]), info):
-            return name, info
-    return "", None
+    try:
+        # Exact peer names only; only darwin/windows/linux daemons, preferring `"beeper": true`.
+        name, info = pick_desktop_peer(dict(peers_cfg, self=self_peer), preferred, role="beeper")
+    except ValueError as exc:
+        print(f"[life_ingest] LIFE_OS_PEER: {exc}", file=sys.stderr)
+        return "", None
+    return (name, dict(info)) if info is not None else ("", None)
 
 
 def _query_beeper_via_mesh(limit: int = 300, since_ms: int = 0) -> Tuple[Optional[List[Dict[str, Any]]], str]:

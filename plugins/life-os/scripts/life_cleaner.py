@@ -42,7 +42,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import find_mesh_credential, pick_desktop_peer, require_mesh_peer_url  # noqa: E402
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -514,21 +514,15 @@ def _resolve_beeper_peer() -> Tuple[str, Dict[str, Any], str]:
         raise RuntimeError("Beeper CLI not found locally and Peer Mesh config (~/.config/antigravity-mesh) is missing")
     peers_cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
     self_peer = (peers_cfg.get("self") or hostname_id()).strip()
-    peers_map = peers_cfg.get("peers") or {}
-
     preferred = (os.environ.get("LIFE_OS_PEER") or "").strip()
-    if preferred and preferred in peers_map and preferred != self_peer:
-        info = peers_map[preferred]
-        if isinstance(info, dict) and info.get("url"):
-            url_err = mesh_peer_url_error(str(info["url"]), info)
-            if url_err:
-                raise RuntimeError(f"LIFE_OS_PEER '{preferred}' cannot receive the mesh token: {url_err}")
-            return preferred, info, token
-
-    for name, info in peers_map.items():
-        if name != self_peer and isinstance(info, dict) and info.get("url") and not mesh_peer_url_error(str(info["url"]), info):
-            return name, info, token
-    raise RuntimeError(f"No remote peer with an https Tailscale url configured in {PEERS_FILE}")
+    try:
+        # Exact peer names only; only darwin/windows/linux daemons, preferring `"beeper": true`.
+        name, info = pick_desktop_peer(dict(peers_cfg, self=self_peer), preferred, role="beeper")
+    except ValueError as exc:
+        raise RuntimeError(f"LIFE_OS_PEER: {exc}") from None
+    if info is None:
+        raise RuntimeError(f"No remote desktop peer with an https Tailscale url configured in {PEERS_FILE}")
+    return name, dict(info), token
 
 
 def _mesh_exec_peer(peer_info: Dict[str, Any], token: str, cmd: str, timeout: int = 28) -> Dict[str, Any]:

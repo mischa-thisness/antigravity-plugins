@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import find_mesh_credential, require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import find_mesh_credential, require_mesh_peer_url, resolve_peer_name  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -726,14 +726,11 @@ def _resolve_node_endpoint(node: str) -> Tuple[str, str, bool]:
         port = int(cfg.get("port", 18789))
         return me, f"http://127.0.0.1:{port}", True
     peers = cfg.get("peers") or {}
+    # Same rule as the Peer Mesh MCP and mesh-watch: exact (case-insensitive) names, never a substring.
+    target = resolve_peer_name(peers, target)
     peer_meta = peers.get(target)
-    if not peer_meta:
-        for pname, pmeta in peers.items():
-            if pname.lower() == target.lower():
-                target, peer_meta = pname, pmeta
-                break
-    if not peer_meta or not peer_meta.get("url"):
-        raise ValueError(f"Unknown mesh peer '{node}'. Known peers: {list(peers.keys())}")
+    if not isinstance(peer_meta, dict) or not peer_meta.get("url"):
+        raise ValueError(f"Mesh peer '{target}' has no daemon url. Known peers: {list(peers.keys())}")
     return target, require_mesh_peer_url(str(peer_meta["url"]), peer_meta, target), False
 
 

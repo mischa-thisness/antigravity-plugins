@@ -40,7 +40,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_mcp as lm
-from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error
+from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error, pick_desktop_peer
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -685,24 +685,16 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None, full: bool
 
     peers_cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
     self_peer = (peers_cfg.get("self") or lm.hostname_id()).strip()
-    peers_map = peers_cfg.get("peers") or {}
-
     preferred = (target_peer or os.environ.get("LIFE_OS_PEER") or "").strip()
-    if preferred and preferred in peers_map and preferred != self_peer:
-        target_name = preferred
-    else:
-        target_name = next(
-            (k for k, v in peers_map.items() if k != self_peer and isinstance(v, dict) and not mesh_peer_url_error(str(v.get("url") or ""), v)),
-            "",
-        )
-    peer_info = peers_map.get(target_name) if target_name else None
-    if not peer_info or not peer_info.get("url"):
+    try:
+        # Exact peer names only; only darwin/windows/linux daemons, preferring `"life_os": true`.
+        target_name, peer_info = pick_desktop_peer(dict(peers_cfg, self=self_peer), preferred, role="life_os")
+    except ValueError as exc:
         conn.close()
-        return {"ok": False, "error": f"No remote peer with url configured in {PEERS_FILE}"}
-    url_err = mesh_peer_url_error(str(peer_info["url"]), peer_info)
-    if url_err:
+        return {"ok": False, "error": f"Cannot sync: {exc}"}
+    if not peer_info:
         conn.close()
-        return {"ok": False, "error": f"Peer '{target_name}' cannot be synced: {url_err}"}
+        return {"ok": False, "error": f"No remote desktop peer with an https Tailscale url configured in {PEERS_FILE}"}
 
     peer_url = str(peer_info["url"]).rstrip("/")
     remote_os = (peer_info.get("os") or "").strip().lower()

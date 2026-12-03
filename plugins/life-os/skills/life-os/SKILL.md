@@ -26,7 +26,7 @@ description: >-
 ## Custom Rules & Environment Configuration
 - Copy `rules.example.json` to `~/.config/life-os/rules.json` (or set `LIFE_OS_RULES_FILE`) to define personal category keywords, campaign-to-action auto-linkers, extra Gmail label queries, and Google Drive folder IDs.
 - Set `FASTMAIL_API_TOKEN` for Fastmail JMAP access (falls back to optional 1Password `op://${OP_VAULT}/Fastmail/jmap_token`, where `OP_VAULT` defaults to `Bot`).
-- Set `LIFE_OS_PEER` to target a specific peer from `~/.config/antigravity-mesh/peers.json` (otherwise the first configured non-self peer is used).
+- Set `LIFE_OS_PEER` to target a specific peer from `~/.config/antigravity-mesh/peers.json` by its exact name (otherwise the first non-self desktop peer marked `"life_os": true` / `"beeper": true` in peers.json, then the first non-self desktop peer, is used; Android peers are never chosen).
 
 ## Running a Full Delta Sync (`/life-os` or "Sync Life OS")
 1. Run the cross-platform CLI ingestor inside an Antigravity shell (which injects managed OAuth credentials for `gmail`, `gdrive`, and `gcalendar`):

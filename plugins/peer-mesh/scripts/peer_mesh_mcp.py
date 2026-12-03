@@ -32,7 +32,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import load_mesh_credential, mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import load_mesh_credential, mesh_peer_url_error, require_mesh_peer_url, resolve_peer_name  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -66,14 +66,10 @@ def _load_config() -> tuple[dict, str]:
 
 
 def _resolve_peer(cfg: dict, peer: str) -> tuple[str, dict]:
+    """Exact (case-insensitive) peer names only; ambiguous or partial names raise ValueError."""
     peers = cfg.get("peers") or {}
-    if peer in peers:
-        return peer, peers[peer]
-    low = peer.lower()
-    for name, meta in peers.items():
-        if name.lower() == low or low in name.lower():
-            return name, meta
-    raise ValueError(f"Unknown peer '{peer}'. Available peers: {', '.join(sorted(peers.keys()))}")
+    name = resolve_peer_name(peers, peer)
+    return name, peers[name]
 
 
 def _peer_base_url(cfg: dict, peer_name: str, peer_meta: dict) -> str:

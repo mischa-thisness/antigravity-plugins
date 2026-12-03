@@ -14,7 +14,7 @@
 Symmetric Tailscale-only HTTPS + SSH agent-to-agent bridge and real-time observability suite across macOS, Windows, and Linux workstations — plus optional **Android Mobile Edge Peers** (`os: "android"` in `peers.json`).
 
 ## Configuration
-1. Copy [`peers.example.json`](peers.example.json) to `~/.config/antigravity-mesh/peers.json` and update `self` and each peer's Tailscale URL, OS, user, and optional overrides (`python`, `node`, `npx`, `plugins_dir`, `cortex_dir`, `projects`). Optionally add an Android peer with `"os": "android"` to enable the Mobile Edge Peer card.
+1. Copy [`peers.example.json`](peers.example.json) to `~/.config/antigravity-mesh/peers.json` and update `self` and each peer's Tailscale URL, OS, user, and optional overrides (`python`, `node`, `npx`, `plugins_dir`, `cortex_dir`, `projects`). Tools, `mesh-watch` and the Grok Bot bridge address peers by their exact name (case-insensitive); a partial name such as `mac` for `mac-mini` is refused with the list of candidates rather than guessed. Optionally add an Android peer with `"os": "android"` to enable the Mobile Edge Peer card.
 2. Generate the shared bearer token once with `python scripts/peer_daemon.py --init-token` (writes 43 random characters to `~/.config/antigravity-mesh/token`, mode `0600` on macOS/Linux) and copy that file to every peer, or set `PEER_MESH_TOKEN` in the environment. The daemon refuses to start, and answers `503` on every `/v1/*` endpoint, when the token is missing, empty or shorter than 32 characters; replace a weak token with `--init-token --force` and redistribute it.
 3. Recommended: replace the shared token with per-machine keys and scopes (below), so one compromised machine or plugin no longer unlocks every peer.
 

@@ -109,6 +109,46 @@ class MeshPeerPolicyTests(unittest.TestCase):
                 policy.load_mesh_credential(tok_file)
             self.assertNotIn("short", str(cm.exception).replace("shorter", ""))
 
+    def test_peer_names_resolve_exactly_never_by_substring(self) -> None:
+        peers = {"mac-mini": {}, "mac-workstation": {}, "Linux-Box": {}}
+        self.assertEqual(policy.resolve_peer_name(peers, "mac-mini"), "mac-mini")
+        self.assertEqual(policy.resolve_peer_name(peers, " MAC-WORKSTATION "), "mac-workstation")
+        self.assertEqual(policy.resolve_peer_name(peers, "linux-box"), "Linux-Box")
+        with self.assertRaises(ValueError) as cm:
+            policy.resolve_peer_name(peers, "mac")
+        self.assertIn("mac-mini, mac-workstation", str(cm.exception))
+        with self.assertRaises(ValueError):
+            policy.resolve_peer_name(peers, "")
+        with self.assertRaises(ValueError) as cm:
+            policy.resolve_peer_name({"Box": {}, "box": {}}, "BOX")
+        self.assertIn("ambiguous", str(cm.exception))
+
+    def test_desktop_peer_pick_skips_phones_and_honours_role_flags(self) -> None:
+        url = "https://{}.example.ts.net:8443"
+        cfg = {
+            "self": "alpha",
+            "peers": {
+                "phone": {"os": "android", "url": "http://100.64.0.13:1821"},
+                "noos": {"url": url.format("noos")},
+                "alpha": {"os": "linux", "url": url.format("alpha")},
+                "beta": {"os": "windows", "url": url.format("beta"), "beeper": False},
+                "gamma": {"os": "darwin", "url": url.format("gamma")},
+                "delta": {"os": "linux", "url": url.format("delta"), "beeper": True},
+            },
+        }
+        self.assertEqual(policy.pick_desktop_peer(cfg)[0], "beta")
+        self.assertEqual(policy.pick_desktop_peer(cfg, role="life_os")[0], "beta")
+        self.assertEqual(policy.pick_desktop_peer(cfg, role="beeper")[0], "delta")
+        no_flag = {"self": "alpha", "peers": {k: v for k, v in cfg["peers"].items() if k != "delta"}}
+        self.assertEqual(policy.pick_desktop_peer(no_flag, role="beeper")[0], "gamma")
+        self.assertEqual(policy.pick_desktop_peer(cfg, "GAMMA", role="beeper")[0], "gamma")
+        self.assertEqual(policy.pick_desktop_peer(cfg, "alpha")[0], "beta", "naming self falls back to auto-pick")
+        for bad in ("phone", "noos", "gam", "nosuch"):
+            with self.subTest(preferred=bad), self.assertRaises(ValueError):
+                policy.pick_desktop_peer(cfg, bad)
+        only_phone = {"self": "alpha", "peers": {"phone": cfg["peers"]["phone"]}}
+        self.assertEqual(policy.pick_desktop_peer(only_phone), ("", None))
+
     def test_vendored_copies_are_identical(self) -> None:
         want = CANONICAL.read_bytes()
         for plugin in COPIES:

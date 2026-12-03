@@ -30,7 +30,7 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mesh_peer_policy import load_mesh_credential, require_mesh_peer_url  # noqa: E402
+from mesh_peer_policy import load_mesh_credential, require_mesh_peer_url, resolve_peer_name  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -137,13 +137,10 @@ def _load_cfg() -> tuple[dict, str]:
 def _peer_url(cfg: dict, peer: str) -> tuple[str, str]:
     self_name = cfg.get("self") or socket.gethostname()
     peers = cfg.get("peers") or {}
-    if peer in peers:
-        pname = peer
-    else:
-        matches = [k for k in peers if peer.lower() in k.lower()]
-        if not matches:
-            raise SystemExit(f"Unknown peer '{peer}'. Known: {', '.join(peers.keys())}")
-        pname = matches[0]
+    try:
+        pname = resolve_peer_name(peers, peer)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     if pname == self_name:
         return pname, f"http://127.0.0.1:{int(cfg.get('port') or 18789)}"
     meta = peers[pname] if isinstance(peers[pname], dict) else {}

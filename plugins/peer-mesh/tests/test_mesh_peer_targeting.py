@@ -123,6 +123,18 @@ class DaemonTargetTests(unittest.TestCase):
                     peer_mesh_mcp._http_call(CFG["peers"][name], MESH_VALUE, "GET", "/v1/status")
         self.assertEqual(rec.requests, [])
 
+    def test_peer_names_never_match_by_substring(self) -> None:
+        import mesh_watch
+
+        cfg = {"self": "alpha", "peers": {"mac-mini": {"os": "darwin"}, "mac-workstation": {"os": "darwin"}}}
+        self.assertEqual(peer_mesh_mcp._resolve_peer(cfg, "MAC-MINI")[0], "mac-mini")
+        for query in ("mac", "mini", "workstation"):
+            with self.subTest(query=query):
+                with self.assertRaises(ValueError):
+                    peer_mesh_mcp._resolve_peer(cfg, query)
+                with self.assertRaises(SystemExit):
+                    mesh_watch._peer_url(cfg, query)
+
     def test_daemon_peer_listing_excludes_android(self) -> None:
         self.assertNotIn("phone", [p for p, _ in peer_mesh_mcp._daemon_peers(CFG)])
 

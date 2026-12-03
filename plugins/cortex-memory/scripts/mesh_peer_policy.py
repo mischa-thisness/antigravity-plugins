@@ -14,6 +14,9 @@ It also picks the credential a client sends (load_mesh_credential): this machine
 (PEER_MESH_KEY or ~/.config/antigravity-mesh/client_key), which each daemon maps to per-caller scopes in
 its access.json, and otherwise the legacy shared token (PEER_MESH_TOKEN or ~/.config/antigravity-mesh/token).
 
+And it resolves peer names the same way in every client (resolve_peer_name: exact names only, never a
+substring) and picks the remote desktop peer for background tasks (pick_desktop_peer).
+
 Identical copies live in several plugins' scripts/ folders because each plugin installs on its own;
 tests/test_mesh_peer_policy.py keeps them byte-identical.
 """
@@ -30,6 +33,7 @@ CLIENT_KEY_ENV = "PEER_MESH_KEY"
 LEGACY_TOKEN_ENV = "PEER_MESH_TOKEN"
 # Mirrors peer_daemon.MIN_TOKEN_CHARS: daemons refuse shorter shared tokens and never issue shorter keys.
 MIN_CREDENTIAL_CHARS = 32
+DESKTOP_OSES = ("darwin", "windows", "linux")
 _TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
@@ -94,6 +98,59 @@ def require_mesh_peer_url(url: str, meta: Optional[Mapping[str, Any]] = None, pe
         label = f"peer '{peer_name}'" if peer_name else "peer"
         raise ValueError(f"Refusing to send the mesh token to {label}: {err}")
     return (url or "").strip().rstrip("/")
+
+
+def resolve_peer_name(peers: Mapping[str, Any], query: str) -> str:
+    """Return the peers.json name that `query` refers to: the exact name, else the one name equal to it
+    ignoring case. Never a partial match, so "mac" cannot pick "mac-mini" over "mac-workstation".
+    Raises ValueError when unknown or ambiguous, listing the candidates."""
+    q = (query or "").strip()
+    if q in peers:
+        return q
+    low = q.lower()
+    hits = sorted(str(n) for n in peers if str(n).lower() == low)
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise ValueError(f"Peer name '{q}' is ambiguous (matches {', '.join(hits)}); use the exact name")
+    near = sorted(str(n) for n in peers if low and low in str(n).lower())
+    hint = f" Did you mean: {', '.join(near)}?" if near else ""
+    raise ValueError(f"Unknown peer '{q}'.{hint} Available peers: {', '.join(sorted(str(n) for n in peers))}")
+
+
+def pick_desktop_peer(cfg: Mapping[str, Any], preferred: str = "", role: str = "") -> Tuple[str, Optional[Mapping[str, Any]]]:
+    """Choose the remote desktop daemon peer for a background task (Life OS sync, Beeper access).
+
+    `preferred` (a peer name) must resolve exactly, be a darwin/windows/linux peer other than `self` and
+    have a url that may receive the token, else ValueError; naming `self` is ignored. Without it, the first
+    such peer with `<role>: true` wins, then the first one that does not set `<role>: false`.
+    Returns ("", None) when no peer qualifies.
+    """
+    peers = cfg.get("peers") or {}
+    self_name = str(cfg.get("self") or "").strip()
+
+    def _problem(name: str, meta: Any) -> str:
+        if not isinstance(meta, Mapping):
+            return "is not a peer entry"
+        if str(meta.get("os") or "").strip().lower() not in DESKTOP_OSES:
+            return f"is not a desktop peer (os must be one of {', '.join(DESKTOP_OSES)})"
+        return mesh_peer_url_error(str(meta.get("url") or ""), meta)
+
+    want = (preferred or "").strip()
+    if want:
+        name = resolve_peer_name(peers, want)
+        if name != self_name:
+            err = _problem(name, peers[name])
+            if err:
+                raise ValueError(f"Peer '{name}' cannot be used: {err}")
+            return name, peers[name]
+    candidates = [(n, m) for n, m in peers.items() if n != self_name and not _problem(n, m)]
+    if role:
+        for n, m in candidates:
+            if m.get(role) is True:
+                return n, m
+        candidates = [(n, m) for n, m in candidates if m.get(role) is not False]
+    return candidates[0] if candidates else ("", None)
 
 
 def default_mesh_dir() -> Path:
