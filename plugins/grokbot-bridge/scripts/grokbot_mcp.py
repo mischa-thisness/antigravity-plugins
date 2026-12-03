@@ -120,7 +120,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "grokbot_configure_webhook",
-        "description": "Register or update a Grok Bot Webhook Routine URL and key/secret (crsr_..., whsec_..., or 1Password op:// reference). Never prints secrets.",
+        "description": "Register or update a Grok Bot Webhook Routine URL and key/secret (crsr_..., whsec_..., or 1Password op:// reference). The URL must be https:// on a host already on the webhook allowlist (added by the user with `agy-bridge webhook-set` or AGY_WEBHOOK_ALLOWED_HOSTS). Never prints secrets.",
         "inputSchema": {
             "type": "object",
             "properties": {

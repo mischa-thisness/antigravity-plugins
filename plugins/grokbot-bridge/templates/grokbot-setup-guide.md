@@ -81,6 +81,9 @@ So finished async Deep Research & heavy jobs automatically ping your Grok Bot De
    # Or store locally with 0600 permissions:
    agy-bridge webhook-set inbox "<WEBHOOK_URL>" --bearer "<crsr_...>" --default
    ```
+   Run this yourself: `webhook-set` also adds the URL's host to the webhook allowlist. Agents using
+   `grokbot_configure_webhook` can only point routines at hosts already on it (or listed in
+   `AGY_WEBHOOK_ALLOWED_HOSTS`), and the URL must be `https://`.
 4. Test live delivery:
    ```bash
    agy-bridge notify-grokbot "Bridge Test" "Webhook connected!"

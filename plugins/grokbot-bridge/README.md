@@ -53,6 +53,7 @@ flowchart LR
   - **Scoped Tokens, Permission Checks & Local Approval:** `read_token` only searches and inspects; `token` can also launch agents. Bridge-requested agent runs never use `--dangerously-skip-permissions`, are rate limited, and over HTTP wait for `agy-bridge approve <job_id>` on the workstation. See [SECURITY.md](SECURITY.md) and the [setup guide](templates/grokbot-setup-guide.md).
 - **Antigravity → Grok Bot (`grokbot-bridge_grokbot` MCP):**
   - `grokbot_send_webhook` (auto-detects `Authorization: Bearer` for `crsr_...` and Standard Webhooks HMAC-SHA256 for `whsec_...`; supports 1Password `op://` refs or user-only local secrets).
+  - Webhook destinations are limited to an allowlist of hosts (`allowed_hosts` in `~/.config/antigravity-bridge/webhooks.json` plus the comma-separated `AGY_WEBHOOK_ALLOWED_HOSTS`). `agy-bridge webhook-set` run in your own terminal adds the URL's host; `grokbot_configure_webhook` asks for confirmation and can only use hosts that are already allowed. Routines saved before the allowlist existed keep working: their hosts count as allowed.
   - `grokbot_open_chat` (`grokbot://app/v1/prompt` locally or via Peer Mesh; <= 990 chars, never auto-sends).
   - `grokbot_cli` (`grokbotagent-cli`) & `grok_cli_ask` (`grok -p`) locally on macOS or over Peer Mesh.
 - **Interactive Live Monitor (`open_grokbot_bridge` — SEP-1865 MCP App):**

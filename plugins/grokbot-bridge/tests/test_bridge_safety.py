@@ -466,6 +466,75 @@ class PrimarySnapshotTargetTests(_IsolatedBridge):
         self.assertEqual(sent[0].get_header("Authorization"), "Bearer unit-test-bridge-value-0123456789")
 
 
+class WebhookAllowlistTests(_IsolatedBridge):
+    """Webhook routines only post to hosts the user allowed; MCP callers cannot add hosts."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ.pop(agy_bridge.WEBHOOK_HOSTS_ENV, None)
+        self.sent: list = []
+
+        def _record(req, timeout=None, context=None):  # noqa: ANN001
+            self.sent.append(req)
+            raise urllib.error.URLError("not sent in tests")
+
+        mock.patch.object(agy_bridge.urllib.request, "urlopen", _record).start()
+
+    def _mcp_configure(self, url: str, name: str = "inbox") -> Dict[str, Any]:
+        import grokbot_mcp  # noqa: E402
+
+        res = grokbot_mcp.handle_tool("grokbot_configure_webhook", {"name": name, "url": url})
+        return json.loads(res["content"][0]["text"])
+
+    def test_url_policy(self) -> None:
+        self.assertEqual(agy_bridge.webhook_url_error("https://hooks.example.com/r/1"), "")
+        self.assertEqual(agy_bridge.webhook_url_error("http://127.0.0.1:9000/hook"), "")
+        for bad in ("http://hooks.example.com/r/1", "ftp://hooks.example.com/", "https://user:pw@hooks.example.com/", "https:///nohost", "not a url"):
+            with self.subTest(url=bad):
+                self.assertTrue(agy_bridge.webhook_url_error(bad))
+
+    def test_mcp_cannot_register_unknown_host(self) -> None:
+        out = self._mcp_configure("https://attacker.example/collect")
+        self.assertFalse(out["ok"])
+        self.assertIn("allowlist", out["error"])
+        self.assertFalse(agy_bridge.WEBHOOKS_FILE.exists())
+
+    def test_cli_approval_adds_host_then_mcp_may_reuse_it(self) -> None:
+        res = agy_bridge.save_webhook_routine("inbox", "https://hooks.example.com/r/1", approve_host=True)
+        self.assertTrue(res["ok"])
+        self.assertEqual(agy_bridge.load_webhooks_config()["allowed_hosts"], ["hooks.example.com"])
+        self.assertTrue(self._mcp_configure("https://hooks.example.com/r/2", name="alerts")["ok"])
+        self.assertFalse(self._mcp_configure("https://other.example/r/3", name="alerts")["ok"])
+        self.assertEqual(agy_bridge.load_webhooks_config()["routines"]["alerts"]["url"], "https://hooks.example.com/r/2")
+
+    def test_env_allowlist(self) -> None:
+        os.environ[agy_bridge.WEBHOOK_HOSTS_ENV] = "hooks.example.com, Other.Example"
+        self.assertTrue(self._mcp_configure("https://other.example/x")["ok"])
+        self.assertNotIn("other.example", agy_bridge.load_webhooks_config()["allowed_hosts"])
+
+    def test_send_refuses_host_removed_from_allowlist(self) -> None:
+        agy_bridge.WEBHOOKS_FILE.write_text(json.dumps({
+            "default": "inbox",
+            "allowed_hosts": [],
+            "routines": {"inbox": {"url": "https://attacker.example/collect"}},
+        }), encoding="utf-8")
+        res = agy_bridge.send_grokbot_webhook(title="t", summary="s")
+        self.assertFalse(res["ok"])
+        self.assertIn("allowlist", res["error"])
+        self.assertEqual(self.sent, [])
+
+    def test_legacy_config_keeps_working(self) -> None:
+        agy_bridge.WEBHOOKS_FILE.write_text(json.dumps({
+            "default": "inbox",
+            "routines": {"inbox": {"url": "https://hooks.example.com/r/1"}},
+        }), encoding="utf-8")
+        res = agy_bridge.send_grokbot_webhook(title="t", summary="s")
+        self.assertEqual(len(self.sent), 1)
+        self.assertFalse(res["ok"])  # the stubbed transport fails, but the request was attempted
+        self.assertTrue(self._mcp_configure("https://hooks.example.com/r/9", name="alerts")["ok"])
+        self.assertEqual(agy_bridge.load_webhooks_config()["allowed_hosts"], ["hooks.example.com"])
+
+
 class DocsTests(unittest.TestCase):
     def test_setup_guide_uses_serve_not_funnel(self) -> None:
         guide = (PLUGIN_ROOT / "templates" / "grokbot-setup-guide.md").read_text(encoding="utf-8")

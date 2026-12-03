@@ -1901,6 +1901,63 @@ def load_webhooks_config() -> Dict[str, Any]:
     return {"default": "inbox", "routines": {}}
 
 
+# Webhook destinations are limited to an allowlist of hosts: `allowed_hosts` in webhooks.json plus
+# the comma-separated AGY_WEBHOOK_ALLOWED_HOSTS. `agy-bridge webhook-set`, run by the user in a
+# terminal, adds its URL's host; MCP callers (grokbot_configure_webhook) can only point a routine
+# at a host that is already allowed. A webhooks.json written before the allowlist existed has no
+# `allowed_hosts` key: the hosts of its routines are treated as allowed, so existing routines keep
+# working, and the first save writes them out.
+WEBHOOK_HOSTS_ENV = "AGY_WEBHOOK_ALLOWED_HOSTS"
+
+
+def _webhook_host(url: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(str(url).strip()).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+
+
+def webhook_url_error(url: str) -> str:
+    """Why `url` cannot be a webhook destination, or "" when it can (https, or http to loopback)."""
+    raw = str(url or "").strip()
+    try:
+        parts = urllib.parse.urlsplit(raw)
+        host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018  (raises ValueError on a malformed port)
+    except ValueError:
+        return "Webhook URL is malformed."
+    if not host:
+        return "Webhook URL needs a host."
+    if parts.username or parts.password:
+        return "Webhook URL must not embed credentials; pass them as secret, bearer_token or op_ref."
+    if parts.scheme == "https":
+        return ""
+    if parts.scheme == "http" and host in ("localhost", "127.0.0.1", "::1"):
+        return ""
+    return "Webhook URL must use https:// (plain http is allowed only to localhost)."
+
+
+def _norm_host(host: Any) -> str:
+    return str(host or "").strip().lower().rstrip(".")
+
+
+def _stored_webhook_hosts(cfg: Dict[str, Any]) -> set:
+    """Hosts allowed by webhooks.json itself (legacy files: the hosts of their routines)."""
+    if "allowed_hosts" in cfg:
+        hosts = {_norm_host(h) for h in (cfg.get("allowed_hosts") or [])}
+    else:
+        hosts = {_webhook_host(r.get("url", "")) for r in (cfg.get("routines") or {}).values() if isinstance(r, dict)}
+    hosts.discard("")
+    return hosts
+
+
+def webhook_allowed_hosts(cfg: Optional[Dict[str, Any]] = None) -> List[str]:
+    cfg = load_webhooks_config() if cfg is None else cfg
+    hosts = _stored_webhook_hosts(cfg) | {_norm_host(h) for h in os.environ.get(WEBHOOK_HOSTS_ENV, "").split(",")}
+    hosts.discard("")
+    return sorted(hosts)
+
+
 def save_webhook_routine(
     name: str,
     url: str,
@@ -1909,9 +1966,29 @@ def save_webhook_routine(
     op_ref: str = "",
     bearer_token: str = "",
     set_default: bool = False,
+    approve_host: bool = False,
 ) -> Dict[str, Any]:
-    BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    """Store a routine. approve_host=True (the user's own `agy-bridge webhook-set`) adds the URL's
+    host to the allowlist; otherwise the host must already be on it."""
+    err = webhook_url_error(url)
+    if err:
+        return {"ok": False, "routine": name, "error": err}
+    host = _webhook_host(url)
     cfg = load_webhooks_config()
+    allowed = webhook_allowed_hosts(cfg)
+    if host not in allowed and not approve_host:
+        return {
+            "ok": False,
+            "routine": name,
+            "error": f"Webhook host '{host}' is not on the allowlist.",
+            "allowed_hosts": allowed,
+            "setup_hint": f"Run `agy-bridge webhook-set {name} <URL>` yourself in a terminal, or add the host to {WEBHOOK_HOSTS_ENV}.",
+        }
+    BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    stored = _stored_webhook_hosts(cfg)
+    if approve_host:
+        stored.add(host)
+    cfg["allowed_hosts"] = sorted(stored)
     entry: Dict[str, Any] = {"url": url.strip(), "updated_at": utc_now()}
     if op_ref:
         entry["secret_op_ref"] = op_ref.strip()
@@ -2026,6 +2103,16 @@ def send_grokbot_webhook(
         }
 
     url = str(entry["url"])
+    url_err = webhook_url_error(url)
+    if not url_err and _webhook_host(url) not in webhook_allowed_hosts(cfg):
+        url_err = f"Webhook host '{_webhook_host(url)}' is not on the allowlist."
+    if url_err:
+        return {
+            "ok": False,
+            "routine": rname,
+            "error": url_err,
+            "setup_hint": f"Re-register the routine with `agy-bridge webhook-set {rname} <URL>` in a terminal, or add the host to {WEBHOOK_HOSTS_ENV}.",
+        }
     signing_secret, bearer_token = _resolve_webhook_secrets(rname, entry)
     msg_id = f"msg_{uuid.uuid4().hex}"
     ts = str(int(time.time()))
@@ -2427,7 +2514,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "webhook-set":
-        _print_json(save_webhook_routine(args.name, args.url, secret=args.secret, op_ref=args.op_ref, bearer_token=args.bearer, set_default=args.set_default))
+        _print_json(save_webhook_routine(args.name, args.url, secret=args.secret, op_ref=args.op_ref, bearer_token=args.bearer, set_default=args.set_default, approve_host=True))
         return 0
 
     if args.cmd == "notify-grokbot":
