@@ -49,7 +49,7 @@ node --test "tests/js/*.test.mjs"                         # Node.js validator te
 
 The repository tests run against a temporary home directory and never touch your live `~/.gemini/config`.
 
-- **Guard hooks:** when you change a regex in `safety_guard.py`, a `circuit_breaker.py` or `beeper_guard.py`, add allow and deny cases to `tests/hook_cases.json`.
+- **Guard hooks:** all four guard hooks share one rules engine, `shared/guard_rules.py`. Change rules there (never in a plugin's vendored `scripts/guard_rules.py`), run `python3 shared/vendor.py` to refresh the copies, and add allow and deny cases to `tests/hook_cases.json`. See [docs/HOOKS.md](docs/HOOKS.md).
 - **Installer path rewriting:** when `install.normalize_for_target` or a plugin's `mcp_config.json` / `hooks.json` changes intentionally, regenerate the golden file with `python3 tests/test_install.py --update-golden` and review the diff.
 - **Plugin suites:** plugins with a `tests/` folder (`grokbot-bridge`, `life-os`, `cortex-memory`, `peer-mesh`, `colab-cloud-hub`) run with `python3 -m unittest discover -s plugins/<name>/tests -p "test_*.py"`.
 

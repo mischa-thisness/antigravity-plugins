@@ -148,6 +148,9 @@ jobs:
               sys.exit(1)
           print("Secret & PII scan OK: 0 hits")
 
+      - name: Check Vendored Shared Modules
+        run: python shared/vendor.py --check
+
       - name: Validate Pre-Commit Hook Syntax (POSIX)
         if: runner.os != 'Windows'
         shell: bash

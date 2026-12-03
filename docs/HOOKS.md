@@ -37,8 +37,33 @@ Each plugin's `hooks.json` maps a hook name to an object with `enabled` and one 
 
 ## `PreToolUse` guards
 
-**Input** (one JSON object on stdin). The guards accept every shape the hosts send, through one
-`extract_tool_call` helper that is identical in all four guards (a test keeps the copies in step):
+All four guards are thin wrappers around one rules engine, `shared/guard_rules.py`:
+
+| Hook | Plugin | Scopes it enforces |
+| --- | --- | --- |
+| `safety_guard.py` | `agency-engine` | `any`, `posix`, `macos`, `windows`, `self` |
+| `circuit_breaker.py` | `macos-control` | `any`, `posix`, `macos`, `self` |
+| `circuit_breaker.py` | `windows-control` | `any`, `posix`, `windows`, `self` |
+| `beeper_guard.py` | `beeper-bridge` | `beeper` |
+
+The engine holds one rule table (`RULES`: id, kind, scope, decision, regexes, reason) over shell
+commands, file paths and MCP tool names, plus structural checks that need the command split into
+clauses (recursive deletes of protected roots, `find -delete`, `rsync --delete`, drive formats,
+shutdown/restart). The strongest finding wins: `deny` over `force_ask` over `allow`. The portable
+`safety_guard` enforces the rules of every OS, so its decision is always the stricter of the two OS
+breakers' (a test checks this over the whole corpus).
+
+### Vendored engine
+
+Plugins install as standalone folders, so a hook cannot import from `shared/` at runtime. Each
+shared module is vendored instead: a byte-identical copy sits next to the hook
+(`plugins/<plugin>/scripts/guard_rules.py`), and `shared/vendor.py` lists which plugins get which
+module. Edit only `shared/guard_rules.py`, then run `python3 shared/vendor.py` to refresh the copies.
+`python3 shared/vendor.py --check` (run by CI and by `tests/test_hooks.py`) fails when a copy is
+missing or differs. Use the same mechanism for any other module shared between plugins.
+
+**Input** (one JSON object on stdin). The guards accept every shape the hosts send, through the
+engine's `extract_tool_call`:
 
 | Shape | Tool name | Arguments |
 | --- | --- | --- |
