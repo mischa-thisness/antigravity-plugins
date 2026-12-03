@@ -153,6 +153,55 @@ def safe_mirror_dest(mirror_dir: Path, mpath: Any) -> Optional[Path]:
     return dest
 
 
+# artifact_upsert copies a local file into the (possibly cloud-synced) mirror folder and syncs
+# an excerpt to every peer, so it only reads Markdown reports under known report roots.
+ARTIFACT_MAX_BYTES = 5 * 1024 * 1024
+SECRETISH_NAME_RE = re.compile(r"(secret|credential|passw|private[-_.]?key|^id_(rsa|dsa|ecdsa|ed25519))", re.I)
+
+
+def artifact_source_roots() -> List[Path]:
+    """The Antigravity brain folder plus any CORTEX_ARTIFACT_ROOTS entries (os.pathsep-separated)."""
+    roots = [BRAIN_DIR]
+    for raw in os.environ.get("CORTEX_ARTIFACT_ROOTS", "").split(os.pathsep):
+        raw = raw.strip()
+        if raw:
+            roots.append(_expand_path(raw))
+    return roots
+
+
+def check_artifact_source(path: Path) -> Optional[str]:
+    """Return None when path may be read by artifact_upsert, else the reason it is refused."""
+    if path.suffix.lower() != ".md":
+        return "only Markdown (.md) reports can be registered from a file"
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return "file cannot be resolved"
+    rel: Optional[Path] = None
+    for root in artifact_source_roots():
+        try:
+            rel = resolved.relative_to(root.resolve())
+            break
+        except (OSError, ValueError, RuntimeError):
+            continue
+    if rel is None or not rel.parts:
+        return (
+            "file is outside the report roots (the Antigravity brain folder and CORTEX_ARTIFACT_ROOTS); "
+            "add its folder to CORTEX_ARTIFACT_ROOTS or register it without a local file"
+        )
+    for part in rel.parts:
+        if part.startswith("."):
+            return "hidden files and folders cannot be registered"
+        if SECRETISH_NAME_RE.search(part):
+            return "paths that look like secrets or keys cannot be registered"
+    try:
+        if resolved.stat().st_size > ARTIFACT_MAX_BYTES:
+            return f"file is larger than {ARTIFACT_MAX_BYTES} bytes"
+    except OSError:
+        return "file cannot be read"
+    return None
+
+
 def detect_host() -> str:
     try:
         if PEERS_FILE.exists():

@@ -21,3 +21,9 @@ Brings OpenClaw (`SOUL.md`, `USER.md`, `HEARTBEAT.md`), Nous Hermes (token-bound
 - **Daily full exchange.** A full snapshot is still exchanged every `CORTEX_PEER_FULL_SYNC_HOURS` hours (default `24`) and on `cortex_sync.py --sync --full`.
 - **Batched.** Writes start a sync only when peers need to see them (not heartbeat `touch_checked` or a scan that found nothing new), and writes within `CORTEX_SYNC_DEBOUNCE_SEC` seconds (default `30`) share one sync. A pending sync runs before the MCP server exits.
 - **Mixed versions.** A peer still running an older `cortex_sync.py` is detected and gets the old full-snapshot exchange until it is updated.
+
+## Reports registry
+
+`artifact_upsert` copies a report into `~/Documents/Antigravity-Reports/<host>/` and syncs a short summary to every peer, so it reads a local file only when it is a `.md` file under the Antigravity brain folder (`~/.gemini/antigravity/brain`, or `ANTIGRAVITY_BRAIN_DIR`) or under a folder listed in `CORTEX_ARTIFACT_ROOTS` (separated by `:` on macOS/Linux and `;` on Windows; set it in the `env` block of `mcp_config.json`). Hidden files and folders, secret- or key-looking names and files over 5 MB are refused. A path outside those roots can still be registered by metadata alone if the file does not exist on this machine.
+
+Report-mirror sync only writes `<host>/<file>.md` paths inside the mirror folder and never lets a peer overwrite this machine's own host folder.

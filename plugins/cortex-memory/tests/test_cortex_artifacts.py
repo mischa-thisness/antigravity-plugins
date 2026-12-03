@@ -141,5 +141,83 @@ class PullFromPeerTests(unittest.TestCase):
         self.assertFalse((self.root / "x").exists())
 
 
+class ArtifactUpsertSourceTests(unittest.TestCase):
+    """SEC-18: artifact_upsert reads only .md reports under the brain folder or CORTEX_ARTIFACT_ROOTS."""
+
+    def setUp(self) -> None:
+        import cortex_mcp  # imported late: it creates folders under the temp home
+
+        self.mcp = cortex_mcp
+        self.root = Path(tempfile.mkdtemp(prefix="upsert-", dir=_TMP_HOME))
+        self.brain = self.root / "brain"
+        (self.brain / "conv1").mkdir(parents=True)
+        self.mirror = self.root / "reports"
+        self.cortex = self.root / "cortex"
+        self.conn = cortex_mcp.init_cortex(self.cortex)
+        self.addCleanup(self.conn.close)
+        for patcher in (
+            mock.patch.object(ca, "BRAIN_DIR", self.brain),
+            mock.patch.object(ca, "DEFAULT_MIRROR_DIR", self.mirror),
+            mock.patch.object(cortex_mcp, "trigger_background_sync"),
+            mock.patch.dict(os.environ, {"CORTEX_ARTIFACT_ROOTS": ""}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _upsert(self, **args: Any) -> Dict[str, Any]:
+        return self.mcp.handle_tool("artifact_upsert", dict(args), self.cortex, self.conn)
+
+    def _rows(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
+
+    def test_brain_report_is_registered_and_mirrored(self) -> None:
+        md = self.brain / "conv1" / "audit.md"
+        md.write_text("# Audit\n\nSome findings here.\n", encoding="utf-8")
+        self._upsert(file_path=str(md), host="laptop")
+        self.assertEqual(self._rows(), 1)
+        mirrored = list((self.mirror / "laptop").glob("*_audit.md"))
+        self.assertEqual(len(mirrored), 1)
+
+    def test_files_outside_roots_and_secret_paths_are_refused(self) -> None:
+        outside = self.root / "elsewhere" / "notes.md"
+        outside.parent.mkdir()
+        outside.write_text("# x\n", encoding="utf-8")
+        hidden = self.brain / "conv1" / ".hidden.md"
+        hidden.write_text("# x\n", encoding="utf-8")
+        sysgen = self.brain / "conv1" / ".system_generated" / "log.md"
+        sysgen.parent.mkdir()
+        sysgen.write_text("# x\n", encoding="utf-8")
+        secretish = self.brain / "conv1" / "aws-credentials.md"
+        secretish.write_text("# x\n", encoding="utf-8")
+        not_md = self.brain / "conv1" / "id_rsa"
+        not_md.write_text("x\n", encoding="utf-8")
+        for path in (outside, hidden, sysgen, secretish, not_md, self.brain / "conv1" / ".." / ".." / "elsewhere" / "notes.md"):
+            with self.subTest(path=str(path)):
+                with self.assertRaises(ValueError):
+                    self._upsert(file_path=str(path))
+        self.assertEqual(self._rows(), 0)
+        self.assertFalse(self.mirror.exists() and any(self.mirror.rglob("*.md")))
+
+    def test_extra_roots_are_opt_in(self) -> None:
+        ws = self.root / "workspace"
+        ws.mkdir()
+        md = ws / "plan.md"
+        md.write_text("# Plan\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self._upsert(file_path=str(md), host="laptop")
+        with mock.patch.dict(os.environ, {"CORTEX_ARTIFACT_ROOTS": str(ws)}):
+            self._upsert(file_path=str(md), host="laptop", source="workspace")
+        self.assertEqual(self._rows(), 1)
+
+    def test_host_cannot_steer_the_mirror_path(self) -> None:
+        md = self.brain / "conv1" / "audit.md"
+        md.write_text("# Audit\n", encoding="utf-8")
+        for host in ("..", "../..", "a/b", "a\\b"):
+            with self.subTest(host=host):
+                with self.assertRaises(ValueError):
+                    self._upsert(file_path=str(md), host=host)
+        self.assertEqual(self._rows(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

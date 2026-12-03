@@ -810,7 +810,7 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "file_path": {"type": "string", "description": "Absolute path to the Markdown file."},
+                "file_path": {"type": "string", "description": "Absolute path to the Markdown file. An existing file is read only if it is a .md file under the Antigravity brain folder or a CORTEX_ARTIFACT_ROOTS folder (no hidden or secret-looking paths)."},
                 "host": {"type": "string", "description": "Host name (defaults to local peer host)."},
                 "title": {"type": "string", "description": "Optional override title (auto-extracted from H1 if file exists locally)."},
                 "doc_type": {"type": "string", "description": "Optional doc_type override (audit, blueprint, research, dossier, briefing, catalog, plan, walkthrough, report)."},
@@ -1057,8 +1057,13 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
     if name == "artifact_upsert":
         fp_str = args["file_path"].strip()
         host = (args.get("host") or cortex_artifacts.detect_host()).strip()
+        if not cortex_artifacts.is_safe_host_segment(host):
+            raise ValueError("host must be a single host name made of letters, digits, '.', '_' or '-'")
         p = Path(os.path.expanduser(fp_str))
         if p.exists() and p.is_file():
+            refusal = cortex_artifacts.check_artifact_source(p)
+            if refusal:
+                raise ValueError(f"artifact_upsert refused {fp_str}: {refusal}")
             meta = cortex_artifacts.parse_markdown_metadata(
                 p,
                 host=host,
@@ -1067,15 +1072,21 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
             )
             for k in ("title", "doc_type", "summary", "tags"):
                 if args.get(k):
-                    meta[k] = args[k]
-            if meta.get("mirror_path"):
-                dest = cortex_artifacts.DEFAULT_MIRROR_DIR / meta["mirror_path"]
+                    meta[k] = cortex_artifacts.redact_secrets(str(args[k]))
+            dest = (
+                cortex_artifacts.safe_mirror_dest(cortex_artifacts.DEFAULT_MIRROR_DIR, meta["mirror_path"])
+                if meta.get("mirror_path")
+                else None
+            )
+            if dest is not None:
                 try:
                     cortex_artifacts.write_utf8_lf(dest, p.read_text(encoding="utf-8", errors="replace"))
                     st = p.stat()
                     os.utime(dest, (st.st_atime, st.st_mtime))
                 except Exception:
                     pass
+            else:
+                meta["mirror_path"] = ""
         else:
             now_s = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             meta = {
@@ -1086,7 +1097,7 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
                 "title": args.get("title") or os.path.basename(fp_str),
                 "doc_type": args.get("doc_type") or "report",
                 "headings": "",
-                "summary": args.get("summary", ""),
+                "summary": cortex_artifacts.redact_secrets(str(args.get("summary", ""))),
                 "tags": args.get("tags", ""),
                 "mirror_path": "",
                 "size_bytes": 0,
