@@ -16,6 +16,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -65,8 +66,29 @@ RED = "\033[31m"
 BLUE = "\033[34m"
 
 
+# Remote peers control job output, summaries, SSH cmdlines and names. Strip C0 controls other than
+# newline and tab, DEL and C1 controls (ESC, CSI, OSC, ...) before anything reaches the terminal, so
+# remote text cannot move the cursor, retitle the window or write the clipboard (OSC 52).
+_TERMINAL_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _safe(value) -> str:
+    return _TERMINAL_CONTROL_RE.sub("", str(value if value is not None else ""))
+
+
+def _sanitize(obj):
+    """Recursively strip terminal control characters from every string in a decoded JSON value."""
+    if isinstance(obj, str):
+        return _safe(obj)
+    if isinstance(obj, dict):
+        return {_safe(k): _sanitize(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize(v) for v in obj]
+    return obj
+
+
 def _c_host(name: str) -> str:
-    n = str(name or "?")
+    n = _safe(name or "?")
     low = n.lower()
     if "pixel" in low or "android" in low or "phone" in low:
         return f"{GREEN}{BOLD}{n}{RESET}"
@@ -144,7 +166,7 @@ def _http_json(url: str, token: str, method: str = "GET", payload: dict | None =
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     ctx = ssl.create_default_context() if url.startswith("https://") else None
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+        return _sanitize(json.loads(resp.read().decode("utf-8", errors="replace")))
 
 
 def _print_event_line(target: str, ev: dict, *, prefix: str = "", interactive: bool = False) -> None:
@@ -250,7 +272,7 @@ def _stream_peer(target: str, base_url: str, token: str, *, interactive: bool, s
                         continue
                     data_str = line.split(":", 1)[1].strip()
                     try:
-                        data = json.loads(data_str)
+                        data = _sanitize(json.loads(data_str))
                     except Exception:
                         continue
 
@@ -293,7 +315,7 @@ def _stream_peer(target: str, base_url: str, token: str, *, interactive: bool, s
             return
         except Exception as exc:
             with PRINT_LOCK:
-                print(f"{YELLOW}[{target}] SSE disconnected ({exc}); reconnecting in 2s...{RESET}")
+                print(f"{YELLOW}[{target}] SSE disconnected ({_safe(exc)}); reconnecting in 2s...{RESET}")
                 sys.stdout.flush()
             time.sleep(2.0)
 
@@ -332,7 +354,7 @@ def main() -> int:
             try:
                 _print_snapshot(pname, base, token, args.limit, args.interactive)
             except Exception as exc:
-                print(f"{RED}[{pname}] Error: {exc}{RESET}")
+                print(f"{RED}[{pname}] Error: {_safe(exc)}{RESET}")
         return 0
 
     if len(targets) == 1:
