@@ -59,6 +59,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_mcp as lm
+from mesh_peer_policy import mesh_peer_url_error
 
 IS_WIN = sys.platform == "win32"
 NO_WIN = 0x08000000 if IS_WIN else 0
@@ -730,9 +731,9 @@ def _select_mesh_peer(peers_cfg: Dict[str, Any]) -> Tuple[str, Optional[Dict[str
     if preferred and preferred in peers_map and preferred != self_peer:
         info = peers_map[preferred]
         if isinstance(info, dict) and info.get("url"):
-            return preferred, info
+            return (preferred, info) if not mesh_peer_url_error(str(info["url"]), info) else ("", None)
     for name, info in peers_map.items():
-        if name != self_peer and isinstance(info, dict) and info.get("url"):
+        if name != self_peer and isinstance(info, dict) and info.get("url") and not mesh_peer_url_error(str(info["url"]), info):
             return name, info
     return "", None
 

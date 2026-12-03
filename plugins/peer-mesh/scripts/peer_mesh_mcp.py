@@ -29,6 +29,10 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_peer_policy import mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 if hasattr(sys.stdin, "reconfigure"):
@@ -85,7 +89,7 @@ def _peer_base_url(cfg: dict, peer_name: str, peer_meta: dict) -> str:
     url = (peer_meta.get("url") or "").strip()
     if not url:
         raise ValueError(f"Peer '{peer_name}' has no daemon 'url' configured")
-    return url.rstrip("/")
+    return require_mesh_peer_url(url, peer_meta, peer_name)
 
 
 def _http_call(
@@ -105,6 +109,9 @@ def _http_call(
     base = (base_url_override or peer_meta.get("url") or "").strip()
     if not base:
         raise ValueError("Missing peer daemon URL")
+    url_err = mesh_peer_url_error(base, peer_meta)
+    if url_err:
+        raise ValueError(f"Refusing to send the mesh token to {base}: {url_err}")
     url = base.rstrip("/") + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
@@ -512,15 +519,18 @@ def _mobile_host_and_ports(meta: dict) -> tuple[str, int, int, int]:
     return host, ssh_port, status_port, portal_port
 
 
-def _mobile_http_headers(mesh_token: str) -> dict[str, str]:
+def _mobile_http_headers() -> dict[str, str]:
+    """Headers for the phone's Tasker/status endpoint.
+
+    Only the phone-scoped `tasker_token` from ~/.config/pixel-bridge/secrets.json is ever sent. The
+    mesh bearer token (which unlocks /v1/exec on every desktop peer) never goes to a mobile endpoint.
+    """
     sec = _load_pixel_secrets()
-    tok = (sec.get("tasker_token") or "").strip() or mesh_token
+    tok = (sec.get("tasker_token") or "").strip()
     hdrs = {"Accept": "application/json", "X-Mesh-Client": "mesh-monitor"}
     if tok:
         hdrs["Authorization"] = f"Bearer {tok}"
         hdrs["X-Token"] = tok
-    if mesh_token and mesh_token != tok:
-        hdrs["X-Mesh-Token"] = mesh_token
     return hdrs
 
 
@@ -592,7 +602,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
             return False, None
 
     def _check_status_http() -> tuple[bool, int | None, str | None, dict | None]:
-        hdrs = _mobile_http_headers(mesh_token)
+        hdrs = _mobile_http_headers()
         for path in ("/status", "/ping"):
             t0 = time.time()
             try:
@@ -611,20 +621,6 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
                 if he.code == 404 and path == "/status":
                     continue
                 if he.code in (401, 403):
-                    if mesh_token and hdrs.get("Authorization") != f"Bearer {mesh_token}":
-                        try:
-                            req2 = urllib.request.Request(
-                                f"http://{host}:{status_port}{path}",
-                                headers={"Authorization": f"Bearer {mesh_token}", "Accept": "application/json"},
-                                method="GET",
-                            )
-                            with urllib.request.urlopen(req2, timeout=2.8) as resp2:
-                                raw2 = resp2.read().decode("utf-8", errors="replace")
-                                rtt2 = int((time.time() - t0) * 1000)
-                                p2 = json.loads(raw2)
-                                return True, rtt2, p2.get("service") or "mobile-status", p2 if path == "/status" else None
-                        except Exception:
-                            pass
                     return True, int((time.time() - t0) * 1000), f"auth-required ({he.code})", None
             except Exception:
                 return False, None, None, None
@@ -963,20 +959,16 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
         title = (args.get("title") or "Peer Mesh Ping").strip()[:80]
         body = (args.get("body") or f"Ping from {self_name} Mesh Monitor ({datetime.now().strftime('%H:%M:%S')})").strip()[:240]
         if host:
-            hdrs = _mobile_http_headers(mesh_token)
+            hdrs = _mobile_http_headers()
             hdrs["Content-Type"] = "application/json; charset=utf-8"
             payload = json.dumps({"title": title, "body": body, "tag": "mesh-monitor"}).encode("utf-8")
-            for tok_try in (hdrs.get("Authorization"), f"Bearer {mesh_token}"):
-                if not tok_try:
-                    continue
+            if hdrs.get("Authorization"):
                 try:
-                    h2 = dict(hdrs)
-                    h2["Authorization"] = tok_try
-                    req = urllib.request.Request(f"http://{host}:{status_port}/notify", data=payload, headers=h2, method="POST")
+                    req = urllib.request.Request(f"http://{host}:{status_port}/notify", data=payload, headers=hdrs, method="POST")
                     with urllib.request.urlopen(req, timeout=2.5) as resp:
                         return {"ok": True, "action": action, "transport": "status_http", "status": resp.status, "title": title, "body": body}
                 except Exception:
-                    continue
+                    pass
         adb_bin = _resolve_pinned_adb()
         serial, _ = _resolve_local_adb_serial_for_peer(meta)
         if adb_bin and serial:

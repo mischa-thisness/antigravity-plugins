@@ -44,7 +44,7 @@ class _IsolatedBridge(unittest.TestCase):
         cortex_dir = self.tmp / "cortex"
         for d in (bridge_dir, mesh_dir, cortex_dir):
             d.mkdir(parents=True)
-        peers = {"self": "testhost", "port": 18789, "peers": {"remotebox": {"url": "https://remotebox.example:8443"}}}
+        peers = {"self": "testhost", "port": 18789, "peers": {"remotebox": {"url": "https://remotebox.example.ts.net:8443"}}}
         (mesh_dir / "peers.json").write_text(json.dumps(peers), encoding="utf-8")
         paths = {
             "BRIDGE_DIR": bridge_dir,

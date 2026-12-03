@@ -42,6 +42,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from mesh_peer_policy import mesh_peer_url_error, require_mesh_peer_url  # noqa: E402
+
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
@@ -518,16 +520,19 @@ def _resolve_beeper_peer() -> Tuple[str, Dict[str, Any], str]:
     if preferred and preferred in peers_map and preferred != self_peer:
         info = peers_map[preferred]
         if isinstance(info, dict) and info.get("url"):
+            url_err = mesh_peer_url_error(str(info["url"]), info)
+            if url_err:
+                raise RuntimeError(f"LIFE_OS_PEER '{preferred}' cannot receive the mesh token: {url_err}")
             return preferred, info, token
 
     for name, info in peers_map.items():
-        if name != self_peer and isinstance(info, dict) and info.get("url"):
+        if name != self_peer and isinstance(info, dict) and info.get("url") and not mesh_peer_url_error(str(info["url"]), info):
             return name, info, token
-    raise RuntimeError(f"No remote peer with url configured in {PEERS_FILE}")
+    raise RuntimeError(f"No remote peer with an https Tailscale url configured in {PEERS_FILE}")
 
 
 def _mesh_exec_peer(peer_info: Dict[str, Any], token: str, cmd: str, timeout: int = 28) -> Dict[str, Any]:
-    peer_url = str(peer_info["url"]).rstrip("/")
+    peer_url = require_mesh_peer_url(str(peer_info.get("url") or ""), peer_info)
     remote_os = (peer_info.get("os") or "").strip().lower()
     payload: Dict[str, Any] = {"command": cmd, "timeout": timeout}
     if remote_os != "windows":

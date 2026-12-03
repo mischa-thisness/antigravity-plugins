@@ -46,6 +46,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -734,7 +738,7 @@ def _resolve_node_endpoint(node: str) -> Tuple[str, str, bool]:
                 break
     if not peer_meta or not peer_meta.get("url"):
         raise ValueError(f"Unknown mesh peer '{node}'. Known peers: {list(peers.keys())}")
-    return target, str(peer_meta["url"]).rstrip("/"), False
+    return target, require_mesh_peer_url(str(peer_meta["url"]), peer_meta, target), False
 
 
 def _http_json(

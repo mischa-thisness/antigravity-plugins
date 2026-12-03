@@ -103,9 +103,9 @@ class _SyncCase(unittest.TestCase):
                 {
                     "self": "alpha",
                     "peers": {
-                        "alpha": {"url": "https://alpha.example:8443"},
+                        "alpha": {"url": "https://alpha.example.ts.net:8443"},
                         "beta": {
-                            "url": "https://beta.example:8443",
+                            "url": "https://beta.example.ts.net:8443",
                             "os": "linux",
                             "cortex_dir": str(self.remote_dir),
                             "plugins_dir": str(PLUGIN_ROOT.parent),

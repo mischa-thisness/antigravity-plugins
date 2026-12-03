@@ -31,6 +31,10 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 BRAIN_DIR = Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR", os.path.expanduser("~/.gemini/antigravity/brain")))
 DEFAULT_MIRROR_DIR = Path(os.environ.get("ANTIGRAVITY_REPORTS_DIR", os.path.expanduser("~/Documents/Antigravity-Reports")))
@@ -572,7 +576,7 @@ def _http_call(
     payload: Optional[Dict[str, Any]] = None,
     timeout: float = 20.0,
 ) -> Dict[str, Any]:
-    url = peer_meta["url"].rstrip("/") + path
+    url = require_mesh_peer_url(str(peer_meta.get("url") or ""), peer_meta) + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     self_peer = ""
     try:

@@ -299,6 +299,51 @@ function isLocalOnlyFilePath(filePath) {
   return false;
 }
 
+// Same policy as mesh_peer_policy.py in the Python plugins: the mesh bearer token only goes to a
+// loopback daemon or to https:// on a *.ts.net name / Tailscale address, never to an Android peer.
+// PEER_MESH_ALLOW_ANY_PEER_URL=1 lifts the https/Tailscale-host rule (not the Android rule).
+function isLoopbackHost(host) {
+  const h = String(host || "").replace(/^\[|\]$/g, "").toLowerCase();
+  return h === "localhost" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+function isTailnetHost(host) {
+  const h = String(host || "").replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  if (h.endsWith(".ts.net") && h.length > ".ts.net".length) return true;
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const octets = m.slice(1).map(Number);
+    return octets.every((o) => o <= 255) && octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+  }
+  return h.startsWith("fd7a:115c:a1e0:");
+}
+
+export function meshPeerUrlError(url, meta) {
+  if (meta && String(meta.os || "").trim().toLowerCase() === "android") {
+    return "android peers do not run the mesh daemon and never receive the mesh token";
+  }
+  const raw = String(url || "").trim();
+  if (!raw) return "no daemon url configured";
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "malformed daemon url";
+  }
+  if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) {
+    return "daemon url must look like https://<host>[:port]";
+  }
+  if (isLoopbackHost(u.hostname)) return "";
+  if (String(process.env.PEER_MESH_ALLOW_ANY_PEER_URL || "").trim() === "1") return "";
+  if (u.protocol !== "https:") {
+    return "remote daemon urls must use https:// (tailscale serve); set PEER_MESH_ALLOW_ANY_PEER_URL=1 to override";
+  }
+  if (!isTailnetHost(u.hostname)) {
+    return "remote daemon host must be a *.ts.net name or a Tailscale address (100.64.0.0/10); set PEER_MESH_ALLOW_ANY_PEER_URL=1 to override";
+  }
+  return "";
+}
+
 function resolveBeeperPeer() {
   if (!hasMeshConfig()) return null;
   let parsed;
@@ -312,18 +357,17 @@ function resolveBeeperPeer() {
   if (preferredName) {
     const entry = peerMap[preferredName];
     const url = typeof entry?.url === "string" ? entry.url.trim().replace(/\/+$/, "") : "";
-    return url ? { name: preferredName, url } : null;
+    return url ? { name: preferredName, url, meta: entry } : null;
   }
+  const usable = ([, v]) => v && typeof v.url === "string" && v.url.trim() && !meshPeerUrlError(v.url, v);
   const entries = Object.entries(peerMap);
-  const byFlag = entries.find(([, v]) => v && v.beeper === true && typeof v.url === "string" && v.url.trim());
+  const byFlag = entries.find((e) => usable(e) && e[1].beeper === true);
   if (byFlag) {
-    return { name: byFlag[0], url: byFlag[1].url.trim().replace(/\/+$/, "") };
+    return { name: byFlag[0], url: byFlag[1].url.trim().replace(/\/+$/, ""), meta: byFlag[1] };
   }
-  const byDarwin = entries.find(
-    ([, v]) => v && String(v.os || "").toLowerCase() === "darwin" && typeof v.url === "string" && v.url.trim()
-  );
+  const byDarwin = entries.find((e) => usable(e) && String(e[1].os || "").toLowerCase() === "darwin");
   if (byDarwin) {
-    return { name: byDarwin[0], url: byDarwin[1].url.trim().replace(/\/+$/, "") };
+    return { name: byDarwin[0], url: byDarwin[1].url.trim().replace(/\/+$/, ""), meta: byDarwin[1] };
   }
   return null;
 }
@@ -341,6 +385,10 @@ async function proxyBeeperToPeer(toolName, toolArgs, peer = resolveBeeperPeer())
         `that file path does not exist on the remote host. Start local Beeper Desktop on this machine, ` +
         `or transfer the file to '${peer.name}' first and pass its remote path.`
     );
+  }
+  const urlErr = meshPeerUrlError(peer.url, peer.meta);
+  if (urlErr) {
+    throw new Error(`Refusing to send the mesh token to peer '${peer.name}': ${urlErr}`);
   }
   const token = fs.readFileSync(path.join(MESH_DIR, "token"), "utf8").trim();
   const reqPayload = JSON.stringify({

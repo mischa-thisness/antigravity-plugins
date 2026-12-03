@@ -37,6 +37,10 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+
 VERSION = "1.1.0"
 
 HOME = Path.home()
@@ -2144,7 +2148,7 @@ def _mesh_http(
     self_name: str = "",
     reason: str = "colab-cloud-hub telemetry",
 ) -> Dict[str, Any]:
-    url = str(peer_meta.get("url") or "").rstrip("/") + path
+    url = require_mesh_peer_url(str(peer_meta.get("url") or ""), peer_meta) + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {
         "Authorization": f"Bearer {token}",

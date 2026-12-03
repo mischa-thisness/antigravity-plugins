@@ -32,6 +32,10 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -871,7 +875,8 @@ def _load_mesh() -> Tuple[Dict[str, Any], str]:
 
 
 def _http_call(peer_meta: Dict[str, Any], token: str, method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 12.0) -> Dict[str, Any]:
-    url = peer_meta["url"].rstrip("/") + path
+    base_url = require_mesh_peer_url(str(peer_meta.get("url") or ""), peer_meta)
+    url = base_url + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     self_peer = ""
     try:
@@ -887,7 +892,7 @@ def _http_call(peer_meta: Dict[str, Any], token: str, method: str, path: str, pa
         headers["X-Mesh-From"] = self_peer
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
-    parts = urllib.parse.urlsplit(peer_meta["url"].rstrip("/"))
+    parts = urllib.parse.urlsplit(base_url)
     host = parts.hostname or ""
     proxied = bool(urllib.request.getproxies().get(parts.scheme)) and not urllib.request.proxy_bypass(host)
     if proxied or parts.scheme not in ("http", "https"):

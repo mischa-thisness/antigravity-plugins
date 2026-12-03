@@ -40,6 +40,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_mcp as lm
+from mesh_peer_policy import mesh_peer_url_error
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -472,6 +473,9 @@ def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any]
     }
     if self_peer:
         headers["X-Mesh-From"] = self_peer
+    url_err = mesh_peer_url_error(peer_url)
+    if url_err:
+        raise ValueError(f"Refusing to send the mesh token to {peer_url}: {url_err}")
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     parts = urllib.parse.urlsplit(peer_url.rstrip("/"))
     host = parts.hostname or ""
@@ -687,11 +691,18 @@ def sync_with_peer(data_dir: Path, target_peer: Optional[str] = None, full: bool
     if preferred and preferred in peers_map and preferred != self_peer:
         target_name = preferred
     else:
-        target_name = next((k for k, v in peers_map.items() if k != self_peer and isinstance(v, dict) and v.get("url")), "")
+        target_name = next(
+            (k for k, v in peers_map.items() if k != self_peer and isinstance(v, dict) and not mesh_peer_url_error(str(v.get("url") or ""), v)),
+            "",
+        )
     peer_info = peers_map.get(target_name) if target_name else None
     if not peer_info or not peer_info.get("url"):
         conn.close()
         return {"ok": False, "error": f"No remote peer with url configured in {PEERS_FILE}"}
+    url_err = mesh_peer_url_error(str(peer_info["url"]), peer_info)
+    if url_err:
+        conn.close()
+        return {"ok": False, "error": f"Peer '{target_name}' cannot be synced: {url_err}"}
 
     peer_url = str(peer_info["url"]).rstrip("/")
     remote_os = (peer_info.get("os") or "").strip().lower()

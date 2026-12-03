@@ -91,13 +91,13 @@ class _SyncCase(unittest.TestCase):
         mesh.mkdir()
         self.peers_file = mesh / "peers.json"
         self.peer_meta = {
-            "url": "https://beta.example:8443",
+            "url": "https://beta.example.ts.net:8443",
             "os": "linux",
             "cortex_dir": str(self.remote_dir),
             "plugins_dir": str(PLUGIN_ROOT.parent),
         }
         self.peers_file.write_text(
-            json.dumps({"self": "alpha", "peers": {"alpha": {"url": "https://alpha.example:8443"}, "beta": self.peer_meta}}),
+            json.dumps({"self": "alpha", "peers": {"alpha": {"url": "https://alpha.example.ts.net:8443"}, "beta": self.peer_meta}}),
             encoding="utf-8",
         )
         self.peer = FakePeer()
