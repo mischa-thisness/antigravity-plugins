@@ -27,11 +27,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import platform
 import queue
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -62,6 +64,16 @@ GEMINI_CONFIG = Path.home() / ".gemini" / "config" / "config.json"
 
 BIND_HOST = os.environ.get("PEER_MESH_HOST", "127.0.0.1")
 BIND_PORT = int(os.environ.get("PEER_MESH_PORT", "18789"))
+# The daemon speaks plain HTTP, so binding beyond loopback needs this explicit opt-in.
+ALLOW_INSECURE_BIND_ENV = "PEER_MESH_ALLOW_INSECURE_BIND"
+# A bearer token shorter than this is refused (secrets.token_urlsafe(32) yields 43 characters).
+MIN_TOKEN_CHARS = 32
+# Failed-auth throttling: more than AUTH_FAIL_LIMIT bad attempts from one remote address within
+# AUTH_FAIL_WINDOW_SEC seconds answers 429 to that address until the window has passed.
+AUTH_FAIL_LIMIT = 20
+AUTH_FAIL_WINDOW_SEC = 60.0
+_AUTH_FAILURES: dict[str, list[float]] = {}
+_AUTH_FAIL_LOCK = threading.Lock()
 START_TIME = time.time()
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MiB
 MAX_DB_EVENTS = 2000
@@ -218,10 +230,85 @@ def _enriched_env(extra: dict | None = None) -> dict:
 def _load_token() -> str:
     env_tok = os.environ.get("PEER_MESH_TOKEN", "").strip()
     if env_tok:
-        return env_tok
-    if TOKEN_FILE.exists():
-        return TOKEN_FILE.read_text(encoding="utf-8").strip()
-    raise RuntimeError(f"Missing peer mesh bearer token at {TOKEN_FILE}")
+        tok, source = env_tok, "PEER_MESH_TOKEN"
+    elif TOKEN_FILE.exists():
+        tok, source = TOKEN_FILE.read_text(encoding="utf-8").strip(), str(TOKEN_FILE)
+    else:
+        raise RuntimeError(f"Missing peer mesh bearer token at {TOKEN_FILE} (create one with: peer_daemon.py --init-token)")
+    if len(tok) < MIN_TOKEN_CHARS:
+        raise RuntimeError(
+            f"Peer mesh bearer token from {source} is empty or shorter than {MIN_TOKEN_CHARS} characters; "
+            "generate a strong one with: peer_daemon.py --init-token --force, then copy it to every peer"
+        )
+    return tok
+
+
+def _init_token_file(force: bool = False) -> tuple[bool, str]:
+    """Create TOKEN_FILE with a random token. Returns (usable, message); never returns the token."""
+    if TOKEN_FILE.exists() and not force:
+        existing = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if len(existing) >= MIN_TOKEN_CHARS:
+            return True, f"{TOKEN_FILE} already holds a token of acceptable length; left unchanged"
+        if existing:
+            return False, (
+                f"{TOKEN_FILE} holds a token shorter than {MIN_TOKEN_CHARS} characters; rerun with --force to replace it "
+                "(every peer then needs the new token)"
+            )
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(TOKEN_FILE, secrets.token_urlsafe(32) + "\n")
+    if not IS_WINDOWS:
+        try:
+            os.chmod(TOKEN_FILE, 0o600)
+        except OSError:
+            pass
+    return True, f"Wrote a new random bearer token to {TOKEN_FILE}; copy that file to every peer in the mesh"
+
+
+def _is_loopback_host(host: str) -> bool:
+    h = (host or "").strip().strip("[]").lower()
+    if h == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def _remote_addr(client_ip: str, headers) -> str:  # noqa: ANN001
+    """Address of the party that actually opened the connection.
+
+    Direct connections use the socket address. A loopback connection is either a local process or
+    `tailscale serve`, which appends the real remote address as the LAST X-Forwarded-For hop
+    (earlier hops are whatever the client sent and are never trusted).
+    """
+    ip = (client_ip or "").strip()
+    if not _is_loopback_host(ip):
+        return ip
+    xff = (headers.get("X-Forwarded-For") or "") if headers is not None else ""
+    hops = [h.strip() for h in xff.split(",") if h.strip()]
+    return hops[-1] if hops else ip
+
+
+def _auth_throttled(key: str, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    with _AUTH_FAIL_LOCK:
+        recent = [t for t in _AUTH_FAILURES.get(key, []) if now - t < AUTH_FAIL_WINDOW_SEC]
+        if recent:
+            _AUTH_FAILURES[key] = recent
+        else:
+            _AUTH_FAILURES.pop(key, None)
+        return len(recent) >= AUTH_FAIL_LIMIT
+
+
+def _record_auth_failure(key: str, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    with _AUTH_FAIL_LOCK:
+        lst = [t for t in _AUTH_FAILURES.get(key, []) if now - t < AUTH_FAIL_WINDOW_SEC]
+        lst.append(now)
+        _AUTH_FAILURES[key] = lst[-(AUTH_FAIL_LIMIT * 2):]
+        if len(_AUTH_FAILURES) > 4096:  # bound memory under address churn
+            for k in list(_AUTH_FAILURES.keys())[:1024]:
+                _AUTH_FAILURES.pop(k, None)
 
 
 def _load_peers_cfg() -> dict:
@@ -2352,13 +2439,23 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
             pass
 
     def _check_auth(self) -> bool:
-        expected = _load_token()
+        try:
+            expected = _load_token()
+        except RuntimeError:
+            # Never fall back to "no auth": a missing, empty or weak token disables /v1/* entirely.
+            self._send_json(503, {"ok": False, "error": "peer mesh bearer token is not configured on this daemon"})
+            return False
+        remote = _remote_addr(self.client_address[0] if self.client_address else "", self.headers)
+        if _auth_throttled(remote):
+            self._send_json(429, {"ok": False, "error": "too many failed auth attempts; retry later"})
+            return False
         hdr = self.headers.get("Authorization", "")
         if not hdr.startswith("Bearer "):
             self._send_json(401, {"ok": False, "error": "missing Bearer token"})
             return False
         got = hdr[7:].strip()
-        if not hmac.compare_digest(got, expected):
+        if not got or not expected or not hmac.compare_digest(got.encode("utf-8"), expected.encode("utf-8")):
+            _record_auth_failure(remote)
             self._send_json(403, {"ok": False, "error": "invalid Bearer token"})
             return False
         return True
@@ -2491,13 +2588,28 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Antigravity Peer Mesh desktop-session daemon")
+    ap.add_argument("--init-token", action="store_true", help=f"create {TOKEN_FILE} with a random token and exit")
+    ap.add_argument("--force", action="store_true", help="with --init-token: replace an existing short token")
+    args = ap.parse_args()
+    if args.init_token:
+        usable, msg = _init_token_file(force=args.force)
+        print(msg)
+        sys.exit(0 if usable else 1)
+    if not _is_loopback_host(BIND_HOST) and os.environ.get(ALLOW_INSECURE_BIND_ENV, "").strip() != "1":
+        raise SystemExit(
+            f"Refusing to bind plain-HTTP peer daemon to non-loopback host {BIND_HOST!r}. Keep the default 127.0.0.1 "
+            f"behind `tailscale serve`, or set {ALLOW_INSECURE_BIND_ENV}=1 to accept cleartext exposure."
+        )
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     # Windows pythonw.exe starts with sys.stdout / sys.stderr as None
     if sys.stderr is None:
         sys.stderr = open(CONFIG_DIR / "daemon.log", "a", encoding="utf-8", buffering=1)
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
-    _load_token()  # Fail fast if token missing
+    _load_token()  # Fail fast if the token is missing, empty or too short
     _init_db()
     server = ReusableThreadingHTTPServer((BIND_HOST, BIND_PORT), PeerMeshHandler)
 

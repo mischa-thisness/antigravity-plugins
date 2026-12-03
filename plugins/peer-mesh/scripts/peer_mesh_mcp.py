@@ -58,6 +58,11 @@ def _load_config() -> tuple[dict, str]:
     token = os.environ.get("PEER_MESH_TOKEN", "").strip()
     if not token:
         token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+    if len(token) < 32:  # mirrors peer_daemon.MIN_TOKEN_CHARS; daemons refuse shorter tokens
+        raise RuntimeError(
+            f"Peer mesh bearer token is empty or shorter than 32 characters ({TOKEN_FILE} or PEER_MESH_TOKEN); "
+            "generate one with `peer_daemon.py --init-token` and copy it to every peer"
+        )
     return cfg, token
 
 

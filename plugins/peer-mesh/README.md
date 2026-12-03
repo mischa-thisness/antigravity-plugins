@@ -15,12 +15,13 @@ Symmetric Tailscale-only HTTPS + SSH agent-to-agent bridge and real-time observa
 
 ## Configuration
 1. Copy [`peers.example.json`](peers.example.json) to `~/.config/antigravity-mesh/peers.json` and update `self` and each peer's Tailscale URL, OS, user, and optional overrides (`python`, `node`, `npx`, `plugins_dir`, `cortex_dir`, `projects`). Optionally add an Android peer with `"os": "android"` to enable the Mobile Edge Peer card.
-2. Create a shared secret token in `~/.config/antigravity-mesh/token` (mode `0600`) across your peers, or set `PEER_MESH_TOKEN` in the environment.
+2. Generate the shared bearer token once with `python scripts/peer_daemon.py --init-token` (writes 43 random characters to `~/.config/antigravity-mesh/token`, mode `0600` on macOS/Linux) and copy that file to every peer, or set `PEER_MESH_TOKEN` in the environment. The daemon refuses to start, and answers `503` on every `/v1/*` endpoint, when the token is missing, empty or shorter than 32 characters; replace a weak token with `--init-token --force` and redistribute it.
 
 ## Architecture
 - Local daemon (`scripts/peer_daemon.py` v2.2.0) binds strictly to `127.0.0.1:18789` inside the logged-in desktop session (LaunchAgent on macOS, Interactive Scheduled Task on Windows, `systemd --user` service on Linux).
 - Exposed tailnet-only via `tailscale serve --bg --https=8443 http://127.0.0.1:18789`.
-- Constant-time Bearer token auth stored in `~/.config/antigravity-mesh/token` (or `PEER_MESH_TOKEN`).
+- Constant-time Bearer token auth stored in `~/.config/antigravity-mesh/token` (or `PEER_MESH_TOKEN`). More than 20 failed attempts from one remote address within 60 seconds are answered with `429` until the window passes (behind `tailscale serve` the remote address is the last `X-Forwarded-For` hop that serve appends).
+- The daemon speaks plain HTTP, so it refuses a non-loopback `PEER_MESH_HOST` unless `PEER_MESH_ALLOW_INSECURE_BIND=1` is set; keep the default `127.0.0.1` behind `tailscale serve`.
 - Verified caller attribution prefers `ip_map` / `Tailscale-User-Login` over client-supplied `X-Mesh-From` (recording mismatched claims separately), restricts `X-Mesh-Silent` strictly to read-only status/list endpoints, and redacts credentials across commands, outputs, and handoffs before persisting into `~/.config/antigravity-mesh/activity.db` (SQLite WAL, auto-pruned to last 2,000 events) or broadcasting over SSE (`/v1/events`).
 - Read-only dashboard telemetry: `GET /v1/telemetry/cloud-hub?max_age=60&billing=0` runs the installed Colab Cloud Hub collector (a fixed command, one at a time, cached for `max_age` seconds) and returns its snapshot, so dashboards do not poll through `/v1/exec`. It is audited like a status check (`health` category) and may be polled with `X-Mesh-Silent: 1`; `/v1/exec` itself can never be silenced. Advertised as `cloud_hub_telemetry` in `/healthz` `features`.
 - Optional comma-separated substring patterns in `PEER_MESH_UTILITY_PATTERNS` classify recurring background utilities under the `utility` category.

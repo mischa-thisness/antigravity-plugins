@@ -94,6 +94,10 @@ class DaemonAuthTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(peer_daemon, "_maybe_notify_hud", lambda ev: None).start()
+        # The wrong-token sweeps below send far more than the default failure budget.
+        mock.patch.object(peer_daemon, "AUTH_FAIL_LIMIT", 100000).start()
+        peer_daemon._AUTH_FAILURES.clear()
+        self.addCleanup(peer_daemon._AUTH_FAILURES.clear)
         mock.patch.object(peer_daemon, "_log_rich", lambda line: None).start()
         self.guarded: Dict[str, mock.Mock] = {}
         for name in GUARDED_HANDLERS:
@@ -168,6 +172,93 @@ class DaemonAuthTests(unittest.TestCase):
                 self.assertNotEqual(code, 200)
         self.assert_no_handler_ran()
         self.assertEqual(self.request("GET", "/healthz")[0], 200)
+
+    def _with_token_file(self, content: str) -> None:
+        os.environ.pop("PEER_MESH_TOKEN", None)
+        peer_daemon.TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        peer_daemon.TOKEN_FILE.write_text(content, encoding="utf-8")
+        self.addCleanup(lambda: peer_daemon.TOKEN_FILE.unlink() if peer_daemon.TOKEN_FILE.exists() else None)
+
+    def test_empty_or_short_token_file_disables_protected_endpoints(self) -> None:
+        for content in ("", "   \n", "short-token-123"):
+            with self.subTest(content=repr(content)):
+                self._with_token_file(content)
+                with self.assertRaises(RuntimeError):
+                    peer_daemon._load_token()
+                for auth in (None, "Bearer ", "Bearer    ", "Bearer " + content.strip(), "Bearer x"):
+                    code, _ = self.request("POST", "/v1/exec", auth=auth, body={"command": "echo hi"})
+                    self.assertEqual(code, 503)
+        self.assert_no_handler_ran()
+
+    def test_short_env_token_is_refused(self) -> None:
+        os.environ["PEER_MESH_TOKEN"] = "only-sixteen-chr"
+        self.assertEqual(self.request("GET", "/v1/status", auth="Bearer only-sixteen-chr")[0], 503)
+        self.assert_no_handler_ran()
+
+    def test_blank_bearer_never_matches(self) -> None:
+        for auth in ("Bearer ", "Bearer  \t "):
+            with self.subTest(auth=repr(auth)):
+                code, _ = self.request("POST", "/v1/exec", auth=auth, body={"command": "echo hi"})
+                self.assertIn(code, (401, 403))
+        self.assert_no_handler_ran()
+
+    def test_repeated_failures_are_throttled(self) -> None:
+        mock.patch.object(peer_daemon, "AUTH_FAIL_LIMIT", 3).start()
+        for _ in range(3):
+            self.assertEqual(self.request("GET", "/v1/status", auth="Bearer wrong")[0], 403)
+        # Once over budget even the right token is refused until the window passes.
+        self.assertEqual(self.request("GET", "/v1/status", auth="Bearer " + MESH_VALUE)[0], 429)
+        self.assert_no_handler_ran()
+        peer_daemon._AUTH_FAILURES.clear()
+        self.assertEqual(self.request("GET", "/v1/status", auth="Bearer " + MESH_VALUE)[0], 200)
+
+    def test_throttle_window_expires(self) -> None:
+        mock.patch.object(peer_daemon, "AUTH_FAIL_LIMIT", 2).start()
+        peer_daemon._record_auth_failure("198.51.100.7", now=1000.0)
+        peer_daemon._record_auth_failure("198.51.100.7", now=1001.0)
+        self.assertTrue(peer_daemon._auth_throttled("198.51.100.7", now=1002.0))
+        self.assertFalse(peer_daemon._auth_throttled("198.51.100.8", now=1002.0))
+        self.assertFalse(peer_daemon._auth_throttled("198.51.100.7", now=1001.0 + peer_daemon.AUTH_FAIL_WINDOW_SEC))
+
+    def test_remote_addr_trusts_only_the_last_forwarded_hop_on_loopback(self) -> None:
+        hdrs = {"X-Forwarded-For": "100.64.0.99, 100.64.0.12"}
+        self.assertEqual(peer_daemon._remote_addr("127.0.0.1", hdrs), "100.64.0.12")
+        self.assertEqual(peer_daemon._remote_addr("::1", hdrs), "100.64.0.12")
+        self.assertEqual(peer_daemon._remote_addr("127.0.0.1", {}), "127.0.0.1")
+        self.assertEqual(peer_daemon._remote_addr("100.64.0.50", hdrs), "100.64.0.50")
+
+    def test_init_token_creates_strong_token_and_keeps_existing(self) -> None:
+        os.environ.pop("PEER_MESH_TOKEN", None)
+        self.addCleanup(lambda: peer_daemon.TOKEN_FILE.unlink() if peer_daemon.TOKEN_FILE.exists() else None)
+        usable, _ = peer_daemon._init_token_file()
+        self.assertTrue(usable)
+        first = peer_daemon._load_token()
+        self.assertGreaterEqual(len(first), peer_daemon.MIN_TOKEN_CHARS)
+        usable, _ = peer_daemon._init_token_file()
+        self.assertTrue(usable)
+        self.assertEqual(peer_daemon._load_token(), first)
+        peer_daemon.TOKEN_FILE.write_text("weak\n", encoding="utf-8")
+        usable, _ = peer_daemon._init_token_file()
+        self.assertFalse(usable)
+        self.assertEqual(peer_daemon.TOKEN_FILE.read_text(encoding="utf-8"), "weak\n")
+        usable, _ = peer_daemon._init_token_file(force=True)
+        self.assertTrue(usable)
+        self.assertNotEqual(peer_daemon._load_token(), first)
+
+    def test_non_loopback_bind_needs_explicit_opt_in(self) -> None:
+        self.assertTrue(peer_daemon._is_loopback_host("127.0.0.1"))
+        self.assertTrue(peer_daemon._is_loopback_host("localhost"))
+        self.assertTrue(peer_daemon._is_loopback_host("[::1]"))
+        self.assertFalse(peer_daemon._is_loopback_host("0.0.0.0"))
+        self.assertFalse(peer_daemon._is_loopback_host("100.64.0.10"))
+        mock.patch.object(peer_daemon, "BIND_HOST", "0.0.0.0").start()
+        mock.patch.object(sys, "argv", ["peer_daemon.py"]).start()
+        os.environ.pop(peer_daemon.ALLOW_INSECURE_BIND_ENV, None)
+        with mock.patch.object(peer_daemon, "ReusableThreadingHTTPServer") as srv:
+            with self.assertRaises(SystemExit) as cm:
+                peer_daemon.main()
+            self.assertIn("non-loopback", str(cm.exception.code))
+            srv.assert_not_called()
 
     def test_valid_bearer_reaches_the_handler(self) -> None:
         auth = "Bearer " + MESH_VALUE
