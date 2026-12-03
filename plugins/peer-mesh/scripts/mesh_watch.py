@@ -27,6 +27,10 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mesh_peer_policy import require_mesh_peer_url  # noqa: E402
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -120,7 +124,11 @@ def _peer_url(cfg: dict, peer: str) -> tuple[str, str]:
         pname = matches[0]
     if pname == self_name:
         return pname, f"http://127.0.0.1:{int(cfg.get('port') or 18789)}"
-    return pname, peers[pname]["url"].rstrip("/")
+    meta = peers[pname] if isinstance(peers[pname], dict) else {}
+    try:
+        return pname, require_mesh_peer_url(str(meta.get("url") or ""), meta, pname)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 def _http_json(url: str, token: str, method: str = "GET", payload: dict | None = None, timeout: int = 8) -> dict:
