@@ -56,6 +56,7 @@ beeper setup --local
 | `BEEPER_BASE_URL` | No | `http://127.0.0.1:23373` | Override local Beeper Desktop API base URL. |
 | `BEEPER_SELF_CHAT_ID` | No | — | Optional Note-to-Self Matrix room ID for quick personal notes. |
 | `BEEPER_PEER` | No | First `beeper: true` or `darwin` peer | Explicit Peer Mesh target name from `~/.config/antigravity-mesh/peers.json`. |
+| `BEEPER_OUTBOX_DIR` | No | `~/BeeperOutbox` | The only folder `beeper_send_message` / `beeper_stage_draft` attach files from (symlinks are resolved first). Copy a file there before asking the agent to send it. |
 | `OP_VAULT` | No | `Bot` | Optional 1Password vault name for `op://${OP_VAULT}/Beeper Desktop API/token`. |
 
 Optional 1Password storage:
@@ -77,7 +78,7 @@ Optional 1Password storage:
 | Reading & Media | `beeper_get_chat` | Full chat metadata, capabilities, active draft, reminder, and participants |
 | Reading & Media | `beeper_list_messages` | Read chronological thread history (reactions, replies, attachments, voice-note transcripts) |
 | Reading & Media | `beeper_download_attachment` | Decrypt and download `mxc://` or `localmxc://` media to local disk |
-| Messaging | `beeper_send_message` | Send text/Markdown, reply (`replyToMessageID`), or local file/voice attachment |
+| Messaging | `beeper_send_message` | Send text/Markdown, reply (`replyToMessageID`), or a file/voice attachment from the outbox folder (asks first) |
 | Messaging | `beeper_stage_draft` | Zero-Hijack silent composer draft stager (preserves existing human-typed draft unless `overwrite: true`) |
 | Messaging | `beeper_start_chat` | Resolve phone (E.164), email, username, or userID and start/open a 1:1 chat |
 | Messaging | `beeper_edit_message` | Edit a previously sent message |

@@ -15,6 +15,8 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { resolveOutboxFile } from "./beeper_outbox.mjs";
+
 const SUPPORTED_PROTOCOLS = new Set([
   "2024-11-05",
   "2025-03-26",
@@ -837,7 +839,11 @@ const TOOLS = [
         chatID: { type: "string", description: "Target Beeper chat ID (or your Note-to-Self room ID / `BEEPER_SELF_CHAT_ID`)." },
         text: { type: "string", description: "Message body (Markdown supported)." },
         replyToMessageID: { type: "string", description: "Optional message ID to reply to." },
-        filePath: { type: "string", description: "Optional absolute local file path to send as an attachment." },
+        filePath: {
+          type: "string",
+          description:
+            "Optional absolute path of a file inside the Beeper outbox folder (`BEEPER_OUTBOX_DIR`, default `~/BeeperOutbox`) to send as an attachment.",
+        },
         asVoiceNote: { type: "boolean", default: false, description: "Send audio `filePath` as a voice note." },
       },
       required: ["chatID"],
@@ -852,7 +858,11 @@ const TOOLS = [
       properties: {
         chatID: { type: "string", description: "Target Beeper chat ID." },
         text: { type: "string", description: "Draft text to stage (omit with `clear: true` to clear draft)." },
-        filePath: { type: "string", description: "Optional absolute file path to attach to the draft." },
+        filePath: {
+          type: "string",
+          description:
+            "Optional absolute path of a file inside the Beeper outbox folder (`BEEPER_OUTBOX_DIR`, default `~/BeeperOutbox`) to attach to the draft.",
+        },
         clear: { type: "boolean", default: false, description: "Clear existing draft in this chat." },
         overwrite: { type: "boolean", default: false, description: "Clear any existing draft first before staging `text`." },
       },
@@ -1198,10 +1208,11 @@ async function handleToolCall(name, args = {}) {
     }
 
     case "beeper_send_message": {
+      const attachment = args.filePath ? resolveOutboxFile(args.filePath) : "";
       await ensureDesktopServerRunning();
-      if (args.filePath) {
+      if (attachment) {
         const sub = args.asVoiceNote ? "voice" : "file";
-        const cliArgs = ["send", sub, "--chat", args.chatID, "--file", args.filePath, "-y"];
+        const cliArgs = ["send", sub, "--chat", args.chatID, "--file", attachment, "-y"];
         if (args.text) cliArgs.push("--text", args.text);
         if (args.replyToMessageID) cliArgs.push("--reply-to", args.replyToMessageID);
         return runBeeperCli(cliArgs, 60000);
@@ -1215,6 +1226,7 @@ async function handleToolCall(name, args = {}) {
     }
 
     case "beeper_stage_draft": {
+      const attachment = args.filePath && !args.clear ? resolveOutboxFile(args.filePath) : "";
       await ensureDesktopServerRunning();
       const chatPath = `/v1/chats/${encodeURIComponent(args.chatID)}`;
       if (args.clear) {
@@ -1241,8 +1253,8 @@ async function handleToolCall(name, args = {}) {
       } else {
         await callBeeperApi("PATCH", chatPath, { body: { draft: null } });
       }
-      if (args.filePath) {
-        const cliArgs = ["chats", "draft", "--chat", args.chatID, "--file", args.filePath, "-y"];
+      if (attachment) {
+        const cliArgs = ["chats", "draft", "--chat", args.chatID, "--file", attachment, "-y"];
         if (args.text) cliArgs.push("--text", args.text);
         return runBeeperCli(cliArgs, 45000);
       }
