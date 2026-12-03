@@ -297,7 +297,7 @@ class DaemonConnectionLimitTests(unittest.TestCase):
         try:
             port = srv.server_address[1]
             with socket.create_connection(("127.0.0.1", port), timeout=10) as hold:
-                hold.sendall(b"GET /healthz HTTP/1.1\r\n")  # occupies the only slot
+                hold.sendall(b"GET")  # an unfinished request line occupies the only slot
                 with socket.create_connection(("127.0.0.1", port), timeout=10) as extra:
                     self.assertTrue(extra.recv(1024).startswith(b"HTTP/1.1 503"))
         finally:

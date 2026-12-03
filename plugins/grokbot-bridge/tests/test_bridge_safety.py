@@ -518,7 +518,7 @@ class HttpHardeningTests(_IsolatedBridge):
         base = self._serve(max_connections=1)
         port = int(base.rsplit(":", 1)[1])
         with socket.create_connection(("127.0.0.1", port), timeout=10) as hold:
-            hold.sendall(b"GET /health HTTP/1.1\r\n")  # occupies the only slot
+            hold.sendall(b"GET")  # an unfinished request line occupies the only slot
             with socket.create_connection(("127.0.0.1", port), timeout=10) as extra:
                 self.assertTrue(extra.recv(1024).startswith(b"HTTP/1.1 503"))
         # The slot is released when the held connection ends.
@@ -534,6 +534,117 @@ class HttpHardeningTests(_IsolatedBridge):
                 break
             _time.sleep(0.1)
         self.assertEqual(status, 200)
+
+
+class SessionAndParsingTests(_IsolatedBridge):
+    """Bounded session state, guarded parsing and no long-lived GET /mcp stream."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.tok = "agent-" + "t" * 40
+        server = antigravity_mcp.BoundedThreadingHTTPServer(("127.0.0.1", 0), antigravity_mcp.make_handler(self.tok, ""))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def _stop() -> None:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.addCleanup(_stop)
+        self.base = f"http://127.0.0.1:{server.server_address[1]}"
+        with antigravity_mcp.STREAM_SESSIONS_LOCK:
+            saved = dict(antigravity_mcp.STREAM_SESSIONS)
+            antigravity_mcp.STREAM_SESSIONS.clear()
+
+        def _restore() -> None:
+            with antigravity_mcp.STREAM_SESSIONS_LOCK:
+                antigravity_mcp.STREAM_SESSIONS.clear()
+                antigravity_mcp.STREAM_SESSIONS.update(saved)
+
+        self.addCleanup(_restore)
+
+    def _req(self, method: str, path: str, data: Optional[bytes] = None):
+        req = urllib.request.Request(
+            self.base + path, data=data, method=method,
+            headers={"Authorization": f"Bearer {self.tok}", "Content-Type": "application/json"},
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=10) as resp:
+                return resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def test_get_mcp_returns_405_at_once(self) -> None:
+        status, hdrs, _body = self._req("GET", "/mcp")
+        self.assertEqual(status, 405)
+        self.assertIn("POST", hdrs.get("Allow", ""))
+
+    def test_snapshot_rejects_non_integer_limits(self) -> None:
+        self.assertEqual(self._req("GET", "/v1/snapshot?event_limit=abc")[0], 400)
+        with mock.patch.object(agy_bridge, "collect_local_monitor_data", return_value={"ok": True}) as collect:
+            self.assertEqual(self._req("GET", "/v1/snapshot?event_limit=99999&job_limit=-5")[0], 200)
+        collect.assert_called_once_with(event_limit=500, job_limit=1)
+
+    def test_malformed_jsonrpc_gets_an_error_reply(self) -> None:
+        status, _h, body = self._req("POST", "/mcp", b'[1, {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": [1]}]')
+        self.assertEqual(status, 200)
+        out = json.loads(body)
+        self.assertEqual(out[0]["error"]["code"], -32600)
+        self.assertEqual(len(out[1]["result"]["tools"]), 13)
+        status, _h, body = self._req("POST", "/mcp", b"{not json")
+        self.assertEqual((status, json.loads(body)["error"]["code"]), (400, -32700))
+
+    def test_stdio_response_never_drops_a_request(self) -> None:
+        self.assertEqual(antigravity_mcp.stdio_response("{oops")["error"]["code"], -32700)
+        self.assertEqual(antigravity_mcp.stdio_response("[]")["error"]["code"], -32600)
+        self.assertEqual(antigravity_mcp.stdio_response('"x"')["error"]["code"], -32600)
+        self.assertIsNone(antigravity_mcp.stdio_response('{"jsonrpc": "2.0", "method": "notifications/initialized"}'))
+        with mock.patch.object(antigravity_mcp, "handle_jsonrpc", side_effect=RuntimeError("boom")):
+            self.assertEqual(antigravity_mcp.stdio_response('{"jsonrpc": "2.0", "id": 9, "method": "ping"}')["error"]["code"], -32603)
+
+    def test_stream_sessions_expire_and_are_capped(self) -> None:
+        sessions = antigravity_mcp.STREAM_SESSIONS
+        old = antigravity_mcp._register_stream_session(now=1000.0)
+        fresh = antigravity_mcp._register_stream_session(now=1000.0 + antigravity_mcp.STREAM_SESSION_TTL_S + 5)
+        self.assertNotIn(old, sessions)
+        self.assertIn(fresh, sessions)
+        with mock.patch.object(antigravity_mcp, "MAX_STREAM_SESSIONS", 3):
+            ids = [antigravity_mcp._register_stream_session(now=2e9 + i) for i in range(5)]
+        self.assertEqual(set(sessions), set(ids[-3:]))
+        init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+        status, hdrs, _b = self._req("POST", "/mcp", json.dumps(init).encode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertIn(hdrs.get("Mcp-Session-Id"), sessions)
+
+    def test_stalled_sse_session_is_dropped_not_blocking(self) -> None:
+        import queue as _queue
+
+        q: _queue.Queue = _queue.Queue(maxsize=1)
+        q.put({"filler": True})
+        with antigravity_mcp.SSE_SESSIONS_LOCK:
+            antigravity_mcp.SSE_SESSIONS["stalled"] = q
+        self.addCleanup(lambda: antigravity_mcp.SSE_SESSIONS.pop("stalled", None))
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8")
+        with mock.patch.object(antigravity_mcp, "SSE_PUT_TIMEOUT_S", 0.2):
+            status, _h, _b = self._req("POST", "/messages?sessionId=stalled", ping)
+        self.assertEqual(status, 503)
+        self.assertNotIn("stalled", antigravity_mcp.SSE_SESSIONS)
+
+    def test_sse_streams_are_capped(self) -> None:
+        import queue as _queue
+
+        with antigravity_mcp.SSE_SESSIONS_LOCK:
+            fillers = {f"fill{i}": _queue.Queue() for i in range(antigravity_mcp.MAX_SSE_SESSIONS)}
+            antigravity_mcp.SSE_SESSIONS.update(fillers)
+
+        def _clear() -> None:
+            for k in fillers:
+                antigravity_mcp.SSE_SESSIONS.pop(k, None)
+
+        self.addCleanup(_clear)
+        self.assertEqual(self._req("GET", "/sse")[0], 503)
 
 
 class PrimarySnapshotTargetTests(_IsolatedBridge):

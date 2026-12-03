@@ -4,7 +4,7 @@ Antigravity Sovereign MCP Server for Grok Bot (`antigravity-mcp` v1.0.0).
 
 Pure Python 3.9+ stdlib, dual-transport:
   1. --stdio : Local MCP server for Grok Bot Desktop, Claude/Codex/Cursor, `grok mcp add`
-  2. --http  : Authenticated Remote Streamable HTTP (`POST/GET/DELETE /mcp`) + legacy SSE (`GET /sse`, `POST /messages`)
+  2. --http  : Authenticated Remote Streamable HTTP (`POST/DELETE /mcp`; `GET /mcp` answers 405) + legacy SSE (`GET /sse`, `POST /messages`)
                bound strictly to 127.0.0.1:18791 (reach it over your tailnet with `tailscale serve`, or through an
                identity-aware proxy; do not publish it to the open internet).
 
@@ -55,6 +55,46 @@ STREAM_SESSIONS: Dict[str, float] = {}
 MIN_TOKEN_LEN = 32  # bytes; generated tokens are about 50
 HTTP_SOCKET_TIMEOUT_S = 30.0  # per socket read/write; SSE keepalives are sent every 20 s
 MAX_HTTP_CONNECTIONS = 64
+MAX_BODY_BYTES = 4 * 1024 * 1024
+# Session bookkeeping is bounded: Streamable HTTP session ids expire after a day without use and
+# at most MAX_STREAM_SESSIONS are remembered; legacy SSE streams are capped in number and lifetime.
+STREAM_SESSION_TTL_S = 24 * 3600.0
+MAX_STREAM_SESSIONS = 1000
+MAX_SSE_SESSIONS = 16
+SSE_MAX_LIFETIME_S = 6 * 3600.0
+SSE_KEEPALIVE_S = 20.0
+SSE_PUT_TIMEOUT_S = 5.0
+
+
+def _register_stream_session(now: Optional[float] = None) -> str:
+    """Create a Streamable HTTP session id, dropping expired ids and the oldest beyond the cap."""
+    t = time.time() if now is None else now
+    sid = uuid.uuid4().hex
+    with STREAM_SESSIONS_LOCK:
+        for old_sid in [k for k, seen in STREAM_SESSIONS.items() if t - seen > STREAM_SESSION_TTL_S]:
+            del STREAM_SESSIONS[old_sid]
+        while len(STREAM_SESSIONS) >= MAX_STREAM_SESSIONS:
+            del STREAM_SESSIONS[min(STREAM_SESSIONS, key=STREAM_SESSIONS.__getitem__)]
+        STREAM_SESSIONS[sid] = t
+    return sid
+
+
+def _touch_stream_session(sid: str) -> None:
+    if not sid:
+        return
+    with STREAM_SESSIONS_LOCK:
+        if sid in STREAM_SESSIONS:
+            STREAM_SESSIONS[sid] = time.time()
+
+
+def _query_int(qs: Dict[str, List[str]], name: str, default: int, lo: int, hi: int) -> Optional[int]:
+    """Integer query parameter clamped to [lo, hi]; None when it is not an integer."""
+    raw = (qs.get(name) or [str(default)])[0].strip()
+    try:
+        val = int(raw)
+    except ValueError:
+        return None
+    return min(max(val, lo), hi)
 
 
 SCOPE_AGENT = "agent"
@@ -611,6 +651,8 @@ def handle_jsonrpc(req: Dict[str, Any], ctx: Optional[Dict[str, str]] = None) ->
     method = req.get("method")
     req_id = req.get("id")
     params = req.get("params") or {}
+    if not isinstance(params, dict):
+        params = {}
 
     if method == "notifications/initialized" or (method and str(method).startswith("notifications/")):
         return None
@@ -683,16 +725,42 @@ def handle_jsonrpc(req: Dict[str, Any], ctx: Optional[Dict[str, str]] = None) ->
 # Stdio Transport
 # ---------------------------------------------------------------------------
 
+def _jsonrpc_error(req_id: Any, code: int, message: str) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _handle_one(msg: Any, ctx: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
+    """Answer one decoded message; malformed requests get a JSON-RPC error instead of silence."""
+    if not isinstance(msg, dict):
+        return _jsonrpc_error(None, -32600, "Invalid Request: expected a JSON object")
+    try:
+        return handle_jsonrpc(msg, ctx)
+    except Exception as e:
+        if msg.get("id") is None:
+            return None
+        return _jsonrpc_error(msg.get("id"), -32603, f"Internal error: {agy_bridge.redact(str(e))}")
+
+
+def stdio_response(line: str) -> Any:
+    """Response (object, batch list or None) for one line read from stdin."""
+    try:
+        msg = json.loads(line)
+    except ValueError as e:
+        return _jsonrpc_error(None, -32700, f"Parse error: {e}")
+    if isinstance(msg, list):
+        if not msg:
+            return _jsonrpc_error(None, -32600, "Invalid Request: empty batch")
+        out = [r for r in (_handle_one(m) for m in msg) if r is not None]
+        return out or None
+    return _handle_one(msg)
+
+
 def run_stdio() -> int:
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
-        try:
-            msg = json.loads(line)
-        except Exception:
-            continue
-        resp = handle_jsonrpc(msg)
+        resp = stdio_response(line)
         if resp is not None:
             raw = (json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8")
             sys.stdout.buffer.write(raw)
@@ -734,6 +802,12 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._slots.release()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # Clients that hang up or time out are routine on a network service; keep the log for real bugs.
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def make_handler(expected_token: str, read_token: str = ""):
@@ -792,13 +866,13 @@ def make_handler(expected_token: str, read_token: str = ""):
                                 break
                         break
                     total += size
-                    if total > 10 * 1024 * 1024:
+                    if total > MAX_BODY_BYTES:
                         raise ValueError("Chunked body too large")
                     chunks.append(self.rfile.read(size))
                     self.rfile.readline(2)
                 return b"".join(chunks)
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > 10 * 1024 * 1024:
+            if length <= 0 or length > MAX_BODY_BYTES:
                 raise ValueError("Invalid Content-Length")
             return self.rfile.read(length)
 
@@ -866,8 +940,11 @@ def make_handler(expected_token: str, read_token: str = ""):
                     self._send_json(403, {"error": "Forbidden: the monitor snapshot needs the agent-scope token"})
                     return
                 qs = parse_qs(parsed.query)
-                ev_lim = int((qs.get("event_limit") or ["80"])[0])
-                job_lim = int((qs.get("job_limit") or ["40"])[0])
+                ev_lim = _query_int(qs, "event_limit", 80, 1, 500)
+                job_lim = _query_int(qs, "job_limit", 40, 1, 500)
+                if ev_lim is None or job_lim is None:
+                    self._send_json(400, {"error": "event_limit and job_limit must be integers"})
+                    return
                 self._send_json(200, agy_bridge.collect_local_monitor_data(event_limit=ev_lim, job_limit=job_lim))
                 return
             if parsed.path == "/sse":
@@ -875,7 +952,12 @@ def make_handler(expected_token: str, read_token: str = ""):
                 sid = uuid.uuid4().hex
                 q: queue.Queue = queue.Queue(maxsize=100)
                 with SSE_SESSIONS_LOCK:
-                    SSE_SESSIONS[sid] = q
+                    full = len(SSE_SESSIONS) >= MAX_SSE_SESSIONS
+                    if not full:
+                        SSE_SESSIONS[sid] = q
+                if full:
+                    self._send_json(503, {"error": f"Too many open SSE streams (max {MAX_SSE_SESSIONS}). Use POST /mcp or retry later."})
+                    return
                 self.send_response(200)
                 self._cors_headers()
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -886,9 +968,13 @@ def make_handler(expected_token: str, read_token: str = ""):
                 try:
                     self.wfile.write(f"event: endpoint\ndata: /messages?sessionId={sid}\n\n".encode("utf-8"))
                     self.wfile.flush()
-                    while True:
+                    deadline = time.time() + SSE_MAX_LIFETIME_S
+                    while time.time() < deadline:
+                        with SSE_SESSIONS_LOCK:
+                            if SSE_SESSIONS.get(sid) is not q:
+                                break  # dropped by /messages because this stream stopped reading
                         try:
-                            msg = q.get(timeout=20.0)
+                            msg = q.get(timeout=SSE_KEEPALIVE_S)
                             self.wfile.write(f"event: message\ndata: {json.dumps(msg, ensure_ascii=False)}\n\n".encode("utf-8"))
                             self.wfile.flush()
                         except queue.Empty:
@@ -898,25 +984,20 @@ def make_handler(expected_token: str, read_token: str = ""):
                     pass
                 finally:
                     with SSE_SESSIONS_LOCK:
-                        SSE_SESSIONS.pop(sid, None)
+                        if SSE_SESSIONS.get(sid) is q:
+                            del SSE_SESSIONS[sid]
+                    # The stream had no Content-Length, so the connection cannot carry another request.
+                    self.close_connection = True
                 return
 
             if parsed.path == "/mcp":
-                # Streamable HTTP optional server-initiated SSE channel
-                self.send_response(200)
-                self._cors_headers()
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "keep-alive")
-                self.send_header("X-Accel-Buffering", "no")
-                self.end_headers()
-                try:
-                    for _ in range(360):
-                        self.wfile.write(b": keepalive\n\n")
-                        self.wfile.flush()
-                        time.sleep(20.0)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
-                    pass
+                # This server never sends server-initiated messages, so it offers no GET stream;
+                # the Streamable HTTP spec allows 405 here, and it frees the thread at once.
+                self._send_json(
+                    405,
+                    {"error": "Method Not Allowed: this server offers no server-initiated stream. Use POST /mcp."},
+                    extra_headers={"Allow": "POST, DELETE, OPTIONS"},
+                )
                 return
 
             self._send_json(404, {"error": "Not found. Use POST /mcp (Streamable HTTP) or GET /sse (Legacy SSE)."})
@@ -938,12 +1019,20 @@ def make_handler(expected_token: str, read_token: str = ""):
             if parsed.path == "/messages":
                 qs = parse_qs(parsed.query)
                 sid = (qs.get("sessionId") or [""])[0]
-                resp = handle_jsonrpc(payload, ctx) if isinstance(payload, dict) else None
+                resp = _handle_one(payload, ctx)
                 if resp is not None:
                     with SSE_SESSIONS_LOCK:
                         q = SSE_SESSIONS.get(sid)
                     if q is not None:
-                        q.put(resp)
+                        try:
+                            q.put(resp, timeout=SSE_PUT_TIMEOUT_S)
+                        except queue.Full:
+                            # The stream is not being read: close the session instead of blocking.
+                            with SSE_SESSIONS_LOCK:
+                                if SSE_SESSIONS.get(sid) is q:
+                                    del SSE_SESSIONS[sid]
+                            self._send_json(503, {"error": "SSE session is not reading its stream and was closed. Reconnect to /sse."})
+                            return
                         self._send_json(202, {"accepted": True})
                         return
                     self._send_json(200, resp)
@@ -959,10 +1048,9 @@ def make_handler(expected_token: str, read_token: str = ""):
                 if isinstance(payload, list):
                     responses = []
                     for item in payload:
-                        if isinstance(item, dict):
-                            r = handle_jsonrpc(item, ctx)
-                            if r is not None:
-                                responses.append(r)
+                        r = _handle_one(item, ctx)
+                        if r is not None:
+                            responses.append(r)
                     if not responses:
                         self.send_response(202)
                         self._cors_headers()
@@ -974,15 +1062,13 @@ def make_handler(expected_token: str, read_token: str = ""):
 
                 if isinstance(payload, dict):
                     if payload.get("method") == "initialize":
-                        sid = uuid.uuid4().hex
-                        with STREAM_SESSIONS_LOCK:
-                            STREAM_SESSIONS[sid] = time.time()
-                        extra_headers["Mcp-Session-Id"] = sid
+                        extra_headers["Mcp-Session-Id"] = _register_stream_session()
                     else:
                         req_sid = self.headers.get("Mcp-Session-Id", "")
                         if req_sid:
+                            _touch_stream_session(req_sid)
                             extra_headers["Mcp-Session-Id"] = req_sid
-                    resp = handle_jsonrpc(payload, ctx)
+                    resp = _handle_one(payload, ctx)
                     if resp is None:
                         self.send_response(202)
                         self._cors_headers()

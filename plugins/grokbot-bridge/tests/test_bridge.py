@@ -100,6 +100,22 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertIn("agy_ask", tools)
         self.assertIn("agy_deep_research", tools)
 
+    def test_antigravity_mcp_stdio_answers_malformed_lines(self) -> None:
+        msgs = "not json\n42\n" + json.dumps({"jsonrpc": "2.0", "id": 7, "method": "ping"}) + "\n"
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "antigravity_mcp.py"), "--stdio"],
+            input=msgs,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=15,
+            check=True,
+            env=hermetic_home.SUBPROCESS_ENV,
+        )
+        resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual([r.get("error", {}).get("code") for r in resps], [-32700, -32600, None])
+        self.assertEqual(resps[2], {"jsonrpc": "2.0", "id": 7, "result": {}})
+
     def test_grokbot_mcp_sep1865_protocol(self) -> None:
         msgs = "\n".join(
             json.dumps(m)
