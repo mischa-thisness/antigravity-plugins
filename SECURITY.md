@@ -14,8 +14,10 @@ If you discover a security vulnerability, credential-handling bug, or accidental
    - `.gitignore`, `.githooks/pre-commit`, and GitHub Actions CI automatically reject secret patterns, private keys, `.env` files, and hardcoded user paths or private Tailscale domains.
 2. **Local-First Credential Model:**
    - Plugins read credentials from environment variables first, optional owner-only (`0600`) local config files under `~/.config/<plugin>/`, or optional in-memory 1Password CLI (`op read`) lookups without writing secrets to disk.
-3. **Deterministic `PreToolUse` Guardrails:**
-   - `agency-engine`, `beeper-bridge`, `macos-control`, and `windows-control` ship `PreToolUse` hooks that deterministically deny catastrophic root/home wipes, destructive disk commands, and unsafe mutations.
+3. **Best-Effort `PreToolUse` Guardrails (not a sandbox):**
+   - `agency-engine`, `beeper-bridge`, `macos-control`, and `windows-control` ship `PreToolUse` hooks that deny catastrophic root/home wipes and destructive disk commands, and ask for confirmation before credential dumps, shutdowns, changes to the guards or to `~/.gemini/config`, and exec-capable MCP tools (`peer_exec`, `peer_write_file`, `pixel_adb_shell`, `pixel_termux_exec`, mutating `ts_*` tools, `life_agent_run`, `plugins_uninstall`).
+   - They are regex and parsing guardrails: they unwrap common shell tricks (`\rm`, `command rm`, `bash -c`, `powershell -Command`/`-EncodedCommand`, `cmd /c`, pipes into `sh` or `xargs`), but an obfuscated or novel command can still get through. Do not rely on them as a reason to run agents with permission checks skipped.
+   - They fail closed: a payload a guard cannot read, a missing rules file or an internal error is answered with `deny`. See [docs/HOOKS.md](docs/HOOKS.md).
 4. **Zero-Hijack Computer Use:**
    - OS bridges (`macos-bridge`, `windows-bridge`) and control runbooks (`macos-control`, `windows-control`) prioritize non-invasive API/CLI/AX/Win32 operations over seizing live pointer or keyboard focus.
 5. **Loopback & Tailnet-Only Daemons:**

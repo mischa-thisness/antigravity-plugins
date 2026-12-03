@@ -3,7 +3,7 @@
   "displayName": "macOS Maximal Control",
   "version": "1.1.0",
   "license": "MIT",
-  "description": "Full-spectrum macOS hardware, display, audio, cursor, Chrome CDP, Finder, sudo, and optional 1Password CLI automation with a deterministic PreToolUse catastrophic circuit breaker.",
+  "description": "Full-spectrum macOS hardware, display, audio, cursor, Chrome CDP, Finder, sudo, and optional 1Password CLI automation with a best-effort, fail-closed PreToolUse catastrophic circuit breaker.",
   "suggestedPrompts": [
     "Inspect my active windows, displays, and audio routing via Hammerspoon",
     "Audit my live Chrome tabs or run a background Peekaboo window capture",

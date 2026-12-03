@@ -7,7 +7,7 @@
 
 # macOS Control (`macos-control`)
 
-Full-spectrum macOS hardware, display, audio, cursor, Chrome CDP, Finder, sudo, and optional 1Password CLI automation with a deterministic PreToolUse catastrophic circuit breaker.
+Full-spectrum macOS hardware, display, audio, cursor, Chrome CDP, Finder, sudo, and optional 1Password CLI automation with a best-effort, fail-closed PreToolUse catastrophic circuit breaker.
 
 - **Category:** Native OS
 - **Version:** `1.1.0`

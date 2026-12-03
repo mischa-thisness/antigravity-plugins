@@ -11,7 +11,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -239,7 +239,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -359,7 +359,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -378,7 +378,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -606,7 +606,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -726,7 +726,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -745,7 +745,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -973,7 +973,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true
@@ -1093,7 +1093,7 @@
                 "type": "command"
               }
             ],
-            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content"
+            "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|mcp_.*(?:peer_exec|peer_write_file|pixel_adb_shell|pixel_termux_exec|ts_[a-z_]+|life_agent_(?:run|batch)|plugins_uninstall)"
           }
         ],
         "enabled": true

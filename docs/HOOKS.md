@@ -37,19 +37,43 @@ Each plugin's `hooks.json` maps a hook name to an object with `enabled` and one 
 
 ## `PreToolUse` guards
 
+The guards are **best-effort guardrails, not a sandbox**. They parse and pattern-match what an agent
+is about to run; an obfuscated or novel command can still get through. Keep the host's own permission
+checks on and do not treat the guards as a reason to run agents with those checks skipped.
+
 All four guards are thin wrappers around one rules engine, `shared/guard_rules.py`:
 
 | Hook | Plugin | Scopes it enforces |
 | --- | --- | --- |
-| `safety_guard.py` | `agency-engine` | `any`, `posix`, `macos`, `windows`, `self` |
-| `circuit_breaker.py` | `macos-control` | `any`, `posix`, `macos`, `self` |
-| `circuit_breaker.py` | `windows-control` | `any`, `posix`, `windows`, `self` |
-| `beeper_guard.py` | `beeper-bridge` | `beeper` |
+| `safety_guard.py` | `agency-engine` | `any`, `posix`, `macos`, `windows`, `self`, `mcp` |
+| `circuit_breaker.py` | `macos-control` | `any`, `posix`, `macos`, `self`, `mcp` |
+| `circuit_breaker.py` | `windows-control` | `any`, `posix`, `windows`, `self`, `mcp` |
+| `beeper_guard.py` | `beeper-bridge` | `beeper`, `self` |
+
+- `self` protects the guards themselves: edits to `safety_guard.py`, `guard_rules.py`, `beeper_guard.py`,
+  the circuit breakers, any `hooks.json`, `~/.gemini/config/config.json`, `mcp_config.json` or the installed
+  plugins directory, and `install.py uninstall`, all ask the user first.
+- `mcp` covers MCP tools that execute commands, write files or change remote state. `peer_exec`,
+  `pixel_adb_shell` and `pixel_termux_exec` have their `command` checked exactly like a shell command (a
+  `peer_exec` to the local machine is a local shell); `peer_write_file` has its `path` checked like a file
+  edit; `life_agent_run`/`life_agent_batch`, `plugins_uninstall` (unless `dry_run`) and the mutating
+  `ts_*` tools (`ts_device_delete`, `ts_device_update`, `ts_dns_update`, applying an ACL, creating or
+  deleting keys, changing tailnet settings, non-GET `ts_api_raw`, `ts_local_control` down/exit
+  node/prefs/file send) ask first. Eager calls (`mcp_<server>_<tool>`) and lazy ones (`call_mcp_tool` with
+  `ServerName`/`ToolName`/`Arguments`, also when `Arguments` is a JSON string) are both handled, and the
+  three guards' `hooks.json` matchers name these tools (a test checks the matchers).
 
 The engine holds one rule table (`RULES`: id, kind, scope, decision, regexes, reason) over shell
 commands, file paths and MCP tool names, plus structural checks that need the command split into
 clauses (recursive deletes of protected roots, `find -delete`, `rsync --delete`, drive formats,
-shutdown/restart). The strongest finding wins: `deny` over `force_ask` over `allow`. The portable
+shutdown/restart). Commands handed to another interpreter are unwrapped and checked too: prefixes
+such as `\rm`, `command`, `env VAR=1`, `sudo -u user`, `nohup`, `timeout`, `xargs`, `wsl`; `bash -c` /
+`sh -c` / `su -c`; `powershell`/`pwsh` with `-Command`, a positional command or `-EncodedCommand`
+(decoded; an undecodable one asks); `cmd /c`; `eval` / `Invoke-Expression`; text piped into a shell
+(`echo '...' | sh`); and targets piped into a delete (`ls ~ | xargs rm -rf`). Shutdown and restart always
+ask the user: there is no flag or comment an agent can add to skip that (only a PowerShell `-WhatIf` dry
+run or aborting a pending shutdown passes). The strongest finding wins: `deny` over `force_ask` over
+`allow`. The portable
 `safety_guard` enforces the rules of every OS, so its decision is always the stricter of the two OS
 breakers' (a test checks this over the whole corpus).
 
@@ -71,8 +95,14 @@ engine's `extract_tool_call`:
 | `{"tool_name": ..., "tool_input": {...}}` | `tool_name` | `tool_input` |
 | `{"name": ..., "args": {...}}` | `name` | `args` |
 
-Shell commands are read from `CommandLine`, `command` or `command_line`; file paths from `Path`, `TargetFile`,
-`path` or `target_file`.
+`args` may also be a JSON string holding the object. A bare `{"command": "..."}` is read as a
+`run_command` call. Shell commands are read from `CommandLine`, `command` or `command_line`; file paths
+from `Path`, `TargetFile`, `path`, `target_file` or `file_path`.
+
+**Fail closed.** A guard never answers `allow` for something it could not check. An empty or non-JSON
+payload, a payload that is not an object or names no tool, a `toolCall`/`args` that is not an object,
+a missing or broken `guard_rules.py`, or any exception while checking is answered with `deny` and a
+reason that says what went wrong.
 
 **Output**: exactly one JSON line on stdout:
 
@@ -83,7 +113,8 @@ Shell commands are read from `CommandLine`, `command` or `command_line`; file pa
 ```
 
 `deny` and `force_ask` always carry a non-empty `reason`. The allow/deny corpus lives in
-`tests/hook_cases.json` and runs every case in both the `toolCall` and `tool_name`/`tool_input` shapes.
+`tests/hook_cases.json` and runs every case in both the `toolCall` and `tool_name`/`tool_input` shapes;
+cases named `bypass-*` are known evasions that must stay closed.
 
 ## `SessionStart` boot hooks
 

@@ -58,4 +58,4 @@ The `windows-catastrophic-circuit-breaker` `PreToolUse` hook automatically block
 - Recursive deletion (`Remove-Item -Recurse -Force`, `rd /s /q`, `rm -rf`) targeting drive roots (e.g. `C:\`, `D:\`), `C:\Windows`, `C:\Users`, `%USERPROFILE%` / any `C:\Users\<user>` profile root, `Program Files`, or `~`/`/`.
 - `Format-Volume`, `Clear-Disk`, `Initialize-Disk`, `Remove-Partition`, `format X:`, destructive `diskpart` commands or `diskpart /s` scripts.
 - `bcdedit /delete`, `manage-bde -off`, `Disable-BitLocker`, `vssadmin delete shadows`, `reg delete HKLM\SYSTEM` or `HKLM\SOFTWARE`.
-- `Stop-Computer`, `Restart-Computer`, and `shutdown /s|/r` unless explicitly approved with `# ALLOW_POWER_ACTION` (or dry-run `-WhatIf`).
+- `Stop-Computer`, `Restart-Computer`, and `shutdown /s|/r` unless the user explicitly asked for it; the circuit breaker then asks the user to confirm (a dry-run `-WhatIf` passes without asking).

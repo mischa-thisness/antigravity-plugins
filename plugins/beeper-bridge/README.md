@@ -89,4 +89,5 @@ Optional 1Password storage:
 ## Security Circuit Breaker (`hooks.json` + `scripts/beeper_guard.py`)
 
 - **Hard Deny**: Direct writes or SQL mutations (`INSERT`/`UPDATE`/`DELETE`/`DROP`/`ALTER`/`REPLACE`/`VACUUM`) against `BeeperTexts/*.db` (both `/` and `\` paths) and any direct shell access to `BeeperTexts/account.db` (protects Olm/Megolm E2EE ratchets).
-- **Force Ask**: Permanent message/bridge deletion (via MCP tools, `beeper messages delete`, `beeper api request DELETE`, `bbctl delete`, `curl -X/--request DELETE`, or PowerShell `Invoke-RestMethod -Method Delete`) and any file-edit or shell tampering targeting `beeper_guard.py` or `beeper-bridge/hooks.json`.
+- **Force Ask**: Permanent message/bridge deletion (via MCP tools, `beeper messages delete`, `beeper api request DELETE`, `bbctl delete`, `curl -X/--request DELETE`, or PowerShell `Invoke-RestMethod -Method Delete`) and any file-edit or shell tampering targeting `beeper_guard.py`, its vendored `guard_rules.py`, a `hooks.json` or `~/.gemini/config`.
+- **Fail closed**: an unreadable hook payload or an internal guard error is answered with `deny`. The rules live in the shared guard engine (`scripts/guard_rules.py`, see [docs/HOOKS.md](../../docs/HOOKS.md)).

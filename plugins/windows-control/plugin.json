@@ -3,7 +3,7 @@
   "displayName": "Windows Maximal Control",
   "version": "1.1.0",
   "license": "MIT",
-  "description": "Full-spectrum Windows 11 workstation control (Win32 displays & windows, CoreAudio & Bluetooth A2DP AudioGuard, clipboard, toast/HUD alerts, Everything/fd search, and optional 1Password CLI hygiene) with a deterministic PreToolUse catastrophic circuit breaker.",
+  "description": "Full-spectrum Windows 11 workstation control (Win32 displays & windows, CoreAudio & Bluetooth A2DP AudioGuard, clipboard, toast/HUD alerts, Everything/fd search, and optional 1Password CLI hygiene) with a best-effort, fail-closed PreToolUse catastrophic circuit breaker.",
   "suggestedPrompts": [
     "Inspect my active Windows desktop, monitors, and audio routing",
     "Check Bluetooth headphones and pin a non-Bluetooth microphone via AudioGuard",

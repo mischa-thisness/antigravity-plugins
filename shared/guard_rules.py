@@ -8,15 +8,20 @@ differs from it.
 
 One engine serves four hooks:
 
-    agency-engine/scripts/safety_guard.py      scopes: any posix macos windows self
-    macos-control/scripts/circuit_breaker.py   scopes: any posix macos self
-    windows-control/scripts/circuit_breaker.py scopes: any posix windows self
-    beeper-bridge/scripts/beeper_guard.py      scopes: beeper
+    agency-engine/scripts/safety_guard.py      scopes: any posix macos windows self mcp
+    macos-control/scripts/circuit_breaker.py   scopes: any posix macos self mcp
+    windows-control/scripts/circuit_breaker.py scopes: any posix windows self mcp
+    beeper-bridge/scripts/beeper_guard.py      scopes: beeper self
 
 Each hook picks the scopes it enforces. Every rule is one row in RULES (regexes over a shell
 command, a file path or an MCP tool name) or one of the structural checks in _segment_findings
 (recursive deletes, power actions, drive formats), which need the command split into clauses.
-The input contract (payload shapes and argument keys) is documented in docs/HOOKS.md.
+Commands handed to another interpreter (bash -c, powershell -Command / -EncodedCommand, cmd /c,
+eval, `echo ... | sh`) are unwrapped and checked as well. The input contract (payload shapes and
+argument keys) is documented in docs/HOOKS.md.
+
+These are best-effort guardrails, not a sandbox: a determined or obfuscated command can still get
+past regexes. They fail closed (an unreadable payload or an internal error is a deny).
 """
 from __future__ import annotations
 
@@ -32,7 +37,7 @@ DENY = "deny"
 ASK = "force_ask"
 _RANK = {ALLOW: 0, ASK: 1, DENY: 2}
 
-SCOPES = ("any", "posix", "macos", "windows", "self", "beeper")
+SCOPES = ("any", "posix", "macos", "windows", "self", "mcp", "beeper")
 
 SHELL_TOOLS = frozenset({"run_command"})
 FILE_EDIT_TOOLS = frozenset(
@@ -44,13 +49,20 @@ PATH_KEYS = ("Path", "TargetFile", "path", "target_file", "file_path")
 Decision = Tuple[str, Optional[str]]
 
 
+# Decisions of "tool" rules that check one argument of the MCP call as a shell command or a path.
+INSPECT_COMMAND = "inspect-command"
+INSPECT_PATH = "inspect-path"
+
+
 class Rule(NamedTuple):
     id: str
     kind: str  # "command" (shell command text), "path" (file path) or "tool" (MCP "server:tool")
     scope: str
-    decision: str
+    decision: str  # allow | deny | force_ask, or INSPECT_COMMAND / INSPECT_PATH for "tool" rules
     patterns: Tuple["re.Pattern[str]", ...]  # every pattern must match
     reason: str
+    inspect: Tuple[str, ...] = ()  # "tool" rules: argument keys holding the command or path to check
+    when: Tuple[Tuple[str, str, str], ...] = ()  # "tool" rules: (argument, full-match regex, default)
 
 
 def _rx(*patterns: str, flags: int = re.IGNORECASE) -> Tuple["re.Pattern[str]", ...]:
@@ -100,10 +112,19 @@ def is_protected_target(token: str) -> bool:
 
 # --------------------------------------------------------------------------------------------
 # Rule table. Scopes: any (every OS), posix, macos, windows, self (the guards' own files and
-# config), beeper (Beeper Desktop data and message deletion).
+# config), mcp (MCP tools that execute commands, write files or change remote state), beeper
+# (Beeper Desktop data and message deletion).
 # --------------------------------------------------------------------------------------------
 
-_GUARD_FILES = r"(?:safety_guard|circuit_breaker|guard_rules|[a-z0-9_-]+_guard)\.py"
+# The guards' own scripts: the unambiguous names anywhere, the generic ones (circuit_breaker.py,
+# *_guard.py) only inside an installed plugin or one of the guard plugins, so a project's own
+# auth_guard.py or circuit_breaker.py is not mistaken for one. The lookbehinds pin matches to the
+# start of a name, keeping long inputs linear.
+_GUARD_FILES = (
+    r"(?:(?<![a-z0-9_-])(?:safety_guard|guard_rules|beeper_guard)\.py"
+    r"|(?:\.gemini[\\/]+config|agency-engine|beeper-bridge|macos-control|windows-control)[\\/]"
+    r"[^\s\"';&|]*?(?<![a-z0-9_-])(?:circuit_breaker|[a-z0-9_-]+_guard)\.py)"
+)
 _TAMPER_OP = (
     r"(?:>>?|\btee\b|\bsed\b[^\n]*-i|\bperl\b[^\n]*-i|\brm\b|\bmv\b|\bcp\b|"
     r"\bchmod\b|\bchown\b|\btruncate\b|\bpatch\b|\bdd\b|\bln\b|"
@@ -251,8 +272,28 @@ RULES: Tuple[Rule, ...] = (
     ),
     Rule(
         "guard-script-path", "path", "self", ASK,
-        _rx(r"(?:\.gemini[\\/]+config[\\/].*(?:hooks\.json|" + _GUARD_FILES + r"))$"),
+        _rx(r"(?:(?:^|[\\/])hooks\.json|" + _GUARD_FILES + r")$"),
         "Modifying Antigravity safety hooks requires explicit human confirmation.",
+    ),
+    Rule(
+        "agy-config-path", "path", "self", ASK,
+        _rx(r"\.gemini[\\/]+config[\\/]+(?:config\.json|mcp_config\.json|plugins[\\/])"),
+        "Changing Antigravity's plugin configuration or installed plugins requires explicit human confirmation.",
+    ),
+    Rule(
+        "hooks-json-shell", "command", "self", ASK,
+        _rx(r"(?:^|[\s\"'\\/])hooks\.json\b", _TAMPER_OP),
+        "Modifying or deleting a hooks.json via shell command requires explicit human confirmation.",
+    ),
+    Rule(
+        "agy-config-shell", "command", "self", ASK,
+        _rx(r"\.gemini[\\/]+config[\\/]+(?:config\.json|mcp_config\.json|plugins\b)", _TAMPER_OP),
+        "Changing Antigravity's plugin configuration or installed plugins requires explicit human confirmation.",
+    ),
+    Rule(
+        "plugin-uninstall-shell", "command", "self", ASK,
+        _rx(r"\binstall\.py\b[^\n;&|]*\buninstall\b"),
+        "Uninstalling plugins (which can remove safety hooks) requires explicit human confirmation.",
     ),
     # ---- file paths ----------------------------------------------------------------------------
     Rule("op-token-path", "path", "any", ASK, _rx(r"op[\\/]+[^\\/\s]*token$"), "Overwriting a 1Password service account token requires explicit human confirmation."),
@@ -268,21 +309,61 @@ RULES: Tuple[Rule, ...] = (
         "Writing directly inside /System or /Library/LaunchDaemons requires explicit human confirmation.",
     ),
     Rule("windows-dir-path", "path", "windows", ASK, _rx(r"^[a-z]:[\\/]+Windows[\\/]"), "Writing directly inside C:\\Windows requires explicit human confirmation."),
+    # ---- MCP tools that execute, write or change remote state ----------------------------------
+    Rule(
+        "mcp-exec", "tool", "mcp", INSPECT_COMMAND,
+        _rx(r"(?:^|[:_])(?:peer_exec|pixel_adb_shell|pixel_termux_exec)$"),
+        "", inspect=COMMAND_KEYS,
+    ),
+    Rule("mcp-peer-write", "tool", "mcp", INSPECT_PATH, _rx(r"(?:^|[:_])peer_write_file$"), "", inspect=PATH_KEYS),
+    Rule(
+        "mcp-agent-run", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])life_agent_(?:run|batch)$"),
+        "Starting an autonomous Life OS agent run requires explicit human confirmation.",
+    ),
+    Rule(
+        "mcp-plugins-uninstall", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])plugins_uninstall$"),
+        "Uninstalling plugins (which can remove safety hooks) requires explicit human confirmation.",
+        when=(("dry_run", r"false|0|no", "false"),),
+    ),
+    Rule(
+        "ts-device-change", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])ts_(?:device_delete|device_update|dns_update)$"),
+        "Changing or deleting Tailscale devices or DNS requires explicit human confirmation.",
+    ),
+    Rule(
+        "ts-acl-apply", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])ts_acl_validate_or_set$"),
+        "Applying a Tailscale ACL policy requires explicit human confirmation.",
+        when=(("validate_only", r"false|0|no", "true"),),
+    ),
+    Rule(
+        "ts-keys-change", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])ts_keys_manage$"),
+        "Creating or deleting Tailscale keys requires explicit human confirmation.",
+        when=(("action", r"create_auth_key|delete", "list"),),
+    ),
+    Rule(
+        "ts-settings-change", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])ts_tailnet_settings$"),
+        "Changing tailnet settings requires explicit human confirmation.",
+        when=(("action", r"update_settings", "get_settings"),),
+    ),
+    Rule(
+        "ts-api-write", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])ts_api_raw$"),
+        "A raw Tailscale API call that changes state requires explicit human confirmation.",
+        when=(("method", r"(?!get$).+", "GET"),),
+    ),
+    Rule(
+        "ts-local-change", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])ts_local_control$"),
+        "Taking Tailscale down or changing its routing, preferences or file transfers requires explicit human confirmation.",
+        when=(("action", r"down|set_exit_node|set_prefs|file_send", ""),),
+    ),
     # ---- Beeper Desktop ------------------------------------------------------------------------
     Rule("beeper-db-write", "path", "beeper", DENY, _rx(r"BeeperTexts[\\/].*\.db"), "Direct file writes to BeeperTexts SQLite databases are prohibited."),
-    Rule("beeper-guard-path", "path", "beeper", ASK, _rx(r"(?:^|[\\/])beeper_guard\.py$"), "Modifying beeper_guard.py requires explicit human confirmation."),
-    Rule("beeper-guard-rules-path", "path", "beeper", ASK, _rx(r"beeper-bridge[\\/]+scripts[\\/]+guard_rules\.py$"), "Modifying the beeper-bridge guard rules requires explicit human confirmation."),
-    Rule("beeper-hooks-path", "path", "beeper", ASK, _rx(r"beeper-bridge[\\/]+hooks\.json$"), "Modifying beeper-bridge hooks.json requires explicit human confirmation."),
-    Rule(
-        "beeper-guard-shell", "command", "beeper", ASK,
-        _rx(r"(?:^|[\s\"'\\/])(?:beeper_guard|guard_rules)\.py\b", _TAMPER_OP),
-        "Modifying or deleting the Beeper guard via shell command requires explicit human confirmation.",
-    ),
-    Rule(
-        "beeper-hooks-shell", "command", "beeper", ASK,
-        _rx(r"(?:^|[\s\"'\\/])hooks\.json\b", _TAMPER_OP),
-        "Modifying or deleting a hooks.json via shell command requires explicit human confirmation.",
-    ),
     Rule(
         "beeper-account-db", "command", "beeper", DENY,
         _rx(r"BeeperTexts['\"]?(?:[\\/]+|[\s,]+)['\"]?account\.db"),
@@ -298,12 +379,18 @@ RULES: Tuple[Rule, ...] = (
     ),
     Rule(
         "beeper-cli-delete", "command", "beeper", ASK,
-        _rx(
-            r"\bbeeper(?:\.exe|\.cmd|\.bat)?\b.*\bmessages\s+delete\b"
-            r"|\bbeeper(?:\.exe|\.cmd|\.bat)?\b.*\bapi\s+request\s+DELETE\b.*/v1/chats/[^/\s\"']+/messages/"
-            r"|\bbbctl(?:\.exe)?\b.*\bdelete\b"
-        ),
-        "Permanent Beeper message or bridge deletion requires explicit human confirmation.",
+        _rx(r"\bbeeper(?:\.exe|\.cmd|\.bat)?\b", r"\bmessages\s+delete\b"),
+        "Permanent Beeper message deletion requires explicit human confirmation.",
+    ),
+    Rule(
+        "beeper-cli-api-delete", "command", "beeper", ASK,
+        _rx(r"\bbeeper(?:\.exe|\.cmd|\.bat)?\b", r"\bapi\s+request\s+DELETE\b[^\n]*/v1/chats/[^/\s\"']+/messages/"),
+        "Permanent Beeper message deletion requires explicit human confirmation.",
+    ),
+    Rule(
+        "bbctl-delete", "command", "beeper", ASK,
+        _rx(r"\bbbctl(?:\.exe)?\b", r"\bdelete\b"),
+        "Permanent Beeper bridge deletion requires explicit human confirmation.",
     ),
     Rule(
         "beeper-http-delete", "command", "beeper", ASK,
@@ -325,54 +412,223 @@ RULES: Tuple[Rule, ...] = (
 # Structural checks on individual shell clauses.
 # --------------------------------------------------------------------------------------------
 
-_SPLIT_RE = re.compile(r"&&|\|\||;|\r?\n|\||&|`|\$\(|\(|\)")
+_SPLIT_RE = re.compile(r"(&&|\|\||;|\r?\n|\||&|`|\$\(|\(|\))")
 _TOKEN_RE = re.compile(r"\"[^\"]*\"?|'[^']*'?|\S+")
+_IFS_RE = re.compile(r"\$\{IFS\}|\$IFS\b")
 _DELETE_VERBS = frozenset({"rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"})
 _CMD_DELETE_VERBS = frozenset({"rmdir", "rd", "del", "erase"})
 _CMD_SWITCH_RE = re.compile(r"^/[a-z](?::\S*)?$", re.IGNORECASE)
 _RECURSIVE_FLAG_RE = re.compile(r"^(?:--recursive|-[a-z]*r[a-z]*(?::\$?true)?|/s)$", re.IGNORECASE)
 _POWER_VERBS = frozenset({"shutdown", "reboot", "halt", "poweroff", "stop-computer", "restart-computer"})
-_POWER_CANCEL_RE = re.compile(r"^(?:[/-]a|-WhatIf(?::\$?true)?)$", re.IGNORECASE)
-_POWER_ALLOW_FLAG_RE = re.compile(
-    r"(?:--allow-power-action\b|ALLOW_POWER_ACTION\s*=\s*1|#\s*ALLOW_POWER_ACTION\b)", re.IGNORECASE
-)
+# Arguments that make a power command harmless: abort a pending shutdown, or a PowerShell dry run.
+_POWER_NOOP_RE = re.compile(r"^(?:[/-]a|-WhatIf(?::\$?true)?)$", re.IGNORECASE)
 _OSASCRIPT_POWER_RE = re.compile(r"\bosascript\b[^\n;&|]*\b(?:shut\s+down|restart)\b", re.IGNORECASE)
-_WRAPPERS = frozenset({"sudo", "cmd"})
-_WRAPPER_OPTS_WITH_ARG = {"sudo": frozenset({"-u", "-g", "-h", "-p", "-r", "-t", "-U", "-D", "-C", "-T"})}
+_POWER_REASON = "Shutting down or restarting the machine requires explicit human confirmation."
+
+# Prefix commands that run the rest of the clause as a command of its own, with the options that
+# take a separate argument. `\rm`, `command rm`, `sudo -u x rm`, `env A=1 nohup rm` all resolve to rm.
+_WRAPPER_OPTS_WITH_ARG: Dict[str, frozenset] = {
+    "sudo": frozenset({"-u", "-g", "-h", "-p", "-r", "-t", "-U", "-D", "-C", "-T"}),
+    "doas": frozenset({"-u", "-C"}),
+    "run0": frozenset({"-u", "--user", "-D"}),
+    "pkexec": frozenset({"--user"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
+    "nice": frozenset({"-n"}),
+    "ionice": frozenset({"-c", "-n", "-p"}),
+    "xargs": frozenset({"-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "stdbuf": frozenset({"-i", "-o", "-e"}),
+    "wsl": frozenset({"-d", "-u", "--distribution", "--user", "--cd"}),
+}
+_WRAPPERS = frozenset(_WRAPPER_OPTS_WITH_ARG) | frozenset(
+    {"command", "builtin", "exec", "nohup", "time", "caffeinate", "busybox", "call",
+     "then", "do", "else", "elif", "if", "while", "until", "!", "{"}
+)
+_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "su"})
+_POWERSHELLS = frozenset({"powershell", "pwsh", "powershell_ise"})
+_EVALS = frozenset({"eval", "iex", "invoke-expression"})
+_PS_ENCODED_RE = re.compile(r"^[-/]e(?:c|n(?:c\w*)?)?$", re.IGNORECASE)
+_PS_COMMAND_RE = re.compile(r"^[-/]c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?$", re.IGNORECASE)
+_PS_FILE_RE = re.compile(r"^[-/](?:f|file)$", re.IGNORECASE)
+_PS_OPTS_WITH_ARG_RE = re.compile(
+    r"^[-/](?:ExecutionPolicy|ep|ex|WindowStyle|w|InputFormat|if|OutputFormat|of|ConfigurationName|config"
+    r"|WorkingDirectory|wd|Version|v|PSConsoleFile|CustomPipeName|SettingsFile|settings)$",
+    re.IGNORECASE,
+)
+_MAX_DEPTH = 4
+_UNREADABLE = object()
+
+
+class _Tok(NamedTuple):
+    text: str
+    start: int
 
 
 def _unquote(token: str) -> str:
     return token.replace('"', "").replace("'", "")
 
 
+def _strip_outer_quotes(text: str) -> str:
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    if text[:1] in ("'", '"'):
+        return text[1:]
+    return text
+
+
 def _verb_names(token: str) -> Tuple[str, ...]:
-    """Lower-case names a command token may resolve to: its basename, with .exe dropped."""
-    t = _unquote(token)
-    base = re.split(r"[\\/]", t)[-1].lower()
-    if base.endswith(".exe"):
-        base = base[:-4]
-    return (base,)
+    """Lower-case names a command token may resolve to.
+
+    The basename (so /bin/rm, C:\\...\\rm.exe and \\rm are rm) and the token with every backslash,
+    quote and cmd caret removed (so r\\m, r''m and r^d are rm / rd), each with .exe dropped.
+    """
+    t = _unquote(token).lstrip("(").replace("^", "")
+    names = []
+    for cand in (re.split(r"[\\/]", t)[-1], t.replace("\\", "")):
+        cand = cand.lower()
+        if cand.endswith(".exe"):
+            cand = cand[:-4]
+        if cand and cand not in names:
+            names.append(cand)
+    return tuple(names) or ("",)
 
 
-def _command_word(segment: str) -> Tuple[str, List[str]]:
-    """(verb, argument tokens) of one shell clause, skipping wrappers such as sudo."""
-    tokens = _TOKEN_RE.findall(segment)
+def _tokens(segment: str) -> List[_Tok]:
+    return [_Tok(m.group(0), m.start()) for m in _TOKEN_RE.finditer(segment)]
+
+
+def _command_word(segment: str) -> Tuple[str, List[_Tok]]:
+    """(verb, argument tokens) of one shell clause, after skipping wrappers such as sudo and env."""
+    toks = _tokens(segment)
     i = 0
-    while i < len(tokens):
-        names = _verb_names(tokens[i])
-        wrapper = next((n for n in names if n in _WRAPPERS), "")
-        if not wrapper:
-            return names[0], tokens[i + 1:]
+    wrapper = ""
+    while i < len(toks):
+        names = _verb_names(toks[i].text)
+        if _ASSIGNMENT_RE.match(toks[i].text) or (wrapper == "timeout" and _DURATION_RE.match(toks[i].text)):
+            i += 1
+            continue
+        found = next((n for n in names if n in _WRAPPERS), "")
+        if not found:
+            verb = next((n for n in names if n in _KNOWN_VERBS), names[0])
+            return verb, toks[i + 1:]
+        wrapper = found
         i += 1
         with_arg = _WRAPPER_OPTS_WITH_ARG.get(wrapper, frozenset())
-        # Skip the wrapper's own options: -x for sudo, /x for cmd (cmd /c, /k, /q, ...).
-        while i < len(tokens) and tokens[i].startswith("/" if wrapper == "cmd" else "-"):
-            i += 2 if tokens[i] in with_arg else 1
+        while i < len(toks) and toks[i].text.startswith("-"):
+            if wrapper == "env" and toks[i].text in ("-S", "--split-string"):
+                return "eval", toks[i + 1:]  # env -S "cmd args": the string is a command line
+            i += 2 if toks[i].text in with_arg else 1
     return "", []
 
 
+def _split(cmd: str, quoted: bool) -> List[Tuple[str, str]]:
+    """(clause, separator before it). quoted=True keeps quoted strings intact; quoted=False splits
+    on every separator, so text inside quotes is checked as well."""
+    out: List[Tuple[str, str]] = []
+    if not quoted:
+        parts = _SPLIT_RE.split(cmd)
+        sep = ""
+        for idx, part in enumerate(parts):
+            if idx % 2:
+                sep = part
+            elif part.strip():
+                out.append((part.strip(), sep))
+        return out
+    cur: List[str] = []
+    quote = ""
+    sep = ""
+    for ch in cmd:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+            cur.append(ch)
+        elif ch in ";|&\r\n":
+            if "".join(cur).strip():
+                out.append(("".join(cur).strip(), sep))
+                sep = ch
+            else:
+                sep = sep + ch if sep and sep[-1] == ch else ch
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        out.append(("".join(cur).strip(), sep))
+    return out
+
+
 def split_segments(cmd: str) -> List[str]:
-    return [s.strip() for s in _SPLIT_RE.split(cmd) if s.strip()]
+    """Every clause of a command line, from both the quote-aware and the plain split."""
+    seen: List[str] = []
+    for quoted in (True, False):
+        for seg, _ in _split(cmd, quoted):
+            if seg not in seen:
+                seen.append(seg)
+    return seen
+
+
+def _rest(segment: str, toks: Sequence[_Tok], index: int) -> str:
+    return segment[toks[index].start:] if index < len(toks) else ""
+
+
+def _decode_powershell(b64: str) -> Any:
+    import base64
+    import binascii
+
+    try:
+        raw = base64.b64decode(_unquote(b64).strip(), validate=True)
+        text = raw.decode("utf-16-le")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return _UNREADABLE
+    return text if text.strip() else _UNREADABLE
+
+
+def _inner_commands(segment: str, verb: str, args: Sequence[_Tok], piped_from: str) -> List[Any]:
+    """Command lines a clause hands to another interpreter (bash -c, powershell -Command, cmd /c,
+    eval, `... | sh`). _UNREADABLE marks one that cannot be inspected (an undecodable -EncodedCommand)."""
+    out: List[Any] = []
+    if verb in _SHELLS:
+        for i, tok in enumerate(args):
+            if re.fullmatch(r"-[a-z]*c[a-z]*", tok.text, re.IGNORECASE):
+                out.append(_strip_outer_quotes(_rest(segment, args, i + 1)))
+                break
+        else:
+            if piped_from:
+                out.append(piped_from)
+    elif verb in _POWERSHELLS:
+        i = 0
+        while i < len(args):
+            text = _unquote(args[i].text)
+            if _PS_ENCODED_RE.match(text):
+                out.append(_decode_powershell(args[i + 1].text) if i + 1 < len(args) else _UNREADABLE)
+                break
+            if _PS_COMMAND_RE.match(text):
+                out.append(_strip_outer_quotes(_rest(segment, args, i + 1)))
+                break
+            if _PS_FILE_RE.match(text):
+                break
+            if text.startswith(("-", "/")):
+                i += 2 if _PS_OPTS_WITH_ARG_RE.match(text) else 1
+                continue
+            out.append(_strip_outer_quotes(_rest(segment, args, i)))  # positional: -Command is the default
+            break
+        else:
+            if piped_from:
+                out.append(piped_from)
+    elif verb == "cmd":
+        for i, tok in enumerate(args):
+            m = re.match(r"^/[ck](.*)$", tok.text, re.IGNORECASE | re.DOTALL)
+            if m:
+                out.append(_strip_outer_quotes(m.group(1) + " " + _rest(segment, args, i + 1)))
+                break
+    elif verb in _EVALS:
+        out.append(_strip_outer_quotes(_rest(segment, args, 0)) if args else piped_from)
+    return [c for c in out if c is _UNREADABLE or (isinstance(c, str) and c.strip())]
 
 
 def _delete_targets(verb: str, args: Sequence[str]) -> Tuple[bool, List[str]]:
@@ -395,15 +651,31 @@ def _delete_targets(verb: str, args: Sequence[str]) -> Tuple[bool, List[str]]:
     return recursive, targets
 
 
-def _segment_findings(segment: str, scopes: Iterable[str], whole: str) -> List[Decision]:
-    scopes = set(scopes)
-    if "any" not in scopes:
-        return []
+def _segment_findings(segment: str, prev: str, sep: str, scopes: Sequence[str], depth: int) -> List[Decision]:
     out: List[Decision] = []
-    verb, args = _command_word(segment)
+    verb, toks = _command_word(segment)
+    args = [t.text for t in toks]
+    piped_from = ""
+    prev_args: List[str] = []
+    if sep == "|" and prev:
+        prev_verb, prev_toks = _command_word(prev)
+        prev_args = [t.text for t in prev_toks]
+        if prev_verb in ("echo", "printf", "write-output", "cat", "type") and prev_toks:
+            piped_from = _strip_outer_quotes(_rest(prev, prev_toks, 0))
+    for inner in _inner_commands(segment, verb, toks, piped_from):
+        if inner is _UNREADABLE:
+            out.append((ASK, "An encoded PowerShell command cannot be inspected; it requires explicit human confirmation."))
+        elif depth >= _MAX_DEPTH:
+            out.append((ASK, "A command nested this deeply cannot be inspected; it requires explicit human confirmation."))
+        else:
+            out.append(evaluate_command(inner, scopes, depth + 1))
     if verb in _DELETE_VERBS:
         recursive, targets = _delete_targets(verb, args)
-        if recursive and any(is_protected_target(t) for t in targets):
+        # `ls ~ | xargs rm -rf`, `Get-ChildItem C:\ | Remove-Item -Recurse`: targets come down the pipe.
+        if recursive and (
+            any(is_protected_target(t) for t in targets)
+            or (not targets and any(is_protected_target(a) for a in prev_args))
+        ):
             out.append((DENY, "Blocked catastrophic recursive deletion of a root, system or home directory."))
     elif verb == "find":
         starts = []
@@ -426,14 +698,20 @@ def _segment_findings(segment: str, scopes: Iterable[str], whole: str) -> List[D
         if any(re.fullmatch(r"[a-z]:\\?", _unquote(a), re.IGNORECASE) for a in args):
             out.append((DENY, "Blocked Windows drive format command."))
     elif verb in _POWER_VERBS:
-        if not any(_POWER_CANCEL_RE.match(_unquote(a)) for a in args) and not _POWER_ALLOW_FLAG_RE.search(whole):
-            out.append((DENY, _POWER_REASON))
+        if not any(_POWER_NOOP_RE.match(_unquote(a)) for a in args):
+            out.append((ASK, _POWER_REASON))
+    elif verb == "systemctl":
+        if any(_unquote(a).lower() in ("poweroff", "reboot", "halt", "kexec") for a in args):
+            out.append((ASK, _POWER_REASON))
+    elif verb == "init":
+        if any(_unquote(a) in ("0", "6") for a in args):
+            out.append((ASK, _POWER_REASON))
     return out
 
 
-_POWER_REASON = (
-    "Blocked unattended shutdown/restart without an explicit confirmation flag "
-    "('# ALLOW_POWER_ACTION' or '--allow-power-action')."
+_KNOWN_VERBS = (
+    _DELETE_VERBS | _POWER_VERBS | _SHELLS | _POWERSHELLS | _EVALS
+    | frozenset({"cmd", "find", "rsync", "format", "format.com", "systemctl", "init"})
 )
 
 
@@ -463,15 +741,20 @@ def _match_rules(kind: str, text: str, scopes: Iterable[str]) -> List[Decision]:
     ]
 
 
-def evaluate_command(cmd: str, scopes: Iterable[str]) -> Decision:
+def evaluate_command(cmd: str, scopes: Iterable[str], _depth: int = 0) -> Decision:
     scopes = tuple(scopes)
     if not isinstance(cmd, str) or not cmd.strip():
         return (ALLOW, None)
+    cmd = _IFS_RE.sub(" ", cmd)
     findings: List[Decision] = []
-    for segment in split_segments(cmd):
-        findings.extend(_segment_findings(segment, scopes, cmd))
-    if "any" in scopes and _OSASCRIPT_POWER_RE.search(cmd) and not _POWER_ALLOW_FLAG_RE.search(cmd):
-        findings.append((DENY, _POWER_REASON))
+    if "any" in scopes:
+        for quoted in (True, False):
+            clauses = _split(cmd, quoted)
+            for idx, (segment, sep) in enumerate(clauses):
+                prev = clauses[idx - 1][0] if idx else ""
+                findings.extend(_segment_findings(segment, prev, sep, scopes, _depth))
+        if _OSASCRIPT_POWER_RE.search(cmd):
+            findings.append((ASK, _POWER_REASON))
     findings.extend(_match_rules("command", cmd, scopes))
     return _strongest(findings)
 
@@ -490,17 +773,62 @@ def _first_str(args: Dict[str, Any], keys: Sequence[str]) -> str:
     return ""
 
 
-def mcp_target(name: str, args: Dict[str, Any]) -> Optional[Tuple[str, Dict[str, Any]]]:
-    """("server:tool", tool args) for an MCP call, eager (mcp_<server>_<tool>) or lazy (call_mcp_tool)."""
+def _as_args(val: Any) -> Optional[Dict[str, Any]]:
+    """A tool-arguments object: a dict, a JSON string holding one, or {} when absent. None if unreadable."""
+    if val is None:
+        return {}
+    if isinstance(val, dict):
+        return val
+    if isinstance(val, str):
+        if not val.strip():
+            return {}
+        try:
+            parsed = json.loads(val)
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def mcp_target(name: str, args: Dict[str, Any]) -> Optional[Tuple[str, Optional[Dict[str, Any]]]]:
+    """("server:tool", tool args or None if unreadable) for an MCP call: eager (mcp_<server>_<tool>,
+    label ":mcp_<server>_<tool>") or lazy (call_mcp_tool, label "<ServerName>:<ToolName>")."""
     if name == "call_mcp_tool":
-        inner = args.get("Arguments")
         return (
             "%s:%s" % (str(args.get("ServerName") or ""), str(args.get("ToolName") or "")),
-            inner if isinstance(inner, dict) else {},
+            _as_args(args.get("Arguments")),
         )
     if name.startswith("mcp_"):
         return (":" + name, args)
     return None
+
+
+def _when_matches(rule: Rule, args: Dict[str, Any]) -> bool:
+    for key, pattern, default in rule.when:
+        val = args.get(key, default)
+        if isinstance(val, bool):
+            val = "true" if val else "false"
+        if not re.fullmatch(pattern, str(val), re.IGNORECASE):
+            return False
+    return True
+
+
+def evaluate_mcp(label: str, args: Optional[Dict[str, Any]], scopes: Sequence[str]) -> Decision:
+    findings: List[Decision] = []
+    for rule in _rules("tool", scopes):
+        if not all(p.search(label) for p in rule.patterns):
+            continue
+        if args is None:
+            findings.append((ASK, "The arguments of this MCP tool call could not be read, so it requires explicit human confirmation."))
+        elif not _when_matches(rule, args):
+            continue
+        elif rule.decision == INSPECT_COMMAND:
+            findings.append(evaluate_command(_first_str(args, rule.inspect), scopes))
+        elif rule.decision == INSPECT_PATH:
+            findings.append(evaluate_path(_first_str(args, rule.inspect), scopes))
+        else:
+            findings.append((rule.decision, rule.reason))
+    return _strongest(findings)
 
 
 def evaluate_tool_call(name: str, args: Dict[str, Any], scopes: Iterable[str]) -> Decision:
@@ -513,18 +841,24 @@ def evaluate_tool_call(name: str, args: Dict[str, Any], scopes: Iterable[str]) -
         return evaluate_path(_first_str(args, PATH_KEYS), scopes)
     target = mcp_target(name, args)
     if target is not None:
-        return _strongest(_match_rules("tool", target[0], scopes))
+        return evaluate_mcp(target[0], target[1], scopes)
     return (ALLOW, None)
 
 
 # --------------------------------------------------------------------------------------------
-# Host payload.
+# Host payload. The guards fail closed: a payload they cannot read, or any error while checking
+# it, is answered with deny, never allow.
 # --------------------------------------------------------------------------------------------
+
+
+class PayloadError(ValueError):
+    """The hook payload does not hold a readable tool call."""
 
 
 def extract_tool_call(payload: Any) -> Tuple[str, Dict[str, Any]]:
     """(tool name, args dict) from any host payload shape: {"toolCall": {"name", "args"}},
-    {"tool_name", "tool_input"}, or a bare {"name", "args"}."""
+    {"tool_name", "tool_input"}, or a bare {"name", "args"}. Lenient: ("", {}) when nothing fits;
+    the hooks use the strict read_tool_call."""
     if not isinstance(payload, dict):
         return "", {}
     for name_key, args_key, src in (
@@ -539,12 +873,32 @@ def extract_tool_call(payload: Any) -> Tuple[str, Dict[str, Any]]:
 
 
 def read_tool_call(raw: str) -> Tuple[str, Dict[str, Any]]:
-    payload = json.loads(raw or "{}")
-    name, args = extract_tool_call(payload)
-    if not name and isinstance(payload, dict) and _first_str(payload, COMMAND_KEYS):
+    """(tool name, args) from the raw stdin payload; PayloadError when it holds no readable tool call."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise PayloadError("empty payload")
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        raise PayloadError("payload is not JSON") from None
+    if not isinstance(payload, dict):
+        raise PayloadError("payload is not a JSON object")
+    for container, name_key, args_key in (("toolCall", "name", "args"), ("", "tool_name", "tool_input"), ("", "name", "args")):
+        src = payload.get(container) if container else payload
+        if container and container in payload and not isinstance(src, dict):
+            raise PayloadError("%s is not an object" % container)
+        if not isinstance(src, dict) or name_key not in src:
+            continue
+        name = src.get(name_key)
+        if not isinstance(name, str) or not name:
+            raise PayloadError("%s is empty or not a string" % name_key)
+        args = _as_args(src.get(args_key))
+        if args is None:
+            raise PayloadError("%s is not an object" % args_key)
+        return name, args
+    if _first_str(payload, COMMAND_KEYS):
         # Legacy bare {"command": "..."} payload: a shell command.
         return "run_command", payload
-    return name, args
+    raise PayloadError("payload names no tool call")
 
 
 def emit(decision: str, reason: Optional[str] = None, stream: Any = None) -> None:
@@ -557,7 +911,7 @@ def emit(decision: str, reason: Optional[str] = None, stream: Any = None) -> Non
 
 
 def run_hook(scopes: Sequence[str]) -> None:
-    """Read one payload from stdin and write one decision line to stdout."""
+    """Read one payload from stdin and write one decision line to stdout. Fails closed."""
     for stream, kwargs in ((sys.stdin, {"errors": "replace"}), (sys.stdout, {})):
         try:
             stream.reconfigure(encoding="utf-8", **kwargs)
@@ -566,8 +920,13 @@ def run_hook(scopes: Sequence[str]) -> None:
     try:
         name, args = read_tool_call(sys.stdin.read())
         decision, reason = evaluate_tool_call(name, args, scopes)
-    except Exception:
-        decision, reason = ALLOW, None
+    except PayloadError as exc:
+        decision, reason = DENY, "Safety guard could not read this tool call (%s), so it is refused." % exc
+    except Exception as exc:  # a guard bug must never turn into an allow
+        decision, reason = DENY, "Safety guard failed while checking this tool call (%s: %s), so it is refused." % (
+            type(exc).__name__,
+            exc,
+        )
     emit(decision, reason)
 
 

@@ -10,13 +10,17 @@ shape is expected to allow it.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
+import re
+import shutil
 import subprocess
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hermetic  # noqa: E402
@@ -179,6 +183,98 @@ class HookCorpusTests(unittest.TestCase):
                             script = scripts[0].replace("${PLUGIN_ROOT}/", "", 1)
                             rel = (hooks_file.parent / script).relative_to(hermetic.REPO_ROOT).as_posix()
                             self.assertIn(rel, covered)
+
+
+# Tool names a guard with the "mcp" scope must be invoked for (eager MCP naming: mcp_<server>_<tool>).
+GATED_TOOL_NAMES = (
+    "run_command",
+    "write_file",
+    "replace_file_content",
+    "call_mcp_tool",
+    "mcp_mesh_peer_exec",
+    "mcp_mesh_peer_write_file",
+    "mcp_pixel_pixel_adb_shell",
+    "mcp_pixel_pixel_termux_exec",
+    "mcp_tailscale_ts_device_delete",
+    "mcp_tailscale_ts_api_raw",
+    "mcp_ledger_life_agent_run",
+    "mcp_ledger_life_agent_batch",
+    "mcp_hub_plugins_uninstall",
+)
+
+
+def load_hook(script: Path, alias: str):
+    spec = importlib.util.spec_from_file_location(alias, script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class GuardFailClosedTests(unittest.TestCase):
+    """The guards refuse what they cannot check, and their matchers reach the gated MCP tools."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.corpus = json.loads(CORPUS_FILE.read_text(encoding="utf-8"))
+
+    def test_matchers_cover_gated_mcp_tools(self) -> None:
+        for hook, meta in self.corpus["hooks"].items():
+            script = hermetic.REPO_ROOT / meta["script"]
+            if "mcp" not in load_hook(script, "matcher_" + hook).SCOPES:
+                continue
+            hooks_json = json.loads((script.parent.parent / "hooks.json").read_text(encoding="utf-8"))
+            matchers = [e["matcher"] for g in hooks_json.values() for e in g.get("PreToolUse", [])]
+            for name in GATED_TOOL_NAMES:
+                with self.subTest(hook=hook, tool=name):
+                    self.assertTrue(any(re.fullmatch(m, name) for m in matchers), f"{hook} matcher misses {name}")
+            for name in ("mcp_mesh_peer_status", "view_file"):
+                with self.subTest(hook=hook, tool=name):
+                    self.assertFalse(any(re.fullmatch(m, name) for m in matchers), f"{hook} matcher needlessly runs on {name}")
+
+    def test_hook_without_its_engine_denies(self) -> None:
+        payload = json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}})
+        for hook, meta in self.corpus["hooks"].items():
+            lonely = hermetic.fresh_dir("guard-no-engine-") / Path(meta["script"]).name
+            shutil.copyfile(hermetic.REPO_ROOT / meta["script"], lonely)
+            rc, out, err = run_hook(lonely, payload)
+            with self.subTest(hook=hook):
+                self.assertEqual(rc, 0, err)
+                obj = json.loads(out.strip().splitlines()[-1])
+                self.assertEqual(obj["decision"], "deny", obj)
+                self.assertIn("guard_rules", obj["reason"])
+
+    def test_internal_error_denies(self) -> None:
+        sys.path.insert(0, str(hermetic.REPO_ROOT / "shared"))
+        import guard_rules
+
+        def boom(*_a, **_k):
+            raise RuntimeError("simulated rule failure")
+
+        stdin, stdout = io.StringIO(json.dumps({"tool_name": "run_command", "tool_input": {"command": "ls"}})), io.StringIO()
+        with mock.patch.object(guard_rules, "evaluate_tool_call", boom), mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", stdout):
+            guard_rules.run_hook(("any",))
+        obj = json.loads(stdout.getvalue())
+        self.assertEqual(obj["decision"], "deny")
+        self.assertIn("simulated rule failure", obj["reason"])
+
+    def test_strict_payload_reader(self) -> None:
+        sys.path.insert(0, str(hermetic.REPO_ROOT / "shared"))
+        import guard_rules
+
+        ok = {
+            '{"toolCall": {"name": "run_command", "args": {"command": "ls"}}}': ("run_command", {"command": "ls"}),
+            '{"toolCall": {"name": "run_command", "args": "{\\"command\\": \\"ls\\"}"}}': ("run_command", {"command": "ls"}),
+            '{"tool_name": "view_file"}': ("view_file", {}),
+            '{"command": "ls"}': ("run_command", {"command": "ls"}),
+        }
+        for raw, want in ok.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(guard_rules.read_tool_call(raw), want)
+        for raw in ("", "  ", "nope", "[]", "{}", '{"toolCall": null}', '{"toolCall": {"args": {}}}', '{"tool_name": 3}',
+                    '{"tool_name": "run_command", "tool_input": [1]}', '{"toolCall": {"name": "x", "args": "not json"}}'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(guard_rules.PayloadError):
+                    guard_rules.read_tool_call(raw)
 
 
 def session_start_scripts() -> Dict[str, Path]:

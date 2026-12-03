@@ -6,14 +6,21 @@ and on edits to the guards themselves, and answers {"decision": "allow"} for eve
 Antigravity's default policy applies. The rules live in guard_rules.py, vendored from
 shared/guard_rules.py; this hook enforces the rules of every OS.
 """
+import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import guard_rules  # noqa: E402
-from guard_rules import extract_tool_call  # noqa: E402,F401  (re-exported for importers)
+try:
+    import guard_rules
+    from guard_rules import extract_tool_call  # noqa: F401  (re-exported for importers)
 
-SCOPES = ("any", "posix", "macos", "windows", "self")
+    _LOAD_ERROR = ""
+except Exception as _exc:  # fail closed: a guard that cannot load its rules refuses every call
+    guard_rules = None  # type: ignore[assignment]
+    _LOAD_ERROR = "%s: %s" % (type(_exc).__name__, _exc)
+
+SCOPES = ("any", "posix", "macos", "windows", "self", "mcp")
 
 
 def evaluate_command(cmd: str) -> dict:
@@ -26,6 +33,11 @@ def evaluate_tool_call(name: str, args: dict):
 
 
 def main() -> None:
+    if guard_rules is None:
+        reason = "Safety guard could not load guard_rules.py (%s), so the tool call is refused." % _LOAD_ERROR
+        sys.stdout.write(json.dumps({"decision": "deny", "reason": reason}) + "\n")
+        sys.stdout.flush()
+        return
     guard_rules.run_hook(SCOPES)
 
 

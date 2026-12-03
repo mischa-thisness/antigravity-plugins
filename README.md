@@ -14,7 +14,7 @@
 [![Local First](https://img.shields.io/badge/Architecture-Local--First%20Zero%20Secrets-16A34A?style=flat-square)](#security-model)
 [![Plugins](https://img.shields.io/badge/Plugins-17%20Cross--Platform-0EA5E9?style=flat-square)](#plugin-catalog)
 
-A collection of **17 local-first, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**16 MCP servers**, **170+ MCP tools**, **27 skills**, **3 subagents**, and **6 deterministic safety/boot hooks**) — spanning persistent memory, real-life operations, multi-agent orchestration, cloud GPU/Colab mission control, privacy/CCPA automation, OS bridges with zero-hijack guardrails, messaging, hardware control, and multi-machine Tailscale peer coordination — plus a **zero-dependency AI-native MCP / REST / OpenAPI / SSE Plugin Manager**.
+A collection of **17 local-first, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**16 MCP servers**, **170+ MCP tools**, **27 skills**, **3 subagents**, and **6 safety/boot hooks**) — spanning persistent memory, real-life operations, multi-agent orchestration, cloud GPU/Colab mission control, privacy/CCPA automation, OS bridges with zero-hijack guardrails, messaging, hardware control, and multi-machine Tailscale peer coordination — plus a **zero-dependency AI-native MCP / REST / OpenAPI / SSE Plugin Manager**.
 
 [Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Documentation](#documentation)
 
@@ -47,7 +47,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
   - **Built-In Safety Guardrails:** Loopback-only default (`127.0.0.1`), browser `Origin:` CSRF blocking (`403`), `Cache-Control: no-store`, optional constant-time Bearer token (`AGY_PLUGINS_TOKEN`), master kill switch (`AGY_PLUGINS_MCP_ENABLED`), automatic secret redaction on read, raw-secret rejection in `plugins_configure` unless explicitly overridden, and an isolated `--self-test` that never mutates live `~/.gemini/config/`.
 - **17 Local-First Sovereign Plugins Across 3 OSes:**
   - **13 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory (`cortex-memory`), Life OS command center (`life-os`), Routines & `/council` (`agency-engine`), Privacy/CCPA hub (`privacy-counsel`), Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge (`grokbot-bridge`), Tailscale Peer Mesh (`peer-mesh`), Sonos UPnP (`sonos-bridge`), Android/Pixel control (`pixel-bridge`), Beeper (`beeper-bridge`), Fastmail JMAP (`fastmail-bridge`), Tailscale Admin (`tailscale-admin`), and Command Deck (`command-deck`).
-  - **4 Native OS & Security Plugins:** `macos-bridge` + `macos-control` (macOS) and `windows-bridge` + `windows-control` (Windows 11) with deterministic `PreToolUse` catastrophic circuit breakers and zero-hijack computer-use rules.
+  - **4 Native OS & Security Plugins:** `macos-bridge` + `macos-control` (macOS) and `windows-bridge` + `windows-control` (Windows 11) with best-effort, fail-closed `PreToolUse` catastrophic circuit breakers and zero-hijack computer-use rules.
 - **1-Command Cross-Platform Installer (`install.py`):** Automatically resolves host `python3`/`node`/`npx` binaries and `$HOME` paths into `mcp_config.json` and `hooks.json` while keeping canonical portable placeholders in Git.
 
 ---
@@ -174,9 +174,9 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
 | <img src="plugins/macos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-bridge" /> &nbsp;[`macos-bridge`](plugins/macos-bridge/) | macOS | Native macOS telemetry, window snapping/moving, notifications, clipboard, Spotlight/file search, screenshots, and Bluetooth A2DP `AudioGuard`. |
-| <img src="plugins/macos-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-control" /> &nbsp;[`macos-control`](plugins/macos-control/) | macOS | Zero-hijack macOS computer-use doctrine, runbook (`/macos-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
+| <img src="plugins/macos-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-control" /> &nbsp;[`macos-control`](plugins/macos-control/) | macOS | Zero-hijack macOS computer-use doctrine, runbook (`/macos-control`), and best-effort `PreToolUse` catastrophic circuit breaker. |
 | <img src="plugins/windows-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-bridge" /> &nbsp;[`windows-bridge`](plugins/windows-bridge/) | Windows 11 | Native Win32 desktop telemetry, multi-monitor window snapping, Toast & non-activating HUD banners, UTF-8 clipboard, file search, screenshots, and CoreAudio `AudioGuard`. |
-| <img src="plugins/windows-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-control" /> &nbsp;[`windows-control`](plugins/windows-control/) | Windows 11 | Zero-hijack Windows 11 computer-use doctrine, runbook (`/windows-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
+| <img src="plugins/windows-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-control" /> &nbsp;[`windows-control`](plugins/windows-control/) | Windows 11 | Zero-hijack Windows 11 computer-use doctrine, runbook (`/windows-control`), and best-effort `PreToolUse` catastrophic circuit breaker. |
 
 ---
 
@@ -275,7 +275,7 @@ Every plugin works **local-first** with zero hardcoded accounts, IPs, device ser
   git config core.hooksPath .githooks
   ```
 - **Hardened MCP / REST / SSE Guardrails:** `mcp/antigravity_plugins_mcp.py` binds strictly to `127.0.0.1` by default, blocks browser `Origin:` headers (`403`) against CSRF/DNS-rebinding, enforces `Cache-Control: no-store`, supports constant-time Bearer token auth (`AGY_PLUGINS_TOKEN`) and a master kill switch (`AGY_PLUGINS_MCP_ENABLED`), blocks raw secrets in `plugins_configure` by default, and redacts sensitive fields on read.
-- **Deterministic `PreToolUse` Circuit Breakers:** `agency-engine`, `beeper-bridge`, `macos-control`, and `windows-control` enforce deterministic `PreToolUse` hooks blocking catastrophic filesystem/disk commands and unsafe mutations.
+- **Best-Effort `PreToolUse` Circuit Breakers:** `agency-engine`, `beeper-bridge`, `macos-control`, and `windows-control` share one rules engine that blocks catastrophic filesystem/disk commands and asks before credential dumps, shutdowns, edits to the guards or `~/.gemini/config`, and exec-capable MCP tools. They fail closed but are regex guardrails, not a sandbox: keep the host's permission checks on (see [docs/HOOKS.md](docs/HOOKS.md)).
 - **Multi-OS CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) validates Python, Node.js, JSON, Shell, and PowerShell syntax, runs unit tests and `mcp/antigravity_plugins_mcp.py --self-test`, checks PII/secret hygiene, and smoke-tests `install.py` across `ubuntu-latest`, `macos-latest`, and `windows-latest`.
 
 ---
