@@ -14,5 +14,7 @@
   "studio_mic_name": "MacBook Pro Microphone",
   "mac_speakers_name": "MacBook Pro Speakers",
   "default_scrcpy_codec": "h264",
-  "unredacted_notifications": false
+  "unredacted_notifications": false,
+  "allow_plaintext_lan": false,
+  "termux_known_hosts": ""
 }

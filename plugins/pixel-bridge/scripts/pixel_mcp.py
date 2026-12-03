@@ -7,11 +7,14 @@ Pure Python 3.9+ stdlib. Orchestrates:
   - Tier 2 (Visual & Mirroring): android screen capture --annotate / resolve + scrcpy AV1/H.265/H.264 (OpenGL on macOS, native D3D11/NVDEC on Windows)
   - Audio & Network: Bluetooth audio handoff + ADB transport switching + JSONL audit log
 """
+import errno
+import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -26,6 +29,7 @@ SERVER_VERSION = "1.1.0"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
+_UNREACHABLE_ERRNOS = {getattr(errno, n) for n in ("ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "WSAECONNREFUSED") if hasattr(errno, n)}
 
 
 def _resolve_bin(name: str, mac_path: str, win_candidates: List[str]) -> str:
@@ -117,10 +121,29 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # False (default): ADB reads notifications without --noredact and one-time codes in any notification
     # text are masked before they reach the agent. True returns raw content, OTPs included.
     "unredacted_notifications": False,
+    # Tasker HTTP is plain HTTP with a bearer token: it only goes to tailscale_ip unless this is true.
+    "allow_plaintext_lan": False,
+    # Optional known_hosts file for the Termux sshd key (default: ~/.ssh/known_hosts). Unknown keys are refused.
+    "termux_known_hosts": "",
 }
 
-_AUDIT_EXACT_REDACT_KEYS = {"text", "body", "message", "command", "payload"}
+_AUDIT_EXACT_REDACT_KEYS = {"text", "body", "message", "payload"}
 _AUDIT_SUBSTR_REDACT_KEYS = ("token", "pass", "secret", "auth", "cookie", "credential")
+# Commands (pixel_adb_shell, pixel_termux_exec) are kept in the forensic trail as a short head plus a
+# SHA-256 of the full text, with credential-looking values masked; message bodies stay fully redacted.
+_AUDIT_COMMAND_KEYS = {"command", "cmd", "shell_command"}
+_AUDIT_COMMAND_HEAD = 120
+_AUDIT_CRED_RE = re.compile(
+    r"(?i)((?:bearer|basic)\s+|(?:token|password|passwd|pwd|secret|api[_-]?key|auth)[=:]\s*)\S+"
+)
+
+
+def _audit_command(value: Any) -> str:
+    text = str(value)
+    digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:16]
+    head = _AUDIT_CRED_RE.sub(lambda m: m.group(1) + "<redacted>", text[:_AUDIT_COMMAND_HEAD])
+    more = "..." if len(text) > _AUDIT_COMMAND_HEAD else ""
+    return f"{head}{more} [sha256:{digest} len:{len(text)}]"
 
 
 def _redact_audit_value(value: Any) -> Any:
@@ -128,7 +151,9 @@ def _redact_audit_value(value: Any) -> Any:
         out: Dict[str, Any] = {}
         for k, v in value.items():
             kl = str(k).lower()
-            if kl in _AUDIT_EXACT_REDACT_KEYS or any(sub in kl for sub in _AUDIT_SUBSTR_REDACT_KEYS):
+            if kl in _AUDIT_COMMAND_KEYS and isinstance(v, (str, int, float)):
+                out[k] = _audit_command(v)
+            elif kl in _AUDIT_EXACT_REDACT_KEYS or any(sub in kl for sub in _AUDIT_SUBSTR_REDACT_KEYS):
                 out[k] = "<redacted>"
             else:
                 out[k] = _redact_audit_value(v)
@@ -280,20 +305,19 @@ def resolve_adb_serial(cfg: Dict[str, Any], requested: Optional[str] = None) -> 
                 return dev
     if online:
         return online[0]
-    # Auto-discover rotating Android Wireless Debugging TLS port via cross-platform `adb mdns services`
-    endpoints = _discover_mdns_adb_endpoints()
+    # Auto-discover the rotating Android Wireless Debugging TLS port via `adb mdns services`. Any LAN device
+    # can advertise that service, so only the port is taken from it: `adb connect` goes to the configured
+    # tailscale_ip / lan_ip, never to an advertised address.
+    configured_hosts = [h for h in (str(ts_ip or "").strip(), str(cfg.get("lan_ip") or "").strip()) if h]
+    endpoints = _discover_mdns_adb_endpoints() if configured_hosts else []
     if endpoints:
         candidates: List[str] = []
-        # Prefer Tailscale/LAN host with discovered TLS port, then raw discovered mDNS endpoint
         for ep in endpoints:
             _, port = ep.rsplit(":", 1)
-            for host in (ts_ip, cfg.get("lan_ip")):
-                if host:
-                    cand = f"{host}:{port}"
-                    if cand not in candidates:
-                        candidates.append(cand)
-            if ep not in candidates:
-                candidates.append(ep)
+            for host in configured_hosts:
+                cand = f"{host}:{port}"
+                if cand not in candidates:
+                    candidates.append(cand)
         for cand in candidates:
             try:
                 res = run_cmd([ADB, "connect", cand], timeout=4.0)
@@ -331,17 +355,43 @@ def http_json(url: str, method: str = "GET", payload: Optional[Dict[str, Any]] =
             return raw
 
 
+class TaskerUnavailable(RuntimeError):
+    """Tasker HTTP was not attempted (no usable host), so nothing reached the phone."""
+
+
 def _resolve_http_host(cfg: Dict[str, Any]) -> tuple[str, Optional[str]]:
     ts_ip = str(cfg.get("tailscale_ip") or "").strip()
     if ts_ip:
         return ts_ip, None
     lan_ip = str(cfg.get("lan_ip") or "").strip()
-    if lan_ip:
+    if lan_ip and cfg.get("allow_plaintext_lan") is True:
         return lan_ip, (
-            "Security note: tailscale_ip is not configured; falling back to plaintext LAN HTTP "
-            f"({lan_ip}). Configure tailscale_ip in ~/.config/pixel-bridge/config.json to encrypt traffic over Tailscale WireGuard."
+            "Security note: tailscale_ip is not configured; using plaintext LAN HTTP "
+            f"({lan_ip}) because allow_plaintext_lan is true. Configure tailscale_ip in ~/.config/pixel-bridge/config.json to encrypt traffic over Tailscale WireGuard."
         )
-    raise RuntimeError("Neither tailscale_ip nor lan_ip configured in ~/.config/pixel-bridge/config.json")
+    if lan_ip:
+        # The Tasker bearer token and SMS / clipboard contents would cross the LAN in cleartext.
+        raise TaskerUnavailable(
+            "Tasker HTTP needs tailscale_ip in ~/.config/pixel-bridge/config.json; plaintext LAN HTTP "
+            f"to {lan_ip} is refused unless you set \"allow_plaintext_lan\": true there."
+        )
+    raise TaskerUnavailable("Neither tailscale_ip nor lan_ip configured in ~/.config/pixel-bridge/config.json")
+
+
+def _tasker_not_delivered(exc: BaseException) -> bool:
+    """True only when the Tasker request provably never reached the phone (no host, refused, unreachable).
+
+    A timeout, an HTTP error status or a malformed reply may come after the phone acted, so callers must not
+    retry a non-idempotent action (sending an SMS) over another transport in those cases.
+    """
+    if isinstance(exc, TaskerUnavailable):
+        return True
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    reason: Any = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
+        return True
+    return isinstance(reason, OSError) and getattr(reason, "errno", None) in _UNREACHABLE_ERRNOS
 
 
 def tasker_request(path: str, method: str = "GET", payload: Optional[Dict[str, Any]] = None, timeout: float = 6.0) -> Any:
@@ -363,13 +413,18 @@ def termux_ssh(remote_cmd: str, timeout: float = 15.0) -> str:
     target = f"{user}@{host}" if user else host
     port = str(cfg.get("termux_ssh_port", 8022))
     mesh_key = Path.home() / ".ssh" / "id_ed25519_mesh"
+    # Host keys are pinned: an unknown or changed Termux key is refused instead of trusted on first use.
+    # Keys already accepted into ~/.ssh/known_hosts keep working; pin a new phone with ssh-keyscan (README).
     cmd = [
         SSH_BIN,
         "-p", port,
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=5",
-        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "StrictHostKeyChecking=yes",
     ]
+    known_hosts = str(cfg.get("termux_known_hosts") or "").strip()
+    if known_hosts:
+        cmd.extend(["-o", f"UserKnownHostsFile={os.path.expanduser(known_hosts)}"])
     if mesh_key.exists():
         cmd.extend(["-i", str(mesh_key), "-o", "IdentitiesOnly=yes"])
     cmd.extend([target, remote_cmd])
@@ -799,8 +854,9 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         # Check Tasker (authenticated first) & Portal HTTP reachability
         try:
             host, lan_warn = _resolve_http_host(cfg)
-        except Exception:
+        except Exception as host_err:
             host, lan_warn = "", None
+            status["tasker_http"] = f"not used: {host_err}"
         if host:
             if lan_warn:
                 status["transport_warning"] = lan_warn
@@ -906,7 +962,14 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 payload["transport_warning"] = lan_warn
             audit_log(name, args, "ok", "tasker")
             return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}]}
-        except Exception:
+        except Exception as exc:
+            if not _tasker_not_delivered(exc):
+                # A timeout or error reply may follow a successful send: retrying over Termux could send it twice.
+                audit_log(name, args, "error", f"tasker: {type(exc).__name__}")
+                raise RuntimeError(
+                    f"Tasker SMS request failed after it may have reached the phone ({type(exc).__name__}: {exc}). "
+                    "Not retried over Termux to avoid a duplicate SMS; check the phone before sending again."
+                ) from exc
             out = termux_ssh(f"termux-sms-send -n {shlex.quote(num)} {shlex.quote(msg)}", timeout=10.0)
             audit_log(name, args, "ok", "termux")
             return {"content": [{"type": "text", "text": out or "SMS sent via Termux:API."}]}

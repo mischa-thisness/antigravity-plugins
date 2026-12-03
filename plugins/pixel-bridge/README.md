@@ -35,5 +35,9 @@ Do not run `mobile_mcp` at the same time as another `UiAutomation` client (see t
 
 ## Security Posture
 - All shell arguments in `pixel_launch` (`uri`, `action`, `package`, resolved launcher `component`) are `shlex.quote()`d.
-- Audit log (`~/.local/state/pixel-bridge/audit.jsonl`, `0600` on POSIX) recursively redacts sensitive payloads (`text`, `body`, `message`, `command`, `payload`, and any `token`/`pass`/`secret`/`auth` key).
-- Emits an explicit `transport_warning` whenever `tailscale_ip` is unset and HTTP calls fall back to plaintext LAN HTTP.
+- Audit log (`~/.local/state/pixel-bridge/audit.jsonl`, `0600` on POSIX) recursively redacts sensitive payloads (`text`, `body`, `message`, `payload`, and any `token`/`pass`/`secret`/`auth` key).
+- Tasker HTTP (plain HTTP with the bearer token) only goes to `tailscale_ip`. Falling back to `lan_ip` needs `"allow_plaintext_lan": true` in `config.json` and then carries a `transport_warning`.
+- Termux SSH pins host keys (`StrictHostKeyChecking=yes`): keys already in `~/.ssh/known_hosts` keep working, an unknown or changed key is refused. To pin a new phone, compare the key shown by `ssh-keygen -lf /data/data/com.termux/files/usr/etc/ssh/ssh_host_ed25519_key.pub` in Termux with `ssh-keyscan -p 8022 <tailscale_ip>`, then append that line to `~/.ssh/known_hosts` (or to the file named by `termux_known_hosts`).
+- Wireless ADB discovery only takes the rotating port from `adb mdns services`; `adb connect` goes to the configured `tailscale_ip` / `lan_ip`, never to an advertised address. With neither set, nothing is auto-connected.
+- `pixel_sms_send` falls back from Tasker to Termux only when Tasker was provably not reached (no host, connection refused, unreachable). After a timeout or an error reply it reports the failure instead, so an SMS is never sent twice.
+- The audit log keeps `pixel_adb_shell` / `pixel_termux_exec` commands as their first 120 characters (credential-looking values masked) plus a SHA-256 of the full command.
