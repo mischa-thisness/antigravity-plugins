@@ -41,6 +41,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import agy_bridge  # noqa: E402
+from mesh_peer_policy import mesh_peer_url_error  # noqa: E402
 
 SERVER_NAME = "grokbot-bridge_grokbot"
 SERVER_VERSION = "2.0.0"
@@ -292,6 +293,10 @@ def _cached_health_probes(force: bool = False) -> Dict[str, Any]:
 def _fetch_remote_primary_snapshot(primary_base: str, event_limit: int, job_limit: int) -> Optional[Dict[str, Any]]:
     """When Monitor is opened on a secondary peer, fetch live snapshot from the primary antigravity-mcp node."""
     if not primary_base:
+        return None
+    # The bridge token only goes to the primary's tailscale serve URL (https on *.ts.net or a Tailscale
+    # address), so an edited primary_funnel_url cannot pull the token to another host.
+    if mesh_peer_url_error(primary_base):
         return None
     tok = _load_bridge_token()
     if not tok:

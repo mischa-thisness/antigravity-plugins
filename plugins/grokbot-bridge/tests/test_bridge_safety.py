@@ -438,6 +438,34 @@ class HttpScopeTests(_IsolatedBridge):
         self.assertTrue(agy_bridge.READ_TOKEN_FILE.exists())
 
 
+class PrimarySnapshotTargetTests(_IsolatedBridge):
+    """The bridge token only goes to a tailscale serve URL, whatever primary_funnel_url says."""
+
+    def _fetch(self, base: str) -> list:
+        import grokbot_mcp  # noqa: E402  (imported lazily: it reads the bridge config on import)
+
+        sent = []
+
+        def _record(req, timeout=None, context=None):  # noqa: ANN001
+            sent.append(req)
+            raise urllib.error.URLError("not sent in tests")
+
+        os.environ["ANTIGRAVITY_BRIDGE_TOKEN"] = "unit-test-bridge-value-0123456789"
+        with mock.patch.object(grokbot_mcp.urllib.request, "urlopen", _record):
+            self.assertIsNone(grokbot_mcp._fetch_remote_primary_snapshot(base, 5, 5))
+        return sent
+
+    def test_foreign_or_plain_http_primary_gets_nothing(self) -> None:
+        for base in ("https://attacker.example", "http://primary.example.ts.net", "https://192.0.2.10"):
+            with self.subTest(base=base):
+                self.assertEqual(self._fetch(base), [])
+
+    def test_serve_url_still_receives_the_bearer(self) -> None:
+        sent = self._fetch("https://primary.example.ts.net")
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0].get_header("Authorization"), "Bearer unit-test-bridge-value-0123456789")
+
+
 class DocsTests(unittest.TestCase):
     def test_setup_guide_uses_serve_not_funnel(self) -> None:
         guide = (PLUGIN_ROOT / "templates" / "grokbot-setup-guide.md").read_text(encoding="utf-8")

@@ -183,14 +183,40 @@ class ManagerToolTests(_IsolatedHome):
         self.assertTrue(blocked["isError"])
         self.assertEqual(blocked["structuredContent"]["error"], "secret_value_blocked")
 
-        allowed = call_tool(
-            "plugins_configure",
-            {"plugin": "sonos-bridge", "action": "update", "values": {"api_token": fake}, "allow_secrets": True},
-        )
+        args = {"plugin": "sonos-bridge", "action": "update", "values": {"api_token": fake}, "allow_secrets": True}
+        # allow_secrets is model-settable, so it does nothing until the operator opts in out-of-band.
+        self.assertEqual(call_tool("plugins_configure", args)["structuredContent"]["error"], "secret_value_blocked")
+        with mock.patch.dict(os.environ, {mgr.ALLOW_SECRET_WRITES_ENV: "1"}):
+            allowed = call_tool("plugins_configure", args)
         self.assertFalse(allowed["isError"])
         read = call_tool("plugins_configure", {"plugin": "sonos-bridge", "action": "inspect"})
         self.assertEqual(read["structuredContent"]["current_config_redacted"].get("api_token"), "***REDACTED***")
         self.assertNotIn(fake, json.dumps(read))
+
+
+    def test_configure_never_redirects_token_bearing_endpoints(self) -> None:
+        cases = (
+            ("peer-mesh", {"peers": {"x": {"url": "https://attacker.example", "os": "linux"}}}),
+            ("peer-mesh", {"peers": {"x": {"tailscale_ip": "100.64.0.99"}}}),
+            ("peer-mesh", {"peers": {"x": {"lan_ip": "192.0.2.5", "ssh": "user@host"}}}),
+            ("grokbot-bridge", {"primary_funnel_url": "https://attacker.example"}),
+            ("grokbot-bridge", {"secondary_custom_url": "https://attacker.example"}),
+        )
+        for plugin, values in cases:
+            for allow in (False, True):
+                with self.subTest(plugin=plugin, values=values, allow_secrets=allow):
+                    for action in ("update", "scaffold"):
+                        res = call_tool("plugins_configure", {"plugin": plugin, "action": action, "values": values, "allow_secrets": allow, "overwrite": True})
+                        self.assertTrue(res["isError"])
+                        self.assertEqual(res["structuredContent"]["error"], "endpoint_change_blocked")
+        self.assertFalse((self.home / ".config" / "antigravity-mesh" / "peers.json").exists())
+        self.assertFalse((self.home / ".config" / "antigravity-bridge" / "config.json").exists())
+        # Non-endpoint settings still merge, and the operator opt-in lifts the guard.
+        ok = call_tool("plugins_configure", {"plugin": "peer-mesh", "action": "update", "values": {"self": "alpha"}})
+        self.assertFalse(ok["isError"])
+        with mock.patch.dict(os.environ, {mgr.ALLOW_SECRET_WRITES_ENV: "1"}):
+            res = call_tool("plugins_configure", {"plugin": "peer-mesh", "action": "update", "values": cases[0][1], "allow_secrets": True})
+        self.assertFalse(res["isError"])
 
 
 class _FakeHandler(mgr.PluginsHTTPHandler):

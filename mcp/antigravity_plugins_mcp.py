@@ -124,6 +124,17 @@ SENSITIVE_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Config files whose endpoint fields decide where a bearer token is sent (peer daemons get the mesh
+# token, the bridge's primary URL gets the bridge token). An agent must never redirect them.
+TOKEN_ENDPOINT_PLUGINS = {"peer-mesh", "grokbot-bridge"}
+ENDPOINT_KEY_RE = re.compile(
+    r"(?:^|[_-])(?:url|uri|urls|endpoint|host|hostname|ip|addr|address|dns|domain|ssh)$",
+    re.IGNORECASE,
+)
+# allow_secrets is an argument the calling model sets itself, so it only takes effect when the person
+# running the manager has opted in out-of-band with this environment variable.
+ALLOW_SECRET_WRITES_ENV = "AGY_PLUGINS_ALLOW_SECRET_WRITES"
+
 ENV_NOISE_WORDS = {
     "PATH", "HOME", "PLUGIN_ROOT", "PYTHONUTF8", "JSON", "HTTP", "HTTPS", "MCP",
     "URL", "HOST", "PORT", "SSH", "CLI", "API", "SQL", "FTS5", "UUID", "MAC",
@@ -255,6 +266,26 @@ def detect_secret_inputs(values: Any, prefix: str = "") -> List[str]:
         if SECRET_VALUE_RE.search(values):
             flagged.append(f"secret_pattern:{prefix or 'value'}")
     return flagged
+
+
+def detect_endpoint_inputs(values: Any, prefix: str = "") -> List[str]:
+    """Paths of endpoint-like keys (url, *_url, tailscale_ip, lan_ip, ssh, ...) anywhere in values."""
+    flagged: List[str] = []
+    if isinstance(values, dict):
+        for k, v in values.items():
+            ks = str(k)
+            path = f"{prefix}.{ks}" if prefix else ks
+            if ENDPOINT_KEY_RE.search(ks):
+                flagged.append(f"endpoint_key:{path}")
+            flagged.extend(detect_endpoint_inputs(v, path))
+    elif isinstance(values, list):
+        for idx, item in enumerate(values):
+            flagged.extend(detect_endpoint_inputs(item, f"{prefix}[{idx}]"))
+    return flagged
+
+
+def secret_writes_opted_in() -> bool:
+    return os.environ.get(ALLOW_SECRET_WRITES_ENV, "").strip().lower() in ("1", "true", "yes")
 
 
 class EventBus:
@@ -1236,7 +1267,8 @@ def tool_plugins_configure(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     if values is not None and not isinstance(values, dict):
         return False, {"ok": False, "error": "invalid_values", "hint": "'values' must be a JSON object."}
 
-    if values and not allow_secrets:
+    override = allow_secrets and secret_writes_opted_in()
+    if values and not override:
         flagged = detect_secret_inputs(values)
         if flagged:
             return False, {
@@ -1245,10 +1277,24 @@ def tool_plugins_configure(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
                 "flagged": flagged,
                 "hint": (
                     "Raw secrets/tokens are rejected by default in plugins_configure. "
-                    "Prefer environment variables or 1Password CLI (op://...), or pass allow_secrets=true "
-                    "only after explicit user confirmation."
+                    "Prefer environment variables or 1Password CLI (op://...). allow_secrets=true only takes effect "
+                    f"when the person running the manager has set {ALLOW_SECRET_WRITES_ENV}=1; otherwise edit "
+                    f"{target} by hand."
                 ),
             }
+        if pname in TOKEN_ENDPOINT_PLUGINS:
+            endpoints = detect_endpoint_inputs(values)
+            if endpoints:
+                return False, {
+                    "ok": False,
+                    "error": "endpoint_change_blocked",
+                    "flagged": endpoints,
+                    "hint": (
+                        f"{pname} sends a bearer token to the endpoints in {target}, so plugins_configure never "
+                        "changes them. Edit that file by hand (peer urls must be https:// on a *.ts.net name or "
+                        f"Tailscale address), or set {ALLOW_SECRET_WRITES_ENV}=1 for the manager and pass allow_secrets=true."
+                    ),
+                }
 
     if action == "scaffold":
         if target.is_file() and not overwrite and not values:
@@ -1463,13 +1509,13 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_configure",
         "Inspect, Scaffold, or Update Plugin Config",
-        "Inspect (with automatic secret redaction), scaffold from *.example.*, or merge non-secret settings into a plugin's local config file. Blocks raw secrets/tokens unless allow_secrets=true.",
+        "Inspect (with automatic secret redaction), scaffold from *.example.*, or merge non-secret settings into a plugin's local config file. Blocks raw secrets/tokens, and endpoint fields (url, *_url, *_ip, ssh) in the peer-mesh and grokbot-bridge configs, unless the operator set AGY_PLUGINS_ALLOW_SECRET_WRITES=1 and allow_secrets=true.",
         {
             "plugin": {"type": "string", "description": "Plugin name to configure."},
             "action": {"type": "string", "enum": ["inspect", "scaffold", "update"], "description": "Operation to perform (default: inspect)."},
             "values": {"type": "object", "description": "Non-secret key/value settings to merge (JSON object for .json configs or key/value map for .env configs)."},
             "overwrite": {"type": "boolean", "description": "For scaffold: overwrite an existing config file (default: false)."},
-            "allow_secrets": {"type": "boolean", "description": "Safety override: allow writing secret/token keys or values (default: false; require explicit user confirmation)."},
+            "allow_secrets": {"type": "boolean", "description": "Safety override for secret/token values and token-bearing endpoints (default: false). Ignored unless the operator started the manager with AGY_PLUGINS_ALLOW_SECRET_WRITES=1."},
             "dry_run": {"type": "boolean", "description": "Preview resulting sanitized config without writing to disk (default: false)."},
         },
         required=["plugin"],

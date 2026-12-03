@@ -19,7 +19,7 @@ Follow these quick steps after running `python3 install.py install --plugins gro
    ```bash
    tailscale serve --bg --https=443 http://127.0.0.1:18791
    ```
-3. *(Optional)* Configure `~/.config/antigravity-bridge/config.json` (see `config.example.json`) with your ingress URL and bot list so the **Grok Bot Bridge Monitor** sidebar displays live RTTs and quick-send targets. (The key is still called `primary_funnel_url` for compatibility; put your Serve URL there.)
+3. *(Optional)* Configure `~/.config/antigravity-bridge/config.json` (see `config.example.json`) with your ingress URL and bot list so the **Grok Bot Bridge Monitor** sidebar displays live RTTs and quick-send targets. (The key is still called `primary_funnel_url` for compatibility; put your Serve URL there.) The monitor only sends the bridge token to an `https://` URL on a `*.ts.net` name or Tailscale address, and `plugins_configure` will not change this field; edit the file by hand.
 
 ### If Grok Bot runs somewhere that is not on your tailnet (cloud VM)
 
