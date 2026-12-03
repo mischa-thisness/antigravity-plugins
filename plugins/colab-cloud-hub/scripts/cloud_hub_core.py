@@ -2669,6 +2669,12 @@ def resolve_safe_log_path(path_str: str) -> Optional[Path]:
         return None
     if not any(_path_within(real, root) for root in _log_roots()):
         return None
+    try:
+        # A hard link inside a root (~/Projects/x.log -> ~/.ssh/id_ed25519) has no symlink to resolve.
+        if real.exists() and real.stat().st_nlink > 1:
+            return None
+    except OSError:
+        return None
     return real
 
 

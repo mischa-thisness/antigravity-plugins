@@ -70,6 +70,15 @@ class LogPathPolicy(unittest.TestCase):
         self.assertIsNone(core.resolve_safe_log_path(str(link)))
         self.assertIsNone(core.resolve_safe_log_path(str(dir_link / "x.log")))
 
+    def test_hard_links_are_refused(self) -> None:
+        link = self.projects / "run" / "hardlinked.log"
+        try:
+            os.link(str(self.outside_log), str(link))
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("hard links are not supported here")
+        self.assertIsNone(core.resolve_safe_log_path(str(link)))
+        self.assertFalse(core.get_run_log("", str(link))["ok"])
+
     def test_peer_paths_get_shape_checks_only(self) -> None:
         self.assertTrue(core._log_path_shape_ok("C:\\Users\\example\\Projects\\run\\train.log"))
         self.assertFalse(core._log_path_shape_ok("/home/example/.ssh/id_ed25519.txt"))
