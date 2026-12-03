@@ -138,16 +138,26 @@ def evaluate_command(cmd: str) -> dict:
     return {"decision": "allow"}
 
 
+def extract_tool_call(payload) -> tuple:
+    """(tool name, args dict) from any host payload shape: {"toolCall": {"name", "args"}},
+    {"tool_name", "tool_input"}, or a bare {"name", "args"}. Kept identical across the four guard hooks."""
+    if not isinstance(payload, dict):
+        return "", {}
+    for name_key, args_key, src in (
+        ("name", "args", payload.get("toolCall")),
+        ("tool_name", "tool_input", payload),
+        ("name", "args", payload),
+    ):
+        if isinstance(src, dict) and (src.get(name_key) or isinstance(src.get(args_key), dict)):
+            args = src.get(args_key)
+            return str(src.get(name_key) or ""), (args if isinstance(args, dict) else {})
+    return "", {}
+
+
 def extract_command(payload: dict) -> str:
-    sources = []
-    tc = payload.get("toolCall")
-    if isinstance(tc, dict) and isinstance(tc.get("args"), dict):
-        sources.append(tc["args"])
-    ti = payload.get("tool_input")
-    if isinstance(ti, dict):
-        sources.append(ti)
-    sources.append(payload)
-    for src in sources:
+    _, args = extract_tool_call(payload)
+    # A bare {"command": ...} payload is accepted too, as before.
+    for src in (args, payload):
         for key in ("CommandLine", "command", "command_line"):
             val = src.get(key)
             if isinstance(val, str) and val:

@@ -7,15 +7,15 @@
     },
     "macos_breaker": {
       "script": "plugins/macos-control/scripts/circuit_breaker.py",
-      "payload_shapes": ["toolCall"]
+      "payload_shapes": ["toolCall", "tool_input"]
     },
     "windows_breaker": {
       "script": "plugins/windows-control/scripts/circuit_breaker.py",
-      "payload_shapes": ["toolCall"]
+      "payload_shapes": ["toolCall", "tool_input"]
     },
     "beeper_guard": {
       "script": "plugins/beeper-bridge/scripts/beeper_guard.py",
-      "payload_shapes": ["toolCall"]
+      "payload_shapes": ["toolCall", "tool_input"]
     }
   },
   "cases": [

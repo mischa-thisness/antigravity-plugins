@@ -325,6 +325,22 @@ def evaluate_tool_call(name: str, args: dict) -> Tuple[str, Optional[str]]:
     return ("allow", None)
 
 
+def extract_tool_call(payload) -> tuple:
+    """(tool name, args dict) from any host payload shape: {"toolCall": {"name", "args"}},
+    {"tool_name", "tool_input"}, or a bare {"name", "args"}. Kept identical across the four guard hooks."""
+    if not isinstance(payload, dict):
+        return "", {}
+    for name_key, args_key, src in (
+        ("name", "args", payload.get("toolCall")),
+        ("tool_name", "tool_input", payload),
+        ("name", "args", payload),
+    ):
+        if isinstance(src, dict) and (src.get(name_key) or isinstance(src.get(args_key), dict)):
+            args = src.get(args_key)
+            return str(src.get(name_key) or ""), (args if isinstance(args, dict) else {})
+    return "", {}
+
+
 def main() -> None:
     try:
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
@@ -333,9 +349,7 @@ def main() -> None:
         pass
     try:
         payload = json.loads(sys.stdin.read() or "{}")
-        tool = payload.get("toolCall") or {}
-        name = tool.get("name") or ""
-        args = tool.get("args") or {}
+        name, args = extract_tool_call(payload)
         decision, reason = evaluate_tool_call(name, args)
         out = {"decision": decision}
         if reason:

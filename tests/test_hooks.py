@@ -3,8 +3,8 @@
 
 Each hook script runs as a subprocess, exactly as the host runs it: the JSON payload goes to stdin
 and one JSON decision line is expected on stdout. Tool-call cases are sent in every payload shape
-the hosts use ({"toolCall": {...}} and {"tool_name", "tool_input"}). A hook that does not read a
-shape is expected to allow it; that is recorded as a known gap for the guard-engine rework.
+the hosts use ({"toolCall": {...}} and {"tool_name", "tool_input"}). Every guard reads both through the
+same extract_tool_call; a hook whose corpus entry omits a shape is expected to allow it.
 """
 from __future__ import annotations
 
@@ -110,6 +110,33 @@ class HookCorpusTests(unittest.TestCase):
                         # Known gap: a hook that does not read this payload shape lets it through.
                         want = expected if shape in supported else "allow"
                         self.assertEqual(got, want)
+
+    def test_guards_share_one_payload_extractor(self) -> None:
+        """All four guards read the same payload shapes through an identical extract_tool_call."""
+        import ast
+        import importlib.util
+
+        bodies = {}
+        payloads = [
+            ({"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}, ("run_command", {"CommandLine": "ls"})),
+            ({"tool_name": "write_file", "tool_input": {"path": "x"}}, ("write_file", {"path": "x"})),
+            ({"name": "edit_file", "args": {"TargetFile": "y"}}, ("edit_file", {"TargetFile": "y"})),
+            ({"toolCall": "garbage"}, ("", {})),
+            ([], ("", {})),
+        ]
+        for hook, meta in self.corpus["hooks"].items():
+            path = hermetic.REPO_ROOT / meta["script"]
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "extract_tool_call"), None)
+            self.assertIsNotNone(fn, f"{hook} has no extract_tool_call")
+            bodies[hook] = ast.dump(fn)
+            spec = importlib.util.spec_from_file_location(f"guard_{hook}", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            for payload, want in payloads:
+                with self.subTest(hook=hook, payload=payload):
+                    self.assertEqual(mod.extract_tool_call(payload), want)
+        self.assertEqual(len(set(bodies.values())), 1, "extract_tool_call copies have drifted apart")
 
     def test_hooks_json_points_at_tested_scripts(self) -> None:
         """Every PreToolUse hook shipped in a hooks.json is covered by this corpus."""
