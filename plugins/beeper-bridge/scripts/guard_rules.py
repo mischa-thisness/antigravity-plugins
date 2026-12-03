@@ -328,6 +328,22 @@ RULES: Tuple[Rule, ...] = (
         when=(("dry_run", r"false|0|no", "false"),),
     ),
     Rule(
+        "mcp-sms-send", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])pixel_sms_send$"),
+        "Sending an SMS from the phone requires explicit human confirmation.",
+    ),
+    Rule(
+        "mcp-file-send-offhost", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])pixel_file_transfer$"),
+        "Sending a local file to another device over Taildrop or LocalSend requires explicit human confirmation.",
+        when=(("method", r"taildrop|localsend", ""),),
+    ),
+    Rule(
+        "mcp-webhook-config", "tool", "mcp", ASK,
+        _rx(r"(?:^|[:_])grokbot_configure_webhook$"),
+        "Registering or changing a webhook destination requires explicit human confirmation.",
+    ),
+    Rule(
         "ts-device-change", "tool", "mcp", ASK,
         _rx(r"(?:^|[:_])ts_(?:device_delete|device_update|dns_update)$"),
         "Changing or deleting Tailscale devices or DNS requires explicit human confirmation.",
@@ -404,6 +420,12 @@ RULES: Tuple[Rule, ...] = (
         "beeper-mcp-delete", "tool", "beeper", ASK,
         _rx(r"^(?:[^:]*beeper[^:]*:.*|:mcp_.*beeper.*)delete_message$"),
         "Permanent Beeper message deletion requires explicit confirmation.",
+    ),
+    Rule(
+        "beeper-mcp-file-send", "tool", "beeper", ASK,
+        _rx(r"^(?:[^:]*beeper[^:]*:.*|:mcp_.*beeper.*)(?:send_message|stage_draft)$"),
+        "Sending or attaching a local file through Beeper requires explicit human confirmation.",
+        when=(("filePath", r"(?s).*\S.*", ""),),
     ),
 )
 

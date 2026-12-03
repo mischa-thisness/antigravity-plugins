@@ -200,6 +200,9 @@ GATED_TOOL_NAMES = (
     "mcp_ledger_life_agent_run",
     "mcp_ledger_life_agent_batch",
     "mcp_hub_plugins_uninstall",
+    "mcp_pixel_pixel_sms_send",
+    "mcp_pixel_pixel_file_transfer",
+    "mcp_grokbot_grokbot_configure_webhook",
 )
 
 

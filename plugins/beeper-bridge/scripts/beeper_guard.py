@@ -3,7 +3,7 @@
 
 Operating Philosophy:
 - ALLOW (zero prompts): All autonomous reads, searches, contact lookups, attachment downloads,
-  drafts, reactions, reminders, archiving, chat creation, edits, and outbound message sends.
+  drafts, reactions, reminders, archiving, chat creation, edits, and outbound text message sends.
 - HARD DENY:
   1. Direct SQLite mutations (INSERT/UPDATE/DELETE/DROP/ALTER/VACUUM) on BeeperTexts/*.db
      (prevents WAL & Olm/Megolm E2EE ratchet corruption).
@@ -13,6 +13,8 @@ Operating Philosophy:
      `beeper messages delete`, `DELETE /v1/chats/.../messages/...`) or `bbctl delete`
      (prevents accidental permanent history loss & prompt-injection cover-ups).
   2. Direct modification of `beeper_guard.py`, its rules or a `hooks.json`.
+  3. `beeper_send_message` / `beeper_stage_draft` with a local `filePath` attachment (a file can
+     carry secrets off the machine; the MCP server also limits attachments to the outbox folder).
 
 The rules live in guard_rules.py (scope "beeper"), vendored from shared/guard_rules.py.
 """

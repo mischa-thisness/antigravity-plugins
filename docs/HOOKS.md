@@ -59,9 +59,13 @@ All four guards are thin wrappers around one rules engine, `shared/guard_rules.p
   edit; `life_agent_run`/`life_agent_batch`, `plugins_uninstall` (unless `dry_run`) and the mutating
   `ts_*` tools (`ts_device_delete`, `ts_device_update`, `ts_dns_update`, applying an ACL, creating or
   deleting keys, changing tailnet settings, non-GET `ts_api_raw`, `ts_local_control` down/exit
-  node/prefs/file send) ask first. Eager calls (`mcp_<server>_<tool>`) and lazy ones (`call_mcp_tool` with
+  node/prefs/file send), `pixel_sms_send`, `pixel_file_transfer` over Taildrop or LocalSend, and
+  `grokbot_configure_webhook` ask first. Eager calls (`mcp_<server>_<tool>`) and lazy ones (`call_mcp_tool` with
   `ServerName`/`ToolName`/`Arguments`, also when `Arguments` is a JSON string) are both handled, and the
   three guards' `hooks.json` matchers name these tools (a test checks the matchers).
+- `beeper` covers Beeper Desktop: direct writes or SQL mutations of the `BeeperTexts` databases are
+  denied; permanent message or bridge deletion, and `beeper_send_message` / `beeper_stage_draft` with a
+  `filePath` attachment, ask first (plain text sends pass).
 
 The engine holds one rule table (`RULES`: id, kind, scope, decision, regexes, reason) over shell
 commands, file paths and MCP tool names, plus structural checks that need the command split into
