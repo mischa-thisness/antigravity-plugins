@@ -19,6 +19,7 @@ _TMP_HOME = tempfile.mkdtemp(prefix="peer-mesh-tests-")
 os.environ["HOME"] = _TMP_HOME
 os.environ["USERPROFILE"] = _TMP_HOME
 os.environ.pop("PEER_MESH_TOKEN", None)
+os.environ.pop("PEER_MESH_KEY", None)
 os.environ.pop("PEER_MESH_ALLOW_ANY_PEER_URL", None)
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
