@@ -36,6 +36,7 @@ if hasattr(sys.stderr, "reconfigure"):
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mesh_peer_policy import find_mesh_credential, mesh_credential_configured, require_mesh_peer_url  # noqa: E402
+from private_files import connect_private, private_dir, write_private_bytes  # noqa: E402
 
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
@@ -142,8 +143,8 @@ def _ensure_standing_intents_updated_at(conn: sqlite3.Connection) -> None:
 
 
 def ensure_db(cortex_dir: Path) -> sqlite3.Connection:
-    cortex_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(cortex_dir / "cortex.db"), timeout=15.0)
+    private_dir(cortex_dir)
+    conn = connect_private(cortex_dir / "cortex.db", timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")
@@ -1023,8 +1024,8 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 continue
             if fp.exists() and inc_mtime <= fp.stat().st_mtime + 1.0:
                 continue
-            pending.parent.mkdir(parents=True, exist_ok=True)
-            pending.write_bytes(inc_norm.encode("utf-8"))
+            private_dir(pending.parent)
+            write_private_bytes(pending, inc_norm.encode("utf-8"))
             if inc_mtime > 0:
                 os.utime(pending, (inc_mtime, inc_mtime))
             stats["docs_pending"].append(doc_name)
@@ -1270,9 +1271,7 @@ def _save_marks(cortex_dir: Path, peer: str, marks: Dict[str, Any]) -> None:
     except (OSError, ValueError):
         data = {}
     data[peer] = dict(marks, updated_utc=datetime.now(timezone.utc).isoformat())
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_bytes(json.dumps(data, indent=2).encode("utf-8"))
-    os.replace(tmp, path)
+    write_private_bytes(path, json.dumps(data, indent=2).encode("utf-8"))
 
 
 def _full_resync_seconds() -> float:
@@ -1564,7 +1563,7 @@ def _serve_peer_request(cdir: Path, merge_file: str, out: str, since_raw: str) -
     if out_data:
         outp = Path(out)
         outp.parent.mkdir(parents=True, exist_ok=True)
-        outp.write_bytes(out_data)
+        write_private_bytes(outp, out_data)  # staged snapshot of personal rows: owner-only
         res.update({"exported": str(outp), "bytes": len(out_data)})
     print(json.dumps(res, ensure_ascii=False))
     return 0
@@ -1614,7 +1613,7 @@ def main() -> int:
         if args.export == "-":
             print(text)
         else:
-            Path(args.export).write_bytes(text.encode("utf-8"))
+            write_private_bytes(args.export, text.encode("utf-8"))
         return 0
 
     if args.merge_file:
@@ -1629,7 +1628,7 @@ def main() -> int:
         except Exception:
             pass
         if args.out:
-            Path(args.out).write_bytes(json.dumps(export_snapshot(cdir), ensure_ascii=False).encode("utf-8"))
+            write_private_bytes(args.out, json.dumps(export_snapshot(cdir), ensure_ascii=False).encode("utf-8"))
         print(json.dumps(stats, ensure_ascii=False))
         return 0
 

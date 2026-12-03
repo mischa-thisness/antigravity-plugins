@@ -12,6 +12,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_files import connect_private, private_dir  # noqa: E402
+
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
 SECRET_RE = re.compile(
@@ -29,8 +33,8 @@ def redact_secrets(text: str) -> str:
 
 
 def init_db(data_dir: Path) -> sqlite3.Connection:
-    data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(data_dir / "cortex.db"), timeout=15.0)
+    private_dir(data_dir)
+    conn = connect_private(data_dir / "cortex.db", timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")

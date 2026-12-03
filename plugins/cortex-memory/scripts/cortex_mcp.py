@@ -19,6 +19,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_artifacts
+from private_files import connect_private, private_dir
 
 APP_URI = "ui://cortex/hub.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -90,9 +91,9 @@ def flush_background_sync(timeout: float = 20.0) -> None:
 
 
 def init_cortex(cortex_dir: Path) -> sqlite3.Connection:
-    cortex_dir.mkdir(parents=True, exist_ok=True)
+    private_dir(cortex_dir)
     db_path = cortex_dir / "cortex.db"
-    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    conn = connect_private(db_path, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")

@@ -26,6 +26,14 @@ VENDORED: Dict[str, Tuple[str, ...]] = {
         "macos-control/scripts/guard_rules.py",
         "windows-control/scripts/guard_rules.py",
     ),
+    "private_files.py": (
+        "agency-engine/scripts/private_files.py",
+        "cortex-memory/scripts/private_files.py",
+        "grokbot-bridge/scripts/private_files.py",
+        "life-os/scripts/private_files.py",
+        "peer-mesh/scripts/private_files.py",
+        "privacy-counsel/scripts/private_files.py",
+    ),
 }
 
 

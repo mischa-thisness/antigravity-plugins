@@ -49,6 +49,7 @@ from typing import Any, Dict, List, Optional, Tuple
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mesh_peer_policy import find_mesh_credential, require_mesh_peer_url, resolve_peer_name  # noqa: E402
+from private_files import connect_private, open_private, private_dir, write_private_text  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -291,9 +292,9 @@ def detached_kwargs() -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def init_jobs_db() -> sqlite3.Connection:
-    BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(JOBS_DB), timeout=20.0)
+    private_dir(BRIDGE_DIR)
+    private_dir(REPORTS_DIR)
+    conn = connect_private(JOBS_DB, timeout=20.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -1115,7 +1116,7 @@ def _index_report_in_cortex(report_path: Path, title: str, conversation_id: str 
         mirror_path = mirror_dir / report_path.name
         shutil.copy2(report_path, mirror_path)
 
-        conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
+        conn = connect_private(CORTEX_DB, timeout=15.0)
         conn.executescript(cortex_artifacts.ARTIFACTS_SCHEMA_SQL)
         conn.execute(
             """
@@ -1272,7 +1273,7 @@ def _run_gemini_api_deep_research(
 
 
 def _save_research_report(job_id: str, topic: str, engine: str, content: str, conversation_id: str = "") -> Tuple[Path, Dict[str, Any]]:
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(REPORTS_DIR)
     slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:55] or "research"
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     report_path = REPORTS_DIR / f"{stamp}_{slug}_{job_id}.md"
@@ -1285,7 +1286,7 @@ def _save_research_report(job_id: str, topic: str, engine: str, content: str, co
         + (f"- **Antigravity Conversation ID**: `{conversation_id}`\n" if conversation_id else "")
         + "\n---\n\n"
     )
-    report_path.write_text(header + (content or "_No content returned._") + "\n", encoding="utf-8")
+    write_private_text(report_path, header + (content or "_No content returned._") + "\n")  # copy2 keeps 0600 on the mirror
     idx = _index_report_in_cortex(report_path, f"Deep Research: {topic}", conversation_id=conversation_id)
     return report_path, idx
 
@@ -1452,8 +1453,8 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
 def spawn_async_job(job_id: str) -> Dict[str, Any]:
     cmd = [sys.executable, str(Path(__file__).resolve()), "_worker", job_id]
     log_path = BRIDGE_DIR / "worker.log"
-    BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as lf:
+    private_dir(BRIDGE_DIR)
+    with open_private(log_path, "a", encoding="utf-8") as lf:
         proc = subprocess.Popen(
             cmd,
             stdout=lf,
@@ -1715,7 +1716,7 @@ def _extract_frontmatter_desc(skill_md: Path) -> str:
 def cortex_search(query: str = "", category: str = "", limit: int = 12) -> Dict[str, Any]:
     if not CORTEX_DB.exists():
         return {"ok": False, "error": f"Cortex DB not found at {CORTEX_DB}"}
-    conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
+    conn = connect_private(CORTEX_DB, timeout=15.0)
     conn.row_factory = sqlite3.Row
     try:
         lim = max(1, min(int(limit), 50))
@@ -1812,7 +1813,7 @@ def cortex_store(
         tag_list = [t.strip() for t in tags.split(",") if t.strip() and not t.strip().lower().startswith("origin:")]
         tag_list.append(BRIDGE_ORIGIN_TAG)
         tags = ",".join(tag_list)
-    conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
+    conn = connect_private(CORTEX_DB, timeout=15.0)
     try:
         cur = conn.execute(
             """
@@ -1846,7 +1847,7 @@ def cortex_store(
 def cortex_artifacts_search(query: str = "", limit: int = 15) -> Dict[str, Any]:
     if not CORTEX_DB.exists():
         return {"ok": False, "error": f"Cortex DB not found at {CORTEX_DB}"}
-    conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
+    conn = connect_private(CORTEX_DB, timeout=15.0)
     conn.row_factory = sqlite3.Row
     try:
         lim = max(1, min(int(limit), 50))
@@ -1875,7 +1876,7 @@ def cortex_artifacts_search(query: str = "", limit: int = 15) -> Dict[str, Any]:
 def life_briefing(limit: int = 20) -> Dict[str, Any]:
     if not LIFE_OS_DB.exists():
         return {"ok": False, "error": f"Life OS DB not found at {LIFE_OS_DB}"}
-    conn = sqlite3.connect(str(LIFE_OS_DB), timeout=15.0)
+    conn = connect_private(LIFE_OS_DB, timeout=15.0)
     conn.row_factory = sqlite3.Row
     try:
         actions = [
@@ -1905,7 +1906,7 @@ def life_briefing(limit: int = 20) -> Dict[str, Any]:
 def life_search(query: str, limit: int = 15) -> Dict[str, Any]:
     if not LIFE_OS_DB.exists():
         return {"ok": False, "error": f"Life OS DB not found at {LIFE_OS_DB}"}
-    conn = sqlite3.connect(str(LIFE_OS_DB), timeout=15.0)
+    conn = connect_private(LIFE_OS_DB, timeout=15.0)
     conn.row_factory = sqlite3.Row
     try:
         like = f"%{query.strip()}%"
@@ -2023,7 +2024,7 @@ def save_webhook_routine(
             "allowed_hosts": allowed,
             "setup_hint": f"Run `agy-bridge webhook-set {name} <URL>` yourself in a terminal, or add the host to {WEBHOOK_HOSTS_ENV}.",
         }
-    BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(BRIDGE_DIR)
     stored = _stored_webhook_hosts(cfg)
     if approve_host:
         stored.add(host)
@@ -2043,14 +2044,12 @@ def save_webhook_routine(
             secrets_map[name]["signing_secret"] = secret.strip()
         if bearer_token:
             secrets_map[name]["bearer_token"] = bearer_token.strip()
-        WEBHOOK_SECRETS_FILE.write_text(json.dumps(secrets_map, indent=2) + "\n", encoding="utf-8")
-        if not IS_WINDOWS:
-            WEBHOOK_SECRETS_FILE.chmod(0o600)
+        write_private_text(WEBHOOK_SECRETS_FILE, json.dumps(secrets_map, indent=2) + "\n")
         entry["has_local_secret"] = True
     cfg.setdefault("routines", {})[name] = entry
     if set_default or not cfg.get("default"):
         cfg["default"] = name
-    WEBHOOKS_FILE.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    write_private_text(WEBHOOKS_FILE, json.dumps(cfg, indent=2) + "\n")
     return {"ok": True, "routine": name, "url": url.strip(), "default": cfg["default"], "has_secret": bool(secret or op_ref or bearer_token)}
 
 

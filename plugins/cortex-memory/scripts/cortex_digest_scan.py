@@ -21,6 +21,7 @@ from typing import Any, Dict, List
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
+from private_files import private_dir, write_private_bytes  # noqa: E402
 
 SECRET_RE = re.compile(
     r"(?:ops_eyJ[A-Za-z0-9_\-]{20,}|ops_[A-Za-z0-9_\-]{16,}|"
@@ -68,8 +69,8 @@ def load_state() -> Dict[str, Any]:
 
 
 def save_state(state: Dict[str, Any]) -> None:
-    CORTEX_DIR.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_bytes(json.dumps(state, indent=2).encode("utf-8"))
+    private_dir(CORTEX_DIR)
+    write_private_bytes(STATE_FILE, json.dumps(state, indent=2).encode("utf-8"))
 
 
 def summarize_transcript(path: Path) -> Dict[str, Any]:

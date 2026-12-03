@@ -26,6 +26,10 @@ APP_URI = "ui://privacy-counsel/app.html"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PLUGIN_ROOT = SCRIPT_DIR.parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+from private_files import connect_private, private_dir  # noqa: E402
+
 DEFAULT_DATA_DIR = Path(
     os.environ.get("PRIVACY_COUNSEL_DATA_DIR") or os.path.expanduser("~/.gemini/cortex")
 )
@@ -115,8 +119,8 @@ def _seed_broker_registry(conn: sqlite3.Connection) -> int:
 
 
 def init_db(data_dir: Path) -> sqlite3.Connection:
-    data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(data_dir / "privacy_cases.db"), timeout=15.0)
+    private_dir(data_dir)
+    conn = connect_private(data_dir / "privacy_cases.db", timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 15000")

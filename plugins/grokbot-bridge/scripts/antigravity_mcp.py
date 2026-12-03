@@ -171,14 +171,12 @@ def ensure_read_token() -> str:
     env_tok = _env_token("ANTIGRAVITY_BRIDGE_READ_TOKEN")
     if env_tok:
         return env_tok
-    agy_bridge.BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    agy_bridge.private_dir(agy_bridge.BRIDGE_DIR)
     tok = _file_token(agy_bridge.READ_TOKEN_FILE)
     if tok:
         return tok
     tok = "agy_mcp_" + "ro_" + secrets.token_urlsafe(32)
-    agy_bridge.READ_TOKEN_FILE.write_text(tok + "\n", encoding="utf-8")
-    if os.name != "nt":
-        agy_bridge.READ_TOKEN_FILE.chmod(0o600)
+    agy_bridge.write_private_text(agy_bridge.READ_TOKEN_FILE, tok + "\n")  # 0600 from the start
     return tok
 
 
@@ -186,14 +184,12 @@ def ensure_token() -> str:
     env_tok = _env_token("ANTIGRAVITY_BRIDGE_TOKEN")
     if env_tok:
         return env_tok
-    agy_bridge.BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    agy_bridge.private_dir(agy_bridge.BRIDGE_DIR)
     tok = _file_token(agy_bridge.TOKEN_FILE)
     if tok:
         return tok
     tok = "agy_mcp_" + secrets.token_urlsafe(32)
-    agy_bridge.TOKEN_FILE.write_text(tok + "\n", encoding="utf-8")
-    if os.name != "nt":
-        agy_bridge.TOKEN_FILE.chmod(0o600)
+    agy_bridge.write_private_text(agy_bridge.TOKEN_FILE, tok + "\n")  # 0600 from the start
     return tok
 
 

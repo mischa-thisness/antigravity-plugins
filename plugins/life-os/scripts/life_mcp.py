@@ -43,6 +43,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import life_agent_runner as lar  # noqa: E402
+from private_files import connect_private, private_dir  # noqa: E402
 import life_cleaner as lc  # noqa: E402
 
 def _expand_path(raw: str) -> Path:
@@ -110,9 +111,9 @@ def slugify(text: str, prefix: str = "") -> str:
 
 
 def init_db(data_dir: Path) -> sqlite3.Connection:
-    data_dir.mkdir(parents=True, exist_ok=True)
+    private_dir(data_dir)
     db_path = data_dir / "life_os.db"
-    conn = sqlite3.connect(str(db_path), timeout=25.0)
+    conn = connect_private(db_path, timeout=25.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")

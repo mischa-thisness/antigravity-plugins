@@ -40,6 +40,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_files import connect_private, open_private, private_dir  # noqa: E402
+
 IS_WINDOWS = sys.platform == "win32"
 IS_MAC = sys.platform == "darwin"
 
@@ -400,9 +404,9 @@ def find_agy_bin(env: Optional[Dict[str, str]] = None) -> Optional[str]:
 
 
 def open_db(data_dir: Path) -> sqlite3.Connection:
-    data_dir.mkdir(parents=True, exist_ok=True)
+    private_dir(data_dir)
     db_path = data_dir / "life_os.db"
-    conn = sqlite3.connect(str(db_path), timeout=25.0)
+    conn = connect_private(db_path, timeout=25.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
@@ -1327,7 +1331,7 @@ def spawn_run(
     conn.commit()
 
     logs_dir = data_dir / "life_agent_logs"
-    logs_dir.mkdir(parents=True, exist_ok=True)
+    private_dir(logs_dir)
     log_path = logs_dir / f"{run_id}.log"
 
     cmd = [
@@ -1360,7 +1364,7 @@ def spawn_run(
     else:
         popen_kwargs["start_new_session"] = True
 
-    with open(log_path, "wb") as lf:
+    with open_private(log_path, "wb") as lf:
         popen_kwargs["stdout"] = lf
         popen_kwargs["stderr"] = subprocess.STDOUT
         proc = subprocess.Popen(cmd, **popen_kwargs)

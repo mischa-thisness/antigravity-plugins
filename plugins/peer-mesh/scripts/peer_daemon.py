@@ -50,6 +50,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from private_files import connect_private, open_private, private_dir, write_private_bytes  # noqa: E402
+
 DAEMON_VERSION = "2.2.0"
 # Optional protocol features advertised on /healthz so clients can check before relying on them.
 DAEMON_FEATURES = ["agy_permission_mode", "cloud_hub_telemetry", "scoped_credentials"]
@@ -196,17 +199,8 @@ def _no_window_kwargs() -> dict:
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp.write_bytes(text.encode("utf-8"))
-        tmp.replace(path)
-    except Exception:
-        try:
-            tmp.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise
+    # Created 0600 from the start on POSIX (tokens, keys, access.json, settings): no chmod window.
+    write_private_bytes(path, text.encode("utf-8"))
 
 
 def _discover_windows_python_dirs() -> list[str]:
@@ -296,7 +290,7 @@ def _init_token_file(force: bool = False) -> tuple[bool, str]:
                 f"{TOKEN_FILE} holds a token shorter than {MIN_TOKEN_CHARS} characters; rerun with --force to replace it "
                 "(every peer then needs the new token)"
             )
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(CONFIG_DIR)
     _atomic_write_text(TOKEN_FILE, secrets.token_urlsafe(32) + "\n")
     if not IS_WINDOWS:
         try:
@@ -488,7 +482,7 @@ def _read_access_raw() -> dict:
 
 def _write_access_raw(data: dict) -> None:
     _parse_access(data)  # never write a file the daemon would then refuse
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(CONFIG_DIR)
     _atomic_write_text(ACCESS_FILE, json.dumps(data, indent=2) + "\n")
     if not IS_WINDOWS:
         try:
@@ -699,7 +693,7 @@ def _set_legacy_token_scopes(scopes: str) -> str:
 
 
 def _write_secret_file(path: Path, value: str) -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(CONFIG_DIR)
     _atomic_write_text(path, value + "\n")
     if not IS_WINDOWS:
         try:
@@ -869,8 +863,8 @@ def _save_settings(new_vals: dict) -> dict:
 
 def _init_db() -> sqlite3.Connection:
     global DB_CONN
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(ACTIVITY_DB), timeout=15.0, check_same_thread=False)
+    private_dir(CONFIG_DIR)
+    conn = connect_private(ACTIVITY_DB, timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")
@@ -2786,7 +2780,12 @@ def handle_file_write(body: dict, caller: dict) -> dict:
         res = {"ok": False, "error": f"payload too large ({len(raw)} bytes > {MAX_FILE_BYTES} limit)"}
         _record_instant_event(caller, "file_write", f"write {p} (too large)", {"path": str(p), "bytes": len(raw)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
         return res
-    p.write_bytes(raw)
+    if p.exists():
+        p.write_bytes(raw)  # an existing file keeps its mode
+    else:
+        # New files (sync staging snapshots, synced plugin files) are owner-only on POSIX.
+        with open_private(p, "wb") as fh:
+            fh.write(raw)
     if body.get("executable") and not IS_WINDOWS:
         os.chmod(p, 0o755)
     resolved = str(p.resolve())
@@ -2814,7 +2813,7 @@ def handle_plugin_enable(body: dict, caller: dict) -> dict:
 
 def handle_inbox_post(body: dict, caller: dict) -> dict:
     t0 = time.time()
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(CONFIG_DIR)
     clean_title = _redact(body.get("title") or "")
     clean_body = _redact(body.get("body") or "")
     item = {
@@ -2827,7 +2826,7 @@ def handle_inbox_post(body: dict, caller: dict) -> dict:
         "conversation_id": body.get("conversation_id") or "",
     }
     with INBOX_LOCK:
-        with open(INBOX_FILE, "a", encoding="utf-8", newline="\n") as f:
+        with open_private(INBOX_FILE, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(item, ensure_ascii=False) + "\n")
     _record_instant_event(caller, "inbox_post", f"handoff [{item['project']}] {clean_title}", {"project": item["project"], "title": clean_title}, ok=True, duration_ms=int((time.time() - t0) * 1000), classify_blob=item["project"])
     return {"ok": True, "message": item}
@@ -3238,10 +3237,10 @@ def main() -> None:
             f"Refusing to bind plain-HTTP peer daemon to non-loopback host {BIND_HOST!r}. Keep the default 127.0.0.1 "
             f"behind `tailscale serve`, or set {ALLOW_INSECURE_BIND_ENV}=1 to accept cleartext exposure."
         )
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(CONFIG_DIR)
     # Windows pythonw.exe starts with sys.stdout / sys.stderr as None
     if sys.stderr is None:
-        sys.stderr = open(CONFIG_DIR / "daemon.log", "a", encoding="utf-8", buffering=1)
+        sys.stderr = open_private(CONFIG_DIR / "daemon.log", "a", encoding="utf-8", buffering=1)
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     # Fail fast when access.json is unusable or no credential at all is configured

@@ -41,8 +41,15 @@ def ensure_origin_columns(conn: sqlite3.Connection) -> None:
 
 
 def ensure_db(db_path: Path) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    try:  # owner-only on POSIX; the hook still answers if the vendored helper is missing
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from private_files import connect_private, private_dir
+    except Exception:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(db_path), timeout=15.0)
+    else:
+        private_dir(db_path.parent)
+        conn = connect_private(db_path, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")

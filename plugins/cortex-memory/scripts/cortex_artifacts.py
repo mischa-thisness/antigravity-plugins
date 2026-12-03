@@ -34,6 +34,7 @@ if hasattr(sys.stderr, "reconfigure"):
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mesh_peer_policy import find_mesh_credential, mesh_credential_configured, require_mesh_peer_url  # noqa: E402
+from private_files import connect_private, private_dir  # noqa: E402
 
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 BRAIN_DIR = Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR", os.path.expanduser("~/.gemini/antigravity/brain")))
@@ -234,8 +235,8 @@ def write_utf8_lf(path: Path, text: str) -> None:
 
 
 def ensure_artifacts_db(cortex_dir: Path = CORTEX_DIR) -> sqlite3.Connection:
-    cortex_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(cortex_dir / "cortex.db"), timeout=15.0)
+    private_dir(cortex_dir)
+    conn = connect_private(cortex_dir / "cortex.db", timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")

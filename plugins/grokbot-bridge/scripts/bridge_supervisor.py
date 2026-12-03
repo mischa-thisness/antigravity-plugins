@@ -16,6 +16,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from private_files import open_private, private_dir  # noqa: E402
+
 IS_WINDOWS = os.name == "nt"
 BRIDGE_DIR = Path(os.environ.get("ANTIGRAVITY_BRIDGE_DIR", str(Path.home() / ".config" / "antigravity-bridge")))
 LOG_FILE = BRIDGE_DIR / "supervisor.log"
@@ -32,9 +35,9 @@ MCP_SCRIPT = (
 
 
 def _log(msg: str) -> None:
-    BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(BRIDGE_DIR)
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
+    with open_private(LOG_FILE, "a", encoding="utf-8") as f:
         f.write(f"[{ts}] {msg}\n")
 
 
@@ -69,14 +72,14 @@ def _python_console() -> str:
 
 
 def main() -> int:
-    BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
+    private_dir(BRIDGE_DIR)
     PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
     _log(f"Supervisor starting (pid={os.getpid()})")
 
     mcp_proc: subprocess.Popen | None = None
     cf_proc: subprocess.Popen | None = None
-    mcp_log = open(BRIDGE_DIR / "antigravity_mcp.log", "a", encoding="utf-8")
-    cf_log = open(BRIDGE_DIR / "cloudflared.log", "a", encoding="utf-8")
+    mcp_log = open_private(BRIDGE_DIR / "antigravity_mcp.log", "a", encoding="utf-8")
+    cf_log = open_private(BRIDGE_DIR / "cloudflared.log", "a", encoding="utf-8")
 
     try:
         while True:

@@ -41,6 +41,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import life_mcp as lm
 from mesh_peer_policy import find_mesh_credential, mesh_peer_url_error, pick_desktop_peer
+from private_files import write_private_bytes, write_private_text
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -863,7 +864,7 @@ def _serve_peer_request(data_dir: Path, merge_from: str, export_to: str, since_r
         if out_data:
             outp = Path(export_to)
             outp.parent.mkdir(parents=True, exist_ok=True)
-            outp.write_bytes(out_data)
+            write_private_bytes(outp, out_data)  # staged snapshot of personal rows: owner-only
             res.update({"exported": str(outp), "bytes": len(out_data)})
     finally:
         conn.close()
@@ -901,7 +902,7 @@ def main() -> int:
             if ns.export_to:
                 outp = Path(ns.export_to)
                 outp.parent.mkdir(parents=True, exist_ok=True)
-                outp.write_text(json.dumps(export_bundle(conn), ensure_ascii=False), encoding="utf-8")
+                write_private_text(outp, json.dumps(export_bundle(conn), ensure_ascii=False))
                 res["exported"] = str(outp)
         finally:
             conn.close()
