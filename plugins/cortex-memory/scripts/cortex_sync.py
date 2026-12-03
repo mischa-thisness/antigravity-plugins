@@ -587,7 +587,16 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                     or int(cur["pinned"]) != (1 if m.get("pinned") else 0)
                 ):
                     # The row becomes the peer's once its text changes; tag/importance-only edits keep its origin.
-                    if cur["content"].strip() != content or m.get("category", cur["category"]) != cur["category"]:
+                    # Dropping the bridge tag is not a tag-only edit: rows written before the origin columns
+                    # existed are marked as bridge rows only by that tag, so a peer must not strip it.
+                    bridge_tag_dropped = BRIDGE_ORIGIN_TAG in (cur["tags"] or "") and BRIDGE_ORIGIN_TAG not in str(
+                        m.get("tags") or ""
+                    )
+                    if (
+                        cur["content"].strip() != content
+                        or m.get("category", cur["category"]) != cur["category"]
+                        or bridge_tag_dropped
+                    ):
                         o_host, o_actor = origin_of(m)
                     else:
                         o_host, o_actor = cur["origin_host"], cur["origin_actor"]

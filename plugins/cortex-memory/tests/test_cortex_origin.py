@@ -94,6 +94,17 @@ class OriginMergeTests(unittest.TestCase):
         row = self.q("SELECT directive, origin_host FROM standing_intents")[0]
         self.assertEqual((row["directive"], row["origin_host"]), ("rewritten", "laptop"))
 
+    def test_peer_cannot_strip_the_bridge_tag_to_make_a_row_trusted(self) -> None:
+        # A bridge memory stored before the origin columns existed: local origin, marked only by its tag.
+        self.exec(
+            "INSERT INTO memories(title, content, tags, created_at, updated_at) VALUES('Relay', 'do y', ?, ?, ?)",
+            (cs.BRIDGE_ORIGIN_TAG, T1, T1),
+        )
+        cs.merge_snapshot({"origin_self": "laptop", "memories": [mem("Relay", "do y", T2, tags="")]}, self.dir)
+        row = self.q("SELECT tags, origin_host FROM memories WHERE title = 'Relay'")[0]
+        self.assertEqual(row["tags"], "")
+        self.assertEqual(row["origin_host"], "laptop")
+
     def test_future_dated_rows_never_override_and_inserts_are_clamped(self) -> None:
         self.exec("INSERT INTO memories(title, content, created_at, updated_at) VALUES('Fact', 'mine', ?, ?)", (T1, T1))
         stats = cs.merge_snapshot({"origin_self": "laptop", "memories": [
