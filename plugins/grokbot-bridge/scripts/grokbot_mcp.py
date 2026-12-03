@@ -16,6 +16,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import os
+import re
 import shlex
 import ssl
 import subprocess
@@ -23,7 +24,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -388,6 +389,55 @@ def _run_grok_cli(cmd_list: List[str], timeout: int = 180, node: str = "") -> Di
     }
 
 
+_GROKBOT_JOB_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+_GROKBOT_AGENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@-]{0,63}")
+
+
+def _positional(value: str) -> List[str]:
+    """A free-text positional argument: after `--` when it starts with '-', so it is never an option."""
+    return ["--", value] if value.startswith("-") else [value]
+
+
+def build_grokbot_cmd(
+    sub: str,
+    *,
+    agent: str = "",
+    job_id: str = "",
+    prompt_or_arg: str = "",
+    timeout: int = 180,
+    now: bool = False,
+) -> Tuple[List[str], str]:
+    """(argv, error) for `grokbot <sub>`. Options come first; agent names and job IDs are validated
+    and free text goes last, so caller-supplied values cannot add grokbot options."""
+    if agent and not _GROKBOT_AGENT_RE.fullmatch(agent):
+        return [], "Invalid agent name (letters, digits, space, . _ @ -; must not start with '-')."
+    if job_id and not _GROKBOT_JOB_ID_RE.fullmatch(job_id):
+        return [], "Invalid job_id (letters, digits, . _ : -; must not start with '-')."
+    wait_s = str(min(max(timeout - 10, 30), 270))
+    cmd = ["grokbot", sub]
+    if sub in ("ask", "send"):
+        if agent:
+            cmd.extend(["--agent", agent])
+        if sub == "ask" and now:
+            cmd.append("--now")
+        if sub == "ask":
+            cmd.extend(["--timeout", wait_s])
+        if prompt_or_arg:
+            cmd.extend(_positional(prompt_or_arg))
+    elif sub == "wait":
+        target_id = job_id or prompt_or_arg
+        if not target_id:
+            return [], "job_id is required for wait"
+        if not _GROKBOT_JOB_ID_RE.fullmatch(target_id):
+            return [], "Invalid job_id (letters, digits, . _ : -; must not start with '-')."
+        cmd.extend([target_id, "--timeout", wait_s])
+    elif sub == "reply":
+        if not job_id or not prompt_or_arg:
+            return [], "job_id and prompt_or_arg are required for reply"
+        cmd.extend(["--", job_id, prompt_or_arg] if prompt_or_arg.startswith("-") else [job_id, prompt_or_arg])
+    return cmd, ""
+
+
 def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name in ("open_grokbot_bridge", "bridge_monitor_snapshot"):
         ev_lim = int(args.get("event_limit") or 80)
@@ -478,31 +528,14 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if sub not in ALLOWED_GROKBOT_SUBCMDS:
             res = {"ok": False, "error": f"Disallowed subcommand: {sub}"}
             return {"content": [{"type": "text", "text": json.dumps(res)}], "isError": True}
-        cmd = ["grokbot", sub]
         agent = str(args.get("agent") or "").strip()
         jid = str(args.get("job_id") or "").strip()
         parg = str(args.get("prompt_or_arg") or "").strip()
         timeout = int(args.get("timeout") or 180)
-        if sub in ("ask", "send"):
-            if agent:
-                cmd.extend(["--agent", agent])
-            if sub == "ask" and args.get("now"):
-                cmd.append("--now")
-            if parg:
-                cmd.append(parg)
-            if sub == "ask":
-                cmd.extend(["--timeout", str(min(max(timeout - 10, 30), 270))])
-        elif sub == "wait":
-            target_id = jid or parg
-            if not target_id:
-                res = {"ok": False, "error": "job_id is required for wait"}
-                return {"content": [{"type": "text", "text": json.dumps(res)}], "isError": True}
-            cmd.extend([target_id, "--timeout", str(min(max(timeout - 10, 30), 270))])
-        elif sub == "reply":
-            if not jid or not parg:
-                res = {"ok": False, "error": "job_id and prompt_or_arg are required for reply"}
-                return {"content": [{"type": "text", "text": json.dumps(res)}], "isError": True}
-            cmd.extend([jid, parg])
+        cmd, err = build_grokbot_cmd(sub, agent=agent, job_id=jid, prompt_or_arg=parg, timeout=timeout, now=bool(args.get("now")))
+        if err:
+            res = {"ok": False, "error": err}
+            return {"content": [{"type": "text", "text": json.dumps(res)}], "isError": True}
         t0 = time.time()
         res = _run_grok_cli(cmd, timeout=timeout)
         agy_bridge.log_bridge_event(

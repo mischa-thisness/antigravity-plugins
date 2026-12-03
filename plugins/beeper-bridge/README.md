@@ -14,7 +14,7 @@ Cross-platform Antigravity MCP plugin unifying messaging across Beeper Matrix, G
 1. **Tier 1 — Direct HTTP (`http://127.0.0.1:23373/v1/*`)**
    - Prioritizes `BEEPER_ACCESS_TOKEN` env var, then optional 1Password CLI (`op://${OP_VAULT}/Beeper Desktop API/token`, where `OP_VAULT` defaults to `Bot`), or cached `@beeper/cli` desktop-db session token (~5-15ms latency).
 2. **Tier 2 — Official `beeper` CLI (`@beeper/cli` v0.6.4)**
-   - Discovers `beeper` across macOS (`/opt/homebrew/bin/beeper`), Windows (`%APPDATA%\npm\beeper.cmd`, WinGet, `PATH`), and Linux (`/usr/local/bin/beeper`, `~/.local/bin/beeper`, `PATH`).
+   - Discovers `beeper` across macOS (`/opt/homebrew/bin/beeper`), Windows (`%APPDATA%\npm\beeper.cmd`, WinGet, `PATH`), and Linux (`/usr/local/bin/beeper`, `~/.local/bin/beeper`, `PATH`). On Windows the npm `beeper.cmd` shim runs its JS target under `node` directly; any other `.cmd`/`.bat` shim goes through `cmd.exe` and refuses arguments containing `%`, `"` or line breaks, which a batch file cannot pass safely.
    - Automatically starts Beeper Desktop silently in the background when needed (`open -gj -a "Beeper Desktop"` on macOS; detached hidden `Beeper.exe` on Windows).
 3. **Tier 3 — Offline SQLite FTS5 (`BeeperTexts/index.db`)**
    - Works even when Beeper Desktop is closed, using read-only `?mode=ro` (when `-shm` is present) or `?mode=ro&immutable=1` (when closed) with parameterized SQLite queries.

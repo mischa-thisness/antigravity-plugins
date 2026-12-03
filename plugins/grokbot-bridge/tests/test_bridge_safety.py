@@ -535,6 +535,76 @@ class WebhookAllowlistTests(_IsolatedBridge):
         self.assertEqual(agy_bridge.load_webhooks_config()["allowed_hosts"], ["hooks.example.com"])
 
 
+class CliArgumentTests(_IsolatedBridge):
+    """Caller-supplied values never become options of grokbot, gemini-api or wt.exe."""
+
+    def test_grokbot_free_text_goes_after_options(self) -> None:
+        import grokbot_mcp  # noqa: E402
+
+        cmd, err = grokbot_mcp.build_grokbot_cmd("ask", agent="Helper", prompt_or_arg="--agent evil", timeout=60, now=True)
+        self.assertEqual(err, "")
+        self.assertEqual(cmd, ["grokbot", "ask", "--agent", "Helper", "--now", "--timeout", "50", "--", "--agent evil"])
+        cmd, _ = grokbot_mcp.build_grokbot_cmd("send", prompt_or_arg="hello")
+        self.assertEqual(cmd, ["grokbot", "send", "hello"])
+        cmd, _ = grokbot_mcp.build_grokbot_cmd("reply", job_id="job-1", prompt_or_arg="-x")
+        self.assertEqual(cmd, ["grokbot", "reply", "--", "job-1", "-x"])
+
+    def test_grokbot_rejects_option_like_ids_and_agents(self) -> None:
+        import grokbot_mcp  # noqa: E402
+
+        for kwargs in (
+            {"sub": "wait", "prompt_or_arg": "--help"},
+            {"sub": "wait", "job_id": "a,b c"},
+            {"sub": "reply", "job_id": "-j", "prompt_or_arg": "hi"},
+            {"sub": "ask", "agent": "--now", "prompt_or_arg": "hi"},
+        ):
+            with self.subTest(**kwargs):
+                sub = kwargs.pop("sub")
+                cmd, err = grokbot_mcp.build_grokbot_cmd(sub, **kwargs)
+                self.assertEqual(cmd, [])
+                self.assertTrue(err)
+
+    def test_gemini_topic_cannot_be_an_option(self) -> None:
+        calls = []
+
+        def _run(cmd, **kwargs):  # noqa: ANN001, ANN003
+            calls.append(cmd)
+            return mock.Mock(returncode=1, stdout="", stderr="stub")
+
+        with mock.patch.object(agy_bridge, "find_bin", return_value="gemini-api"), \
+                mock.patch.object(agy_bridge.subprocess, "run", _run):
+            agy_bridge._run_gemini_api_deep_research("--api-key=leak", timeout=1)
+            agy_bridge._run_gemini_api_deep_research("plain topic", timeout=1)
+        self.assertEqual(calls[0][-2:], ["--", "--api-key=leak"])
+        self.assertEqual(calls[1][-1], "plain topic")
+        self.assertNotIn("--", calls[1])
+
+    def test_wt_cwd_is_validated(self) -> None:
+        self.assertEqual(agy_bridge.wt_cwd_arg("C:\\Users\\example\\My Project"), "C:\\Users\\example\\My Project")
+        self.assertEqual(agy_bridge.wt_cwd_arg("C:\\"), "C:\\.")
+        for bad in ("C:\\x ; new-tab cmd /c calc", 'C:\\x" -p evil', "-p evil", "C:\\a\nb", ""):
+            with self.subTest(cwd=bad):
+                with self.assertRaises(ValueError):
+                    agy_bridge.wt_cwd_arg(bad)
+
+    def test_remote_terminal_quotes_cwd_as_one_argument(self) -> None:
+        sent = []
+
+        def _post(peer, path, payload, timeout=0):  # noqa: ANN001
+            sent.append(payload)
+            return {"ok": True}
+
+        with mock.patch.object(agy_bridge, "mesh_post", _post):
+            bad = agy_bridge.open_antigravity_conversation(mode="terminal", node="remotebox", cwd="C:\\x ; new-tab calc")
+            ok = agy_bridge.open_antigravity_conversation(mode="terminal", node="remotebox", cwd="C:\\Users\\example\\My Project")
+            flag = agy_bridge.open_antigravity_conversation(mode="terminal", node="remotebox", conversation_id="--evil")
+        self.assertFalse(bad["ok"])
+        self.assertFalse(flag["ok"])
+        self.assertTrue(ok["ok"])
+        self.assertEqual(len(sent), 1)
+        self.assertIn("-ArgumentList '-w 0 new-tab -d \"C:\\Users\\example\\My Project\" -- powershell.exe", sent[0]["command"])
+
+
 class DocsTests(unittest.TestCase):
     def test_setup_guide_uses_serve_not_funnel(self) -> None:
         guide = (PLUGIN_ROOT / "templates" / "grokbot-setup-guide.md").read_text(encoding="utf-8")

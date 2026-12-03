@@ -1173,7 +1173,10 @@ def _run_gemini_api_deep_research(
             pass
 
     t0 = time.time()
-    start_cmd = [bin_path, "agent", "run", topic, "--agent", agent_id, "--background", "-o", "json"]
+    # Options first and the free-text topic last, after `--` when it starts with '-', so a topic can
+    # never be parsed as a gemini-api option.
+    topic_args = ["--", topic] if topic.startswith("-") else [topic]
+    start_cmd = [bin_path, "agent", "run", "--agent", agent_id, "--background", "-o", "json", *topic_args]
     proc = subprocess.run(
         start_cmd,
         env=env,
@@ -1469,6 +1472,17 @@ def _ps_encoded_command(script: str) -> str:
     return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
+def wt_cwd_arg(cwd: str) -> str:
+    """`cwd` made safe for Windows Terminal's `-d`, or ValueError. wt.exe splits its own command line
+    on ';' (even inside quotes) and Start-Process joins -ArgumentList elements unquoted, so a
+    directory holding ';', '"', control characters or a leading '-' could add wt subcommands."""
+    value = str(cwd or "").strip()
+    if not value or value.startswith("-") or any(c in ';"' or ord(c) < 32 for c in value):
+        raise ValueError("cwd must not be empty, start with '-', or contain ';', '\"' or control characters")
+    # A trailing backslash would escape the closing quote of "-d \"...\"" in the CRT parser.
+    return value + "." if value.endswith("\\") else value
+
+
 def open_antigravity_conversation(
     *,
     prompt: str = "",
@@ -1503,6 +1517,9 @@ def open_antigravity_conversation(
         return {"ok": True, "mode": "app", "node": cname, "uri": uri}
 
     if mode == "terminal":
+        for label, value in (("conversation_id", conversation_id), ("model", model)):
+            if value and (value.startswith("-") or any(ord(c) < 32 for c in value)):
+                return {"ok": False, "mode": "terminal", "node": cname, "error": f"Invalid {label}: must not start with '-'"}
         agy_args = ["agy", "--remote-control"]
         if conversation_id:
             agy_args.extend(["--resume", conversation_id])
@@ -1511,6 +1528,12 @@ def open_antigravity_conversation(
         if model:
             agy_args.extend(["--model", model])
         run_cwd = cwd or str(Path.home())
+        wt_dir = run_cwd
+        if (IS_WINDOWS if is_local else not _peer_is_darwin(cname)):
+            try:
+                wt_dir = wt_cwd_arg(run_cwd)
+            except ValueError as exc:
+                return {"ok": False, "mode": "terminal", "node": cname, "error": f"Invalid cwd: {exc}"}
 
         # Safe PowerShell invocation encoded as UTF-16LE base64 (immune to $() / quote / backtick injection)
         ps_call = "& " + " ".join(_ps_single_quote(a) for a in agy_args)
@@ -1536,13 +1559,10 @@ def open_antigravity_conversation(
                 r = mesh_post(cname, "/v1/exec", {"command": osa}, timeout=25)
                 return {"ok": bool(r.get("ok")), "mode": "terminal", "node": cname, "command": posix_shell_cmd, "detail": r}
             else:
-                cmd = (
-                    "Start-Process wt.exe -ArgumentList @("
-                    "'-w','0','new-tab','-d',"
-                    f"{_ps_single_quote(run_cwd)},"
-                    "'--','powershell.exe','-NoExit','-EncodedCommand',"
-                    f"{_ps_single_quote(ps_encoded)})"
-                )
+                # One pre-quoted argument string: Windows PowerShell joins -ArgumentList array
+                # elements without quoting them, which would split a cwd containing spaces.
+                wt_line = f'-w 0 new-tab -d "{wt_dir}" -- powershell.exe -NoExit -EncodedCommand {ps_encoded}'
+                cmd = f"Start-Process wt.exe -ArgumentList {_ps_single_quote(wt_line)}"
                 r = mesh_post(cname, "/v1/exec", {"command": cmd, "shell": "powershell"}, timeout=25)
                 return {"ok": bool(r.get("ok")), "mode": "terminal", "node": cname, "detail": r}
 
@@ -1550,7 +1570,7 @@ def open_antigravity_conversation(
             wt = shutil.which("wt.exe") or shutil.which("wt")
             if wt:
                 subprocess.Popen(
-                    [wt, "-w", "0", "new-tab", "-d", run_cwd, "--", "powershell.exe", "-NoExit", "-EncodedCommand", ps_encoded],
+                    [wt, "-w", "0", "new-tab", "-d", wt_dir, "--", "powershell.exe", "-NoExit", "-EncodedCommand", ps_encoded],
                     **detached_kwargs(),
                 )
                 launcher = "Windows Terminal"

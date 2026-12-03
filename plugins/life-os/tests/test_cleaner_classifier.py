@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -132,6 +133,37 @@ class BeeperTests(unittest.TestCase):
         self.assertEqual(res["chat_id"], "c-1")
         self.assertIn("reason", res)
         self.assertIsInstance(res["confidence"], int)
+
+
+
+class GmailIdTests(unittest.TestCase):
+    """Only well-formed Gmail message IDs reach `gmail mutate batch-modify`."""
+
+    def _archive(self, ids: List[str]) -> Any:
+        calls: List[List[str]] = []
+
+        def _run(cmd, **kwargs):  # noqa: ANN001, ANN003
+            calls.append(cmd)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(lc, "_gmail_cli_path", return_value="gmail"), mock.patch.object(lc.subprocess, "run", _run):
+            return lc.archive_gmail_direct(ids), calls
+
+    def test_invalid_ids_are_dropped_and_reported(self) -> None:
+        res, calls = self._archive(["18c2f0a9b1d2e3f4", "--remove-labels=STARRED", "a,b", ""])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][3], "18c2f0a9b1d2e3f4")
+        self.assertEqual(res["archived"], ["18c2f0a9b1d2e3f4"])
+        self.assertEqual(set(res["failed"]), {"--remove-labels=STARRED", "a,b", ""})
+        self.assertFalse(res["ok"])
+
+    def test_only_invalid_ids_never_runs_the_cli(self) -> None:
+        res, calls = self._archive(["-x"])
+        self.assertEqual(calls, [])
+        self.assertFalse(res["ok"])
+        with mock.patch.object(lc, "_gmail_cli_path", return_value="gmail"), mock.patch.object(lc.subprocess, "run") as run:
+            self.assertFalse(lc.restore_gmail_direct(["-x"])["ok"])
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

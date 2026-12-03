@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { cmdShimArgError } from "./beeper_cmdshim.mjs";
 import { resolveOutboxFile } from "./beeper_outbox.mjs";
 
 const SUPPORTED_PROTOCOLS = new Set([
@@ -214,8 +215,10 @@ function execBeeperRaw(args, timeout = 30000) {
         return execFileSync(process.execPath, [jsTarget, ...args], opts);
       }
     }
+    const shimError = cmdShimArgError(args);
+    if (shimError) throw new Error(shimError);
     const escapedCmd = [escapeWinCmdArg(BEEPER_BIN), ...args.map(escapeWinCmdArg)].join(" ");
-    return execFileSync("cmd.exe", ["/d", "/s", "/c", `"${escapedCmd}"`], {
+    return execFileSync("cmd.exe", ["/d", "/v:off", "/s", "/c", `"${escapedCmd}"`], {
       ...opts,
       windowsVerbatimArguments: true,
     });

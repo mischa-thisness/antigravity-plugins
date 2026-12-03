@@ -807,14 +807,32 @@ def fetch_gmail_inbox(conn: sqlite3.Connection, limit: int = 50) -> Tuple[List[D
     return out, False
 
 
+# Gmail message IDs are short alphanumeric strings (same rule as life_agent_runner.GMAIL_ID_RE). Only
+# IDs that match are handed to `gmail mutate batch-modify`, so a stored ID can never smuggle in a
+# comma-separated extra ID or a leading '-' option.
+GMAIL_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}")
+
+
+def _split_gmail_ids(ids: List[str]) -> Tuple[List[str], Dict[str, str]]:
+    valid: List[str] = []
+    failed: Dict[str, str] = {}
+    for mid in ids:
+        sid = str(mid or "")
+        if GMAIL_ID_RE.fullmatch(sid):
+            valid.append(sid)
+        else:
+            failed[sid] = "invalid Gmail message id"
+    return valid, failed
+
+
 def archive_gmail_direct(ids: List[str], mark_read: bool = True) -> Optional[Dict[str, Any]]:
     gbin = _gmail_cli_path()
     if not gbin or not ids:
         return None
     remove_lbls = "INBOX,UNREAD" if mark_read else "INBOX"
-    # Batch in chunks of 40
     archived: List[str] = []
-    failed: Dict[str, str] = {}
+    ids, failed = _split_gmail_ids(ids)
+    # Batch in chunks of 40
     for i in range(0, len(ids), 40):
         chunk = ids[i : i + 40]
         proc = subprocess.run(
@@ -839,6 +857,9 @@ def restore_gmail_direct(ids: List[str]) -> Optional[Dict[str, Any]]:
     gbin = _gmail_cli_path()
     if not gbin or not ids:
         return None
+    ids, invalid = _split_gmail_ids(ids)
+    if invalid:
+        return {"ok": False, "restored": [], "failed": invalid}
     proc = subprocess.run(
         [gbin, "mutate", "batch-modify", ",".join(ids), "--add-labels", "INBOX"],
         stdin=subprocess.DEVNULL,
