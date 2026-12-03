@@ -258,7 +258,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "node": {"type": "string", "description": "Optional target node name (default 'local')."},
                 "model": {"type": "string", "description": "Antigravity model (default 'gemini-4-neon-xhigh')."},
                 "is_async": {"type": "boolean", "description": "Run detached in background (default true; strongly recommended)."},
-                "notify_routine": {"type": "string", "description": "Grok Bot webhook routine to push summary to on completion (default 'inbox')."},
+                "notify_routine": {"type": "string", "description": "Grok Bot webhook routine to push the summary to on completion. Results are sent only when this is set (or the operator set AGY_BRIDGE_DEFAULT_NOTIFY_ROUTINE)."},
             },
             "required": ["topic"],
         },
@@ -427,7 +427,8 @@ def call_tool(name: str, args: Dict[str, Any], ctx: Optional[Dict[str, str]] = N
 
 
 def _default_notify_routine(args: Dict[str, Any]) -> str:
-    req_routine = str(args.get("notify_routine") if "notify_routine" in args else "inbox").strip()
+    # Opt-in per run: a summary of the agent's answer leaves the machine only for a routine the caller names.
+    req_routine = str(args.get("notify_routine") if "notify_routine" in args else agy_bridge.default_notify_routine()).strip()
     if not req_routine:
         return ""
     wh_cfg = agy_bridge.load_webhooks_config()

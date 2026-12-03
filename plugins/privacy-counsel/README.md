@@ -28,6 +28,7 @@ A **portable, local-first, shareable Antigravity plugin & interactive MCP App** 
    - Native Antigravity side-pane & sidebar UI (`ui://privacy-counsel/app.html`) with 6 live tabs: **Overview**, **145+ Brokers**, **Accounts**, **Data Sharing**, **Weekly OSINT Diff**, and **Debt Collectors**.
 5. **Weekly Deep OSINT Diff Engine (`scripts/weekly_osint_sweep.py`)**:
    - Combines zero-cost local OSINT (`maigret`, `XposedOrNot`, `Hudson Rock`, `WHOIS/RDAP`) with optional **under-\$50/yr paid API hooks** (`SERPER_API_KEY` Google broker dorking, `HIBP_API_KEY`, `LEAKCHECK_API_KEY`) and flags newly discovered or **reappeared** exposures week over week.
+   - The breach and broker modules send your email addresses, full name and city to third parties, so they only run with `--allow-third-party` for that run (or `PRIVACY_OSINT_ALLOW_THIRD_PARTY=1` in a schedule you set up yourself). Without it the sweep runs the local and owned-domain modules and reports what would have been sent. See [docs/DATA-FLOWS.md](../../docs/DATA-FLOWS.md).
 6. **Malicious Credit Debt Collector Statutory Playbook (`statutory-counsel` v3.0)**:
    - Tracks collectors, balances, time-barred status, 1-year FDCPA SOL cutoffs (*Rotkiske v. Klemm*), and 30-day certified-mail FCRA CRA dispute clocks (`15 U.S.C. § 1681s-2(b)` & `§ 1681n` willful punitive damages), plus CA Rosenthal/CCRAA & state UDAP/licensing playbooks.
 

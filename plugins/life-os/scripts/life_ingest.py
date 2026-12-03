@@ -381,7 +381,9 @@ def upsert_correspondence(
 ) -> Tuple[str, str]:
     """Insert/update correspondence_index idempotently. Returns ('inserted'|'updated', linked_slug)."""
     ts = parse_any_date(timestamp)
-    clean_body = strip_html(snippet_or_body)[:4000]
+    clean_body = lm.mask_otp_text(strip_html(snippet_or_body)[:4000])
+    title_or_subject = lm.mask_otp_text(title_or_subject)
+    raw_meta = lm.mask_otp_codes(raw_meta) if raw_meta else raw_meta
     cat, score = classify_item(source, sender_or_owner, title_or_subject, clean_body, labels_or_path, mime_type, is_sent_by_me)
     linked = detect_linked_action(f"{sender_or_owner} {title_or_subject} {clean_body[:1000]}")
     now_ts = lm.utc_now_iso()
@@ -1313,6 +1315,36 @@ def ingest_gcalendar(conn: sqlite3.Connection, full: bool = False) -> Dict[str, 
         return {"source": "gcalendar", "status": "error", "error": str(exc)}
 
 
+RETENTION_ENV = "LIFE_OS_CORRESPONDENCE_RETENTION_DAYS"
+
+
+def correspondence_retention_days() -> int:
+    """Days of mail / message / file index rows to keep; 0 (the default) keeps everything."""
+    try:
+        return max(int((os.environ.get(RETENTION_ENV) or "0").strip()), 0)
+    except ValueError:
+        return 0
+
+
+def prune_correspondence(conn: sqlite3.Connection, days: Optional[int] = None) -> int:
+    """Delete correspondence rows older than the retention window, keeping rows linked to a to-do.
+
+    Opt-in (LIFE_OS_CORRESPONDENCE_RETENTION_DAYS). Set the same value on every peer: life_sync would
+    otherwise bring pruned rows back from a peer that still has them.
+    """
+    days = correspondence_retention_days() if days is None else days
+    if days <= 0:
+        return 0
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cur = conn.execute(
+        "DELETE FROM correspondence_index WHERE timestamp GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' "
+        "AND timestamp < ? AND COALESCE(linked_action_slug, '') = ''",
+        (cutoff,),
+    )
+    conn.commit()
+    return int(cur.rowcount or 0)
+
+
 def run_ingestion(
     data_dir: Path,
     full: bool = False,
@@ -1338,6 +1370,7 @@ def run_ingestion(
     for s in all_sources:
         if s in dispatch:
             results[s] = dispatch[s]()
+    pruned = prune_correspondence(conn)
 
     total_indexed = conn.execute("SELECT COUNT(*) FROM correspondence_index").fetchone()[0]
     new_signals = conn.execute(
@@ -1351,6 +1384,7 @@ def run_ingestion(
         "elapsed_sec": round(time.time() - t0, 2),
         "total_indexed": total_indexed,
         "new_signals": new_signals,
+        "retention_pruned": pruned,
         "results": results,
     }
 

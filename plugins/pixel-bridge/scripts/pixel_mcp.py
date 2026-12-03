@@ -114,7 +114,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "airpods_name": "AirPods Pro",
     "studio_mic_name": "MacBook Pro Microphone",
     "default_scrcpy_codec": "av1" if IS_WINDOWS else "h264",
-    "unredacted_notifications": True,
+    # False (default): ADB reads notifications without --noredact and one-time codes in any notification
+    # text are masked before they reach the agent. True returns raw content, OTPs included.
+    "unredacted_notifications": False,
 }
 
 _AUDIT_EXACT_REDACT_KEYS = {"text", "body", "message", "command", "payload"}
@@ -399,6 +401,31 @@ def get_foreground_info(serial: Optional[str] = None) -> Dict[str, Any]:
     }
 
 
+# A string that talks about a code / OTP / sign-in gets its 4-8 digit (or G-123456 / 123 456 style) codes masked.
+_OTP_CONTEXT_RE = re.compile(
+    r"(?i)(code|otp|passcode|password|verif|2fa|two[- ]factor|one[- ]time|\bpin\b|security|log[- ]?in|sign[- ]?in|authenticat)"
+)
+_OTP_CODE_RE = re.compile(r"(?<![\w.:/-])(?:[A-Z]{1,3}-)?\d{4,8}(?![\w.:/-])|(?<![\w.:/-])\d{3}[- ]\d{3}(?![\w.:/-])")
+OTP_MASK = "[code hidden]"
+
+
+def mask_otp_text(text: str) -> str:
+    if not text or not _OTP_CONTEXT_RE.search(text):
+        return text
+    return _OTP_CODE_RE.sub(OTP_MASK, text)
+
+
+def mask_notification_codes(value: Any) -> Any:
+    """Mask one-time codes in every string of a notification payload (dicts and lists walked recursively)."""
+    if isinstance(value, str):
+        return mask_otp_text(value)
+    if isinstance(value, dict):
+        return {k: mask_notification_codes(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_notification_codes(v) for v in value]
+    return value
+
+
 def parse_dumpsys_notifications(raw: str, limit: int = 40) -> List[Dict[str, Any]]:
     records: List[Dict[str, Any]] = []
     cur: Optional[Dict[str, Any]] = None
@@ -431,7 +458,7 @@ TOOLS = [
     },
     {
         "name": "pixel_notifications",
-        "description": "Read active notifications on the Android/Pixel device (tries Tasker HTTP -> Termux:API over SSH -> ADB dumpsys notification --noredact).",
+        "description": "Read active notifications on the Android/Pixel device (tries Tasker HTTP -> Termux:API over SSH -> ADB dumpsys notification). One-time codes are masked and ADB content stays redacted unless the user set unredacted_notifications in ~/.config/pixel-bridge/config.json.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -795,6 +822,13 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return {"content": [{"type": "text", "text": json.dumps(status, indent=2)}]}
 
     if name == "pixel_notifications":
+        unredacted = bool(cfg.get("unredacted_notifications", False))
+
+        def _notif_out(payload: Dict[str, Any]) -> Dict[str, Any]:
+            if not unredacted:
+                payload = mask_notification_codes(payload)
+            return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}]}
+
         limit = int(args.get("limit", 30))
         pkg_filter = (args.get("package_filter") or "").lower()
         src = args.get("source", "auto")
@@ -809,7 +843,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 if lan_warn:
                     payload["transport_warning"] = lan_warn
                 audit_log(name, args, "ok", "tasker")
-                return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}]}
+                return _notif_out(payload)
             except Exception:
                 if src == "tasker":
                     raise
@@ -820,16 +854,18 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 if pkg_filter:
                     items = [x for x in items if pkg_filter in str(x.get("packageName", "")).lower()]
                 audit_log(name, args, "ok", "termux")
-                return {"content": [{"type": "text", "text": json.dumps({"source": "termux", "count": len(items[:limit]), "notifications": items[:limit]}, indent=2)}]}
+                return _notif_out({"source": "termux", "count": len(items[:limit]), "notifications": items[:limit]})
             except Exception:
                 if src == "termux":
                     raise
-        raw = adb_cmd(["shell", "dumpsys", "notification", "--noredact"], timeout=10.0)
+        # --noredact (raw content, OTPs included) only when the user opted in via unredacted_notifications.
+        adb_source = "adb_dumpsys_noredact" if unredacted else "adb_dumpsys"
+        raw = adb_cmd(["shell", "dumpsys", "notification"] + (["--noredact"] if unredacted else []), timeout=10.0)
         items = parse_dumpsys_notifications(raw, limit=limit * 2)
         if pkg_filter:
             items = [x for x in items if pkg_filter in x["package"].lower()]
-        audit_log(name, args, "ok", "adb_noredact")
-        return {"content": [{"type": "text", "text": json.dumps({"source": "adb_dumpsys_noredact", "count": len(items[:limit]), "notifications": items[:limit]}, indent=2)}]}
+        audit_log(name, args, "ok", adb_source)
+        return _notif_out({"source": adb_source, "count": len(items[:limit]), "notifications": items[:limit]})
 
     if name == "pixel_notification_post":
         tag = args.get("tag", "antigravity")

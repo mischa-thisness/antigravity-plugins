@@ -133,6 +133,19 @@ _EXPORT_SPECS: Dict[str, Any] = {
 }
 
 
+SYNC_EXCLUDE_ENV = "LIFE_OS_SYNC_EXCLUDE"
+
+
+def sync_excluded_tables() -> set:
+    """Tables this machine keeps to itself: neither exported to peers nor accepted from them.
+
+    LIFE_OS_SYNC_EXCLUDE is a comma list of _EXPORT_SPECS keys, e.g. "correspondence_index,obligations_and_accounts"
+    to replicate only to-dos and agent state. Default: nothing excluded (the historic behaviour).
+    """
+    raw = os.environ.get(SYNC_EXCLUDE_ENV, "")
+    return {t.strip() for t in raw.split(",") if t.strip() in _EXPORT_SPECS}
+
+
 def bundle_row_count(bundle: Dict[str, Any]) -> int:
     return sum(len(bundle.get(k) or []) for k in _EXPORT_SPECS)
 
@@ -154,8 +167,13 @@ def export_bundle(conn: sqlite3.Connection, since: Optional[Dict[str, str]] = No
     bundle: Dict[str, Any] = {"host": lm.hostname_id(), "exported_at": exported_at, "proto": SYNC_PROTO, "delta": since is not None}
     high_water: Dict[str, str] = {}
     truncated: List[str] = []
+    excluded = sync_excluded_tables()
     for key, (cols, table, where, chg, full_tail, cap) in _EXPORT_SPECS.items():
-        bound = _ts_minus(since[key], overlap_s) if since and since.get(key) else None
+        if key in excluded:
+            bundle[key] = []
+            high_water[key] = now_mark
+            continue
+        bound =_ts_minus(since[key], overlap_s) if since and since.get(key) else None
         if bound is None:
             sql = f"SELECT {cols}, {chg} AS _chg FROM {table}" + (f" WHERE {where}" if where else "") + f" {full_tail} LIMIT {cap}"
             params: tuple = ()
@@ -178,6 +196,9 @@ def export_bundle(conn: sqlite3.Connection, since: Optional[Dict[str, str]] = No
 
 def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, int]:
     counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "briefings_merged": 0, "runs_merged": 0, "cleaner_merged": 0}
+    excluded = sync_excluded_tables()
+    if excluded:
+        remote = {k: v for k, v in remote.items() if k not in excluded}
 
     for a in remote.get("action_items") or []:
         slug = a.get("slug")
@@ -271,7 +292,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
                 (
                     src, eid, c.get("thread_id", ""), c.get("timestamp", ""),
                     c.get("sender_or_owner", ""), c.get("recipients", ""),
-                    c.get("title_or_subject", ""), c.get("snippet_or_body", ""),
+                    lm.mask_otp_text(c.get("title_or_subject", "")), lm.mask_otp_text(c.get("snippet_or_body", "")),
                     c.get("labels_or_path", ""), c.get("url", ""), c.get("mime_type", ""),
                     int(c.get("importance_score") or 0), c.get("category", "reference_doc"),
                     c.get("triage_status", "triaged"), c.get("linked_action_slug", ""),

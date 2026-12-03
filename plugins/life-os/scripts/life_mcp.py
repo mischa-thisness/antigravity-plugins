@@ -88,6 +88,33 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# One-time codes are masked before mail, SMS and chat text is stored (and so before it is synced to peers or
+# read into agent context). A string that talks about a code / OTP / sign-in gets its 4-8 digit codes
+# (also G-123456 and 123 456 forms) replaced; set LIFE_OS_KEEP_OTP_CODES=1 to store them unmasked.
+_OTP_CONTEXT_RE = re.compile(
+    r"(?i)(code|otp|passcode|password|verif|2fa|two[- ]factor|one[- ]time|\bpin\b|security|log[- ]?in|sign[- ]?in|authenticat)"
+)
+_OTP_CODE_RE = re.compile(r"(?<![\w.:/-])(?:[A-Z]{1,3}-)?\d{4,8}(?![\w.:/-])|(?<![\w.:/-])\d{3}[- ]\d{3}(?![\w.:/-])")
+OTP_MASK = "[code hidden]"
+
+
+def mask_otp_text(text: str) -> str:
+    if not text or os.environ.get("LIFE_OS_KEEP_OTP_CODES", "").strip() == "1" or not _OTP_CONTEXT_RE.search(text):
+        return text
+    return _OTP_CODE_RE.sub(OTP_MASK, text)
+
+
+def mask_otp_codes(value: Any) -> Any:
+    """mask_otp_text over every string in a JSON-like value (dicts and lists walked recursively)."""
+    if isinstance(value, str):
+        return mask_otp_text(value)
+    if isinstance(value, dict):
+        return {k: mask_otp_codes(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [mask_otp_codes(v) for v in value]
+    return value
+
+
 def hostname_id() -> str:
     override = (os.environ.get("LIFE_OS_HOST") or "").strip()
     if override:

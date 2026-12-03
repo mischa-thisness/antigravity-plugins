@@ -14,6 +14,7 @@ Cross-platform (macOS, Windows, and Linux) remote control MCP bridge for Android
 2. Environment variable overrides (take precedence over `config.json`): `PIXEL_ADB_SERIAL`, `PIXEL_LAN_IP`, `PIXEL_TAILSCALE_IP`, `PIXEL_MAC_PEER`.
 3. When `usb_serial` / `PIXEL_ADB_SERIAL` is unset, `pixel_mcp.py` automatically detects connected USB and wireless ADB devices via `adb devices` and `adb mdns services`.
 4. Store optional Tasker HTTP auth tokens in `~/.config/pixel-bridge/secrets.json` (`{"tasker_token": "..."}`).
+5. `pixel_notifications` masks one-time codes and reads ADB notifications without `--noredact` by default. Set `"unredacted_notifications": true` in `config.json` only if the agent must see raw notification content, OTPs included. See [docs/DATA-FLOWS.md](../../docs/DATA-FLOWS.md).
 
 ## Optional: `@mobilenext/mobile-mcp` (opt-in)
 The installed `mcp_config.json` starts only the stdlib `pixel` server. The third-party `mobile_mcp` server (npm package `@mobilenext/mobile-mcp`) runs with your user privileges and ADB access to the phone, so it is not started by default.

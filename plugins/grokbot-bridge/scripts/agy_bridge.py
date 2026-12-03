@@ -1948,6 +1948,13 @@ def load_webhooks_config() -> Dict[str, Any]:
 # `allowed_hosts` key: the hosts of its routines are treated as allowed, so existing routines keep
 # working, and the first save writes them out.
 WEBHOOK_HOSTS_ENV = "AGY_WEBHOOK_ALLOWED_HOSTS"
+# Job results (up to 3000 characters of the agent's answer) only leave the machine for a webhook when the
+# run names a routine. Setting this to a routine name restores the old "ping it after every async job" default.
+DEFAULT_NOTIFY_ENV = "AGY_BRIDGE_DEFAULT_NOTIFY_ROUTINE"
+
+
+def default_notify_routine() -> str:
+    return os.environ.get(DEFAULT_NOTIFY_ENV, "").strip()
 
 
 def _webhook_host(url: str) -> str:
@@ -2280,7 +2287,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_dr.add_argument("--effort", default="")
     p_dr.add_argument("--timeout", type=int, default=1800)
     p_dr.add_argument("--sync", action="store_true", help="Wait synchronously instead of backgrounding (default is async)")
-    p_dr.add_argument("--notify-routine", default="inbox", help="Grok Bot webhook routine to ping when done (empty to disable)")
+    p_dr.add_argument("--notify-routine", default=None, help=f"Grok Bot webhook routine to send the summary to when done (default: none, or ${DEFAULT_NOTIFY_ENV})")
 
     # open
     p_open = sub.add_parser("open", help="Open an interactive Antigravity conversation")
@@ -2481,7 +2488,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "deep-research":
         # Only set webhook_routine if actually configured (avoid spurious errors if user hasn't registered one yet)
         wh_cfg = load_webhooks_config()
-        eff_routine = args.notify_routine if args.notify_routine in (wh_cfg.get("routines") or {}) else ""
+        req_routine = default_notify_routine() if args.notify_routine is None else args.notify_routine.strip()
+        eff_routine = req_routine if req_routine in (wh_cfg.get("routines") or {}) else ""
         jid = job_create(
             "deep-research",
             args.topic,

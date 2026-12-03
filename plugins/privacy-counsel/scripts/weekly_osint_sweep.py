@@ -16,6 +16,12 @@ Combines zero-cost local OSINT + optional under-$50/yr paid API hooks:
 
 Writes every finding into osint_snapshots so `osint_weekly_diff` and the Privacy Command
 Center MCP App track new, active, removed, and reappeared exposures week over week.
+
+Third-party egress is opt-in per run: the breach and broker modules send your email addresses,
+full name and city to XposedOrNot, Hudson Rock, HIBP and Serper, so they only run with
+--allow-third-party (or PRIVACY_OSINT_ALLOW_THIRD_PARTY=1 for a scheduled sweep you set up
+yourself). Without it the sweep runs the local and owned-domain modules and reports, under
+"third_party_egress", which services would have received which identifiers.
 """
 from __future__ import annotations
 
@@ -43,6 +49,8 @@ import privacy_importer as pi
 import privacy_reconciler as pr
 
 UA = "Antigravity-PrivacyCounsel-OSINT/3.0 (+sovereign-self-audit)"
+
+THIRD_PARTY_ENV = "PRIVACY_OSINT_ALLOW_THIRD_PARTY"
 
 BROKER_DORK_BATCHES = [
     ["fastpeoplesearch.com", "truepeoplesearch.com", "cyberbackgroundchecks.com", "usphonebook.com", "familytreenow.com"],
@@ -282,6 +290,23 @@ def run_hibp(conn, emails: List[str], api_key_env: str = "HIBP_API_KEY") -> Dict
     return {"module": "hibp", "results": out}
 
 
+def third_party_allowed(flag: bool) -> bool:
+    return bool(flag) or os.environ.get(THIRD_PARTY_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+def egress_plan(emails: List[str], full_name: str, city_state: str, serper_env: str, hibp_env: str) -> List[Dict[str, Any]]:
+    """Which third-party services a full sweep would send which identifiers to (counts, not values)."""
+    plan: List[Dict[str, Any]] = []
+    if emails:
+        plan.append({"service": "api.xposedornot.com", "sends": f"{len(emails)} email address(es)"})
+        plan.append({"service": "cavalier.hudsonrock.com", "sends": f"{len(emails)} email address(es)"})
+        if (os.environ.get(hibp_env) or os.environ.get("HIBP_API_KEY") or "").strip():
+            plan.append({"service": "haveibeenpwned.com", "sends": f"{len(emails)} email address(es)"})
+    if full_name and (os.environ.get(serper_env) or os.environ.get("SERPER_API_KEY") or "").strip():
+        plan.append({"service": "google.serper.dev", "sends": "full name" + (" and city/state" if city_state else "")})
+    return plan
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Weekly Sovereign OSINT Sweep v3.0.0")
     parser.add_argument("--data-dir", default=str(pm.DEFAULT_DATA_DIR))
@@ -293,6 +318,11 @@ def main() -> int:
     parser.add_argument("--domains", nargs="*", default=[])
     parser.add_argument("--run-maigret", action="store_true")
     parser.add_argument("--top-sites", type=int, default=120)
+    parser.add_argument(
+        "--allow-third-party",
+        action="store_true",
+        help=f"send emails / name / city to the breach and broker services for this run (or set {THIRD_PARTY_ENV}=1)",
+    )
     args = parser.parse_args()
 
     data_dir = Path(args.data_dir)
@@ -310,15 +340,23 @@ def main() -> int:
     hibp_env = paid_cfg.get("hibp_env") or "HIBP_API_KEY"
 
     report: Dict[str, Any] = {"ran_at": pm.local_now_iso(), "modules": {}}
+    allow_egress = third_party_allowed(args.allow_third_party)
+    plan = egress_plan(emails, full_name, city_state, serper_env, hibp_env)
+    report["third_party_egress"] = {"allowed": allow_egress, "services": plan}
+    if plan and not allow_egress:
+        report["third_party_egress"]["note"] = (
+            f"Skipped: rerun with --allow-third-party (or set {THIRD_PARTY_ENV}=1) to send these identifiers."
+        )
     if domains:
         report["modules"]["whois_rdap"] = pr.check_whois_domains(conn, domains)
-    if emails:
+    if emails and allow_egress:
         report["modules"]["xposedornot"] = run_xposedornot(conn, emails)
         report["modules"]["hudson_rock"] = run_hudson_rock(conn, emails)
         report["modules"]["hibp"] = run_hibp(conn, emails, api_key_env=hibp_env)
     if args.run_maigret and handles:
         report["modules"]["maigret"] = run_maigret(conn, handles, top_sites=args.top_sites)
-    report["modules"]["serper_dork"] = run_serper_broker_dorks(conn, full_name, city_state, api_key_env=serper_env)
+    if allow_egress:
+        report["modules"]["serper_dork"] = run_serper_broker_dorks(conn, full_name, city_state, api_key_env=serper_env)
     report["weekly_diff"] = json.loads(pm.handle_tool("osint_weekly_diff", {"days": 7}, conn)["content"][0]["text"])
 
     print(json.dumps(report, indent=2))
