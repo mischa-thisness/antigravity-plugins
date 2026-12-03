@@ -26,6 +26,10 @@ VENDORED: Dict[str, Tuple[str, ...]] = {
         "macos-control/scripts/guard_rules.py",
         "windows-control/scripts/guard_rules.py",
     ),
+    "op_item.mjs": (
+        "beeper-bridge/scripts/op_item.mjs",
+        "fastmail-bridge/scripts/op_item.mjs",
+    ),
     "private_files.py": (
         "agency-engine/scripts/private_files.py",
         "cortex-memory/scripts/private_files.py",

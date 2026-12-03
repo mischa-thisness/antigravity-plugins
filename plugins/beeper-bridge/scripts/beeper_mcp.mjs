@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 
 import { cmdShimArgError } from "./beeper_cmdshim.mjs";
 import { resolveOutboxFile } from "./beeper_outbox.mjs";
+import { upsertConcealedField } from "./op_item.mjs";
 
 const SUPPORTED_PROTOCOLS = new Set([
   "2024-11-05",
@@ -1072,57 +1073,28 @@ async function handleToolCall(name, args = {}) {
         throw new Error(`Token verification failed with HTTP ${testRes.status} against ${BASE_URL}/v1/accounts`);
       }
       const accounts = await testRes.json();
-      const opOpts = {
-        encoding: "utf8",
-        env: opBotEnv(),
-        stdio: ["ignore", "ignore", "pipe"],
-        timeout: 15000,
-        windowsHide: true,
-      };
-      let itemExists = false;
+      // The token goes to `op` on stdin (item JSON), never on its command line.
+      let onepasswordAction;
       try {
-        execFileSync(OP_BIN, ["item", "get", "Beeper Desktop API", "--vault", OP_VAULT, "--format", "json"], opOpts);
-        itemExists = true;
-      } catch {
-        itemExists = false;
-      }
-      try {
-        if (itemExists) {
-          execFileSync(
-            OP_BIN,
-            ["item", "edit", "Beeper Desktop API", "--vault", OP_VAULT, `token[password]=${tok}`],
-            opOpts
-          );
-        } else {
-          execFileSync(
-            OP_BIN,
-            [
-              "item",
-              "create",
-              "--vault",
-              OP_VAULT,
-              "--category",
-              "API Credential",
-              "--title",
-              "Beeper Desktop API",
-              `token[password]=${tok}`,
-              `base_url[text]=${BASE_URL}`,
-              `mcp_url[text]=${BASE_URL}/v0/mcp`,
-            ],
-            opOpts
-          );
-        }
+        onepasswordAction = upsertConcealedField({
+          opBin: OP_BIN,
+          vault: OP_VAULT,
+          title: "Beeper Desktop API",
+          field: "token",
+          value: tok,
+          extraText: { base_url: BASE_URL, mcp_url: `${BASE_URL}/v0/mcp` },
+          env: opBotEnv(),
+          timeout: 15000,
+        });
       } catch (opErr) {
         const rawErr = (opErr?.stderr && String(opErr.stderr).trim()) || opErr?.message || "1Password CLI failed";
-        throw new Error(
-          `Failed to save Beeper Desktop API token to 1Password (${itemExists ? "item edit" : "item create"}): ${redactSecret(rawErr, tok).slice(0, 400)}`
-        );
+        throw new Error(`Failed to save Beeper Desktop API token to 1Password: ${redactSecret(rawErr, tok).slice(0, 400)}`);
       }
       cachedOpToken = tok;
       return {
         configured: true,
         vaultRef: OP_BEEPER_REF,
-        onepasswordAction: itemExists ? "updated" : "created",
+        onepasswordAction,
         verifiedAccountCount: Array.isArray(accounts) ? accounts.length : 1,
       };
     }

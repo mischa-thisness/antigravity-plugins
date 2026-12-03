@@ -9,6 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { upsertConcealedField } from "./op_item.mjs";
+
 const IS_WIN = process.platform === "win32";
 const SUPPORTED = new Set(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"]);
 const SESSION_URL = (process.env.FASTMAIL_SESSION_URL || "https://api.fastmail.com/jmap/session").trim();
@@ -388,50 +390,22 @@ async function handleTool(name, args) {
     // Verify live JMAP session FIRST before writing anything to 1Password
     const verifiedSession = await fetchJmapSession(tok);
 
-    const opOpts = {
-      encoding: "utf8",
-      env: opBotEnv(),
-      timeout: OP_TIMEOUT_MS,
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    };
-    let itemExists = false;
+    // The token goes to `op` on stdin (item JSON), never on its command line.
+    let onepasswordAction;
     try {
-      execFileSync(OP_BIN, ["item", "get", "Fastmail", "--vault", OP_VAULT, "--format", "json"], opOpts);
-      itemExists = true;
-    } catch {
-      itemExists = false;
-    }
-    try {
-      if (itemExists) {
-        execFileSync(
-          OP_BIN,
-          ["item", "edit", "Fastmail", "--vault", OP_VAULT, `jmap_token[password]=${tok}`],
-          opOpts
-        );
-      } else {
-        execFileSync(
-          OP_BIN,
-          [
-            "item",
-            "create",
-            "--vault",
-            OP_VAULT,
-            "--category",
-            "API Credential",
-            "--title",
-            "Fastmail",
-            `jmap_token[password]=${tok}`,
-            `username[text]=${verifiedSession.username || ""}`,
-          ],
-          opOpts
-        );
-      }
+      onepasswordAction = upsertConcealedField({
+        opBin: OP_BIN,
+        vault: OP_VAULT,
+        title: "Fastmail",
+        field: "jmap_token",
+        value: tok,
+        extraText: { username: verifiedSession.username || "" },
+        env: opBotEnv(),
+        timeout: OP_TIMEOUT_MS,
+      });
     } catch (opErr) {
       const rawErr = (opErr?.stderr && String(opErr.stderr).trim()) || opErr?.message || "1Password CLI error";
-      throw new Error(
-        `Failed to store Fastmail token in 1Password (${itemExists ? "item edit" : "item create"}): ${redactSecret(rawErr, tok).slice(0, 400)}`
-      );
+      throw new Error(`Failed to store Fastmail token in 1Password: ${redactSecret(rawErr, tok).slice(0, 400)}`);
     }
 
     // Update in-memory token/session override so stale FASTMAIL_API_TOKEN env var does not mask the new token
@@ -445,7 +419,7 @@ async function handleTool(name, args) {
           text: JSON.stringify(
             {
               configured: true,
-              onepasswordAction: itemExists ? "updated" : "created",
+              onepasswordAction,
               vaultRef: OP_FASTMAIL_REF,
               username: verifiedSession.username,
               accountId: verifiedSession.accountId,
