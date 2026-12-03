@@ -79,6 +79,8 @@ MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MiB
 MAX_DB_EVENTS = 2000
 MAX_LIVE_OUTPUT_CHARS = 32768
 
+DEFAULT_NOTIFY_MODE = "interactive"
+
 SILENT_ALLOWED_PATHS = {
     "/healthz",
     "/v1/status",
@@ -355,12 +357,13 @@ def _redact(text: str | None) -> str:
 
 
 def _load_settings() -> dict:
-    default = {"notify_mode": "off"}  # off | interactive | all
+    # off | interactive | all. Remote exec/agent runs alert by default; an explicit "off" is kept.
+    default = {"notify_mode": DEFAULT_NOTIFY_MODE}
     if SETTINGS_FILE.exists():
         try:
             data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                mode = str(data.get("notify_mode", "off")).lower()
+                mode = str(data.get("notify_mode", DEFAULT_NOTIFY_MODE)).lower()
                 if mode in ("off", "interactive", "all"):
                     default["notify_mode"] = mode
         except Exception:
@@ -643,24 +646,36 @@ def _log_rich(line: str) -> None:
 
 def _extract_caller(headers, client_addr: str, request_path: str = "") -> dict:
     ip_map = _ip_to_peer_map()
-    xff = (headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    src_ip = xff or client_addr or ""
+    raw_xff = (headers.get("X-Forwarded-For") or "").strip()
+    # Only a loopback connection can come through `tailscale serve`, which appends the real remote
+    # address as the LAST X-Forwarded-For hop. Earlier hops are client-supplied and never trusted; a
+    # non-loopback client's forwarding headers are ignored entirely.
+    via_serve = _is_loopback_host(client_addr) and bool(raw_xff)
+    src_ip = _remote_addr(client_addr, headers) or ""
     header_from = (headers.get("X-Mesh-From") or "").strip()
     header_client = (headers.get("X-Mesh-Client") or "").strip()
     header_reason = (headers.get("X-Mesh-Reason") or "").strip()
     raw_silent = (headers.get("X-Mesh-Silent") or "").strip().lower() in ("1", "true", "yes")
     silent = raw_silent and (request_path in SILENT_ALLOWED_PATHS)
-    ts_login = (headers.get("Tailscale-User-Login") or "").strip()
+    raw_login = (headers.get("Tailscale-User-Login") or "").strip()
+    # tailscale serve sets Tailscale-User-Login itself; from any other connection it is just a claim.
+    ts_login = raw_login if via_serve else ""
     ua = (headers.get("User-Agent") or "").strip()
 
     # Prefer verified network / Tailscale identity over client-supplied X-Mesh-From
     verified_peer = ""
     if src_ip in ip_map:
         verified_peer = ip_map[src_ip]
-    elif src_ip in ("127.0.0.1", "::1") and not xff:
+    elif _is_loopback_host(client_addr) and not via_serve:
         verified_peer = _self_peer_name()
     elif ts_login:
         verified_peer = f"tailnet:{ts_login}"
+
+    untrusted: dict = {}
+    if raw_xff and (not via_serve or "," in raw_xff):
+        untrusted["x_forwarded_for"] = raw_xff[:200]
+    if raw_login and not ts_login:
+        untrusted["tailscale_user_login"] = raw_login[:120]
 
     claimed_from = ""
     if verified_peer:
@@ -668,7 +683,9 @@ def _extract_caller(headers, client_addr: str, request_path: str = "") -> dict:
         if header_from and header_from.lower() != verified_peer.lower():
             claimed_from = header_from[:120]
     elif header_from:
-        source_peer = header_from[:120]
+        # An unverified claim is labelled as such so it can never pass for a real peer or for self.
+        source_peer = f"unverified:{header_from[:120]}"
+        claimed_from = header_from[:120]
     elif src_ip:
         source_peer = src_ip
     else:
@@ -691,6 +708,7 @@ def _extract_caller(headers, client_addr: str, request_path: str = "") -> dict:
     return {
         "source_peer": source_peer,
         "claimed_from": claimed_from,
+        "untrusted_headers": untrusted,
         "source_ip": src_ip,
         "client": header_client,
         "reason": header_reason[:200],
@@ -758,7 +776,7 @@ def _run_and_reap(argv: list[str], *, timeout: float = 10.0, **extra_kwargs) -> 
 def _maybe_notify_hud(ev: dict) -> None:
     global LAST_HUD_TS
     settings = _load_settings()
-    mode = settings.get("notify_mode", "off")
+    mode = settings.get("notify_mode", DEFAULT_NOTIFY_MODE)
     if mode == "off":
         return
     if ev.get("source_peer") == _self_peer_name():
@@ -1748,7 +1766,7 @@ def handle_status() -> dict:
         "pid": os.getpid(),
         "uptime_seconds": round(time.time() - START_TIME, 1),
         "active_job_count": active_cnt,
-        "notify_mode": _load_settings().get("notify_mode", "off"),
+        "notify_mode": _load_settings().get("notify_mode", DEFAULT_NOTIFY_MODE),
         "agy_bin": agy_bin,
         "agy_version": agy_ver,
         "runtimes": {
@@ -1773,6 +1791,8 @@ def _begin_job(caller: dict, kind: str, summary: str, detail: dict, classify_blo
     det = dict(detail)
     if caller.get("claimed_from"):
         det["claimed_from"] = caller["claimed_from"]
+    if caller.get("untrusted_headers"):
+        det["untrusted_headers"] = caller["untrusted_headers"]
     ev = {
         "id": job_id,
         "kind": kind,
@@ -1922,6 +1942,8 @@ def _record_instant_event(
     det = dict(detail)
     if caller.get("claimed_from"):
         det["claimed_from"] = caller["claimed_from"]
+    if caller.get("untrusted_headers"):
+        det["untrusted_headers"] = caller["untrusted_headers"]
     ev = {
         "id": job_id,
         "started_at": now,

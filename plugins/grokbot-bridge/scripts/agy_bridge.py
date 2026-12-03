@@ -425,7 +425,7 @@ def recent_mesh_grokbot_events(limit: int = 30) -> List[Dict[str, Any]]:
             SELECT seq, id, started_at, finished_at, duration_ms, kind, category, source_peer, client,
                    status, returncode, summary, stdout_preview, stderr_preview
             FROM events
-            WHERE source_peer LIKE 'grokbot%' OR client IN ('agy-bridge', 'grokbot-mcp')
+            WHERE source_peer LIKE 'grokbot%' OR source_peer LIKE 'unverified:grokbot%' OR client IN ('agy-bridge', 'grokbot-mcp')
             ORDER BY seq DESC LIMIT ?
             """,
             (max(1, min(int(limit), 100)),),
