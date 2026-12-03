@@ -3,11 +3,49 @@
 //   UPSTREAM_URL          = "https://your-host.your-tailnet.ts.net"
 //   FALLBACK_UPSTREAM_URL = "https://your-backup-host.your-tailnet.ts.net"  (optional 24/7 backup)
 //   HEALTH_TIMEOUT_MS     = "2500"                                         (optional probe timeout)
+//   ALLOW_PREFER_HEADER   = "1"   (optional: honour `x-bridge-prefer: fallback` for failover testing; off by default)
+//
+// Only the antigravity-mcp endpoints below are relayed, always to the configured upstream origin, so the
+// Worker cannot be used as an open proxy. Put Cloudflare Access (or another identity check) in front of it.
 
 const GATEWAY_FAIL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
 const HEALTH_CACHE_TTL_MS = 5000;
 
+const ALLOWED_PATHS = new Set(["/mcp", "/sse", "/messages", "/health", "/healthz"]);
+const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "DELETE", "OPTIONS"]);
+
 let primaryHealthCache = { ts: 0, healthy: true };
+
+function jsonResponse(status, obj, extraHeaders = {}) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json", ...extraHeaders },
+  });
+}
+
+// Reject anything that is not one of the relayed endpoints (this also rejects scheme-relative "//host" paths).
+export function requestError(method, pathname) {
+  if (!ALLOWED_METHODS.has(method)) {
+    return { status: 405, error: "Method not allowed" };
+  }
+  if (!ALLOWED_PATHS.has(pathname)) {
+    return { status: 404, error: "Not found" };
+  }
+  return null;
+}
+
+// Copy only path and query onto the configured upstream, and refuse any result on another origin.
+export function buildUpstreamUrl(baseUrl, srcUrl) {
+  const base = new URL(baseUrl);
+  const upstream = new URL(base.toString());
+  upstream.pathname = srcUrl.pathname;
+  upstream.search = srcUrl.search;
+  upstream.hash = "";
+  if (upstream.origin !== base.origin) {
+    throw new Error("upstream origin mismatch");
+  }
+  return upstream;
+}
 
 async function probeHealth(baseUrl, timeoutMs) {
   const controller = new AbortController();
@@ -40,7 +78,7 @@ function withBridgeHeaders(resp, upstreamLabel, failoverUsed) {
 }
 
 async function forwardTo(baseUrl, srcUrl, method, srcHeaders, bodyBuf, timeoutMs) {
-  const upstream = new URL(srcUrl.pathname + srcUrl.search, baseUrl);
+  const upstream = buildUpstreamUrl(baseUrl, srcUrl);
   const headers = new Headers(srcHeaders);
   headers.delete("host");
   const init = {
@@ -76,11 +114,16 @@ export default {
     }
 
     const srcUrl = new URL(request.url);
+    const reqErr = requestError(request.method, srcUrl.pathname);
+    if (reqErr) {
+      return jsonResponse(reqErr.status, { ok: false, error: reqErr.error });
+    }
     const healthTimeoutMs = Math.max(800, Number(env.HEALTH_TIMEOUT_MS || 2500) || 2500);
     const method = request.method;
     const bodyBuf = method !== "GET" && method !== "HEAD" ? await request.arrayBuffer() : undefined;
 
-    const prefer = (request.headers.get("x-bridge-prefer") || "").trim().toLowerCase();
+    const preferAllowed = String(env.ALLOW_PREFER_HEADER || "").trim() === "1";
+    const prefer = preferAllowed ? (request.headers.get("x-bridge-prefer") || "").trim().toLowerCase() : "";
     const hasFallback = Boolean(fallbackBase && fallbackBase !== primaryBase);
 
     // Optional explicit fallback header for deterministic health/failover testing
