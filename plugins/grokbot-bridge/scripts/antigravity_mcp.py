@@ -859,6 +859,9 @@ def make_handler(expected_token: str, read_token: str = ""):
                         break
                     size_str = line.split(b";", 1)[0].strip()
                     size = int(size_str, 16)
+                    if size < 0:
+                        # A negative size would lower the running total and make read() consume to EOF.
+                        raise ValueError("Invalid chunk size")
                     if size == 0:
                         while True:
                             trailer = self.rfile.readline(1024)

@@ -535,6 +535,19 @@ class HttpHardeningTests(_IsolatedBridge):
             _time.sleep(0.1)
         self.assertEqual(status, 200)
 
+    def test_negative_chunk_size_is_refused(self) -> None:
+        import socket
+
+        base = self._serve()
+        port = int(base.rsplit(":", 1)[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            sock.sendall(
+                b"POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer agent-" + b"t" * 40
+                + b"\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n-1\r\n"
+            )
+            # Without the check, read(-1) waits for EOF that never comes; with it the server answers at once.
+            self.assertTrue(sock.recv(1024).startswith(b"HTTP/1.1 400"))
+
 
 class SessionAndParsingTests(_IsolatedBridge):
     """Bounded session state, guarded parsing and no long-lived GET /mcp stream."""
