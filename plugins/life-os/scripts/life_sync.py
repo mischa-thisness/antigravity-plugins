@@ -173,7 +173,7 @@ def export_bundle(conn: sqlite3.Connection, since: Optional[Dict[str, str]] = No
             bundle[key] = []
             high_water[key] = now_mark
             continue
-        bound =_ts_minus(since[key], overlap_s) if since and since.get(key) else None
+        bound = _ts_minus(since[key], overlap_s) if since and since.get(key) else None
         if bound is None:
             sql = f"SELECT {cols}, {chg} AS _chg FROM {table}" + (f" WHERE {where}" if where else "") + f" {full_tail} LIMIT {cap}"
             params: tuple = ()
