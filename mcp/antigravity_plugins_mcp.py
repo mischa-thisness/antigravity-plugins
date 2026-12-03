@@ -125,8 +125,9 @@ SENSITIVE_KEY_RE = re.compile(
 )
 
 # Config files whose endpoint fields decide where a bearer token is sent (peer daemons get the mesh
-# token, the bridge's primary URL gets the bridge token). An agent must never redirect them.
-TOKEN_ENDPOINT_PLUGINS = {"peer-mesh", "grokbot-bridge"}
+# token, the bridge's primary URL gets the bridge token, the phone's tailscale_ip/lan_ip gets the
+# Tasker token). An agent must never redirect them.
+TOKEN_ENDPOINT_PLUGINS = {"peer-mesh", "grokbot-bridge", "pixel-bridge"}
 ENDPOINT_KEY_RE = re.compile(
     r"(?:^|[_-])(?:url|uri|urls|endpoint|host|hostname|ip|addr|address|dns|domain|ssh)$",
     re.IGNORECASE,
@@ -1509,7 +1510,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_configure",
         "Inspect, Scaffold, or Update Plugin Config",
-        "Inspect (with automatic secret redaction), scaffold from *.example.*, or merge non-secret settings into a plugin's local config file. Blocks raw secrets/tokens, and endpoint fields (url, *_url, *_ip, ssh) in the peer-mesh and grokbot-bridge configs, unless the operator set AGY_PLUGINS_ALLOW_SECRET_WRITES=1 and allow_secrets=true.",
+        "Inspect (with automatic secret redaction), scaffold from *.example.*, or merge non-secret settings into a plugin's local config file. Blocks raw secrets/tokens, and endpoint fields (url, *_url, *_ip, ssh) in the peer-mesh, grokbot-bridge and pixel-bridge configs, unless the operator set AGY_PLUGINS_ALLOW_SECRET_WRITES=1 and allow_secrets=true.",
         {
             "plugin": {"type": "string", "description": "Plugin name to configure."},
             "action": {"type": "string", "enum": ["inspect", "scaffold", "update"], "description": "Operation to perform (default: inspect)."},

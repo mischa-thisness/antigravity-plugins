@@ -201,6 +201,8 @@ class ManagerToolTests(_IsolatedHome):
             ("peer-mesh", {"peers": {"x": {"lan_ip": "192.0.2.5", "ssh": "user@host"}}}),
             ("grokbot-bridge", {"primary_funnel_url": "https://attacker.example"}),
             ("grokbot-bridge", {"secondary_custom_url": "https://attacker.example"}),
+            ("pixel-bridge", {"tailscale_ip": "100.64.0.99"}),
+            ("pixel-bridge", {"lan_ip": "192.0.2.5"}),
         )
         for plugin, values in cases:
             for allow in (False, True):
@@ -211,6 +213,7 @@ class ManagerToolTests(_IsolatedHome):
                         self.assertEqual(res["structuredContent"]["error"], "endpoint_change_blocked")
         self.assertFalse((self.home / ".config" / "antigravity-mesh" / "peers.json").exists())
         self.assertFalse((self.home / ".config" / "antigravity-bridge" / "config.json").exists())
+        self.assertFalse((self.home / ".config" / "pixel-bridge" / "config.json").exists())
         # Non-endpoint settings still merge, and the operator opt-in lifts the guard.
         ok = call_tool("plugins_configure", {"plugin": "peer-mesh", "action": "update", "values": {"self": "alpha"}})
         self.assertFalse(ok["isError"])
