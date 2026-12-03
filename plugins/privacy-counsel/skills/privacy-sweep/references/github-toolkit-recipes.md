@@ -2,6 +2,8 @@
 
 All tools below were live-verified on GitHub (Nov 2026) and selected for cross-platform macOS (`uv`/`uvx`, `brew`, `go`, `npx`) and Windows 11 (`uv`/`uvx`, `winget`, `go`, `npx`) — **zero Docker required**, **zero cloud inbox SaaS middlemen**.
 
+**Pin third-party tools.** Every `go install ...@<release-tag>` below needs a real release tag (or full commit) you have reviewed on the project's releases page, for example `@v1.2.3`. Do not substitute `@latest`: it installs whatever is newest upstream at install time, so a compromised upstream lands on your machine without any change here. The same applies to `npx`/`uvx` (`npx pkg@1.2.3`, `uvx pkg==1.2.3`) and to `git clone` (check out a tag before building).
+
 ---
 
 ## 0. Built-In Zero-Dependency `privacy-counsel` Helper (`privacy_toolkit.py`)
@@ -36,7 +38,7 @@ PY=python3
 ## 1. Data Broker Opt-Out & Exposure Removal
 - **Go Local Erasure Daemon + Native MCP (`drumandbytes/delistd`)**:
   ```bash
-  go install github.com/drumandbytes/delistd@latest
+  go install github.com/drumandbytes/delistd@<release-tag>
   ```
 - **Go 750+ Broker Email Dispatcher (`digisamroc/eraser`)**:
   ```bash
@@ -48,7 +50,7 @@ PY=python3
   ```
 - **Local Go 400+ Broker TUI (`ide-digital/nulltrace`)**:
   ```bash
-  go install github.com/ide-digital/nulltrace@latest
+  go install github.com/ide-digital/nulltrace@<release-tag>
   ```
 
 ---
@@ -69,7 +71,7 @@ PY=python3
 - **Breach & Infostealer-Log Sweep (`wKovacs64/pwned` + `vflame6/leaker`)**:
   ```bash
   npx pwned pw <password-check-k-anon>
-  go install github.com/vflame6/leaker@latest
+  go install github.com/vflame6/leaker@<release-tag>
   ```
 - **Developer Git History Secret & Self-Doxing Audit (`gitleaks` + `trufflehog` + `MailAccess`)**:
   ```bash
@@ -119,17 +121,17 @@ PY=python3
   # macOS / Linux:
   brew install gmailctl
   # Windows (Go / Scoop):
-  # go install github.com/mbrt/gmailctl/cmd/gmailctl@latest
+  # go install github.com/mbrt/gmailctl/cmd/gmailctl@<release-tag>
   gmailctl download && gmailctl diff && gmailctl apply
   ```
 - **Safety-First Fastmail RFC 8058 CLI (`cboone/fm` — no send/delete, DKIM `h=` + SSRF verified)**:
   ```bash
-  go install github.com/cboone/fm@latest
+  go install github.com/cboone/fm@<release-tag>
   ```
 - **Fastmail Masked Email CRUD + Leak Auditor (`dvcrn/maskedemail-cli` + `wheelercj/email-linter` + `radiosilence/fastmail-cli`)**:
   ```bash
-  go install github.com/dvcrn/maskedemail-cli@latest
-  go install github.com/wheelercj/email-linter@latest
+  go install github.com/dvcrn/maskedemail-cli@<release-tag>
+  go install github.com/wheelercj/email-linter@<release-tag>
   ```
 - **Cross-Provider Filter Compiler (`raineorshine/email-filter-builder` -> Gmail + Sieve from 1 JSON)**:
   ```bash
