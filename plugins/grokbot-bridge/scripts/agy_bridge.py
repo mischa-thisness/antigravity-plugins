@@ -159,6 +159,20 @@ def agent_over_funnel_allowed() -> bool:
     return load_bridge_config().get("allow_agent_over_funnel") is True
 
 
+def cors_allowed_origins() -> frozenset:
+    """Browser origins allowed to call the HTTP transport (none by default; "*" is never honoured)."""
+    env_val = os.environ.get("ANTIGRAVITY_BRIDGE_CORS_ORIGINS", "").strip()
+    if env_val:
+        raw: Any = env_val.split(",")
+    else:
+        raw = load_bridge_config().get("cors_allowed_origins") or []
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, (list, tuple)):
+        return frozenset()
+    return frozenset(o for o in (str(x).strip().rstrip("/") for x in raw) if o and o != "*")
+
+
 def agent_rate_limit_per_hour() -> int:
     """Max agent launches per hour accepted from MCP clients (0 disables the limit)."""
     try:

@@ -2926,13 +2926,46 @@ def handle_cancel_job(body: dict) -> dict:
     return {"ok": True, "id": job_id, "pid": pid, "cancelled": True}
 
 
+# A slow or idle client must not pin a handler thread, and the number of open connections is
+# capped so a flood of half-open requests cannot exhaust threads and sockets.
+HTTP_SOCKET_TIMEOUT_S = 60.0  # per socket read/write; SSE keepalives go out every 15 s
+MAX_HTTP_CONNECTIONS = 64
+
+
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def __init__(self, server_address, handler_class, max_connections: int = MAX_HTTP_CONNECTIONS) -> None:
+        super().__init__(server_address, handler_class)
+        self.max_connections = max(1, int(max_connections))
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.settimeout(2.0)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nRetry-After: 5\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
 
 class PeerMeshHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = HTTP_SOCKET_TIMEOUT_S
 
     def log_message(self, fmt: str, *args) -> None:
         # Suppress default noisy access logs for polling endpoints; rich structured logs handle real work

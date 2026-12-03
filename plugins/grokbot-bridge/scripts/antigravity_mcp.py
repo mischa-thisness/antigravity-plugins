@@ -50,6 +50,12 @@ SSE_SESSIONS: Dict[str, queue.Queue] = {}
 STREAM_SESSIONS_LOCK = threading.Lock()
 STREAM_SESSIONS: Dict[str, float] = {}
 
+# HTTP hardening. The daemon may sit behind tailscale serve or a public proxy, so a slow or idle
+# client must not hold a worker thread forever, and the number of open connections is capped.
+MIN_TOKEN_LEN = 32  # bytes; generated tokens are about 50
+HTTP_SOCKET_TIMEOUT_S = 30.0  # per socket read/write; SSE keepalives are sent every 20 s
+MAX_HTTP_CONNECTIONS = 64
+
 
 SCOPE_AGENT = "agent"
 SCOPE_READ = "read"
@@ -93,16 +99,42 @@ def tools_for_scope(scope: str) -> List[Dict[str, Any]]:
     return [t for t in TOOLS if t["name"] in READ_TOOLS]
 
 
+def _env_token(var: str) -> str:
+    """Token from the environment, refusing values too short to resist guessing."""
+    tok = os.environ.get(var, "").strip()
+    if tok and len(tok.encode("utf-8")) < MIN_TOKEN_LEN:
+        raise SystemExit(
+            f"[{SERVER_NAME}] {var} is shorter than {MIN_TOKEN_LEN} bytes. Set a random value "
+            "(for example `python3 -c \"import secrets; print(secrets.token_urlsafe(32))\"`) "
+            "or unset it to use the generated token file."
+        )
+    return tok
+
+
+def _file_token(path: Path) -> str:
+    """Existing token file value, or "" when missing or too short (the caller then writes a new one)."""
+    if not path.exists():
+        return ""
+    tok = path.read_text(encoding="utf-8").strip()
+    if len(tok.encode("utf-8")) >= MIN_TOKEN_LEN:
+        return tok
+    if tok:
+        sys.stderr.write(
+            f"[{SERVER_NAME}] WARNING: {path.name} held a token shorter than {MIN_TOKEN_LEN} bytes; "
+            "a new one was generated. Update your MCP clients.\n"
+        )
+    return ""
+
+
 def ensure_read_token() -> str:
     """Read-only scope token for the HTTP transport (generated next to the agent token on first run)."""
-    env_tok = os.environ.get("ANTIGRAVITY_BRIDGE_READ_TOKEN", "").strip()
+    env_tok = _env_token("ANTIGRAVITY_BRIDGE_READ_TOKEN")
     if env_tok:
         return env_tok
     agy_bridge.BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
-    if agy_bridge.READ_TOKEN_FILE.exists():
-        tok = agy_bridge.READ_TOKEN_FILE.read_text(encoding="utf-8").strip()
-        if len(tok) >= 24:
-            return tok
+    tok = _file_token(agy_bridge.READ_TOKEN_FILE)
+    if tok:
+        return tok
     tok = "agy_mcp_" + "ro_" + secrets.token_urlsafe(32)
     agy_bridge.READ_TOKEN_FILE.write_text(tok + "\n", encoding="utf-8")
     if os.name != "nt":
@@ -111,14 +143,13 @@ def ensure_read_token() -> str:
 
 
 def ensure_token() -> str:
-    env_tok = os.environ.get("ANTIGRAVITY_BRIDGE_TOKEN", "").strip()
+    env_tok = _env_token("ANTIGRAVITY_BRIDGE_TOKEN")
     if env_tok:
         return env_tok
     agy_bridge.BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
-    if agy_bridge.TOKEN_FILE.exists():
-        tok = agy_bridge.TOKEN_FILE.read_text(encoding="utf-8").strip()
-        if len(tok) >= 24:
-            return tok
+    tok = _file_token(agy_bridge.TOKEN_FILE)
+    if tok:
+        return tok
     tok = "agy_mcp_" + secrets.token_urlsafe(32)
     agy_bridge.TOKEN_FILE.write_text(tok + "\n", encoding="utf-8")
     if os.name != "nt":
@@ -673,9 +704,44 @@ def run_stdio() -> int:
 # Streamable HTTP (/mcp) + Legacy SSE (/sse, /messages) Transport
 # ---------------------------------------------------------------------------
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with a cap on concurrent connections; extra connections get a bare 503."""
+
+    daemon_threads = True
+
+    def __init__(self, server_address: Any, handler_class: Any, max_connections: int = MAX_HTTP_CONNECTIONS) -> None:
+        super().__init__(server_address, handler_class)
+        self.max_connections = max(1, int(max_connections))
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.settimeout(2.0)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nRetry-After: 5\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def make_handler(expected_token: str, read_token: str = ""):
     class MCPHTTPHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # Applied to the socket in setup(): a client that stalls mid-request or idles on a
+        # keep-alive connection is dropped instead of pinning a thread.
+        timeout = HTTP_SOCKET_TIMEOUT_S
 
         def log_message(self, fmt: str, *args: Any) -> None:
             ts = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -683,7 +749,13 @@ def make_handler(expected_token: str, read_token: str = ""):
             sys.stderr.flush()
 
         def _cors_headers(self) -> None:
-            self.send_header("Access-Control-Allow-Origin", "*")
+            # Header-authenticated API: no CORS unless the request comes from an origin the user
+            # listed in cors_allowed_origins (config.json) or ANTIGRAVITY_BRIDGE_CORS_ORIGINS.
+            origin = self.headers.get("Origin", "").strip()
+            if not origin or origin not in agy_bridge.cors_allowed_origins():
+                return
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Authorization, X-API-Key, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version")
             self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
@@ -783,7 +855,8 @@ def make_handler(expected_token: str, read_token: str = ""):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             if parsed.path in ("/health", "/healthz"):
-                self._send_json(200, {"ok": True, "service": SERVER_NAME, "version": SERVER_VERSION, "host": agy_bridge.self_host()})
+                # Unauthenticated liveness only: no host name or other machine details.
+                self._send_json(200, {"ok": True, "service": SERVER_NAME, "version": SERVER_VERSION})
                 return
             scope = self._check_auth()
             if not scope:
@@ -940,7 +1013,7 @@ def run_http(host: str, port: int) -> int:
             f"[{SERVER_NAME}] WARNING: binding to {host} exposes agent tools beyond loopback. "
             "Prefer 127.0.0.1 behind `tailscale serve` or an identity-aware proxy.\n"
         )
-    server = ThreadingHTTPServer((host, port), make_handler(token, read_token))
+    server = BoundedThreadingHTTPServer((host, port), make_handler(token, read_token))
     sys.stderr.write(f"[{SERVER_NAME} v{SERVER_VERSION}] Listening on http://{host}:{port}/mcp (and /sse, /health)\n")
     sys.stderr.write(
         f"[{SERVER_NAME}] Scopes: agent token = {agy_bridge.TOKEN_FILE.name}, read-only token = {agy_bridge.READ_TOKEN_FILE.name} "

@@ -373,7 +373,7 @@ class HttpScopeTests(_IsolatedBridge):
         super().setUp()
         self.agent_tok = "agent-" + "t" * 40
         self.read_tok = "read-" + "t" * 40
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), antigravity_mcp.make_handler(self.agent_tok, self.read_tok))
+        self.server = antigravity_mcp.BoundedThreadingHTTPServer(("127.0.0.1", 0), antigravity_mcp.make_handler(self.agent_tok, self.read_tok))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
@@ -436,6 +436,104 @@ class HttpScopeTests(_IsolatedBridge):
         self.assertGreaterEqual(len(r), 40)
         self.assertEqual(r, antigravity_mcp.ensure_read_token())
         self.assertTrue(agy_bridge.READ_TOKEN_FILE.exists())
+
+
+class HttpHardeningTests(_IsolatedBridge):
+    """Health metadata, CORS, token length, socket timeout and connection cap of the HTTP transport."""
+
+    def _serve(self, max_connections: int = antigravity_mcp.MAX_HTTP_CONNECTIONS) -> str:
+        server = antigravity_mcp.BoundedThreadingHTTPServer(
+            ("127.0.0.1", 0), antigravity_mcp.make_handler("agent-" + "t" * 40, "read-" + "t" * 40), max_connections=max_connections
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def _stop() -> None:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.addCleanup(_stop)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    def _get(self, url: str, headers: Optional[Dict[str, str]] = None):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(url, headers=headers or {})
+        try:
+            with opener.open(req, timeout=10) as resp:
+                return resp.status, resp.headers, json.loads(resp.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, json.loads(e.read().decode("utf-8") or "{}")
+
+    def test_health_does_not_reveal_host(self) -> None:
+        status, _hdrs, body = self._get(self._serve() + "/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(body), {"ok", "service", "version"})
+
+    def test_cors_is_off_unless_origin_is_listed(self) -> None:
+        base = self._serve()
+        auth = {"Authorization": "Bearer agent-" + "t" * 40, "Origin": "https://app.example"}
+        _s, hdrs, _b = self._get(base + "/health", {"Origin": "https://evil.example"})
+        self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"))
+        self.write_config({"cors_allowed_origins": ["*"]})
+        _s, hdrs, _b = self._get(base + "/health", {"Origin": "https://evil.example"})
+        self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"))
+        self.write_config({"cors_allowed_origins": ["https://app.example/"]})
+        _s, hdrs, _b = self._get(base + "/v1/snapshot?event_limit=1&job_limit=1", auth)
+        self.assertEqual(hdrs.get("Access-Control-Allow-Origin"), "https://app.example")
+        _s, hdrs, _b = self._get(base + "/health", {"Origin": "https://evil.example"})
+        self.assertIsNone(hdrs.get("Access-Control-Allow-Origin"))
+
+    def test_short_tokens_are_refused_or_replaced(self) -> None:
+        os.environ["ANTIGRAVITY_BRIDGE_TOKEN"] = "short-" + "x" * 10
+        with self.assertRaises(SystemExit):
+            antigravity_mcp.ensure_token()
+        os.environ["ANTIGRAVITY_BRIDGE_READ_TOKEN"] = "short-" + "x" * 10
+        with self.assertRaises(SystemExit):
+            antigravity_mcp.ensure_read_token()
+        os.environ.pop("ANTIGRAVITY_BRIDGE_TOKEN")
+        os.environ.pop("ANTIGRAVITY_BRIDGE_READ_TOKEN")
+        agy_bridge.TOKEN_FILE.write_text("x" * 28 + "\n", encoding="utf-8")
+        tok = antigravity_mcp.ensure_token()
+        self.assertGreaterEqual(len(tok), antigravity_mcp.MIN_TOKEN_LEN)
+        self.assertNotEqual(tok, "x" * 28)
+        self.assertEqual(antigravity_mcp.ensure_token(), tok)
+
+    def test_idle_connection_is_closed_after_the_socket_timeout(self) -> None:
+        import socket
+        import time as _time
+
+        with mock.patch.object(antigravity_mcp, "HTTP_SOCKET_TIMEOUT_S", 0.5):
+            base = self._serve()
+        port = int(base.rsplit(":", 1)[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            t0 = _time.time()
+            sock.sendall(b"GET /health HTTP/1.1\r\n")  # never finishes the request
+            self.assertEqual(sock.recv(1024), b"")
+            self.assertLess(_time.time() - t0, 8)
+
+    def test_connections_beyond_the_cap_get_503(self) -> None:
+        import socket
+
+        base = self._serve(max_connections=1)
+        port = int(base.rsplit(":", 1)[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as hold:
+            hold.sendall(b"GET /health HTTP/1.1\r\n")  # occupies the only slot
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as extra:
+                self.assertTrue(extra.recv(1024).startswith(b"HTTP/1.1 503"))
+        # The slot is released when the held connection ends.
+        import time as _time
+
+        status = 0
+        for _ in range(50):
+            try:
+                status = self._get(base + "/health")[0]
+            except OSError:
+                status = 0
+            if status == 200:
+                break
+            _time.sleep(0.1)
+        self.assertEqual(status, 200)
 
 
 class PrimarySnapshotTargetTests(_IsolatedBridge):

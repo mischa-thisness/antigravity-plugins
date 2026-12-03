@@ -11,6 +11,7 @@ All notable changes to `grokbot-bridge` will be documented in this file.
 - **Local approval for remote agent runs.** Over HTTP, `agy_ask` / `agy_run_skill` / `agy_deep_research` are parked as `pending_approval` until `agy-bridge approve <job_id>` (`agy-bridge pending`, `agy-bridge deny`). Disable with `"remote_agent_approval": "off"`.
 - **Rate limit** on agent launches (`agent_rate_limit_per_hour`, default 20).
 - **`cortex_store` via the bridge** can no longer pin memories, caps importance at 3 and tags entries `origin:grokbot-bridge`.
+- **HTTP daemon hardening.** `antigravity-mcp` (and the Peer Mesh daemon) now time out stalled sockets and cap concurrent connections at 64 (extra connections get `503`). `/health` no longer returns the host name. CORS is off unless an origin is listed in `cors_allowed_origins`. Environment tokens shorter than 32 bytes stop the server at startup; token files shorter than 32 bytes are regenerated. **Upgrade:** if you set `ANTIGRAVITY_BRIDGE_TOKEN` / `ANTIGRAVITY_BRIDGE_READ_TOKEN` by hand, make sure each is at least 32 bytes; if a browser page calls the server, add its origin to `cors_allowed_origins`.
 - `SECURITY.md` now states plainly that the agent tools amount to remote command execution for whoever holds the agent token.
 
 ### Performance

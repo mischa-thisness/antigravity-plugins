@@ -282,6 +282,30 @@ class DaemonAuthTests(unittest.TestCase):
         self.assertEqual((code, body.get("content")), (200, "hello mesh"))
 
 
+class DaemonConnectionLimitTests(unittest.TestCase):
+    """Idle sockets time out and connections beyond the cap are turned away with 503."""
+
+    def test_handler_has_socket_timeout(self) -> None:
+        self.assertEqual(peer_daemon.PeerMeshHandler.timeout, peer_daemon.HTTP_SOCKET_TIMEOUT_S)
+
+    def test_connections_beyond_the_cap_get_503(self) -> None:
+        import socket
+
+        srv = _QuietServer(("127.0.0.1", 0), peer_daemon.PeerMeshHandler, max_connections=1)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = srv.server_address[1]
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as hold:
+                hold.sendall(b"GET /healthz HTTP/1.1\r\n")  # occupies the only slot
+                with socket.create_connection(("127.0.0.1", port), timeout=10) as extra:
+                    self.assertTrue(extra.recv(1024).startswith(b"HTTP/1.1 503"))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=5)
+
+
 _REAL_FILE_WRITE = peer_daemon.handle_file_write
 _REAL_FILE_READ = peer_daemon.handle_file_read
 

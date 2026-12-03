@@ -17,6 +17,7 @@
   ],
   "remote_agent_approval": "required",
   "allow_agent_over_funnel": false,
+  "cors_allowed_origins": [],
   "agent_rate_limit_per_hour": 20,
   "cli_skip_permissions": false,
   "mcp_token_op_ref": "",
