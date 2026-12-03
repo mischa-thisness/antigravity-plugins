@@ -2,6 +2,9 @@
 """
 Life OS SessionStart Hook (v2.1.0 — Cross-Platform macOS, Windows & Linux, <2s budget).
 Prints a compact P0/deadline snapshot into session context when life_os.db exists.
+
+Output follows the repo's SessionStart contract (docs/HOOKS.md), shared with cortex-memory's boot hook:
+exactly one JSON line, either {"injectSteps": [{"systemMessage": {"systemMessage": "<text>"}}]} or {}.
 """
 from __future__ import annotations
 
@@ -14,13 +17,33 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-import life_mcp as lm
+try:
+    import life_mcp as lm
+except Exception:  # still answer the host with the contract's empty result
+    lm = None
+
+
+def emit(text: str = "") -> None:
+    """Write the SessionStart result: the context to inject, or {} when there is nothing to add."""
+    out = {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
 
 
 def main() -> None:
+    try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdin.read()
+    except Exception:
+        pass
+    if lm is None:
+        emit()
+        return
     data_dir = lm.DEFAULT_DATA_DIR
     db_path = data_dir / "life_os.db"
     if not db_path.exists():
+        emit()
         return
     try:
         conn = lm.init_db(data_dir)
@@ -44,14 +67,15 @@ def main() -> None:
         ).fetchone()[0]
         conn.close()
         if not p0 and not new_sig:
+            emit()
             return
         lines = [f"[Life OS Snapshot · {today_iso}] Open actions: {open_tot} | Untriaged high-signal emails/texts: {new_sig}"]
         for r in p0:
             due = f" (due {r['due_date']})" if r["due_date"] else ""
             lines.append(f"  • {r['title']}{due}")
-        print("\n".join(lines))
+        emit("\n".join(lines))
     except Exception:
-        pass
+        emit()
 
 
 if __name__ == "__main__":

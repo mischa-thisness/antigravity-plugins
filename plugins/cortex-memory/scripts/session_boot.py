@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""SessionStart hook for Cortex Memory: injects bounded SOUL.md, USER.md, Standing Intents, and top memories."""
+"""SessionStart hook for Cortex Memory: injects bounded SOUL.md, USER.md, Standing Intents, and top memories.
+
+Output follows the repo's SessionStart contract (docs/HOOKS.md), shared with life-os's boot hook:
+exactly one JSON line, either {"injectSteps": [{"systemMessage": {"systemMessage": "<text>"}}]} or {}.
+"""
 import json
 import os
 import sqlite3

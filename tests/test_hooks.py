@@ -155,5 +155,86 @@ class HookCorpusTests(unittest.TestCase):
                             self.assertIn(rel, covered)
 
 
+def session_start_scripts() -> Dict[str, Path]:
+    """plugin name -> script for every SessionStart hook shipped in a hooks.json."""
+    out: Dict[str, Path] = {}
+    for hooks_file in sorted(hermetic.PLUGINS_ROOT.glob("*/hooks.json")):
+        data = json.loads(hooks_file.read_text(encoding="utf-8"))
+        for group in data.values():
+            for entry in group.get("SessionStart", []) if isinstance(group, dict) else []:
+                for cmd in [entry.get("command", "")] + [h.get("command", "") for h in entry.get("hooks", [])]:
+                    for script in install.hook_script_paths(cmd):
+                        out[hooks_file.parent.name] = hooks_file.parent / script.replace("${PLUGIN_ROOT}/", "", 1)
+    return out
+
+
+class SessionStartContractTests(unittest.TestCase):
+    """Both boot hooks answer with the one SessionStart contract documented in docs/HOOKS.md."""
+
+    def run_boot(self, script: Path, extra_env: Dict[str, str]) -> Dict[str, Any]:
+        proc = subprocess.run(
+            [sys.executable, str(script)],
+            input=json.dumps({"hookEventName": "SessionStart"}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=60,
+            env=hermetic.subprocess_env(extra_env),
+            cwd=str(hermetic.TEST_HOME),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr[-400:])
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        self.assertEqual(len(lines), 1, f"{script}: expected one JSON line, got {proc.stdout!r}")
+        obj = json.loads(lines[0])
+        self.assert_contract(obj)
+        return obj
+
+    def assert_contract(self, obj: Any) -> None:
+        self.assertIsInstance(obj, dict)
+        if not obj:
+            return
+        self.assertEqual(set(obj), {"injectSteps"})
+        self.assertIsInstance(obj["injectSteps"], list)
+        self.assertTrue(obj["injectSteps"])
+        for step in obj["injectSteps"]:
+            self.assertEqual(set(step), {"systemMessage"})
+            self.assertEqual(set(step["systemMessage"]), {"systemMessage"})
+            self.assertIsInstance(step["systemMessage"]["systemMessage"], str)
+            self.assertTrue(step["systemMessage"]["systemMessage"].strip())
+
+    @staticmethod
+    def text(obj: Dict[str, Any]) -> str:
+        return "\n".join(s["systemMessage"]["systemMessage"] for s in obj.get("injectSteps", []))
+
+    def test_both_boot_hooks_are_covered(self) -> None:
+        self.assertEqual(set(session_start_scripts()), {"cortex-memory", "life-os"})
+
+    def test_cortex_boot_injects_snapshot(self) -> None:
+        data = hermetic.fresh_dir("cortex-boot-")
+        (data / "SOUL.md").write_text("Test soul line.\n", encoding="utf-8")
+        obj = self.run_boot(session_start_scripts()["cortex-memory"], {"CORTEX_DIR": str(data)})
+        self.assertIn("<cortex_memory_snapshot>", self.text(obj))
+        self.assertIn("Test soul line.", self.text(obj))
+
+    def test_life_os_boot_without_db_is_empty(self) -> None:
+        data = hermetic.fresh_dir("life-boot-empty-")
+        self.assertEqual(self.run_boot(session_start_scripts()["life-os"], {"LIFE_OS_DATA_DIR": str(data)}), {})
+
+    def test_life_os_boot_injects_p0_snapshot(self) -> None:
+        data = hermetic.fresh_dir("life-boot-")
+        scripts_dir = session_start_scripts()["life-os"].parent
+        seed = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import life_mcp as lm; from pathlib import Path; "
+            "c = lm.init_db(Path(sys.argv[2])); "
+            "c.execute(\"INSERT INTO action_items (slug, title, priority) VALUES ('t-p0', 'Example P0 item', 'P0')\"); "
+            "c.commit(); c.close()"
+        )
+        env = hermetic.subprocess_env({"LIFE_OS_DATA_DIR": str(data)})
+        subprocess.run([sys.executable, "-c", seed, str(scripts_dir), str(data)], check=True, env=env, timeout=60)
+        obj = self.run_boot(session_start_scripts()["life-os"], {"LIFE_OS_DATA_DIR": str(data)})
+        self.assertIn("Example P0 item", self.text(obj))
+        self.assertIn("[Life OS Snapshot", self.text(obj))
+
+
 if __name__ == "__main__":
     unittest.main()
