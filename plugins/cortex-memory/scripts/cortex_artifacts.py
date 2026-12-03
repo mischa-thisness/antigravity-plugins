@@ -120,6 +120,39 @@ def redact_secrets(text: str) -> str:
     return SECRET_RE.sub("[REDACTED_SECRET]", text)
 
 
+# Mirror paths are always "<host>/<file>.md". Peers supply them in scan manifests and in
+# synced artifact rows, so they are checked before any local write or unlink.
+HOST_SEGMENT_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+MIRROR_PATH_RE = re.compile(r"([A-Za-z0-9._-]{1,64})/([^/\\:\x00-\x1f]{1,200}\.md)")
+
+
+def is_safe_host_segment(name: str) -> bool:
+    """True for a single host directory name such as 'laptop' (no separators, no '.'/'..')."""
+    return bool(name) and bool(HOST_SEGMENT_RE.fullmatch(name)) and name not in (".", "..")
+
+
+def safe_mirror_dest(mirror_dir: Path, mpath: Any) -> Optional[Path]:
+    """Return mirror_dir/mpath when mpath is a well-formed '<host>/<file>.md' inside mirror_dir, else None."""
+    if not isinstance(mpath, str):
+        return None
+    m = MIRROR_PATH_RE.fullmatch(mpath)
+    if not m:
+        return None
+    host_seg, fname = m.group(1), m.group(2)
+    if not is_safe_host_segment(host_seg) or fname.startswith(".") or fname.strip() != fname:
+        return None
+    dest = mirror_dir / host_seg / fname
+    try:
+        root = mirror_dir.resolve()
+        resolved = dest.resolve()
+        resolved.relative_to(root)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if resolved.parent != root / host_seg:
+        return None
+    return dest
+
+
 def detect_host() -> str:
     try:
         if PEERS_FILE.exists():
@@ -451,13 +484,18 @@ def scan_local_brain(
                         else:
                             unchanged += 1
 
-                        if mirror_dir is not None and meta["mirror_path"]:
-                            dest = mirror_dir / meta["mirror_path"]
+                        dest = safe_mirror_dest(mirror_dir, meta["mirror_path"]) if mirror_dir is not None else None
+                        if dest is not None:
                             dest.parent.mkdir(parents=True, exist_ok=True)
                             # Remove old date-prefixed copy if renamed
                             if prev and prev["mirror_path"] and prev["mirror_path"] != meta["mirror_path"]:
-                                old_dest = mirror_dir / prev["mirror_path"]
-                                if old_dest.exists():
+                                # The stored value can come from a synced row: only unlink inside our own host dir.
+                                old_dest = safe_mirror_dest(mirror_dir, prev["mirror_path"])
+                                if (
+                                    old_dest is not None
+                                    and prev["mirror_path"].split("/", 1)[0] == host_name
+                                    and old_dest.exists()
+                                ):
                                     try:
                                         old_dest.unlink()
                                     except Exception:
@@ -550,7 +588,8 @@ def write_mirror_index(cortex_dir: Path = CORTEX_DIR, mirror_dir: Path = DEFAULT
             mpath = (r.get("mirror_path") or "").replace("\\", "/")
             title_safe = (r.get("title") or r.get("filename") or "").replace("|", "\\|")
             summ_safe = (r.get("summary") or "").replace("|", "\\|").replace("\n", " ")[:180]
-            link_target = mpath if mpath and (mirror_dir / mpath).exists() else ""
+            link_dest = safe_mirror_dest(mirror_dir, mpath) if mpath else None
+            link_target = mpath if link_dest is not None and link_dest.exists() else ""
             link = f"[{title_safe}]({link_target})" if link_target else title_safe
             lines.append(f"| `{date_s}` | `{dtype}` | {kb} KB | {link} | {summ_safe} |")
         lines.append("")
@@ -689,17 +728,31 @@ def sync_mirrors_with_peers(
             if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
                 raise RuntimeError(f"Remote scan failed on {pname}: {exec_res.get('stderr') or exec_res.get('stdout')}")
             remote_scan = json.loads((exec_res.get("stdout") or "").strip())
-            remote_manifest = {m["mirror_path"]: m for m in remote_scan.get("manifest", [])}
+            remote_manifest = {
+                m.get("mirror_path"): m
+                for m in (remote_scan.get("manifest") or [])
+                if isinstance(m, dict)
+            }
 
             pulled = 0
             pushed = 0
+            rejected: List[str] = []
 
-            # 2. Pull remote peer's mirrored .md files into local mirror_dir (normalized LF)
+            # 2. Pull remote peer's mirrored .md files into local mirror_dir (normalized LF).
+            # The manifest is peer-supplied: accept only '<host>/<file>.md' inside mirror_dir and
+            # never let a peer overwrite this machine's own host folder.
             for mpath, rinfo in remote_manifest.items():
-                local_dest = mirror_dir / mpath
+                local_dest = safe_mirror_dest(mirror_dir, mpath)
+                if (
+                    local_dest is None
+                    or str(mpath).split("/", 1)[0].lower() == self_name.lower()
+                    or not isinstance(rinfo.get("full_mirror_path"), str)
+                ):
+                    rejected.append(str(mpath)[:200])
+                    continue
                 local_dest.parent.mkdir(parents=True, exist_ok=True)
                 if local_dest.exists():
-                    if canonical_sha256_file(local_dest) == rinfo["sha256"]:
+                    if canonical_sha256_file(local_dest) == rinfo.get("sha256"):
                         continue
                 read_res = _http_call(
                     meta, token, "POST", "/v1/file/read", {"path": rinfo["full_mirror_path"]}, timeout=timeout
@@ -728,6 +781,8 @@ def sync_mirrors_with_peers(
             for mpath, linfo in local_manifest.items():
                 if remote_existing_hashes.get(mpath) == linfo["sha256"]:
                     continue
+                if safe_mirror_dest(mirror_dir, mpath) is None:
+                    continue
                 content = canonical_lf_text(Path(linfo["full_mirror_path"]).read_text(encoding="utf-8", errors="replace"))
                 remote_dest = f"{remote_mirror}{sep}{mpath.replace('/', sep)}"
                 w_res = _http_call(
@@ -755,6 +810,7 @@ def sync_mirrors_with_peers(
                     "peer": pname,
                     "pulled_files": pulled,
                     "pushed_files": pushed,
+                    "rejected_paths": rejected,
                     "remote_scan_counts": {
                         "inserted": remote_scan.get("inserted", 0),
                         "updated": remote_scan.get("updated", 0),
@@ -818,6 +874,11 @@ def main() -> int:
     cdir = _expand_path(args.cortex_dir)
     bdir = _expand_path(args.brain_dir)
     mdir = _expand_path(args.mirror_dir)
+
+    for flag, value in (("--ensure-peer-dir", args.ensure_peer_dir), ("--hash-subdir", args.hash_subdir)):
+        if value is not None and not is_safe_host_segment(value):
+            print(json.dumps({"ok": False, "error": f"{flag} must be a single host name ([A-Za-z0-9._-])"}))
+            return 2
 
     if args.ensure_peer_dir:
         (mdir / args.ensure_peer_dir).mkdir(parents=True, exist_ok=True)
