@@ -174,10 +174,13 @@ def _api_request(
             with urllib.request.urlopen(req, timeout=25) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 hdrs = {k.lower(): v for k, v in resp.headers.items()}
-                try:
-                    parsed = json.loads(raw) if raw.strip() else {}
-                except Exception:
+                if extra_headers and "hujson" in str(extra_headers.get("Accept", "")).lower():
                     parsed = raw
+                else:
+                    try:
+                        parsed = json.loads(raw) if raw.strip() else {}
+                    except Exception:
+                        parsed = raw
                 return resp.status, parsed, hdrs
         except urllib.error.HTTPError as he:
             if he.code == 401 and attempt == 0:
