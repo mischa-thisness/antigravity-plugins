@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
 """
-Cortex Memory, Knowledge Graph, Reports Registry & Standing Intents MCP Server + SEP-1865 MCP App.
-Pure Python 3.9+ stdlib (json, sqlite3 FTS5, pathlib) — zero external dependencies.
+Cortex 2.0 MCP Server + SEP-1865 MCP App (Cortex Hub 2.0).
+Pure Python 3.9+ stdlib core (delegating to cortex_engine, cortex_artifacts, cortex_dream, cortex_sync).
+Hot-reloads scripts/cortex_hub_ui.html on every resources/read.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
-import re
 import sqlite3
 import sys
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Dict, List
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_artifacts
+import cortex_dream
+import cortex_engine
 
 APP_URI = "ui://cortex/hub.html"
+UI_HTML_PATH = Path(os.environ.get("CORTEX_HUB_UI_HTML", str(SCRIPT_DIR / "cortex_hub_ui.html")))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
 _SYNC_LOCK = threading.Lock()
@@ -48,7 +54,7 @@ def trigger_background_sync(cortex_dir: Path) -> None:
                     _SYNC_PENDING = False
                 try:
                     import cortex_sync
-                    cortex_sync.sync_with_peers(cortex_dir=cortex_dir, timeout=8.0)
+                    cortex_sync.sync_with_peers(cortex_dir=cortex_dir, timeout=10.0)
                 except Exception:
                     pass
                 with _SYNC_LOCK:
@@ -64,689 +70,99 @@ def trigger_background_sync(cortex_dir: Path) -> None:
     t.start()
 
 
-def init_cortex(cortex_dir: Path) -> sqlite3.Connection:
-    cortex_dir.mkdir(parents=True, exist_ok=True)
-    db_path = cortex_dir / "cortex.db"
-    conn = sqlite3.connect(str(db_path), timeout=15.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=15000")
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS memories (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            category TEXT NOT NULL DEFAULT 'fact',
-            title TEXT NOT NULL,
-            content TEXT NOT NULL,
-            tags TEXT NOT NULL DEFAULT '',
-            importance INTEGER NOT NULL DEFAULT 3,
-            pinned INTEGER NOT NULL DEFAULT 0,
-            superseded_by INTEGER DEFAULT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-            title, content, tags, category,
-            content='memories', content_rowid='id'
-        );
-        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-            INSERT INTO memories_fts(rowid, title, content, tags, category)
-            VALUES (new.id, new.title, new.content, new.tags, new.category);
-        END;
-        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-            INSERT INTO memories_fts(memories_fts, rowid, title, content, tags, category)
-            VALUES ('delete', old.id, old.title, old.content, old.tags, old.category);
-        END;
-        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
-            INSERT INTO memories_fts(memories_fts, rowid, title, content, tags, category)
-            VALUES ('delete', old.id, old.title, old.content, old.tags, old.category);
-            INSERT INTO memories_fts(rowid, title, content, tags, category)
-            VALUES (new.id, new.title, new.content, new.tags, new.category);
-        END;
-        CREATE TABLE IF NOT EXISTS entities (
-            name TEXT PRIMARY KEY,
-            entity_type TEXT NOT NULL DEFAULT 'concept',
-            summary TEXT NOT NULL DEFAULT '',
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE TABLE IF NOT EXISTS relations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            subject TEXT NOT NULL,
-            predicate TEXT NOT NULL,
-            object TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            UNIQUE(subject, predicate, object)
-        );
-        CREATE TABLE IF NOT EXISTS standing_intents (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            directive TEXT NOT NULL,
-            cadence_hint TEXT NOT NULL DEFAULT 'continuous',
-            status TEXT NOT NULL DEFAULT 'active',
-            priority INTEGER NOT NULL DEFAULT 3,
-            last_checked_at TEXT DEFAULT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        """
-        + cortex_artifacts.ARTIFACTS_SCHEMA_SQL
-    )
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(standing_intents)").fetchall()}
-    if "updated_at" not in cols:
-        conn.execute("ALTER TABLE standing_intents ADD COLUMN updated_at TEXT DEFAULT NULL")
-        conn.execute(
-            "UPDATE standing_intents SET updated_at = COALESCE(last_checked_at, created_at, datetime('now')) "
-            "WHERE updated_at IS NULL"
-        )
-    conn.commit()
-    return conn
+def load_hub_html() -> str:
+    if UI_HTML_PATH.exists():
+        return UI_HTML_PATH.read_text(encoding="utf-8", errors="replace")
+    return "<!doctype html><html><body><h3>cortex_hub_ui.html missing</h3></body></html>"
 
 
-HUB_HTML = r"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Cortex Memory, Knowledge Graph & Reports Hub</title>
-<style>
-  :root {
-    --bg: var(--color-background-primary, #0f1117);
-    --surface: var(--color-background-secondary, #181b24);
-    --surface2: var(--color-background-tertiary, #222736);
-    --fg: var(--color-text-primary, #f1f5f9);
-    --muted: var(--color-text-secondary, #94a3b8);
-    --border: var(--color-border-primary, rgba(148,163,184,0.22));
-    --accent: #6366f1;
-    --accent-soft: rgba(99,102,241,0.18);
-    --success: #10b981;
-    --amber: #f59e0b;
-    --cyan: #06b6d4;
-    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 13px; line-height: 1.45; }
-  .hdr { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px; flex-wrap: wrap; }
-  .title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: #818cf8; font-weight: 600; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
-  .tab { padding: 6px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 600; }
-  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
-  .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-  .meta { font-size: 11px; color: var(--muted); margin-top: 5px; }
-  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
-  .toolbar input { margin-bottom: 0; flex: 1; min-width: 180px; }
-  .toolbar select { margin-bottom: 0; width: auto; min-width: 115px; }
-  input, textarea, select { width: 100%; background: var(--surface2); color: var(--fg); border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-family: inherit; font-size: 12px; margin-bottom: 8px; }
-  textarea { min-height: 90px; resize: vertical; }
-  button.btn { background: var(--accent); color: #fff; border: none; border-radius: 7px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  button.btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); border-radius: 7px; padding: 5px 9px; font-size: 11px; cursor: pointer; white-space: nowrap; }
-  button.btn-ghost:hover { color: var(--fg); border-color: var(--accent); }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-  .pill { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; background: var(--surface2); color: var(--muted); margin-right: 4px; font-weight: 600; }
-  .pill-host-mac { background: rgba(99,102,241,0.18); color: #a5b4fc; }
-  .pill-host-win { background: rgba(6,182,212,0.18); color: #67e8f9; }
-  .pill-host-linux { background: rgba(16,185,129,0.18); color: #6ee7b7; }
-  .pill-type-audit { background: rgba(245,158,11,0.18); color: #fcd34d; }
-  .pill-type-blueprint { background: rgba(16,185,129,0.18); color: #6ee7b7; }
-  .pill-type-research { background: rgba(168,85,247,0.18); color: #d8b4fe; }
-  .pill-type-dossier { background: rgba(239,68,68,0.18); color: #fca5a5; }
-  .path-line { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 6px; padding: 5px 8px; background: var(--surface2); border-radius: 6px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .headings-line { font-size: 11px; color: var(--muted); margin-top: 5px; }
-  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); display: inline-block; }
-  .toast { font-size: 11px; color: var(--success); margin-left: 6px; }
-  .count-note { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
-</style>
-</head>
-<body>
-  <div class="hdr">
-    <div class="title"><span class="status-dot"></span> Cortex Memory, Knowledge Graph &amp; Reports Hub</div>
-    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-      <span id="statsBadge" class="badge">Syncing...</span>
-      <button class="btn-ghost" onclick="syncPeers()" id="syncBtn">Sync Peers</button>
-      <button class="btn-ghost" onclick="refreshHub()">Refresh</button>
-    </div>
-  </div>
-
-  <div class="tabs">
-    <button class="tab active" onclick="switchTab('reports', this)">Reports &amp; Audits</button>
-    <button class="tab" onclick="switchTab('graph', this)">Knowledge Graph</button>
-    <button class="tab" onclick="switchTab('memories', this)">Semantic Vault</button>
-    <button class="tab" onclick="switchTab('intents', this)">Standing Intents</button>
-    <button class="tab" onclick="switchTab('docs', this)">SOUL / USER / HEARTBEAT</button>
-  </div>
-
-  <div id="pane-reports">
-    <div class="toolbar">
-      <input id="repSearch" placeholder="Filter reports by title, summary, headings, tags, or filename..." oninput="renderReports()" />
-      <select id="repHost" onchange="renderReports()">
-        <option value="">All Hosts</option>
-      </select>
-      <select id="repType" onchange="renderReports()">
-        <option value="">All Types</option>
-        <option value="audit">audit</option>
-        <option value="blueprint">blueprint</option>
-        <option value="research">research</option>
-        <option value="dossier">dossier</option>
-        <option value="briefing">briefing</option>
-        <option value="catalog">catalog</option>
-        <option value="plan">plan</option>
-        <option value="walkthrough">walkthrough</option>
-        <option value="log">log</option>
-        <option value="report">report</option>
-      </select>
-      <button class="btn" onclick="scanArtifacts()" id="scanBtn">Scan Brain</button>
-    </div>
-    <div id="repCount" class="count-note"></div>
-    <div id="reportsList"></div>
-  </div>
-
-  <div id="pane-graph" style="display:none;">
-    <div class="card">
-      <div style="font-weight:600;margin-bottom:8px;">+ Link Knowledge Graph Entities</div>
-      <div class="grid3">
-        <input id="kgSub" placeholder="Subject (e.g., mac-host)" />
-        <input id="kgPred" placeholder="Predicate (e.g., audited_by)" />
-        <input id="kgObj" placeholder="Object (e.g., Report or System)" />
-      </div>
-      <div class="row">
-        <input id="kgNotes" style="margin-bottom:0;" placeholder="Optional context notes or file path..." />
-        <button class="btn" onclick="addRelation()">Link</button>
-      </div>
-    </div>
-    <div class="toolbar">
-      <input id="kgSearch" placeholder="Filter Knowledge Graph by subject, predicate, object, or notes..." oninput="renderGraph()" />
-      <select id="kgPredFilter" onchange="renderGraph()">
-        <option value="">All Predicates</option>
-        <option value="audited_by">audited_by</option>
-        <option value="blueprinted_in">blueprinted_in</option>
-        <option value="researched_in">researched_in</option>
-        <option value="documented_in">documented_in</option>
-      </select>
-    </div>
-    <div id="kgCount" class="count-note"></div>
-    <div id="graphList"></div>
-  </div>
-
-  <div id="pane-memories" style="display:none;">
-    <div class="card">
-      <div style="font-weight:600;margin-bottom:8px;">+ Store Durable Memory</div>
-      <div class="grid2">
-        <input id="memTitle" placeholder="Concise memory title" />
-        <select id="memCat">
-          <option value="preference">Preference</option>
-          <option value="decision">Architectural Decision</option>
-          <option value="fact">Domain / System Fact</option>
-          <option value="lesson">Procedural Lesson</option>
-        </select>
-      </div>
-      <textarea id="memContent" style="min-height:54px;" placeholder="Detailed fact, preference, or lesson..."></textarea>
-      <div class="grid2">
-        <input id="memTags" placeholder="Comma-separated tags (e.g., macos, workflow)" />
-        <button class="btn" onclick="addMemory()">Commit to Vault</button>
-      </div>
-    </div>
-    <div class="toolbar">
-      <input id="memSearch" placeholder="Filter memories by title, content, or tags..." oninput="renderMemories()" />
-      <select id="memCatFilter" onchange="renderMemories()">
-        <option value="">All Categories</option>
-        <option value="decision">decision</option>
-        <option value="fact">fact</option>
-        <option value="preference">preference</option>
-        <option value="lesson">lesson</option>
-        <option value="episode">episode</option>
-      </select>
-    </div>
-    <div id="memCount" class="count-note"></div>
-    <div id="memoriesList"></div>
-  </div>
-
-  <div id="pane-intents" style="display:none;">
-    <div class="card">
-      <div style="font-weight:600;margin-bottom:8px;">+ New Standing Intent</div>
-      <div class="grid2">
-        <input id="intTitle" placeholder="Intent title (e.g., Monitor AI infrastructure papers)" />
-        <input id="intCadence" placeholder="Cadence hint (e.g., daily, every-session)" value="continuous" />
-      </div>
-      <textarea id="intDirective" style="min-height:54px;" placeholder="Autonomous directive &amp; escalation criteria..."></textarea>
-      <button class="btn" onclick="addIntent()">Save Standing Intent</button>
-    </div>
-    <div id="intentsList"></div>
-  </div>
-
-  <div id="pane-docs" style="display:none;">
-    <div class="card">
-      <div class="row" style="margin-bottom:8px;">
-        <select id="docSelect" onchange="renderSelectedDoc()" style="width:auto;margin:0;">
-          <option value="SOUL.md">SOUL.md (Agent Identity)</option>
-          <option value="USER.md">USER.md (User Profile)</option>
-          <option value="HEARTBEAT.md">HEARTBEAT.md (Proactive Checklist)</option>
-        </select>
-        <button class="btn" onclick="saveDoc()">Save Markdown</button>
-      </div>
-      <textarea id="docEditor" style="min-height:220px;font-family:monospace;"></textarea>
-    </div>
-  </div>
-
-<script>
-let rpcId = 1;
-const pending = new Map();
-let hubData = { intents: [], memories: [], relations: [], artifacts: [], docs: {}, mirror_root: "" };
-
-function rpcSend(method, params) {
-  const id = rpcId++;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
-    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, 20000);
-  });
-}
-
-function rpcNotify(method, params) {
-  window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
-}
-
-function applyStyles(ctx) {
-  if (!ctx) return;
-  const vars = ctx.styles && ctx.styles.variables;
-  if (vars) {
-    for (const [k, v] of Object.entries(vars)) {
-      if (v) document.documentElement.style.setProperty(k, v);
-    }
-  }
-}
-
-window.addEventListener("message", (ev) => {
-  const msg = ev.data;
-  if (!msg || msg.jsonrpc !== "2.0") return;
-  if (msg.id !== undefined && pending.has(msg.id)) {
-    const { resolve, reject } = pending.get(msg.id);
-    pending.delete(msg.id);
-    if (msg.error) reject(msg.error); else resolve(msg.result);
-    return;
-  }
-  if (msg.method === "ui/notifications/tool-result" && msg.params) {
-    if (msg.params.structuredContent) hydrate(msg.params.structuredContent);
-  } else if (msg.method === "ui/notifications/host-context-changed") {
-    applyStyles(msg.params);
-  }
-});
-
-function esc(s) {
-  return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
-}
-
-function copyText(txt, btn) {
-  const done = () => {
-    if (!btn) return;
-    const old = btn.textContent;
-    btn.textContent = "Copied";
-    setTimeout(() => { btn.textContent = old; }, 1200);
-  };
-  const fallback = () => {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = txt;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      done();
-    } catch (e) {}
-  };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(txt).then(done).catch(fallback);
-  } else {
-    fallback();
-  }
-}
-
-function joinDisplayPath(root, rel) {
-  const cleanRoot = (root || "").replace(/[\\/]+$/, "");
-  const cleanRel = (rel || "").replace(/^[\\/]+/, "");
-  if (!cleanRoot) return cleanRel;
-  if (!cleanRel) return cleanRoot;
-  const isWin = cleanRoot.includes("\\") || /^[A-Za-z]:/.test(cleanRoot);
-  const sep = isWin ? "\\" : "/";
-  return cleanRoot + sep + cleanRel.replace(/[\\/]+/g, sep);
-}
-
-function populateHostFilter(artifacts) {
-  const sel = document.getElementById("repHost");
-  if (!sel) return;
-  const prev = sel.value;
-  const hosts = Array.from(new Set((artifacts || []).map(a => a.host).filter(Boolean))).sort();
-  sel.innerHTML = '<option value="">All Hosts</option>' +
-    hosts.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join("");
-  if (hosts.includes(prev)) sel.value = prev;
-}
-
-document.addEventListener("click", (ev) => {
-  const copyBtn = ev.target.closest("[data-copy-path]");
-  if (copyBtn) {
-    copyText(copyBtn.getAttribute("data-copy-path") || "", copyBtn);
-    return;
-  }
-  const toggleBtn = ev.target.closest("[data-toggle-intent]");
-  if (toggleBtn) {
-    const id = parseInt(toggleBtn.getAttribute("data-toggle-intent") || "0", 10);
-    const nextStatus = toggleBtn.getAttribute("data-next-status") || "active";
-    if (id > 0) toggleIntent(id, nextStatus);
-  }
-});
-
-function switchTab(name, btn) {
-  for (const id of ["reports", "graph", "memories", "intents", "docs"]) {
-    document.getElementById("pane-" + id).style.display = id === name ? "block" : "none";
-  }
-  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
-  btn.classList.add("active");
-  reportSize();
-}
-
-function hostPillClass(h) {
-  const low = (h || "").toLowerCase();
-  if (low.includes("win")) return "pill pill-host-win";
-  if (low.includes("cachy") || low.includes("linux")) return "pill pill-host-linux";
-  return "pill pill-host-mac";
-}
-
-function typePillClass(t) {
-  if (["audit", "blueprint", "research", "dossier"].includes(t)) return "pill pill-type-" + t;
-  return "pill";
-}
-
-function renderReports() {
-  const q = (document.getElementById("repSearch").value || "").toLowerCase().trim();
-  const h = document.getElementById("repHost").value;
-  const t = document.getElementById("repType").value;
-  const all = hubData.artifacts || [];
-  const filtered = all.filter(a => {
-    if (h && a.host !== h) return false;
-    if (t && a.doc_type !== t) return false;
-    if (q) {
-      const hay = `${a.title} ${a.summary} ${a.headings} ${a.tags} ${a.filename} ${a.file_path} ${a.host}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-  document.getElementById("repCount").textContent =
-    `Showing ${filtered.length} of ${all.length} indexed Markdown reports · Local archive: ${hubData.mirror_root || "~/Documents/Antigravity-Reports"}`;
-
-  const root = (hubData.mirror_root || "").replace(/[\\/]+$/, "");
-  document.getElementById("reportsList").innerHTML = filtered.map(a => {
-    const kb = Math.max(1, Math.round((a.size_bytes || 0) / 1024));
-    const mirrorFull = a.mirror_path && root ? joinDisplayPath(root, a.mirror_path) : a.file_path;
-    const dateStr = (a.updated_at || "").slice(0, 10);
-    return `
-      <div class="card">
-        <div class="row">
-          <div>
-            <strong>${esc(a.title)}</strong>
-            <div style="margin-top:4px;">
-              <span class="${hostPillClass(a.host)}">${esc(a.host)}</span>
-              <span class="${typePillClass(a.doc_type)}">${esc(a.doc_type)}</span>
-              <span class="pill">${kb} KB</span>
-              <span class="pill">${esc(dateStr)}</span>
-            </div>
-          </div>
-        </div>
-        ${a.summary ? `<div style="margin-top:6px;">${esc(a.summary)}</div>` : ""}
-        ${a.headings ? `<div class="headings-line"><strong>Sections:</strong> ${esc(a.headings)}</div>` : ""}
-        <div class="path-line">
-          <span>${esc(mirrorFull)}</span>
-          <button class="btn-ghost" data-copy-path="${esc(mirrorFull)}">Copy Path</button>
-        </div>
-        <div class="meta">Source: ${esc(a.file_path)}${a.conversation_id ? ` · Conv: ${esc(a.conversation_id.slice(0, 8))}` : ""} · Tags: ${esc(a.tags || "none")}</div>
-      </div>
-    `;
-  }).join("") || `<div class="card">No matching Markdown reports. Click <strong>Scan Brain</strong> to index local artifacts.</div>`;
-  reportSize();
-}
-
-function renderGraph() {
-  const q = (document.getElementById("kgSearch").value || "").toLowerCase().trim();
-  const pf = document.getElementById("kgPredFilter").value;
-  const all = hubData.relations || [];
-  const filtered = all.filter(r => {
-    if (pf && r.predicate !== pf) return false;
-    if (q) {
-      const hay = `${r.subject} ${r.predicate} ${r.object} ${r.notes || ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-  document.getElementById("kgCount").textContent = `Showing ${filtered.length} of ${all.length} knowledge-graph edges`;
-  document.getElementById("graphList").innerHTML = filtered.map(r => `
-    <div class="card">
-      <strong>${esc(r.subject)}</strong> <span class="pill">${esc(r.predicate)}</span> <strong>${esc(r.object)}</strong>
-      ${r.notes ? `<div class="meta">${esc(r.notes)}</div>` : ""}
-    </div>
-  `).join("") || `<div class="card">No matching knowledge-graph edges.</div>`;
-  reportSize();
-}
-
-function renderMemories() {
-  const q = (document.getElementById("memSearch").value || "").toLowerCase().trim();
-  const cf = document.getElementById("memCatFilter").value;
-  const all = hubData.memories || [];
-  const filtered = all.filter(m => {
-    if (cf && m.category !== cf) return false;
-    if (q) {
-      const hay = `${m.title} ${m.content} ${m.tags || ""} ${m.category}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-  document.getElementById("memCount").textContent = `Showing ${filtered.length} of ${all.length} active memories`;
-  document.getElementById("memoriesList").innerHTML = filtered.map(m => `
-    <div class="card">
-      <div class="row">
-        <div><strong>M#${m.id} ${esc(m.title)}</strong> <span class="pill">${esc(m.category)}</span> ${m.pinned ? '<span class="pill">Pinned</span>' : ""}</div>
-      </div>
-      <div style="margin-top:6px;">${esc(m.content)}</div>
-      <div class="meta">Tags: ${esc(m.tags || "none")} · Importance: ${m.importance}/5 · Updated: ${esc(m.updated_at)}</div>
-    </div>
-  `).join("") || `<div class="card">No matching memories.</div>`;
-  reportSize();
-}
-
-function hydrate(data) {
-  if (!data) return;
-  hubData = data;
-  document.getElementById("statsBadge").textContent =
-    `${(data.artifacts || []).length} Reports · ${(data.relations || []).length} Links · ${(data.memories || []).length} Memories · ${(data.intents || []).length} Intents`;
-
-  populateHostFilter(data.artifacts || []);
-  renderReports();
-  renderGraph();
-  renderMemories();
-
-  document.getElementById("intentsList").innerHTML = (data.intents || []).map(i => `
-    <div class="card">
-      <div class="row">
-        <div><strong>#${i.id} ${esc(i.title)}</strong> <span class="pill">${esc(i.status)}</span> <span class="pill">P${i.priority}</span></div>
-        <button class="btn-ghost" data-toggle-intent="${esc(i.id)}" data-next-status="${i.status === "active" ? "completed" : "active"}">${i.status === "active" ? "Complete" : "Reopen"}</button>
-      </div>
-      <div style="margin-top:6px;">${esc(i.directive)}</div>
-      <div class="meta">Cadence: ${esc(i.cadence_hint)} · Created: ${esc(i.created_at)}</div>
-    </div>
-  `).join("") || `<div class="card">No standing intents yet.</div>`;
-
-  renderSelectedDoc();
-  reportSize();
-}
-
-function renderSelectedDoc() {
-  const name = document.getElementById("docSelect").value;
-  document.getElementById("docEditor").value = (hubData.docs && hubData.docs[name]) || "";
-}
-
-async function refreshHub() {
-  try {
-    const res = await rpcSend("tools/call", { name: "open_cortex_hub", arguments: {} });
-    if (res && res.structuredContent) hydrate(res.structuredContent);
-  } catch (e) {}
-}
-
-async function syncPeers() {
-  const btn = document.getElementById("syncBtn");
-  btn.textContent = "Syncing...";
-  try {
-    await rpcSend("tools/call", { name: "cortex_sync", arguments: {} });
-    await refreshHub();
-    btn.textContent = "Synced!";
-    setTimeout(() => { btn.textContent = "Sync Peers"; }, 1800);
-  } catch (e) {
-    btn.textContent = "Sync Failed";
-    setTimeout(() => { btn.textContent = "Sync Peers"; }, 2000);
-  }
-}
-
-async function scanArtifacts() {
-  const btn = document.getElementById("scanBtn");
-  btn.textContent = "Scanning...";
-  try {
-    await rpcSend("tools/call", { name: "artifact_scan", arguments: { mirror: true, sync_peers: false } });
-    await refreshHub();
-    btn.textContent = "Scan Brain";
-  } catch (e) {
-    btn.textContent = "Scan Brain";
-  }
-}
-
-async function addRelation() {
-  const subject = document.getElementById("kgSub").value.trim();
-  const predicate = document.getElementById("kgPred").value.trim();
-  const object = document.getElementById("kgObj").value.trim();
-  const notes = document.getElementById("kgNotes").value.trim();
-  if (!subject || !predicate || !object) return;
-  await rpcSend("tools/call", { name: "kg_upsert_relation", arguments: { subject, predicate, object, notes } });
-  document.getElementById("kgSub").value = "";
-  document.getElementById("kgPred").value = "";
-  document.getElementById("kgObj").value = "";
-  document.getElementById("kgNotes").value = "";
-  await refreshHub();
-}
-
-async function addIntent() {
-  const title = document.getElementById("intTitle").value.trim();
-  const directive = document.getElementById("intDirective").value.trim();
-  const cadence_hint = document.getElementById("intCadence").value.trim() || "continuous";
-  if (!title || !directive) return;
-  await rpcSend("tools/call", { name: "intent_manage", arguments: { action: "create", title, directive, cadence_hint, priority: 4 } });
-  document.getElementById("intTitle").value = "";
-  document.getElementById("intDirective").value = "";
-  await refreshHub();
-}
-
-async function toggleIntent(id, status) {
-  await rpcSend("tools/call", { name: "intent_manage", arguments: { action: "update_status", intent_id: id, status } });
-  await refreshHub();
-}
-
-async function addMemory() {
-  const title = document.getElementById("memTitle").value.trim();
-  const content = document.getElementById("memContent").value.trim();
-  const category = document.getElementById("memCat").value;
-  const tags = document.getElementById("memTags").value.trim();
-  if (!title || !content) return;
-  await rpcSend("tools/call", { name: "memory_store", arguments: { title, content, category, tags, importance: 4 } });
-  document.getElementById("memTitle").value = "";
-  document.getElementById("memContent").value = "";
-  document.getElementById("memTags").value = "";
-  await refreshHub();
-}
-
-async function saveDoc() {
-  const doc_name = document.getElementById("docSelect").value;
-  const content = document.getElementById("docEditor").value;
-  await rpcSend("tools/call", { name: "profile_doc", arguments: { action: "write", doc_name, content } });
-  await refreshHub();
-}
-
-function reportSize() {
-  rpcNotify("ui/notifications/size-changed", { height: Math.min(860, document.body.scrollHeight + 24) });
-}
-
-(async () => {
-  try {
-    const init = await rpcSend("ui/initialize", {
-      protocolVersion: "2026-01-26",
-      appInfo: { name: "Cortex Hub", version: "1.1.0" },
-      appCapabilities: {}
-    });
-    if (init && init.hostContext) applyStyles(init.hostContext);
-    rpcNotify("ui/notifications/initialized", {});
-    await refreshHub();
-  } catch (e) {}
-})();
-</script>
-</body>
-</html>
-"""
-
-
-def build_snapshot(cortex_dir: Path, conn: sqlite3.Connection) -> dict:
+def build_bootstrap_snapshot(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]:
+    """
+    Compact (<60KB) initial Hub bootstrap payload — well below the 1 MiB trajectory cap.
+    Lists & Knowledge Graph paginate/load via dedicated app-only server tools (ZERO 200-cap!).
+    """
+    stats = cortex_engine.get_true_stats(cortex_dir, conn)
     intents = [
         dict(r)
         for r in conn.execute(
-            "SELECT * FROM standing_intents ORDER BY status ASC, priority DESC, id DESC LIMIT 50"
+            "SELECT * FROM standing_intents ORDER BY status ASC, priority DESC, id ASC LIMIT 100"
         ).fetchall()
     ]
-    memories = [
+    events_by_intent: Dict[int, List[Dict[str, Any]]] = {}
+    for ev in conn.execute("SELECT * FROM intent_events ORDER BY created_at DESC LIMIT 200").fetchall():
+        iid = int(ev["intent_id"])
+        events_by_intent.setdefault(iid, []).append(dict(ev))
+    for it in intents:
+        it["events"] = events_by_intent.get(int(it["id"]), [])[:12]
+
+    routines = [
         dict(r)
         for r in conn.execute(
-            "SELECT * FROM memories WHERE superseded_by IS NULL ORDER BY pinned DESC, importance DESC, id DESC LIMIT 200"
+            "SELECT slug, title, description, parameters_json, steps_markdown, verification, schedule_hint, run_count, last_run_at, updated_at "
+            "FROM routines ORDER BY updated_at DESC"
         ).fetchall()
     ]
-    relations = [
+    dream_runs = [
         dict(r)
-        for r in conn.execute("SELECT * FROM relations ORDER BY id DESC LIMIT 200").fetchall()
-    ]
-    artifacts = [
-        dict(r)
-        for r in conn.execute("SELECT * FROM artifacts ORDER BY updated_at DESC, id DESC LIMIT 200").fetchall()
+        for r in conn.execute("SELECT * FROM dream_runs ORDER BY id DESC LIMIT 12").fetchall()
     ]
     docs = {}
     for d in ("SOUL.md", "USER.md", "HEARTBEAT.md"):
         p = cortex_dir / d
         docs[d] = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+
     return {
-        "host_self": cortex_artifacts.detect_host(),
-        "mirror_root": str(cortex_artifacts.DEFAULT_MIRROR_DIR),
+        "stats": stats,
         "intents": intents,
-        "memories": memories,
-        "relations": relations,
-        "artifacts": artifacts,
+        "routines": routines,
+        "dream_runs": dream_runs,
         "docs": docs,
     }
 
 
 TOOLS = [
     {
+        "name": "cortex_recall",
+        "description": "Unified hybrid recall across ALL Cortex layers in one call: Semantic Vault memories (FTS5 BM25 + Local Semantic Sketch + HippoRAG 2-Hop KG Personalized PageRank), Knowledge Graph entities/edges, indexed Markdown reports, FTS5 conversation transcripts, and Routines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Natural-language question, topic, entity, or keywords."},
+                "limit_memories": {"type": "integer", "default": 8},
+                "limit_artifacts": {"type": "integer", "default": 5},
+                "limit_edges": {"type": "integer", "default": 8},
+                "limit_transcripts": {"type": "integer", "default": 4},
+                "workspace": {"type": "string", "description": "Optional workspace/project name for affinity boost."},
+            },
+            "required": ["query"],
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
         "name": "memory_store",
-        "description": "Store a durable semantic fact, user preference, architectural decision, or procedural lesson in Cortex SQLite FTS5 memory. Optionally supersedes an outdated memory ID.",
+        "description": "Store a durable semantic fact, user preference, architectural decision, or procedural lesson in Cortex SQLite FTS5 + semantic memory. Optionally supersedes an outdated memory ID and assigns a bi-temporal tier.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Short descriptive title."},
-                "content": {"type": "string", "description": "Detailed memory content."},
+                "content": {"type": "string", "description": "Detailed memory content (Markdown supported)."},
                 "category": {
                     "type": "string",
-                    "enum": ["preference", "decision", "fact", "lesson", "episode"],
+                    "enum": ["preference", "decision", "fact", "lesson", "episode", "architecture"],
                     "description": "Memory classification.",
+                },
+                "memory_tier": {
+                    "type": "string",
+                    "enum": ["core", "project", "working", "episodic"],
+                    "description": "Lifecycle tier: 'core' (always injected in Tier-0 guardrails), 'project', 'working', or 'episodic'. Auto-inferred if omitted.",
                 },
                 "tags": {"type": "string", "description": "Comma-separated tags."},
                 "importance": {"type": "integer", "minimum": 1, "maximum": 5, "description": "1 (low) to 5 (critical)."},
-                "pinned": {"type": "boolean", "description": "Pin to SessionStart snapshot."},
+                "pinned": {"type": "boolean", "description": "Pin high-leverage memory."},
                 "supersedes_id": {"type": "integer", "description": "Optional ID of older memory this replaces."},
+                "valid_from": {"type": "string", "description": "Optional ISO date when fact became valid."},
+                "valid_until": {"type": "string", "description": "Optional ISO date when temporary fact expires."},
+                "workspace_hint": {"type": "string", "description": "Optional repo/project folder name for workspace-aware boot."},
             },
             "required": ["title", "content"],
         },
@@ -754,12 +170,14 @@ TOOLS = [
     },
     {
         "name": "memory_search",
-        "description": "Search Cortex persistent memory using SQLite FTS5 BM25 full-text search or list top memories by category.",
+        "description": "Search Cortex persistent memory using Hybrid RRF (SQLite FTS5 BM25 + Local Semantic Sketch + 2-Hop Knowledge Graph PPR) or list top memories by category/tier.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "FTS5 search keywords or phrase (omit to list top recent memories)."},
+                "query": {"type": "string", "description": "Search keywords or natural-language query (omit to list top memories)."},
                 "category": {"type": "string", "description": "Optional category filter."},
+                "tier": {"type": "string", "enum": ["core", "project", "working", "episodic"], "description": "Optional memory_tier filter."},
+                "include_superseded": {"type": "boolean", "default": False},
                 "limit": {"type": "integer", "default": 10},
             },
         },
@@ -773,7 +191,7 @@ TOOLS = [
             "properties": {
                 "query": {"type": "string", "description": "FTS5 search keywords (omit to list most recent reports)."},
                 "host": {"type": "string", "description": "Optional host filter (e.g., mac-host, win-host)."},
-                "doc_type": {"type": "string", "description": "Optional doc_type filter (audit, blueprint, research, dossier, briefing, catalog, plan, walkthrough, log, report)."},
+                "doc_type": {"type": "string", "description": "Optional doc_type filter."},
                 "limit": {"type": "integer", "default": 20},
             },
         },
@@ -781,20 +199,20 @@ TOOLS = [
     },
     {
         "name": "artifact_upsert",
-        "description": "Register or update a Markdown report/audit/blueprint in Cortex's cross-peer Reports Registry (from a local file path or explicit metadata), optionally wiring a Knowledge Graph edge.",
+        "description": "Register or update a Markdown report/audit/blueprint in Cortex's cross-peer Reports Registry, optionally wiring a Knowledge Graph edge.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "file_path": {"type": "string", "description": "Absolute path to the Markdown file."},
                 "host": {"type": "string", "description": "Host name (defaults to local peer host)."},
-                "title": {"type": "string", "description": "Optional override title (auto-extracted from H1 if file exists locally)."},
-                "doc_type": {"type": "string", "description": "Optional doc_type override (audit, blueprint, research, dossier, briefing, catalog, plan, walkthrough, report)."},
+                "title": {"type": "string", "description": "Optional override title."},
+                "doc_type": {"type": "string", "description": "Optional doc_type override."},
                 "summary": {"type": "string", "description": "Optional summary override."},
                 "tags": {"type": "string", "description": "Optional comma-separated tags."},
                 "conversation_id": {"type": "string", "description": "Optional Antigravity conversation ID."},
-                "source": {"type": "string", "default": "brain", "description": "'brain' or 'workspace'."},
-                "link_entity": {"type": "string", "description": "Optional core entity name to link in Knowledge Graph (e.g., 'mac-host', 'example.com')."},
-                "link_predicate": {"type": "string", "default": "documented_in", "description": "KG predicate when link_entity is provided (e.g., audited_by, blueprinted_in, researched_in, documented_in)."},
+                "source": {"type": "string", "default": "brain"},
+                "link_entity": {"type": "string", "description": "Optional core entity name to link in Knowledge Graph."},
+                "link_predicate": {"type": "string", "default": "documented_in"},
             },
             "required": ["file_path"],
         },
@@ -806,36 +224,40 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "mirror": {"type": "boolean", "default": True, "description": "Mirror local top-level .md reports to ~/Documents/Antigravity-Reports/<host>/."},
-                "sync_peers": {"type": "boolean", "default": False, "description": "Also scan & mirror reports bidirectionally with mesh peers (e.g., win-host)."},
+                "mirror": {"type": "boolean", "default": True},
+                "sync_peers": {"type": "boolean", "default": False},
             },
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "transcript_search",
-        "description": "Time-travel search across past Antigravity conversation transcripts (transcript.jsonl) to recover exact past prompts, commands, or breakthroughs.",
+        "description": "Instant FTS5 time-travel search across ALL past Antigravity conversation transcripts (auto-indexes locally on first run).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Case-insensitive substring or keyword to locate across conversation logs."},
-                "limit": {"type": "integer", "default": 10},
+                "query": {"type": "string", "description": "Keywords or phrase to locate across all indexed conversation logs."},
+                "limit": {"type": "integer", "default": 12},
             },
             "required": ["query"],
         },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "kg_upsert_relation",
-        "description": "Record a typed Entity-Relationship edge (subject -> predicate -> object) in the Cortex Knowledge Graph.",
+        "description": "Record or update a bi-temporal Entity-Relationship edge (subject -> predicate -> object) in the Cortex Knowledge Graph.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "subject": {"type": "string"},
-                "predicate": {"type": "string", "description": "e.g., works_on, depends_on, prefers, owns, monitors, audited_by, blueprinted_in"},
+                "predicate": {"type": "string"},
                 "object": {"type": "string"},
                 "subject_type": {"type": "string", "default": "entity"},
                 "object_type": {"type": "string", "default": "entity"},
                 "notes": {"type": "string", "default": ""},
+                "valid_from": {"type": "string"},
+                "valid_until": {"type": "string"},
+                "weight": {"type": "number", "default": 1.0},
             },
             "required": ["subject", "predicate", "object"],
         },
@@ -843,28 +265,32 @@ TOOLS = [
     },
     {
         "name": "kg_query_entity",
-        "description": "Query Knowledge Graph relationships around an entity or keyword.",
+        "description": "Query Knowledge Graph relationships (and 2-hop PPR neighbors) around an entity or keyword.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "entity": {"type": "string", "description": "Entity name or substring."},
+                "include_historical": {"type": "boolean", "default": False},
             },
             "required": ["entity"],
         },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "intent_manage",
-        "description": "Manage Standing Intents ('Dots' — ongoing multi-session goals, watch items, and proactive duties).",
+        "description": "Manage Standing Intents ('Dots' — ongoing multi-session goals, watch items, proactive timeline events, and duties).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "create", "update_status", "touch_checked"]},
+                "action": {"type": "string", "enum": ["list", "create", "update_status", "touch_checked", "log_event"]},
                 "intent_id": {"type": "integer"},
                 "title": {"type": "string"},
                 "directive": {"type": "string"},
                 "cadence_hint": {"type": "string", "default": "continuous"},
                 "priority": {"type": "integer", "default": 3},
                 "status": {"type": "string", "enum": ["active", "paused", "completed"]},
+                "event_type": {"type": "string", "default": "checkin"},
+                "summary": {"type": "string"},
             },
             "required": ["action"],
         },
@@ -878,29 +304,45 @@ TOOLS = [
             "properties": {
                 "action": {"type": "string", "enum": ["read", "write", "append"]},
                 "doc_name": {"type": "string", "enum": ["SOUL.md", "USER.md", "HEARTBEAT.md"]},
-                "content": {"type": "string", "description": "Content to write or append."},
+                "content": {"type": "string"},
             },
             "required": ["action", "doc_name"],
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
-        "name": "cortex_sync",
-        "description": "Bidirectionally merge Cortex Memory (memories, entities, relations, artifacts, standing_intents) and profile docs (SOUL.md, USER.md, HEARTBEAT.md) with configured Antigravity mesh peers (e.g. mac-host <-> win-host).",
+        "name": "cortex_dream",
+        "description": "Run Cortex Dreaming consolidation: incrementally index all transcripts into FTS5, refresh semantic sketches, canonicalize Knowledge Graph entities, audit memory overlaps/pins, import Obsidian Inbox notes, and export/git-commit the Obsidian-compatible Markdown Vault (~/Documents/Cortex-Vault/).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "peer": {"type": "string", "description": "Optional target peer name (omit to sync all Cortex peers)."},
+                "export_vault": {"type": "boolean", "default": True},
+                "demote_stale_pins": {"type": "boolean", "default": False},
+                "sync_peers": {"type": "boolean", "default": False},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "cortex_sync",
+        "description": "Bidirectionally merge Cortex Memory (schema v4: memories, entities, relations, entity_merges, artifacts, standing_intents, intent_events, routines) and profile docs across configured Antigravity mesh peers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "peer": {"type": "string", "description": "Optional target peer name."},
             },
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "open_cortex_hub",
-        "description": "Open the interactive Cortex Memory, Knowledge Graph, Reports Registry & Standing Intents Hub in the side panel or sidebar.",
+        "description": "Open the interactive Cortex 2.0 Hub (Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, Dots & Routines, Profile & Dream Log).",
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {
+                "tab": {"type": "string", "enum": ["overview", "graph", "memories", "reports", "transcripts", "intents", "docs"]},
+                "focus": {"type": "string", "description": "Optional initial entity or query to focus."},
+            },
         },
         "_meta": {
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
@@ -912,97 +354,229 @@ TOOLS = [
             },
         },
     },
+    # ---------------- APP-ONLY UI TOOLS (Hidden from model, zero trajectory bloat!) ----------------
+    {
+        "name": "cortex_ui_memories",
+        "description": "App-only paginated server-side memory search & browse across all memories (no 200 cap).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": ""},
+                "category": {"type": "string", "default": ""},
+                "tier": {"type": "string", "default": ""},
+                "pinned_only": {"type": "boolean", "default": False},
+                "include_superseded": {"type": "boolean", "default": False},
+                "limit": {"type": "integer", "default": 60},
+                "offset": {"type": "integer", "default": 0},
+                "memory_id": {"type": "integer", "description": "Optional specific memory ID to fetch full detail + lineage."},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "cortex_ui_memory_mutate",
+        "description": "App-only memory update, pin toggle, tier change, supersede, archive, or restore.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["update", "toggle_pin", "set_tier", "supersede", "archive", "restore"]},
+                "memory_id": {"type": "integer"},
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+                "category": {"type": "string"},
+                "memory_tier": {"type": "string"},
+                "tags": {"type": "string"},
+                "importance": {"type": "integer"},
+                "pinned": {"type": "boolean"},
+                "valid_until": {"type": "string"},
+                "workspace_hint": {"type": "string"},
+            },
+            "required": ["action", "memory_id"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "cortex_ui_graph",
+        "description": "App-only full or filtered Knowledge Graph loader (all nodes + edges, no 200 cap).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_historical": {"type": "boolean", "default": False},
+                "collapse_reports": {"type": "boolean", "default": False},
+                "entity_type": {"type": "string", "default": ""},
+                "predicate": {"type": "string", "default": ""},
+                "focus_entity": {"type": "string", "default": ""},
+                "hops": {"type": "integer", "default": 2},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "cortex_ui_entity_dossier",
+        "description": "App-only deep entity dossier (summary, incoming/outgoing edges, related memories, linked reports) + optional entity/edge mutations.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "entity": {"type": "string"},
+                "action": {"type": "string", "enum": ["get", "update_entity", "invalidate_edge", "delete_edge"], "default": "get"},
+                "entity_type": {"type": "string"},
+                "summary": {"type": "string"},
+                "aliases": {"type": "string"},
+                "edge_id": {"type": "integer"},
+            },
+            "required": ["entity"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "cortex_ui_reports",
+        "description": "App-only server-side FTS5 paginated Reports & Audits loader.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": ""},
+                "host": {"type": "string", "default": ""},
+                "doc_type": {"type": "string", "default": ""},
+                "limit": {"type": "integer", "default": 60},
+                "offset": {"type": "integer", "default": 0},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "cortex_ui_read_artifact",
+        "description": "App-only Markdown file reader for an indexed artifact (returns content + file_uri for native Antigravity fileView).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {"type": "integer"},
+            },
+            "required": ["artifact_id"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "cortex_ui_transcripts",
+        "description": "App-only server-side FTS5 paginated search across all indexed conversation transcripts.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "default": ""},
+                "limit": {"type": "integer", "default": 40},
+                "offset": {"type": "integer", "default": 0},
+                "reindex": {"type": "boolean", "default": False},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "cortex_ui_omnibox",
+        "description": "App-only Ctrl+K global unified search across Memories, Entities, Reports, Transcripts, Intents, and Routines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+            },
+            "required": ["query"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
 ]
 
 
-def _build_fts_query(raw: str) -> str:
-    tokens = re.findall(r"[^\W_]+(?:[-_.][^\W_]+)*", raw or "")
-    clean = []
-    for tok in tokens:
-        t = tok.replace('"', "").strip("-_.")
-        if t:
-            clean.append(f'"{t}"*')
-    return " OR ".join(clean)
+def _json_result(payload: Any, structured: bool = False) -> Dict[str, Any]:
+    out: Dict[str, Any] = {
+        "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]
+    }
+    if structured and isinstance(payload, dict):
+        out["structuredContent"] = payload
+    return out
 
 
-def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connection) -> dict:
+def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]:
+    if name == "cortex_recall":
+        res = cortex_engine.unified_recall(
+            conn,
+            str(args.get("query") or ""),
+            limit_memories=int(args.get("limit_memories", 8)),
+            limit_artifacts=int(args.get("limit_artifacts", 5)),
+            limit_edges=int(args.get("limit_edges", 8)),
+            limit_transcripts=int(args.get("limit_transcripts", 4)),
+            workspace_hint=str(args.get("workspace") or ""),
+            record_recall=True,
+        )
+        return _json_result(res, structured=True)
+
     if name == "memory_store":
+        title = str(args["title"]).strip()
+        content = str(args["content"]).strip()
+        if not title or not content:
+            raise ValueError("title and content must be non-empty")
+        cat = str(args.get("category", "fact")).strip().lower()
+        if cat not in cortex_engine.VALID_CATEGORIES:
+            raise ValueError(f"Invalid category: {cat}")
+        tags = str(args.get("tags", "")).strip()
+        imp = max(1, min(5, int(args.get("importance", 3))))
+        pinned = 1 if args.get("pinned") else 0
+        tier = str(args.get("memory_tier") or "").strip().lower()
+        if tier and tier not in cortex_engine.VALID_TIERS:
+            raise ValueError(f"Invalid memory_tier: {tier}")
+        if not tier:
+            tier = cortex_engine.infer_memory_tier(cat, title, content, pinned, imp)
+        sup_raw = args.get("supersedes_id")
+        sup = int(sup_raw) if sup_raw is not None else None
+        ws = str(args.get("workspace_hint") or "").strip() or cortex_engine.infer_workspace_hint(title, content, tags)
+        now_s = cortex_engine.utc_now_str()
+        u = cortex_engine.stable_memory_uuid(title, now_s)
+
         cur = conn.execute(
-            """INSERT INTO memories (category, title, content, tags, importance, pinned)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+            """INSERT INTO memories
+               (uuid, category, memory_tier, title, content, tags, importance, pinned,
+                valid_from, valid_until, workspace_hint, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
-                args.get("category", "fact"),
-                args["title"],
-                args["content"],
-                args.get("tags", ""),
-                int(args.get("importance", 3)),
-                1 if args.get("pinned") else 0,
+                u, cat, tier, title, content, tags, imp, pinned,
+                args.get("valid_from"), args.get("valid_until"), ws, now_s, now_s,
             ),
         )
-        new_id = cur.lastrowid
-        sup = args.get("supersedes_id")
+        new_id = int(cur.lastrowid)
         if sup:
             conn.execute(
                 "UPDATE memories SET superseded_by = ?, updated_at = datetime('now') WHERE id = ?",
-                (new_id, int(sup)),
+                (new_id, sup),
             )
+        cortex_engine.upsert_memory_sketch(conn, new_id, title, content, tags)
         conn.commit()
         trigger_background_sync(cortex_dir)
-        return {"content": [{"type": "text", "text": json.dumps({"stored_id": new_id, "superseded": sup}, indent=2, ensure_ascii=False)}]}
+        return _json_result({"stored_id": new_id, "uuid": u, "memory_tier": tier, "superseded": sup})
 
     if name == "memory_search":
-        q = (args.get("query") or "").strip()
-        cat = (args.get("category") or "").strip()
-        limit = int(args.get("limit", 10))
-        if q:
-            fts_q = _build_fts_query(q)
-            if not fts_q:
-                rows = []
-            else:
-                sql = """
-                    SELECT m.*, bm25(memories_fts) AS rank
-                    FROM memories_fts
-                    JOIN memories m ON m.id = memories_fts.rowid
-                    WHERE memories_fts MATCH ? AND m.superseded_by IS NULL
-                """
-                params = [fts_q]
-                if cat:
-                    sql += " AND m.category = ?"
-                    params.append(cat)
-                sql += " ORDER BY rank LIMIT ?"
-                params.append(limit)
-                try:
-                    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-                except sqlite3.OperationalError:
-                    rows = []
-        else:
-            sql = "SELECT * FROM memories WHERE superseded_by IS NULL"
-            params = []
-            if cat:
-                sql += " AND category = ?"
-                params.append(cat)
-            sql += " ORDER BY pinned DESC, importance DESC, updated_at DESC LIMIT ?"
-            params.append(limit)
-            rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-        return {"content": [{"type": "text", "text": json.dumps(rows, indent=2, ensure_ascii=False)}]}
+        rows = cortex_engine.hybrid_memory_search(
+            conn,
+            query=str(args.get("query") or ""),
+            category=str(args.get("category") or ""),
+            tier=str(args.get("tier") or ""),
+            limit=int(args.get("limit", 10)),
+            include_superseded=bool(args.get("include_superseded", False)),
+            record_recall=bool((args.get("query") or "").strip()),
+        )
+        return _json_result(rows)
 
     if name == "artifact_search":
-        q = (args.get("query") or "").strip()
-        host = (args.get("host") or "").strip()
-        dtype = (args.get("doc_type") or "").strip()
+        q = str(args.get("query") or "").strip()
+        host = str(args.get("host") or "").strip()
+        dtype = str(args.get("doc_type") or "").strip()
         limit = int(args.get("limit", 20))
+        rows: List[Dict[str, Any]] = []
         if q:
-            fts_q = _build_fts_query(q)
-            if not fts_q:
-                rows = []
-            else:
+            for fts_q in cortex_engine.build_smart_fts_queries(q):
                 sql = """
                     SELECT a.*, bm25(artifacts_fts) AS rank
                     FROM artifacts_fts
                     JOIN artifacts a ON a.id = artifacts_fts.rowid
                     WHERE artifacts_fts MATCH ?
                 """
-                params = [fts_q]
+                params: List[Any] = [fts_q]
                 if host:
                     sql += " AND lower(a.host) = lower(?)"
                     params.append(host)
@@ -1013,8 +587,10 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
                 params.append(limit)
                 try:
                     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+                    if rows:
+                        break
                 except sqlite3.OperationalError:
-                    rows = []
+                    continue
         else:
             sql = "SELECT * FROM artifacts WHERE 1=1"
             params = []
@@ -1027,54 +603,57 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
             sql += " ORDER BY updated_at DESC, id DESC LIMIT ?"
             params.append(limit)
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-        return {"content": [{"type": "text", "text": json.dumps(rows, indent=2, ensure_ascii=False)}]}
+        return _json_result(rows)
 
     if name == "artifact_upsert":
-        fp_str = args["file_path"].strip()
-        host = (args.get("host") or cortex_artifacts.detect_host()).strip()
+        fp_str = str(args["file_path"]).strip()
+        host = cortex_artifacts.sanitize_host_segment(str(args.get("host") or cortex_artifacts.detect_host()))
         p = Path(os.path.expanduser(fp_str))
         if p.exists() and p.is_file():
+            if p.suffix.lower() not in cortex_engine.ALLOWED_ARTIFACT_EXTS:
+                raise ValueError("artifact_upsert only indexes Markdown (.md/.markdown) files")
             meta = cortex_artifacts.parse_markdown_metadata(
                 p,
                 host=host,
-                conversation_id=args.get("conversation_id", ""),
-                source=args.get("source", "brain"),
+                conversation_id=str(args.get("conversation_id", "")),
+                source=str(args.get("source", "brain")),
             )
             for k in ("title", "doc_type", "summary", "tags"):
                 if args.get(k):
                     meta[k] = args[k]
             if meta.get("mirror_path"):
-                dest = cortex_artifacts.DEFAULT_MIRROR_DIR / meta["mirror_path"]
+                dest = cortex_artifacts.safe_mirror_target(cortex_artifacts.DEFAULT_MIRROR_DIR, meta["mirror_path"])
                 try:
-                    cortex_artifacts.write_utf8_lf(dest, p.read_text(encoding="utf-8", errors="replace"))
+                    raw_md = cortex_engine.redact_secrets(p.read_text(encoding="utf-8", errors="replace"))
+                    cortex_artifacts.write_utf8_lf(dest, raw_md)
                     st = p.stat()
                     os.utime(dest, (st.st_atime, st.st_mtime))
                 except Exception:
                     pass
         else:
-            now_s = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            now_s = cortex_engine.utc_now_str()
             meta = {
                 "host": host,
                 "file_path": fp_str,
                 "filename": os.path.basename(fp_str.replace("\\", "/")),
-                "conversation_id": args.get("conversation_id", ""),
-                "title": args.get("title") or os.path.basename(fp_str),
-                "doc_type": args.get("doc_type") or "report",
+                "conversation_id": str(args.get("conversation_id", "")),
+                "title": str(args.get("title") or os.path.basename(fp_str)),
+                "doc_type": str(args.get("doc_type") or "report"),
                 "headings": "",
-                "summary": args.get("summary", ""),
-                "tags": args.get("tags", ""),
+                "summary": str(args.get("summary", "")),
+                "tags": str(args.get("tags", "")),
                 "mirror_path": "",
                 "size_bytes": 0,
                 "sha256": "",
-                "source": args.get("source", "workspace"),
+                "source": str(args.get("source", "workspace")),
                 "created_at": now_s,
                 "updated_at": now_s,
             }
         status = cortex_artifacts.upsert_artifact_row(conn, meta)
         edge_info = None
         if args.get("link_entity"):
-            subj = args["link_entity"].strip()
-            pred = (args.get("link_predicate") or "documented_in").strip()
+            subj = str(args["link_entity"]).strip()
+            pred = str(args.get("link_predicate") or "documented_in").strip()
             obj = meta["title"]
             notes = f"[{host}] {meta['file_path']}" + (f" (mirror: {meta['mirror_path']})" if meta.get("mirror_path") else "")
             conn.execute(
@@ -1094,14 +673,7 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
             edge_info = f"{subj} -[{pred}]-> {obj}"
         conn.commit()
         trigger_background_sync(cortex_dir)
-        return {
-            "content": [
-                {
-                    "type": "text",
-                    "text": json.dumps({"status": status, "artifact": meta["title"], "host": host, "edge": edge_info}, indent=2, ensure_ascii=False),
-                }
-            ]
-        }
+        return _json_result({"status": status, "artifact": meta["title"], "host": host, "edge": edge_info})
 
     if name == "artifact_scan":
         mirror = bool(args.get("mirror", True))
@@ -1115,158 +687,465 @@ def handle_tool(name: str, args: dict, cortex_dir: Path, conn: sqlite3.Connectio
             )
             res.pop("manifest", None)
             trigger_background_sync(cortex_dir)
-        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
+        return _json_result(res)
 
     if name == "transcript_search":
-        needle = args["query"].lower()
-        limit = int(args.get("limit", 10))
-        brain_root = Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR") or os.path.expanduser("~/.gemini/antigravity/brain"))
-        hits = []
-        if brain_root.exists():
-            paths = sorted(
-                brain_root.glob("*/.system_generated/logs/transcript.jsonl"),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            )
-            for p in paths[:40]:
-                conv_id = p.parent.parent.parent.name
-                try:
-                    with p.open("r", encoding="utf-8", errors="replace") as fh:
-                        for line in fh:
-                            if needle in line.lower():
-                                try:
-                                    obj = json.loads(line)
-                                except Exception:
-                                    continue
-                                if not isinstance(obj, dict):
-                                    continue
-                                text = str(obj.get("content") or "")
-                                hits.append(
-                                    {
-                                        "conversation_id": conv_id,
-                                        "link": f"conversation://{conv_id}",
-                                        "step_index": obj.get("step_index"),
-                                        "type": obj.get("type"),
-                                        "created_at": obj.get("created_at"),
-                                        "excerpt": text[:360],
-                                    }
-                                )
-                                if len(hits) >= limit:
-                                    break
-                except Exception:
-                    continue
-                if len(hits) >= limit:
-                    break
-        return {"content": [{"type": "text", "text": json.dumps(hits, indent=2, ensure_ascii=False)}]}
+        if conn.execute("SELECT COUNT(*) FROM transcripts_index").fetchone()[0] == 0:
+            cortex_engine.index_local_transcripts(conn)
+        res = cortex_engine.search_transcripts_fts(conn, str(args.get("query") or ""), limit=int(args.get("limit", 12)))
+        for item in res["items"]:
+            item["link"] = f"conversation://{item['conversation_id']}"
+        return _json_result(res, structured=True)
 
     if name == "kg_upsert_relation":
-        s, p, o = args["subject"].strip(), args["predicate"].strip(), args["object"].strip()
+        s, p, o = str(args["subject"]).strip(), str(args["predicate"]).strip(), str(args["object"]).strip()
+        if not (s and p and o):
+            raise ValueError("subject, predicate, and object must be non-empty")
+        weight = max(0.05, min(100.0, float(args.get("weight", 1.0))))
+        stype = cortex_engine.canonical_entity_type(str(args.get("subject_type", "entity")))
+        otype = cortex_engine.canonical_entity_type(str(args.get("object_type", "entity")))
         conn.execute(
-            "INSERT INTO entities(name, entity_type) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET updated_at=datetime('now')",
-            (s, args.get("subject_type", "entity")),
+            "INSERT INTO entities(name, entity_type) VALUES(?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET entity_type=CASE WHEN entities.entity_type IN ('entity','concept') THEN excluded.entity_type ELSE entities.entity_type END, updated_at=datetime('now')",
+            (s, stype),
         )
         conn.execute(
-            "INSERT INTO entities(name, entity_type) VALUES(?, ?) ON CONFLICT(name) DO UPDATE SET updated_at=datetime('now')",
-            (o, args.get("object_type", "entity")),
+            "INSERT INTO entities(name, entity_type) VALUES(?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET entity_type=CASE WHEN entities.entity_type IN ('entity','concept') THEN excluded.entity_type ELSE entities.entity_type END, updated_at=datetime('now')",
+            (o, otype),
         )
         conn.execute(
-            """INSERT INTO relations(subject, predicate, object, notes)
-               VALUES(?, ?, ?, ?)
-               ON CONFLICT(subject, predicate, object) DO UPDATE SET notes=excluded.notes""",
-            (s, p, o, args.get("notes", "")),
+            """INSERT INTO relations(subject, predicate, object, notes, valid_from, valid_until, weight)
+               VALUES(?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(subject, predicate, object) DO UPDATE SET
+                   notes=CASE WHEN excluded.notes != '' THEN excluded.notes ELSE relations.notes END,
+                   valid_from=COALESCE(excluded.valid_from, relations.valid_from),
+                   valid_until=excluded.valid_until,
+                   weight=excluded.weight""",
+            (s, p, o, str(args.get("notes", "")), args.get("valid_from"), args.get("valid_until"), weight),
         )
         conn.commit()
         trigger_background_sync(cortex_dir)
-        return {"content": [{"type": "text", "text": json.dumps({"edge": f"{s} -[{p}]-> {o}"}, indent=2, ensure_ascii=False)}]}
+        return _json_result({"edge": f"{s} -[{p}]-> {o}"})
 
     if name == "kg_query_entity":
-        ent = f"%{args['entity'].strip()}%"
-        edges = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM relations WHERE subject LIKE ? OR object LIKE ? ORDER BY id DESC LIMIT 50",
-                (ent, ent),
-            ).fetchall()
-        ]
-        return {"content": [{"type": "text", "text": json.dumps(edges, indent=2, ensure_ascii=False)}]}
+        raw_ent = str(args["entity"]).strip()
+        ent = f"%{raw_ent}%"
+        inc_hist = bool(args.get("include_historical", False))
+        sql = "SELECT * FROM relations WHERE (subject LIKE ? OR object LIKE ?)"
+        if not inc_hist:
+            sql += " AND (valid_until IS NULL OR valid_until = '')"
+        sql += " ORDER BY id DESC LIMIT 80"
+        edges = [dict(r) for r in conn.execute(sql, (ent, ent)).fetchall()]
+        ranks, ppr_edges = cortex_engine.graph_ppr(conn, cortex_engine.extract_terms(raw_ent), include_historical=inc_hist)
+        return _json_result(
+            {
+                "entity": raw_ent,
+                "direct_edges": edges,
+                "ppr_neighbors": [{"name": k, "ppr": round(v, 4)} for k, v in sorted(ranks.items(), key=lambda x: x[1], reverse=True)[:12]],
+                "ppr_edges": ppr_edges[:12],
+            },
+            structured=True,
+        )
 
     if name == "intent_manage":
-        act = args["action"]
+        act = str(args["action"])
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
         if act == "create":
             cur = conn.execute(
                 "INSERT INTO standing_intents(title, directive, cadence_hint, priority, status, updated_at) VALUES(?, ?, ?, ?, 'active', ?)",
                 (
-                    args.get("title", "Untitled Intent"),
-                    args.get("directive", ""),
-                    args.get("cadence_hint", "continuous"),
+                    str(args.get("title", "Untitled Intent")),
+                    str(args.get("directive", "")),
+                    str(args.get("cadence_hint", "continuous")),
                     int(args.get("priority", 3)),
                     now,
                 ),
             )
+            nid = int(cur.lastrowid)
+            conn.execute(
+                "INSERT INTO intent_events(intent_id, event_type, summary, status) VALUES(?, 'created', ?, 'active')",
+                (nid, f"Created Standing Intent: {args.get('title', 'Untitled Intent')}"),
+            )
             conn.commit()
             trigger_background_sync(cortex_dir)
-            return {"content": [{"type": "text", "text": json.dumps({"created_intent_id": cur.lastrowid}, indent=2, ensure_ascii=False)}]}
+            return _json_result({"created_intent_id": nid})
         if act == "update_status":
+            iid = int(args["intent_id"])
+            st = str(args.get("status", "active"))
             conn.execute(
                 "UPDATE standing_intents SET status = ?, updated_at = ?, last_checked_at = ? WHERE id = ?",
-                (args.get("status", "active"), now, now, int(args["intent_id"])),
+                (st, now, now, iid),
+            )
+            conn.execute(
+                "INSERT INTO intent_events(intent_id, event_type, summary, status) VALUES(?, 'status', ?, ?)",
+                (iid, f"Status updated to {st}", st),
             )
             conn.commit()
             trigger_background_sync(cortex_dir)
         elif act == "touch_checked":
+            iid = int(args["intent_id"])
             conn.execute(
                 "UPDATE standing_intents SET last_checked_at = ?, updated_at = ? WHERE id = ?",
-                (now, now, int(args["intent_id"])),
+                (now, now, iid),
             )
             conn.commit()
             trigger_background_sync(cortex_dir)
+        elif act == "log_event":
+            iid = int(args["intent_id"])
+            summ = str(args.get("summary") or "").strip()
+            if summ:
+                conn.execute(
+                    "INSERT INTO intent_events(intent_id, event_type, summary, status) VALUES(?, ?, ?, ?)",
+                    (iid, str(args.get("event_type") or "checkin"), summ, str(args.get("status") or "logged")),
+                )
+                conn.execute(
+                    "UPDATE standing_intents SET last_checked_at = ?, updated_at = ? WHERE id = ?",
+                    (now, now, iid),
+                )
+                conn.commit()
+                trigger_background_sync(cortex_dir)
         rows = [
             dict(r)
             for r in conn.execute("SELECT * FROM standing_intents ORDER BY status ASC, priority DESC, id ASC").fetchall()
         ]
-        return {"content": [{"type": "text", "text": json.dumps(rows, indent=2, ensure_ascii=False)}]}
+        return _json_result(rows)
 
     if name == "profile_doc":
-        doc_name = args["doc_name"]
+        doc_name = str(args["doc_name"])
         if doc_name not in {"SOUL.md", "USER.md", "HEARTBEAT.md"}:
             raise ValueError("Invalid doc_name")
         target = cortex_dir / doc_name
-        act = args["action"]
+        act = str(args["action"])
         if act == "read":
             txt = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
             return {"content": [{"type": "text", "text": txt}]}
         if act == "write":
-            cortex_artifacts.write_utf8_lf(target, args.get("content", ""))
+            cortex_artifacts.write_utf8_lf(target, str(args.get("content", "")))
         elif act == "append":
             existing = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
-            addition = cortex_artifacts.canonical_lf_text(args.get("content", "")).lstrip("\n")
-            if existing.strip():
-                new_txt = cortex_artifacts.canonical_lf_text(existing).rstrip("\n") + "\n" + addition
-            else:
-                new_txt = addition
+            addition = cortex_artifacts.canonical_lf_text(str(args.get("content", ""))).lstrip("\n")
+            new_txt = (cortex_artifacts.canonical_lf_text(existing).rstrip("\n") + "\n" + addition) if existing.strip() else addition
             if new_txt and not new_txt.endswith("\n"):
                 new_txt += "\n"
             cortex_artifacts.write_utf8_lf(target, new_txt)
+        else:
+            raise ValueError(f"Unknown profile_doc action: {act}")
         trigger_background_sync(cortex_dir)
         return {"content": [{"type": "text", "text": f"Updated {target}"}]}
+
+    if name == "cortex_dream":
+        res = cortex_dream.run_dream(
+            cortex_dir=cortex_dir,
+            export_vault=bool(args.get("export_vault", True)),
+            demote_stale_pins=bool(args.get("demote_stale_pins", False)),
+            sync_peers=bool(args.get("sync_peers", False)),
+        )
+        return _json_result(res, structured=True)
 
     if name == "cortex_sync":
         import cortex_sync
         res = cortex_sync.sync_with_peers(target_peer=args.get("peer"), cortex_dir=cortex_dir, timeout=15.0)
-        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}]}
+        return _json_result(res, structured=True)
 
     if name == "open_cortex_hub":
-        snap = build_snapshot(cortex_dir, conn)
+        snap = build_bootstrap_snapshot(cortex_dir, conn)
+        if args.get("tab"):
+            snap["initial_tab"] = str(args["tab"])
+        if args.get("focus"):
+            snap["initial_focus"] = str(args["focus"])
+        c = snap["stats"]["counts"]
         summary = (
-            f"Cortex Hub opened: {len(snap['artifacts'])} indexed reports, "
-            f"{len(snap['relations'])} knowledge-graph edges, "
-            f"{len(snap['memories'])} active memories, {len(snap['intents'])} standing intents."
+            f"Cortex Hub 2.0 opened: {c['memories_active']} active memories ({c['memories_core']} core), "
+            f"{c['entities']} KG entities / {c['relations_active']} edges, {c['artifacts']} reports, "
+            f"{c['transcripts_indexed']} indexed transcripts, {c['intents_active']} active Dots, {c['routines']} routines."
         )
         return {
             "content": [{"type": "text", "text": summary}],
             "structuredContent": snap,
         }
+
+    # ---------------- APP-ONLY UI TOOL HANDLERS ----------------
+    if name == "cortex_ui_memories":
+        mid = args.get("memory_id")
+        if mid:
+            row = conn.execute("SELECT * FROM memories WHERE id = ?", (int(mid),)).fetchone()
+            if not row:
+                return _json_result({"ok": False, "error": "Memory not found"}, structured=True)
+            m = dict(row)
+            sup_by = None
+            if m.get("superseded_by") and int(m["superseded_by"]) > 0:
+                sr = conn.execute("SELECT id, title, updated_at FROM memories WHERE id = ?", (int(m["superseded_by"]),)).fetchone()
+                sup_by = dict(sr) if sr else None
+            supersedes = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, title, updated_at FROM memories WHERE superseded_by = ? AND content NOT LIKE '[superseded:%' ORDER BY id DESC LIMIT 10",
+                    (int(mid),),
+                ).fetchall()
+            ]
+            return _json_result({"ok": True, "memory": m, "superseded_by_ref": sup_by, "supersedes_refs": supersedes}, structured=True)
+
+        q = str(args.get("query") or "").strip()
+        cat = str(args.get("category") or "").strip()
+        tier = str(args.get("tier") or "").strip()
+        pinned_only = bool(args.get("pinned_only", False))
+        inc_sup = bool(args.get("include_superseded", False))
+        limit = max(1, min(120, int(args.get("limit", 60))))
+        offset = max(0, int(args.get("offset", 0)))
+
+        total_active = conn.execute("SELECT COUNT(*) FROM memories WHERE superseded_by IS NULL").fetchone()[0]
+        total_all = conn.execute("SELECT COUNT(*) FROM memories WHERE content NOT LIKE '[superseded:%'").fetchone()[0]
+
+        if q:
+            all_hits = cortex_engine.hybrid_memory_search(
+                conn, q, category=cat, tier=tier, limit=250, include_superseded=inc_sup
+            )
+            if pinned_only:
+                all_hits = [m for m in all_hits if int(m.get("pinned") or 0) == 1]
+            all_hits = [m for m in all_hits if not str(m.get("content") or "").startswith("[superseded:")]
+            matched = len(all_hits)
+            page = all_hits[offset : offset + limit]
+        else:
+            where = ["content NOT LIKE '[superseded:%'"]
+            params: List[Any] = []
+            if not inc_sup:
+                where.append("superseded_by IS NULL")
+            if cat:
+                where.append("category = ?")
+                params.append(cat)
+            if tier:
+                where.append("memory_tier = ?")
+                params.append(tier)
+            if pinned_only:
+                where.append("pinned = 1")
+            wsql = " AND ".join(where)
+            matched = conn.execute(f"SELECT COUNT(*) FROM memories WHERE {wsql}", params).fetchone()[0]
+            sql = (
+                f"SELECT * FROM memories WHERE {wsql} "
+                "ORDER BY CASE memory_tier WHEN 'core' THEN 0 WHEN 'project' THEN 1 WHEN 'working' THEN 2 ELSE 3 END, "
+                "pinned DESC, importance DESC, updated_at DESC, id DESC LIMIT ? OFFSET ?"
+            )
+            page = [dict(r) for r in conn.execute(sql, params + [limit, offset]).fetchall()]
+
+        return _json_result(
+            {
+                "total_active": total_active,
+                "total_all": total_all,
+                "matched": matched,
+                "offset": offset,
+                "limit": limit,
+                "items": page,
+            },
+            structured=True,
+        )
+
+    if name == "cortex_ui_memory_mutate":
+        act = str(args["action"])
+        mid = int(args["memory_id"])
+        row = conn.execute("SELECT * FROM memories WHERE id = ?", (mid,)).fetchone()
+        if not row:
+            return _json_result({"ok": False, "error": f"Memory #{mid} not found"}, structured=True)
+        now_s = cortex_engine.utc_now_str()
+        if act == "toggle_pin":
+            new_pin = 0 if int(row["pinned"] or 0) else 1
+            conn.execute("UPDATE memories SET pinned = ?, updated_at = ? WHERE id = ?", (new_pin, now_s, mid))
+        elif act == "set_tier":
+            nt = str(args.get("memory_tier") or "project").strip().lower()
+            if nt in cortex_engine.VALID_TIERS:
+                conn.execute("UPDATE memories SET memory_tier = ?, updated_at = ? WHERE id = ?", (nt, now_s, mid))
+        elif act == "archive":
+            conn.execute("UPDATE memories SET superseded_by = -1, pinned = 0, updated_at = ? WHERE id = ?", (now_s, mid))
+        elif act == "restore":
+            if str(row["content"] or "").startswith("[superseded:"):
+                return _json_result({"ok": False, "error": "Cannot restore sync tombstone placeholder"}, structured=True)
+            conn.execute("UPDATE memories SET superseded_by = NULL, updated_at = ? WHERE id = ?", (now_s, mid))
+        elif act == "update":
+            ntitle = str(args.get("title") or row["title"]).strip()
+            ncont = str(args.get("content") if args.get("content") is not None else row["content"]).strip()
+            ncat = str(args.get("category") or row["category"]).strip().lower()
+            ntier = str(args.get("memory_tier") or row["memory_tier"] or "project").strip().lower()
+            if ncat not in cortex_engine.VALID_CATEGORIES:
+                raise ValueError(f"Invalid category: {ncat}")
+            if ntier not in cortex_engine.VALID_TIERS:
+                raise ValueError(f"Invalid memory_tier: {ntier}")
+            ntags = str(args.get("tags") if args.get("tags") is not None else row["tags"]).strip()
+            nimp = max(1, min(5, int(args.get("importance") or row["importance"] or 3)))
+            npin = int(bool(args["pinned"])) if "pinned" in args else int(row["pinned"] or 0)
+            nvu = args.get("valid_until") if "valid_until" in args else row["valid_until"]
+            nws = str(args.get("workspace_hint") if args.get("workspace_hint") is not None else (row["workspace_hint"] or "")).strip()
+            conn.execute(
+                """UPDATE memories
+                   SET title=?, content=?, category=?, memory_tier=?, tags=?, importance=?, pinned=?,
+                       valid_until=?, workspace_hint=?, updated_at=?
+                   WHERE id=?""",
+                (ntitle, ncont, ncat, ntier, ntags, nimp, npin, nvu or None, nws, now_s, mid),
+            )
+            cortex_engine.upsert_memory_sketch(conn, mid, ntitle, ncont, ntags)
+        elif act == "supersede":
+            ntitle = str(args.get("title") or row["title"]).strip()
+            ncont = str(args.get("content") or "").strip()
+            if not ncont:
+                return _json_result({"ok": False, "error": "Replacement content required"}, structured=True)
+            ncat = str(args.get("category") or row["category"]).strip().lower()
+            ntier = str(args.get("memory_tier") or row["memory_tier"] or "project").strip().lower()
+            if ncat not in cortex_engine.VALID_CATEGORIES:
+                raise ValueError(f"Invalid category: {ncat}")
+            if ntier not in cortex_engine.VALID_TIERS:
+                raise ValueError(f"Invalid memory_tier: {ntier}")
+            ntags = str(args.get("tags") if args.get("tags") is not None else row["tags"]).strip()
+            nimp = max(1, min(5, int(args.get("importance") or row["importance"] or 3)))
+            npin = int(bool(args["pinned"])) if "pinned" in args else int(row["pinned"] or 0)
+            u = cortex_engine.stable_memory_uuid(ntitle, now_s)
+            cur = conn.execute(
+                """INSERT INTO memories(uuid, category, memory_tier, title, content, tags, importance, pinned, workspace_hint, created_at, updated_at)
+                   VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (u, ncat, ntier, ntitle, ncont, ntags, nimp, npin, row["workspace_hint"] or "", now_s, now_s),
+            )
+            new_id = int(cur.lastrowid)
+            conn.execute("UPDATE memories SET superseded_by = ?, pinned = 0, updated_at = ? WHERE id = ?", (new_id, now_s, mid))
+            cortex_engine.upsert_memory_sketch(conn, new_id, ntitle, ncont, ntags)
+            conn.commit()
+            trigger_background_sync(cortex_dir)
+            return _json_result({"ok": True, "action": act, "old_id": mid, "new_id": new_id}, structured=True)
+
+        conn.commit()
+        trigger_background_sync(cortex_dir)
+        updated = dict(conn.execute("SELECT * FROM memories WHERE id = ?", (mid,)).fetchone())
+        return _json_result({"ok": True, "action": act, "memory": updated}, structured=True)
+
+    if name == "cortex_ui_graph":
+        res = cortex_engine.get_graph_payload(
+            conn,
+            include_historical=bool(args.get("include_historical", False)),
+            collapse_reports=bool(args.get("collapse_reports", False)),
+            entity_type=str(args.get("entity_type") or ""),
+            predicate=str(args.get("predicate") or ""),
+            focus_entity=str(args.get("focus_entity") or ""),
+            hops=int(args.get("hops", 2)),
+        )
+        return _json_result(res, structured=True)
+
+    if name == "cortex_ui_entity_dossier":
+        act = str(args.get("action") or "get")
+        ent = str(args["entity"]).strip()
+        if not ent:
+            raise ValueError("entity name must be non-empty")
+        if act == "update_entity":
+            et = cortex_engine.canonical_entity_type(str(args.get("entity_type") or "entity"))
+            sm = str(args.get("summary") or "").strip()
+            al = str(args.get("aliases") or "").strip()
+            conn.execute(
+                """INSERT INTO entities(name, entity_type, summary, aliases, updated_at)
+                   VALUES(?, ?, ?, ?, datetime('now'))
+                   ON CONFLICT(name) DO UPDATE SET entity_type=excluded.entity_type, summary=excluded.summary, aliases=excluded.aliases, updated_at=datetime('now')""",
+                (ent, et, sm, al),
+            )
+            conn.commit()
+            trigger_background_sync(cortex_dir)
+        elif act in ("invalidate_edge", "delete_edge") and args.get("edge_id"):
+            # Always bi-temporally invalidate instead of hard-deleting so CRDT sync never resurrects it
+            conn.execute(
+                "UPDATE relations SET valid_until = date('now') WHERE id = ?",
+                (int(args["edge_id"]),),
+            )
+            conn.commit()
+            trigger_background_sync(cortex_dir)
+        dossier = cortex_engine.get_entity_dossier(conn, ent)
+        return _json_result(dossier, structured=True)
+
+    if name == "cortex_ui_reports":
+        q = str(args.get("query") or "").strip()
+        host = str(args.get("host") or "").strip()
+        dtype = str(args.get("doc_type") or "").strip()
+        limit = max(1, min(120, int(args.get("limit", 60))))
+        offset = max(0, int(args.get("offset", 0)))
+        total = conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
+        hosts = [r[0] for r in conn.execute("SELECT DISTINCT host FROM artifacts ORDER BY host").fetchall()]
+        dtypes = [r[0] for r in conn.execute("SELECT DISTINCT doc_type FROM artifacts ORDER BY doc_type").fetchall()]
+
+        items: List[Dict[str, Any]] = []
+        matched = 0
+        if q:
+            for fts_q in cortex_engine.build_smart_fts_queries(q):
+                where = ["artifacts_fts MATCH ?"]
+                params: List[Any] = [fts_q]
+                if host:
+                    where.append("lower(a.host) = lower(?)")
+                    params.append(host)
+                if dtype:
+                    where.append("lower(a.doc_type) = lower(?)")
+                    params.append(dtype)
+                wsql = " AND ".join(where)
+                try:
+                    matched = conn.execute(
+                        f"SELECT COUNT(*) FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid WHERE {wsql}",
+                        params,
+                    ).fetchone()[0]
+                    if matched == 0:
+                        continue
+                    items = [
+                        dict(r)
+                        for r in conn.execute(
+                            f"SELECT a.*, bm25(artifacts_fts) AS rank FROM artifacts_fts JOIN artifacts a ON a.id = artifacts_fts.rowid WHERE {wsql} ORDER BY rank LIMIT ? OFFSET ?",
+                            params + [limit, offset],
+                        ).fetchall()
+                    ]
+                    break
+                except sqlite3.OperationalError:
+                    continue
+        else:
+            where = ["1=1"]
+            params = []
+            if host:
+                where.append("lower(host) = lower(?)")
+                params.append(host)
+            if dtype:
+                where.append("lower(doc_type) = lower(?)")
+                params.append(dtype)
+            wsql = " AND ".join(where)
+            matched = conn.execute(f"SELECT COUNT(*) FROM artifacts WHERE {wsql}", params).fetchone()[0]
+            items = [
+                dict(r)
+                for r in conn.execute(
+                    f"SELECT * FROM artifacts WHERE {wsql} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+                    params + [limit, offset],
+                ).fetchall()
+            ]
+        return _json_result(
+            {"total": total, "matched": matched, "hosts": hosts, "doc_types": dtypes, "offset": offset, "limit": limit, "items": items},
+            structured=True,
+        )
+
+    if name == "cortex_ui_read_artifact":
+        res = cortex_engine.read_artifact_content(conn, int(args["artifact_id"]), cortex_dir=cortex_dir)
+        return _json_result(res, structured=True)
+
+    if name == "cortex_ui_transcripts":
+        if bool(args.get("reindex")) or conn.execute("SELECT COUNT(*) FROM transcripts_index").fetchone()[0] == 0:
+            cortex_engine.index_local_transcripts(conn)
+        res = cortex_engine.search_transcripts_fts(
+            conn,
+            str(args.get("query") or ""),
+            limit=max(1, min(80, int(args.get("limit", 40)))),
+            offset=max(0, int(args.get("offset", 0))),
+        )
+        return _json_result(res, structured=True)
+
+    if name == "cortex_ui_omnibox":
+        q = str(args.get("query") or "").strip()
+        rec = cortex_engine.unified_recall(
+            conn, q, limit_memories=6, limit_artifacts=5, limit_edges=6, limit_transcripts=4
+        )
+        intents = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, title, status, priority FROM standing_intents WHERE lower(title) LIKE ? OR lower(directive) LIKE ? LIMIT 5",
+                (f"%{q.lower()}%", f"%{q.lower()}%"),
+            ).fetchall()
+        ] if q else []
+        rec["intents"] = intents
+        return _json_result(rec, structured=True)
 
     raise ValueError(f"Unknown tool: {name}")
 
@@ -1282,7 +1161,13 @@ def _read_exact(stream, length: int) -> bytes:
 
 
 def serve_stdio(cortex_dir: Path) -> None:
-    conn = init_cortex(cortex_dir)
+    conn = cortex_engine.init_cortex_db(cortex_dir)
+    # Lightweight background warmup of semantic sketches so first search is instant
+    try:
+        cortex_engine.ensure_all_memory_sketches(conn)
+    except Exception:
+        pass
+
     while True:
         line = sys.stdin.buffer.readline()
         if not line:
@@ -1292,13 +1177,21 @@ def serve_stdio(cortex_dir: Path) -> None:
             continue
         use_cl = False
         try:
-            if raw.lower().startswith(b"content-length:"):
+            if not raw.startswith(b"{") and b":" in raw:
                 use_cl = True
-                length = int(raw.split(b":", 1)[1].strip())
+                headers: Dict[str, str] = {}
+                cur_line = raw
                 while True:
+                    if b":" in cur_line:
+                        hk, hv = cur_line.split(b":", 1)
+                        headers[hk.decode("ascii", errors="ignore").strip().lower()] = hv.decode("ascii", errors="ignore").strip()
                     sep = sys.stdin.buffer.readline()
                     if sep in (b"\r\n", b"\n", b""):
                         break
+                    cur_line = sep.strip()
+                length = int(headers.get("content-length", "-1"))
+                if length < 0 or length > 16 * 1024 * 1024:
+                    raise ValueError(f"Invalid Content-Length: {length}")
                 body = _read_exact(sys.stdin.buffer, length)
                 if len(body) < length:
                     break
@@ -1328,8 +1221,11 @@ def serve_stdio(cortex_dir: Path) -> None:
                         "tools": {"listChanged": False},
                         "resources": {"listChanged": False, "subscribe": False},
                     },
-                    "serverInfo": {"name": "cortex-memory-vault", "version": "1.1.0"},
-                    "instructions": "Persistent Cortex Memory, Knowledge Graph, Reports Registry, Transcript Time-Travel, and Standing Intents.",
+                    "serverInfo": {"name": "cortex-memory-vault", "version": "2.0.0"},
+                    "instructions": (
+                        "Cortex 2.0: Persistent bi-temporal memory, Hybrid RRF + HippoRAG PPR Knowledge Graph, "
+                        "Reports Registry, FTS5 Transcripts, Standing Intents ('Dots'), Routines, and Obsidian Git Vault."
+                    ),
                 }
             elif method == "ping":
                 result = {}
@@ -1340,14 +1236,18 @@ def serve_stdio(cortex_dir: Path) -> None:
                 try:
                     result = handle_tool(params.get("name", ""), params.get("arguments") or {}, cortex_dir, conn)
                 except Exception as exc:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
                     result = {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True}
             elif method == "resources/list":
                 result = {
                     "resources": [
                         {
                             "uri": APP_URI,
-                            "name": "Cortex Memory, Knowledge Graph & Reports Hub",
-                            "description": "Interactive Cortex Memory, Knowledge Graph, Reports & Audits Registry, and Standing Intents UI",
+                            "name": "Cortex 2.0 Memory, Knowledge Graph & Vault Hub",
+                            "description": "Interactive Cortex 2.0 Studio UI: Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, Dots & Routines, Dream Log",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": {"ui": {"prefersBorder": False}},
                         }
@@ -1361,7 +1261,7 @@ def serve_stdio(cortex_dir: Path) -> None:
                             {
                                 "uri": APP_URI,
                                 "mimeType": "text/html;profile=mcp-app",
-                                "text": HUB_HTML,
+                                "text": load_hub_html(),
                                 "_meta": {"ui": {"prefersBorder": False}},
                             }
                         ]
@@ -1380,7 +1280,7 @@ def serve_stdio(cortex_dir: Path) -> None:
             _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
 
 
-def _write_msg(payload: dict, use_cl: bool) -> None:
+def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if use_cl:
         sys.stdout.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)

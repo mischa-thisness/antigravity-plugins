@@ -4,14 +4,14 @@ All tools below were live-verified on GitHub (Nov 2026) and selected for cross-p
 
 ---
 
-## 0. Built-In Zero-Dependency `privacy-counsel` Helper (`privacy_toolkit.py`)
+## 0. Built-In Zero-Dependency `life-os` Privacy Helper (`privacy_toolkit.py`)
 ```bash
 # macOS (zsh/bash):
-TOOLKIT="$HOME/.gemini/config/plugins/privacy-counsel/scripts/privacy_toolkit.py"
+TOOLKIT="$HOME/.gemini/config/plugins/life-os/scripts/privacy_toolkit.py"
 PY=python3
 
 # Windows (PowerShell):
-# $TOOLKIT = "$env:USERPROFILE\.gemini\config\plugins\privacy-counsel\scripts\privacy_toolkit.py"
+# $TOOLKIT = "$env:USERPROFILE\.gemini\config\plugins\life-os\scripts\privacy_toolkit.py"
 # $PY = "python"
 
 # 1. Sync live GitHub datasets (JustDeleteMe, JustGetMyData, CA CPPA 603-broker CSV)

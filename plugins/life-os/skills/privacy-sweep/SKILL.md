@@ -14,7 +14,7 @@ description: >-
   CA Rosenthal/CCRAA).
 ---
 
-# Sovereign Privacy Suite (`/privacy-sweep` v3.0)
+# Life OS — Sovereign Privacy Command Center (`/privacy-sweep` v3.1)
 
 > **Model-Native Semantic Intelligence Doctrine (Never Just Regex!)**:
 > Scripts collect raw, structured evidence; **you (the reasoning model) perform the semantic intelligence**. Never rely on brittle keyword regex to judge whether a broker actually deleted data or whether a debt collector broke the law. Always read full thread context and reason deeply about:
@@ -27,12 +27,12 @@ description: >-
 
 ## Tooling & Script Anchors (100% Portable)
 
-- **SQLite MCP Ledger + Interactive Command Center (`privacy-counsel_ledger` v3.0)**:
-  - Interactive MCP App UI: `open_privacy_hub` (opens the 6-tab **Sovereign Privacy Command Center** in the side panel or sidebar).
+- **Unified Life OS SQLite MCP Ledger + Privacy Command Center (`life-os_hub` v3.0)**:
+  - Interactive MCP App UI: `open_life_hub(tab="privacy")` (opens the **Life OS Privacy Command Center** tab with 7 sub-views: Overview, Passwords & 1P, Accounts, Brokers, Data Leaks & Spam, OSINT Diff, and Debt Cases; `open_privacy_hub` is also accepted as an alias).
   - Core Ledger: `privacy_dashboard_summary`, `ccpa_action_queue`, `ccpa_upsert_case`, `ccpa_list_cases`, `privacy_case_history`.
-  - Spam & Accounts: `spam_upsert_sender`, `spam_list_senders`, `account_upsert`, `account_list`, `account_select_for_deletion`.
-  - v3.0 Expansion: `broker_registry_query`, `broker_registry_update` (supports `cascade_umbrella: true`), `data_sharing_upsert`, `data_sharing_audit`, `osint_record_finding`, `osint_weekly_diff`, `debt_case_upsert`, `debt_case_list`.
-- **Portable CLI Engines** (in `${PLUGIN_ROOT}/scripts/`, Python 3.9+ stdlib only, reads `$PRIVACY_COUNSEL_DATA_DIR` or `~/.gemini/cortex`):
+  - Spam, Accounts & 1Password Hygiene: `spam_upsert_sender`, `spam_list_senders`, `account_upsert`, `account_list`, `account_select_for_deletion`, `account_update_security`, `sync_1password_audit`.
+  - Brokers, Leaks, OSINT & Debt: `broker_registry_query`, `broker_registry_update` (supports `cascade_umbrella: true`), `data_sharing_upsert`, `data_sharing_audit`, `osint_record_finding`, `osint_weekly_diff`, `debt_case_upsert`, `debt_case_list`.
+- **Portable CLI Engines** (in `~/.gemini/config/plugins/life-os/scripts/`, Python 3.9+ stdlib only, reads `$LIFE_OS_DATA_DIR` or `~/.gemini/cortex`):
   - `privacy_importer.py`: `--sync-brokers`, `--import-1password` (metadata-only `LOGIN` list — zero secrets!), `--import-csv <file>`, `--import-gmail`, `--import-fastmail`, `--import-tosdr`.
   - `privacy_reconciler.py`: `--scan-replies --days 14`, `--check-profiles <urls...>`, `--check-whois <domains...>`, `--check-deadlines`.
   - `weekly_osint_sweep.py`: Runs free local/public OSINT (`maigret`, `XposedOrNot`, `Hudson Rock`, `WHOIS/RDAP`) + optional under-\$50 paid APIs (`SERPER_API_KEY`, `HIBP_API_KEY`, `LEAKCHECK_API_KEY`) and updates `osint_snapshots`.
@@ -47,7 +47,7 @@ description: >-
 
 ## Startup Triage Sequence (Always Run First on `/privacy-sweep`)
 
-1. Call `privacy_dashboard_summary`, `ccpa_action_queue`, and `osint_weekly_diff` in parallel (and offer/open `open_privacy_hub` when visual triage helps).
+1. Call `privacy_dashboard_summary`, `ccpa_action_queue`, and `osint_weekly_diff` in parallel (and offer/open `open_life_hub(tab="privacy")` when visual triage helps).
 2. Run **Closed-Loop Reconciliation** (`privacy_reconciler.py --scan-replies --check-deadlines`) so every new reply, bounce, confirmation email, verification link, grace-period expiration, or CAN-SPAM violation across Gmail and Fastmail is read semantically BEFORE recommending actions.
 3. Present a crisp 6-Pillar Executive Dashboard highlighting only deltas, urgent blockers, and highest-ROI next actions.
 

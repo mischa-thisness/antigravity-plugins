@@ -1427,14 +1427,18 @@ def ingest_gdrive(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
                 try:
                     p = subprocess.run(cmd, capture_output=True, timeout=15, creationflags=NO_WIN)
                     if p.returncode == 0 and outp.exists() and outp.stat().st_size < 500_000:
-                        text_previews[fid] = outp.read_text(encoding="utf-8", errors="replace")[:2400]
+                        text_previews[fid] = outp.read_text(encoding="utf-8", errors="replace")[:8000]
                 except Exception:
                     pass
 
+        _git_junk_names = {"HEAD", "MERGE_RR", "COMMIT_EDITMSG", "FETCH_HEAD", "ORIG_HEAD", "index", "packed-refs", "main", "master"}
+        _git_hex_re = re.compile(r"^[0-9a-f]{38,40}$")
         inserted, updated = 0, 0
         for fid, f in files_by_id.items():
             name = (f.get("name") or fid).strip()
             mt = (f.get("mimeType") or "").strip()
+            if mt == "application/octet-stream" and (name in _git_junk_names or _git_hex_re.match(name)):
+                continue
             mod = (f.get("modifiedTime") or "").strip()
             tag = f.get("_tag") or "gdrive"
             is_folder = mt == "application/vnd.google-apps.folder"
@@ -1489,8 +1493,8 @@ def ingest_gcalendar(conn: sqlite3.Connection, full: bool = False) -> Dict[str, 
         record_sync_state(conn, "gcalendar", "cli_unavailable", 0, error="gcalendar CLI only available inside Antigravity agent/automation shell")
         return {"source": "gcalendar", "status": "cli_unavailable"}
     try:
-        start = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT00:00:00Z")
-        end = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%dT23:59:59Z")
+        start = (datetime.now(timezone.utc) - timedelta(days=45)).strftime("%Y-%m-%dT00:00:00Z")
+        end = (datetime.now(timezone.utc) + timedelta(days=365)).strftime("%Y-%m-%dT23:59:59Z")
 
         # Discover selected non-holiday calendars (Life, Family, etc.); fallback to primary
         calendars: List[Dict[str, Any]] = []

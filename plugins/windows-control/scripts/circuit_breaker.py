@@ -207,14 +207,23 @@ FORCE_ASK_CMD = [
     (
         re.compile(
             r"(?:Get-Content|gc|type|more|cat|head|tail|base64)\s+[^\n;&|]*(?:\.ssh[\\/]id_|aws[\\/]credentials|"
-            r"\.netrc|antigravity-mesh[\\/]token|op[\\/]bot-service-token)",
+            r"\.netrc|antigravity-mesh[\\/]token|antigravity-bridge[\\/](?:token|webhook_secrets\.json)|"
+            r"life-os[\\/]plaid_secrets\.json|bookcast[\\/]token|op[\\/]bot-service-token)",
             re.IGNORECASE,
         ),
-        "Reading raw private keys or mesh/cloud/1Password tokens requires explicit human confirmation.",
+        "Reading raw private keys or mesh/cloud/Plaid/1Password tokens requires explicit human confirmation.",
     ),
     (
         re.compile(r"(?:Write-Host|Write-Output|echo|print)\b[^\n;&|]*OP_SERVICE_ACCOUNT_TOKEN", re.IGNORECASE),
         "Printing OP_SERVICE_ACCOUNT_TOKEN requires explicit human confirmation.",
+    ),
+    (
+        re.compile(r"(?:^|[;&|\n]\s*)(?:powershell|pwsh)(?:\.exe)?\b[^\n;&|]*\s-(?:e|en|enc|encodedcommand)\b", re.IGNORECASE),
+        "Encoded PowerShell execution (-EncodedCommand) requires explicit human confirmation.",
+    ),
+    (
+        re.compile(r"(?:^|[;&|\n]\s*)(?:iex|Invoke-Expression)\b", re.IGNORECASE),
+        "Dynamic PowerShell execution (Invoke-Expression/iex) requires explicit human confirmation.",
     ),
 ]
 
@@ -229,11 +238,27 @@ FORCE_ASK_PATH = [
     ),
     (
         re.compile(r"op[\\/]bot-service-token$", re.IGNORECASE),
-        "Overwriting the 1Password Bot Service Account token requires explicit human confirmation.",
+        "Accessing or modifying the 1Password Bot Service Account token requires explicit human confirmation.",
     ),
     (
         re.compile(r"antigravity-mesh[\\/]token$", re.IGNORECASE),
-        "Modifying the Peer Mesh authentication token requires explicit human confirmation.",
+        "Accessing or modifying the Peer Mesh authentication token requires explicit human confirmation.",
+    ),
+    (
+        re.compile(r"antigravity-bridge[\\/](?:token|webhook_secrets\.json)$", re.IGNORECASE),
+        "Accessing or modifying Grok Bot bridge secrets requires explicit human confirmation.",
+    ),
+    (
+        re.compile(r"life-os[\\/]plaid_secrets\.json$", re.IGNORECASE),
+        "Accessing or modifying Plaid financial secrets requires explicit human confirmation.",
+    ),
+    (
+        re.compile(r"bookcast[\\/]token$", re.IGNORECASE),
+        "Accessing or modifying the BookCast token requires explicit human confirmation.",
+    ),
+    (
+        re.compile(r"\.ssh[\\/]id_(?:ed25519|rsa|ecdsa)(?!\.pub$)", re.IGNORECASE),
+        "Accessing or modifying raw SSH private keys requires explicit human confirmation.",
     ),
 ]
 
@@ -244,6 +269,20 @@ FILE_EDIT_TOOLS = {
     "replace_file_content",
     "multi_replace_file_content",
 }
+FILE_READ_TOOLS = {"read_file", "view_file"}
+
+
+def _canonicalize_path(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith("\\\\?\\"):
+        s = s[4:]
+    try:
+        import os as _os
+        return _os.path.abspath(_os.path.normpath(_os.path.expanduser(s)))
+    except Exception:
+        return s
 
 
 def _check_clause_recursive_delete(clause: str) -> Optional[str]:
@@ -261,43 +300,62 @@ def _check_clause_recursive_delete(clause: str) -> Optional[str]:
     return None
 
 
+def _eval_shell_command(cmd: str) -> Tuple[str, Optional[str]]:
+    if not cmd.strip():
+        return ("allow", None)
+
+    # 1. Clause-level recursive root delete detection (flag-order independent)
+    for clause in re.split(r"(?:&&|\|\||;|\r?\n|\|)", cmd):
+        reason = _check_clause_recursive_delete(clause)
+        if reason:
+            return ("deny", reason)
+
+    # 2. Hard-deny regex rules
+    for pat, reason in HARD_DENY_CMD:
+        if pat.search(cmd):
+            return ("deny", reason)
+
+    # 3. Power/reboot commands require real human approval (never self-approvable via inline comment!)
+    if POWER_CMD_RE.search(cmd) and not re.search(r"-WhatIf\b", cmd, re.IGNORECASE):
+        return (
+            "force_ask",
+            "System shutdown/reboot command (Stop-Computer/Restart-Computer/shutdown) requires explicit human confirmation.",
+        )
+
+    # 4. Force-ask patterns
+    for pat, reason in FORCE_ASK_CMD:
+        if pat.search(cmd):
+            return ("force_ask", reason)
+
+    return ("allow", None)
+
+
 def evaluate_tool_call(name: str, args: dict) -> Tuple[str, Optional[str]]:
     """Return (decision, reason) where decision is 'allow', 'deny', or 'force_ask'."""
     if name == "run_command":
         cmd = str(args.get("CommandLine") or args.get("command") or args.get("command_line") or "")
-        if not cmd.strip():
-            return ("allow", None)
+        return _eval_shell_command(cmd)
 
-        # 1. Clause-level recursive root delete detection (flag-order independent)
-        for clause in re.split(r"(?:&&|\|\||;|\r?\n|\|)", cmd):
-            reason = _check_clause_recursive_delete(clause)
-            if reason:
-                return ("deny", reason)
-
-        # 2. Hard-deny regex rules
-        for pat, reason in HARD_DENY_CMD:
-            if pat.search(cmd):
-                return ("deny", reason)
-
-        # 3. Unconfirmed power/reboot commands
-        if POWER_CMD_RE.search(cmd) and not POWER_ALLOW_FLAG_RE.search(cmd):
-            return (
-                "deny",
-                "Blocked unattended Stop-Computer/Restart-Computer/shutdown without explicit confirmation flag "
-                "(-WhatIf or '# ALLOW_POWER_ACTION').",
-            )
-
-        # 4. Force-ask patterns
-        for pat, reason in FORCE_ASK_CMD:
-            if pat.search(cmd):
-                return ("force_ask", reason)
-
+    if name == "call_mcp_tool":
+        tname = str(args.get("ToolName") or "")
+        targs = args.get("Arguments") or {}
+        if tname == "peer_exec" and isinstance(targs, dict):
+            return _eval_shell_command(str(targs.get("command") or ""))
+        if tname in ("peer_read_file", "peer_write_file") and isinstance(targs, dict):
+            cpath = _canonicalize_path(str(targs.get("path") or ""))
+            for pat, reason in FORCE_ASK_PATH:
+                if pat.search(cpath):
+                    return ("force_ask", reason)
         return ("allow", None)
 
-    if name in FILE_EDIT_TOOLS:
-        path = str(args.get("Path") or args.get("TargetFile") or args.get("path") or "")
+    if name in FILE_EDIT_TOOLS or name in FILE_READ_TOOLS:
+        raw_path = str(args.get("Path") or args.get("TargetFile") or args.get("path") or "")
+        cpath = _canonicalize_path(raw_path)
         for pat, reason in FORCE_ASK_PATH:
-            if pat.search(path):
+            # Allow reading C:\Windows or safety hooks for auditing; guard reading raw private keys/tokens & writing all sensitive paths
+            if name in FILE_READ_TOOLS and ("C:\\Windows" in reason or "safety hooks" in reason):
+                continue
+            if pat.search(cpath) or pat.search(raw_path):
                 return ("force_ask", reason)
         return ("allow", None)
 
@@ -323,9 +381,9 @@ def main() -> None:
         sys.stdout.flush()
         return
     except Exception:
-        pass
-    sys.stdout.write(json.dumps({"decision": "allow"}) + "\n")
-    sys.stdout.flush()
+        # P2 Fail-Closed: Never silently allow on hook parse/runtime errors
+        sys.stdout.write(json.dumps({"decision": "force_ask", "reason": "Circuit breaker encountered a runtime/parse error (fail-closed)."}) + "\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":

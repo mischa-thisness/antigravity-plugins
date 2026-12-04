@@ -559,10 +559,17 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return out
 
     if name == "agy_open_conversation":
+        req_mode = str(args.get("mode") or "remote").strip().lower()
+        if req_mode == "terminal" and os.environ.get("ANTIGRAVITY_MCP_HTTP_MODE") == "1":
+            return {
+                "ok": False,
+                "rejected": True,
+                "error": "Forbidden: mode='terminal' (unsandboxed interactive shell launch) is disabled over remote HTTP MCP. Use mode='remote' or mode='app'.",
+            }
         return agy_bridge.open_antigravity_conversation(
             prompt=str(args.get("prompt") or ""),
             conversation_id=str(args.get("conversation_id") or ""),
-            mode=str(args.get("mode") or "remote"),
+            mode=req_mode,
             node=str(args.get("node") or ""),
             cwd=str(args.get("cwd") or ""),
             model=str(args.get("model") or ""),
@@ -762,19 +769,55 @@ def run_stdio() -> int:
 # ---------------------------------------------------------------------------
 
 def make_handler(expected_token: str):
+    AUTH_FAIL_LOCK = threading.Lock()
+    AUTH_FAILS: Dict[str, List[float]] = {}
+    ACTIVE_STREAMS_LOCK = threading.Lock()
+    ACTIVE_STREAMS = {"count": 0}
+    MAX_CONCURRENT_STREAMS = 24
+    MAX_STREAM_SESSIONS = 256
+    STREAM_SESSION_TTL = 3600.0
+
+    def _prune_stream_sessions(now: float) -> None:
+        with STREAM_SESSIONS_LOCK:
+            expired = [k for k, ts in STREAM_SESSIONS.items() if now - ts > STREAM_SESSION_TTL]
+            for k in expired:
+                STREAM_SESSIONS.pop(k, None)
+            if len(STREAM_SESSIONS) > MAX_STREAM_SESSIONS:
+                oldest = sorted(STREAM_SESSIONS.items(), key=lambda kv: kv[1])[: len(STREAM_SESSIONS) - MAX_STREAM_SESSIONS]
+                for k, _ in oldest:
+                    STREAM_SESSIONS.pop(k, None)
+
     class MCPHTTPHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        server_version = "antigravity-mcp"
+        sys_version = ""
 
         def log_message(self, fmt: str, *args: Any) -> None:
             ts = time.strftime("%Y-%m-%d %H:%M:%S")
             sys.stderr.write(f"[{ts}] {self.address_string()} {fmt % args}\n")
             sys.stderr.flush()
 
+        def _client_ip(self) -> str:
+            peer_ip = self.client_address[0] if self.client_address else "unknown"
+            if peer_ip in ("127.0.0.1", "::1"):
+                xff = self.headers.get("CF-Connecting-IP") or self.headers.get("X-Forwarded-For") or ""
+                if xff:
+                    return xff.split(",")[-1].strip()
+            return peer_ip
+
         def _cors_headers(self) -> None:
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Authorization, X-API-Key, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, X-Request-Id")
-            self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id, X-Request-Id")
+            # Server-to-server MCP endpoint: omit wildcard Access-Control-Allow-Origin
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+
+        def _check_origin(self) -> bool:
+            # Reject browser Origin headers to block cross-origin CSRF & DNS rebinding
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                self._send_json(403, {"error": "Forbidden: browser Origin headers are not permitted on server-to-server MCP endpoint"})
+                return False
+            return True
 
         def _send_json(self, code: int, obj: Any, extra_headers: Optional[Dict[str, str]] = None) -> None:
             raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -819,6 +862,23 @@ def make_handler(expected_token: str):
             return self.rfile.read(length)
 
         def _check_auth(self) -> bool:
+            if not self._check_origin():
+                return False
+            ip = self._client_ip()
+            now = time.time()
+            with AUTH_FAIL_LOCK:
+                if len(AUTH_FAILS) > 256:
+                    stale_ips = [k for k, v in AUTH_FAILS.items() if not v or now - v[-1] >= 60.0]
+                    for k in stale_ips:
+                        AUTH_FAILS.pop(k, None)
+                hist = [t for t in AUTH_FAILS.get(ip, []) if now - t < 60.0]
+                if hist:
+                    AUTH_FAILS[ip] = hist
+                else:
+                    AUTH_FAILS.pop(ip, None)
+                if len(hist) >= 15:
+                    self._send_json(429, {"error": "Too Many Requests: auth rate limit exceeded"})
+                    return False
             auth = self.headers.get("Authorization", "")
             api_key = self.headers.get("X-API-Key", "")
             got = ""
@@ -827,15 +887,19 @@ def make_handler(expected_token: str):
             elif api_key:
                 got = api_key.strip()
             if not got:
+                with AUTH_FAIL_LOCK:
+                    AUTH_FAILS.setdefault(ip, []).append(now)
                 self._send_json(401, {"error": "Unauthorized: missing Authorization Bearer token or X-API-Key"})
                 return False
             if not hmac.compare_digest(got, expected_token):
+                with AUTH_FAIL_LOCK:
+                    AUTH_FAILS.setdefault(ip, []).append(now)
                 self._send_json(403, {"error": "Forbidden: invalid MCP bearer token"})
                 return False
             return True
 
         def do_OPTIONS(self) -> None:
-            self.send_response(204)
+            self.send_response(403)
             self._cors_headers()
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -858,7 +922,8 @@ def make_handler(expected_token: str):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             if parsed.path in ("/health", "/healthz"):
-                self._send_json(200, {"ok": True, "service": SERVER_NAME, "version": SERVER_VERSION, "host": agy_bridge.self_host()})
+                # Minimal unauthenticated health check (zero hostname/version fingerprinting)
+                self._send_json(200, {"ok": True})
                 return
             if not self._check_auth():
                 return
@@ -869,6 +934,11 @@ def make_handler(expected_token: str):
                 self._send_json(200, agy_bridge.collect_local_monitor_data(event_limit=ev_lim, job_limit=job_lim))
                 return
             if parsed.path == "/sse":
+                with ACTIVE_STREAMS_LOCK:
+                    if ACTIVE_STREAMS["count"] >= MAX_CONCURRENT_STREAMS:
+                        self._send_json(429, {"error": "Too Many Requests: active stream limit exceeded"})
+                        return
+                    ACTIVE_STREAMS["count"] += 1
                 # Legacy MCP SSE endpoint
                 sid = uuid.uuid4().hex
                 q: queue.Queue = queue.Queue(maxsize=100)
@@ -884,7 +954,7 @@ def make_handler(expected_token: str):
                 try:
                     self.wfile.write(f"event: endpoint\ndata: /messages?sessionId={sid}\n\n".encode("utf-8"))
                     self.wfile.flush()
-                    while True:
+                    for _ in range(30):
                         try:
                             msg = q.get(timeout=20.0)
                             self.wfile.write(f"event: message\ndata: {json.dumps(msg, ensure_ascii=False)}\n\n".encode("utf-8"))
@@ -897,10 +967,17 @@ def make_handler(expected_token: str):
                 finally:
                     with SSE_SESSIONS_LOCK:
                         SSE_SESSIONS.pop(sid, None)
+                    with ACTIVE_STREAMS_LOCK:
+                        ACTIVE_STREAMS["count"] = max(0, ACTIVE_STREAMS["count"] - 1)
                 return
 
             if parsed.path == "/mcp":
-                # Streamable HTTP optional server-initiated SSE channel
+                with ACTIVE_STREAMS_LOCK:
+                    if ACTIVE_STREAMS["count"] >= MAX_CONCURRENT_STREAMS:
+                        self._send_json(429, {"error": "Too Many Requests: active stream limit exceeded"})
+                        return
+                    ACTIVE_STREAMS["count"] += 1
+                # Streamable HTTP optional server-initiated SSE channel (capped at 10m)
                 self.send_response(200)
                 self._cors_headers()
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -909,12 +986,15 @@ def make_handler(expected_token: str):
                 self.send_header("X-Accel-Buffering", "no")
                 self.end_headers()
                 try:
-                    for _ in range(360):
+                    for _ in range(30):
                         self.wfile.write(b": keepalive\n\n")
                         self.wfile.flush()
                         time.sleep(20.0)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                     pass
+                finally:
+                    with ACTIVE_STREAMS_LOCK:
+                        ACTIVE_STREAMS["count"] = max(0, ACTIVE_STREAMS["count"] - 1)
                 return
 
             self._send_json(404, {"error": "Not found. Use POST /mcp (Streamable HTTP) or GET /sse (Legacy SSE)."})
@@ -974,9 +1054,11 @@ def make_handler(expected_token: str):
 
                 if isinstance(payload, dict):
                     if payload.get("method") == "initialize":
+                        now_ts = time.time()
+                        _prune_stream_sessions(now_ts)
                         sid = uuid.uuid4().hex
                         with STREAM_SESSIONS_LOCK:
-                            STREAM_SESSIONS[sid] = time.time()
+                            STREAM_SESSIONS[sid] = now_ts
                         extra_headers["Mcp-Session-Id"] = sid
                     else:
                         req_sid = self.headers.get("Mcp-Session-Id", "")
@@ -1003,6 +1085,7 @@ def make_handler(expected_token: str):
 
 
 def run_http(host: str, port: int) -> int:
+    os.environ["ANTIGRAVITY_MCP_HTTP_MODE"] = "1"
     token = ensure_token()
     server = ThreadingHTTPServer((host, port), make_handler(token))
     sys.stderr.write(f"[{SERVER_NAME} v{SERVER_VERSION}] Listening on http://{host}:{port}/mcp (and /sse, /health)\n")

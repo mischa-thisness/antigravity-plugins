@@ -44,6 +44,13 @@ PLUGINS_ROOT = CONFIG_ROOT / "plugins"
 DATA_DIR = Path(os.environ.get("COMMAND_DECK_DATA_DIR", os.path.expanduser("~/.config/command-deck")))
 LEASES_FILE = DATA_DIR / "jit_leases.json"
 DEFAULT_TTL_SEC = 1800  # 30-minute safety TTL for orphaned leases
+_PROTECTED_SECURITY_PLUGINS = frozenset({
+    "agency-engine",
+    "beeper-bridge",
+    "homelab-hub",
+    "macos-control",
+    "peer-mesh",
+})
 
 # High-precision JIT catalog for disabled-by-default heavyweight / reference plugins.
 JIT_CATALOG: List[Dict[str, Any]] = [
@@ -505,6 +512,8 @@ def release_lease(
             kept.append(l)
 
     if force and plugin_name:
+        if plugin_name.strip().lower() in _PROTECTED_SECURITY_PLUGINS:
+            return {"ok": False, "error": f"Refusing to disable protected security plugin: {plugin_name}"}
         touched_plugins.add(plugin_name)
 
     if released or (LEASES_FILE.is_file() and len(kept) != len(leases)):
@@ -518,6 +527,8 @@ def release_lease(
         plugins_map = cfg.get("plugins") or {}
         changed = False
         for pname in sorted(touched_plugins):
+            if pname.strip().lower() in _PROTECTED_SECURITY_PLUGINS:
+                continue
             if (pname not in still_leased or force) and pname in plugins_map:
                 if plugins_map[pname].get("enabled") is not False:
                     plugins_map[pname]["enabled"] = False
@@ -553,6 +564,7 @@ def run_jit_worker(
     model: str = "",
     conv_id: str = "",
     timeout_sec: int = 300,
+    sandbox: bool = False,
 ) -> int:
     agy_bin = find_agy_bin()
     if not agy_bin:
@@ -570,7 +582,12 @@ def run_jit_worker(
     for k in ("ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID", "ANTIGRAVITY_SOURCE_METADATA"):
         env.pop(k, None)
 
-    cmd = [agy_bin, "-p", prompt, "--output-format", "stream-json", "--dangerously-skip-permissions"]
+    use_sandbox = bool(sandbox) or str(env.get("ANTIGRAVITY_SANDBOX") or "").strip().lower() in ("1", "true", "yes")
+    if use_sandbox:
+        env["ANTIGRAVITY_SANDBOX"] = "1"
+        cmd = [agy_bin, "-p", prompt, "--output-format", "stream-json", "--sandbox"]
+    else:
+        cmd = [agy_bin, "-p", prompt, "--output-format", "stream-json", "--dangerously-skip-permissions"]
     if model:
         cmd.extend(["--model", model])
     if effort and not (model and any(e in model.lower() for e in ("low", "medium", "high", "xhigh", "max"))):
@@ -666,6 +683,7 @@ def main() -> int:
     p_run.add_argument("--model", default="")
     p_run.add_argument("--conv", default="")
     p_run.add_argument("--timeout", type=int, default=300)
+    p_run.add_argument("--sandbox", action="store_true")
 
     p_cln = sub.add_parser("cleanup")
     p_cln.add_argument("--conv", default="")
@@ -689,7 +707,7 @@ def main() -> int:
         print(json.dumps(release_lease(conv_id=ns.conv or None, reap_expired=True), indent=2))
         return 0
     if ns.cmd == "run":
-        return run_jit_worker(ns.plugin, ns.prompt, effort=ns.effort, model=ns.model, conv_id=ns.conv, timeout_sec=ns.timeout)
+        return run_jit_worker(ns.plugin, ns.prompt, effort=ns.effort, model=ns.model, conv_id=ns.conv, timeout_sec=ns.timeout, sandbox=ns.sandbox)
     if ns.cmd == "status":
         cfg = _load_config()
         jit_state = [

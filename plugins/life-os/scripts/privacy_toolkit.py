@@ -44,7 +44,9 @@ if str(SCRIPT_DIR) not in sys.path:
 import _op_helper
 
 DEFAULT_DATA_DIR = Path(
-    os.environ.get("PRIVACY_COUNSEL_DATA_DIR") or os.path.expanduser("~/.gemini/cortex")
+    os.environ.get("LIFE_OS_DATA_DIR")
+    or os.environ.get("PRIVACY_COUNSEL_DATA_DIR")
+    or os.path.expanduser("~/.gemini/cortex")
 )
 DATASET_DIR = DEFAULT_DATA_DIR / "privacy_datasets"
 UA = "Antigravity-PrivacySweep/3.0 (+local-first)"

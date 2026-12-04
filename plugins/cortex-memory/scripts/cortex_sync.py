@@ -29,6 +29,12 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import cortex_engine
+
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
@@ -62,111 +68,7 @@ def _ensure_standing_intents_updated_at(conn: sqlite3.Connection) -> None:
 
 
 def ensure_db(cortex_dir: Path) -> sqlite3.Connection:
-    cortex_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(cortex_dir / "cortex.db"), timeout=15.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=15000")
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS memories (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            category TEXT NOT NULL DEFAULT 'fact',
-            title TEXT NOT NULL,
-            content TEXT NOT NULL,
-            tags TEXT NOT NULL DEFAULT '',
-            importance INTEGER NOT NULL DEFAULT 3,
-            pinned INTEGER NOT NULL DEFAULT 0,
-            superseded_by INTEGER DEFAULT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-            title, content, tags, category,
-            content='memories', content_rowid='id'
-        );
-        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-            INSERT INTO memories_fts(rowid, title, content, tags, category)
-            VALUES (new.id, new.title, new.content, new.tags, new.category);
-        END;
-        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-            INSERT INTO memories_fts(memories_fts, rowid, title, content, tags, category)
-            VALUES ('delete', old.id, old.title, old.content, old.tags, old.category);
-        END;
-        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
-            INSERT INTO memories_fts(memories_fts, rowid, title, content, tags, category)
-            VALUES ('delete', old.id, old.title, old.content, old.tags, old.category);
-            INSERT INTO memories_fts(rowid, title, content, tags, category)
-            VALUES (new.id, new.title, new.content, new.tags, new.category);
-        END;
-        CREATE TABLE IF NOT EXISTS entities (
-            name TEXT PRIMARY KEY,
-            entity_type TEXT NOT NULL DEFAULT 'concept',
-            summary TEXT NOT NULL DEFAULT '',
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE TABLE IF NOT EXISTS relations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            subject TEXT NOT NULL,
-            predicate TEXT NOT NULL,
-            object TEXT NOT NULL,
-            notes TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            UNIQUE(subject, predicate, object)
-        );
-        CREATE TABLE IF NOT EXISTS standing_intents (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            directive TEXT NOT NULL,
-            cadence_hint TEXT NOT NULL DEFAULT 'continuous',
-            status TEXT NOT NULL DEFAULT 'active',
-            priority INTEGER NOT NULL DEFAULT 3,
-            last_checked_at TEXT DEFAULT NULL,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        );
-        CREATE TABLE IF NOT EXISTS artifacts (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            host TEXT NOT NULL,
-            file_path TEXT NOT NULL,
-            filename TEXT NOT NULL DEFAULT '',
-            conversation_id TEXT NOT NULL DEFAULT '',
-            title TEXT NOT NULL,
-            doc_type TEXT NOT NULL DEFAULT 'report',
-            headings TEXT NOT NULL DEFAULT '',
-            summary TEXT NOT NULL DEFAULT '',
-            tags TEXT NOT NULL DEFAULT '',
-            mirror_path TEXT NOT NULL DEFAULT '',
-            size_bytes INTEGER NOT NULL DEFAULT 0,
-            sha256 TEXT NOT NULL DEFAULT '',
-            source TEXT NOT NULL DEFAULT 'brain',
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-            UNIQUE(host, file_path)
-        );
-        CREATE VIRTUAL TABLE IF NOT EXISTS artifacts_fts USING fts5(
-            title, summary, headings, tags, doc_type, host, filename, file_path,
-            content='artifacts', content_rowid='id'
-        );
-        CREATE TRIGGER IF NOT EXISTS artifacts_ai AFTER INSERT ON artifacts BEGIN
-            INSERT INTO artifacts_fts(rowid, title, summary, headings, tags, doc_type, host, filename, file_path)
-            VALUES (new.id, new.title, new.summary, new.headings, new.tags, new.doc_type, new.host, new.filename, new.file_path);
-        END;
-        CREATE TRIGGER IF NOT EXISTS artifacts_ad AFTER DELETE ON artifacts BEGIN
-            INSERT INTO artifacts_fts(artifacts_fts, rowid, title, summary, headings, tags, doc_type, host, filename, file_path)
-            VALUES ('delete', old.id, old.title, old.summary, old.headings, old.tags, old.doc_type, old.host, old.filename, old.file_path);
-        END;
-        CREATE TRIGGER IF NOT EXISTS artifacts_au AFTER UPDATE ON artifacts BEGIN
-            INSERT INTO artifacts_fts(artifacts_fts, rowid, title, summary, headings, tags, doc_type, host, filename, file_path)
-            VALUES ('delete', old.id, old.title, old.summary, old.headings, old.tags, old.doc_type, old.host, old.filename, old.file_path);
-            INSERT INTO artifacts_fts(rowid, title, summary, headings, tags, doc_type, host, filename, file_path)
-            VALUES (new.id, new.title, new.summary, new.headings, new.tags, new.doc_type, new.host, new.filename, new.file_path);
-        END;
-        """
-    )
-    _ensure_standing_intents_updated_at(conn)
-    conn.commit()
-    return conn
+    return cortex_engine.init_cortex_db(cortex_dir)
 
 
 def _norm_key(s: str) -> str:
@@ -216,7 +118,9 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
     conn = ensure_db(cortex_dir)
     try:
         all_mem_rows = conn.execute(
-            "SELECT id, category, title, content, tags, importance, pinned, superseded_by, created_at, updated_at "
+            "SELECT id, uuid, category, memory_tier, title, content, tags, importance, pinned, "
+            "superseded_by, valid_from, valid_until, confidence, recall_count, last_recalled_at, "
+            "workspace_hint, created_at, updated_at "
             "FROM memories ORDER BY id ASC"
         ).fetchall()
         id_to_key: Dict[int, str] = {r["id"]: _norm_key(r["title"]) for r in all_mem_rows}
@@ -232,13 +136,21 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
                     {
                         "dedupe_key": dkey,
                         "content_sha": csha,
+                        "uuid": d.get("uuid") or cortex_engine.stable_memory_uuid(d["title"], d.get("created_at") or ""),
                         "category": d["category"],
+                        "memory_tier": d.get("memory_tier") or "project",
                         "title": d["title"],
                         "content": d["content"],
                         "tags": d["tags"],
                         "importance": d["importance"],
                         "pinned": d["pinned"],
                         "superseded_by": None,
+                        "valid_from": d.get("valid_from"),
+                        "valid_until": d.get("valid_until"),
+                        "confidence": d.get("confidence", 1.0),
+                        "recall_count": int(d.get("recall_count") or 0),
+                        "last_recalled_at": d.get("last_recalled_at"),
+                        "workspace_hint": d.get("workspace_hint") or "",
                         "created_at": d["created_at"],
                         "updated_at": d["updated_at"],
                     }
@@ -263,13 +175,14 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
         entities = [
             dict(r)
             for r in conn.execute(
-                "SELECT name, entity_type, summary, updated_at FROM entities ORDER BY name ASC"
+                "SELECT name, entity_type, summary, aliases, updated_at FROM entities ORDER BY name ASC"
             ).fetchall()
         ]
         relations = [
             dict(r)
             for r in conn.execute(
-                "SELECT subject, predicate, object, notes, created_at FROM relations ORDER BY id ASC"
+                "SELECT subject, predicate, object, notes, valid_from, valid_until, weight, created_at "
+                "FROM relations ORDER BY id ASC"
             ).fetchall()
         ]
         artifacts = [
@@ -283,10 +196,35 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
         intents = [
             dict(r)
             for r in conn.execute(
-                "SELECT title, directive, cadence_hint, status, priority, last_checked_at, created_at, updated_at "
-                "FROM standing_intents ORDER BY id ASC"
+                "SELECT id, title, directive, cadence_hint, status, priority, linked_entities, "
+                "last_checked_at, created_at, updated_at FROM standing_intents ORDER BY id ASC"
             ).fetchall()
         ]
+        intent_id_to_title = {r["id"]: r["title"] for r in intents}
+        intent_events: List[Dict[str, Any]] = []
+        if _table_exists(conn, "intent_events"):
+            for r in conn.execute(
+                "SELECT intent_id, event_type, summary, status, created_at FROM intent_events ORDER BY id ASC"
+            ).fetchall():
+                ititle = intent_id_to_title.get(r["intent_id"])
+                if ititle:
+                    intent_events.append(
+                        {
+                            "intent_title": ititle,
+                            "event_type": r["event_type"],
+                            "summary": r["summary"],
+                            "status": r["status"],
+                            "created_at": r["created_at"],
+                        }
+                    )
+        entity_merges: Dict[str, str] = {}
+        if _table_exists(conn, "cortex_meta"):
+            mrow = conn.execute("SELECT value FROM cortex_meta WHERE key = 'entity_merges'").fetchone()
+            if mrow:
+                try:
+                    entity_merges = json.loads(mrow["value"] or "{}")
+                except Exception:
+                    entity_merges = {}
         routines: List[Dict[str, Any]] = []
         if _table_exists(conn, "routines"):
             routines = [
@@ -311,14 +249,16 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
             }
 
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "exported_utc": datetime.now(timezone.utc).isoformat(),
         "memories": memories,
         "superseded_memories": superseded_memories,
         "entities": entities,
         "relations": relations,
+        "entity_merges": entity_merges,
         "artifacts": artifacts,
         "standing_intents": intents,
+        "intent_events": intent_events,
         "routines": routines,
         "docs": docs,
     }
@@ -398,17 +338,50 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 continue
 
             cur = existing_mems.get(key)
+            has_tier = "memory_tier" in m and m.get("memory_tier") is not None
+            has_valid_until = "valid_until" in m
+            has_valid_from = "valid_from" in m
+            inc_cat = (m.get("category") or (cur["category"] if cur else "fact") or "fact")
+            inc_tags = m.get("tags") if m.get("tags") is not None else (cur["tags"] if cur else "")
+            inc_imp = int(m["importance"]) if m.get("importance") is not None else (int(cur["importance"]) if cur else 3)
+            inc_pin = 1 if m.get("pinned") else 0
+            inc_conf = float(m["confidence"]) if m.get("confidence") is not None else (
+                float(cur["confidence"]) if (cur and cur["confidence"] is not None) else 1.0
+            )
+            inc_tier = (
+                str(m["memory_tier"])
+                if has_tier
+                else (
+                    cur["memory_tier"]
+                    if (cur and cur["memory_tier"])
+                    else cortex_engine.infer_memory_tier(inc_cat, title, content, inc_pin, inc_imp)
+                )
+            )
+            inc_uuid = (m.get("uuid") or "") or (cur["uuid"] if cur else "") or cortex_engine.stable_memory_uuid(title, inc_crt)
+            inc_ws = (m.get("workspace_hint") or "") or (cur["workspace_hint"] if cur else "") or cortex_engine.infer_workspace_hint(title, content, inc_tags)
+            inc_recalls = int(m.get("recall_count") or 0)
             if cur is None:
                 cur_exec = conn.execute(
-                    """INSERT INTO memories (category, title, content, tags, importance, pinned, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    """INSERT INTO memories
+                       (uuid, category, memory_tier, title, content, tags, importance, pinned,
+                        valid_from, valid_until, confidence, recall_count, last_recalled_at,
+                        workspace_hint, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
-                        m.get("category", "fact"),
+                        inc_uuid,
+                        inc_cat,
+                        inc_tier,
                         title,
                         content,
-                        m.get("tags", ""),
-                        int(m.get("importance", 3)),
-                        1 if m.get("pinned") else 0,
+                        inc_tags,
+                        inc_imp,
+                        inc_pin,
+                        m.get("valid_from"),
+                        m.get("valid_until"),
+                        inc_conf,
+                        inc_recalls,
+                        m.get("last_recalled_at"),
+                        inc_ws,
                         inc_crt,
                         inc_upd_raw or inc_crt,
                     ),
@@ -419,22 +392,47 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 stats["memories_added"] += 1
             else:
                 cur_upd = _norm_ts(cur["updated_at"] or cur["created_at"])
+                best_recalls = max(int(cur["recall_count"] or 0), inc_recalls)
+                best_last_rec = (
+                    m.get("last_recalled_at")
+                    if _norm_ts(m.get("last_recalled_at")) > _norm_ts(cur["last_recalled_at"])
+                    else cur["last_recalled_at"]
+                )
+                new_vu = m.get("valid_until") if has_valid_until else cur["valid_until"]
+                new_vf = m.get("valid_from") if has_valid_from else cur["valid_from"]
+                cur_conf = float(cur["confidence"]) if cur["confidence"] is not None else 1.0
                 if inc_upd > cur_upd and (
                     cur["content"].strip() != content
-                    or (cur["tags"] or "") != (m.get("tags") or "")
-                    or int(cur["importance"]) != int(m.get("importance", cur["importance"]))
-                    or int(cur["pinned"]) != (1 if m.get("pinned") else 0)
+                    or (cur["category"] or "") != inc_cat
+                    or (cur["tags"] or "") != inc_tags
+                    or int(cur["importance"]) != inc_imp
+                    or int(cur["pinned"]) != inc_pin
+                    or (cur["memory_tier"] or "project") != inc_tier
+                    or (cur["valid_from"] or "") != (new_vf or "")
+                    or (cur["valid_until"] or "") != (new_vu or "")
+                    or abs(cur_conf - inc_conf) > 1e-6
+                    or (cur["workspace_hint"] or "") != inc_ws
                 ):
                     conn.execute(
                         """UPDATE memories
-                           SET category = ?, content = ?, tags = ?, importance = ?, pinned = ?, updated_at = ?
+                           SET category = ?, memory_tier = ?, content = ?, tags = ?, importance = ?, pinned = ?,
+                               valid_from = ?, valid_until = ?,
+                               confidence = ?, recall_count = ?, last_recalled_at = ?,
+                               workspace_hint = ?, updated_at = ?
                            WHERE id = ?""",
                         (
-                            m.get("category", cur["category"]),
+                            inc_cat,
+                            inc_tier,
                             content,
-                            m.get("tags", cur["tags"]),
-                            int(m.get("importance", cur["importance"])),
-                            1 if m.get("pinned") else 0,
+                            inc_tags,
+                            inc_imp,
+                            inc_pin,
+                            new_vf,
+                            new_vu,
+                            inc_conf,
+                            best_recalls,
+                            best_last_rec,
+                            inc_ws,
                             inc_upd_raw,
                             cur["id"],
                         ),
@@ -443,6 +441,11 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                     if refreshed is not None:
                         existing_mems[key] = refreshed
                     stats["memories_updated"] += 1
+                elif best_recalls > int(cur["recall_count"] or 0):
+                    conn.execute(
+                        "UPDATE memories SET recall_count = ?, last_recalled_at = ? WHERE id = ?",
+                        (best_recalls, best_last_rec, cur["id"]),
+                    )
 
         # Apply incoming superseded tombstones so supersessions propagate across peers
         for t in incoming_tombstones:
@@ -518,51 +521,151 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                     local_tombstones_exact[(key, tomb_csha)] = tomb_upd
                 stats["memories_superseded"] += 1
 
-        # 2. Merge entities
-        for e in incoming.get("entities") or []:
-            name = (e.get("name") or "").strip()
-            if not name:
+        # 2. Merge entity_merges redirects (cycle-free, transitive-collapsed, string-validated)
+        local_merges: Dict[str, str] = {}
+        mrow = conn.execute("SELECT value FROM cortex_meta WHERE key = 'entity_merges'").fetchone()
+        if mrow:
+            try:
+                raw_lm = json.loads(mrow["value"] or "{}")
+                if isinstance(raw_lm, dict):
+                    local_merges = {str(k).strip(): str(v).strip() for k, v in raw_lm.items() if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip() and k.strip() != v.strip()}
+            except Exception:
+                local_merges = {}
+
+        def _would_cycle(src_k: str, dst_v: str, mapping: Dict[str, str]) -> bool:
+            cur_n = dst_v
+            seen_c: set = {src_k}
+            while cur_n in mapping:
+                if cur_n in seen_c:
+                    return True
+                seen_c.add(cur_n)
+                cur_n = mapping[cur_n]
+            return cur_n in seen_c
+
+        inc_merges = incoming.get("entity_merges") or {}
+        if isinstance(inc_merges, dict):
+            merged_changed = False
+            for raw_src, raw_dst in inc_merges.items():
+                if not isinstance(raw_src, str) or not isinstance(raw_dst, str):
+                    continue
+                src_ent, dst_ent = raw_src.strip(), raw_dst.strip()
+                if not src_ent or not dst_ent or src_ent == dst_ent:
+                    continue
+                if _would_cycle(src_ent, dst_ent, local_merges):
+                    continue
+                if local_merges.get(src_ent) != dst_ent:
+                    local_merges[src_ent] = dst_ent
+                    merged_changed = True
+            if merged_changed:
+                conn.execute(
+                    "INSERT INTO cortex_meta(key, value, updated_at) VALUES('entity_merges', ?, datetime('now')) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=datetime('now')",
+                    (json.dumps(local_merges, ensure_ascii=False),),
+                )
+
+        def _resolve_ent(ename: str) -> str:
+            seen_chain: set = set()
+            cur_n = ename
+            while cur_n in local_merges and cur_n not in seen_chain:
+                seen_chain.add(cur_n)
+                cur_n = local_merges[cur_n]
+            return cur_n
+
+        # Collapse transitive chains & sweep both entities AND orphaned relations cleanly
+        for src_ent in list(local_merges.keys()):
+            final_dst = _resolve_ent(src_ent)
+            if not final_dst or final_dst == src_ent:
                 continue
+            has_ent = conn.execute("SELECT 1 FROM entities WHERE name = ?", (src_ent,)).fetchone()
+            orphan_rels = conn.execute("SELECT * FROM relations WHERE subject = ? OR object = ?", (src_ent, src_ent)).fetchall()
+            if has_ent or orphan_rels:
+                conn.execute(
+                    "INSERT INTO entities(name, entity_type) VALUES(?, 'entity') ON CONFLICT(name) DO NOTHING",
+                    (final_dst,),
+                )
+                for rr in orphan_rels:
+                    ns = _resolve_ent(rr["subject"])
+                    no = _resolve_ent(rr["object"])
+                    if ns != no:
+                        conn.execute(
+                            """INSERT INTO relations(subject, predicate, object, notes, valid_from, valid_until, weight, created_at)
+                               VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                               ON CONFLICT(subject, predicate, object) DO NOTHING""",
+                            (ns, rr["predicate"], no, rr["notes"], rr["valid_from"], rr["valid_until"], rr["weight"], rr["created_at"]),
+                        )
+                    conn.execute("DELETE FROM relations WHERE id = ?", (rr["id"],))
+                if has_ent:
+                    conn.execute("DELETE FROM entities WHERE name = ?", (src_ent,))
+
+        # 2b. Merge entities
+        for e in incoming.get("entities") or []:
+            raw_name = (e.get("name") or "").strip()
+            if not raw_name:
+                continue
+            name = _resolve_ent(raw_name)
             cur = conn.execute("SELECT * FROM entities WHERE name = ?", (name,)).fetchone()
             inc_upd = str(e.get("updated_at") or "")
             inc_sum = (e.get("summary") or "").strip()
+            inc_type = cortex_engine.canonical_entity_type(e.get("entity_type", "concept"))
+            inc_aliases = (e.get("aliases") or "").strip()
             if cur is None:
                 conn.execute(
-                    "INSERT INTO entities(name, entity_type, summary, updated_at) VALUES(?, ?, ?, ?)",
-                    (name, e.get("entity_type", "concept"), inc_sum, inc_upd or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+                    "INSERT INTO entities(name, entity_type, summary, aliases, updated_at) VALUES(?, ?, ?, ?, ?)",
+                    (name, inc_type, inc_sum, inc_aliases, inc_upd or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
                 )
                 stats["entities_upserted"] += 1
             else:
                 best_sum = inc_sum if len(inc_sum) > len(cur["summary"] or "") else (cur["summary"] or "")
                 best_upd = max(str(cur["updated_at"] or ""), inc_upd)
-                if best_sum != (cur["summary"] or "") or best_upd != str(cur["updated_at"] or ""):
+                cur_type = cortex_engine.canonical_entity_type(cur["entity_type"])
+                best_type = inc_type if (cur_type in ("entity", "concept") and inc_type not in ("entity", "concept")) else cur_type
+                alias_set = {a.strip() for a in f"{cur['aliases'] or ''},{inc_aliases}".split(",") if a.strip()}
+                best_aliases = ", ".join(sorted(alias_set))
+                if (
+                    best_sum != (cur["summary"] or "")
+                    or best_upd != str(cur["updated_at"] or "")
+                    or best_type != (cur["entity_type"] or "")
+                    or best_aliases != (cur["aliases"] or "")
+                ):
                     conn.execute(
-                        "UPDATE entities SET entity_type = ?, summary = ?, updated_at = ? WHERE name = ?",
-                        (e.get("entity_type") or cur["entity_type"], best_sum, best_upd, name),
+                        "UPDATE entities SET entity_type = ?, summary = ?, aliases = ?, updated_at = ? WHERE name = ?",
+                        (best_type, best_sum, best_aliases, best_upd, name),
                     )
                     stats["entities_upserted"] += 1
 
-        # 3. Merge relations (UNIQUE subject, predicate, object)
+        # 3. Merge relations (UNIQUE subject, predicate, object) with bi-temporal fields
         for r in incoming.get("relations") or []:
-            s = (r.get("subject") or "").strip()
+            s = _resolve_ent((r.get("subject") or "").strip())
             p = (r.get("predicate") or "").strip()
-            o = (r.get("object") or "").strip()
-            if not (s and p and o):
+            o = _resolve_ent((r.get("object") or "").strip())
+            if not (s and p and o) or s == o:
                 continue
             inc_notes = (r.get("notes") or "").strip()
+            inc_vf = r.get("valid_from")
+            inc_vu = r.get("valid_until")
+            inc_w = float(r.get("weight") if r.get("weight") is not None else 1.0)
             cur = conn.execute(
-                "SELECT id, notes FROM relations WHERE subject = ? AND predicate = ? AND object = ?",
+                "SELECT id, notes, valid_from, valid_until, weight FROM relations WHERE subject = ? AND predicate = ? AND object = ?",
                 (s, p, o),
             ).fetchone()
             if cur is None:
                 conn.execute(
-                    "INSERT INTO relations(subject, predicate, object, notes, created_at) VALUES(?, ?, ?, ?, ?)",
-                    (s, p, o, inc_notes, r.get("created_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
+                    "INSERT INTO relations(subject, predicate, object, notes, valid_from, valid_until, weight, created_at) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+                    (s, p, o, inc_notes, inc_vf, inc_vu, inc_w, r.get("created_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")),
                 )
                 stats["relations_upserted"] += 1
-            elif len(inc_notes) > len((cur["notes"] or "").strip()):
-                conn.execute("UPDATE relations SET notes = ? WHERE id = ?", (inc_notes, cur["id"]))
-                stats["relations_upserted"] += 1
+            else:
+                new_notes = inc_notes if len(inc_notes) > len((cur["notes"] or "").strip()) else cur["notes"]
+                new_vf = cur["valid_from"] or inc_vf
+                new_vu = cur["valid_until"] or inc_vu
+                new_w = max(float(cur["weight"] or 1.0), inc_w)
+                if new_notes != cur["notes"] or new_vf != cur["valid_from"] or new_vu != cur["valid_until"] or new_w != float(cur["weight"] or 1.0):
+                    conn.execute(
+                        "UPDATE relations SET notes = ?, valid_from = ?, valid_until = ?, weight = ? WHERE id = ?",
+                        (new_notes, new_vf, new_vu, new_w, cur["id"]),
+                    )
+                    stats["relations_upserted"] += 1
 
         # 4. Merge artifacts keyed by normalized (host, file_path)
         existing_arts: Dict[Tuple[str, str], sqlite3.Row] = {}
@@ -605,10 +708,11 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 )
                 stats["artifacts_added"] += 1
             else:
-                cur_upd = str(cur["updated_at"] or cur["created_at"] or "")
+                cur_upd = _norm_ts(cur["updated_at"] or cur["created_at"] or "")
+                inc_upd_n = _norm_ts(inc_upd)
                 inc_sha = a.get("sha256", "")
-                if (inc_upd > cur_upd) or (
-                    inc_upd == cur_upd
+                if (inc_upd_n > cur_upd) or (
+                    inc_upd_n == cur_upd
                     and (
                         (inc_sha and inc_sha != (cur["sha256"] or ""))
                         or len(a.get("summary") or "") > len(cur["summary"] or "")
@@ -656,14 +760,15 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
             if cur is None:
                 conn.execute(
                     """INSERT INTO standing_intents
-                       (title, directive, cadence_hint, status, priority, last_checked_at, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (title, directive, cadence_hint, status, priority, linked_entities, last_checked_at, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         title,
                         it.get("directive", ""),
                         it.get("cadence_hint", "continuous"),
                         it.get("status", "active"),
-                        int(it.get("priority", 3)),
+                        int(it["priority"]) if it.get("priority") is not None else 3,
+                        str(it.get("linked_entities") or ""),
                         it.get("last_checked_at"),
                         inc_crt,
                         inc_upd_raw,
@@ -676,21 +781,50 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                 if inc_ver > cur_ver:
                     best_chk = it.get("last_checked_at") if _norm_ts(it.get("last_checked_at")) >= _norm_ts(cur["last_checked_at"]) else cur["last_checked_at"]
                     best_upd = it.get("updated_at") or it.get("last_checked_at") or cur["updated_at"]
+                    best_linked = str(it["linked_entities"]) if it.get("linked_entities") is not None else (cur["linked_entities"] or "")
                     conn.execute(
                         """UPDATE standing_intents
-                           SET directive = ?, cadence_hint = ?, status = ?, priority = ?, last_checked_at = ?, updated_at = ?
+                           SET directive = ?, cadence_hint = ?, status = ?, priority = ?, linked_entities = ?, last_checked_at = ?, updated_at = ?
                            WHERE id = ?""",
                         (
                             it.get("directive") or cur["directive"],
                             it.get("cadence_hint") or cur["cadence_hint"],
                             it.get("status") or cur["status"],
-                            int(it.get("priority", cur["priority"])),
+                            int(it["priority"]) if it.get("priority") is not None else cur["priority"],
+                            best_linked,
                             best_chk,
                             best_upd,
                             cur["id"],
                         ),
                     )
                     stats["intents_updated"] += 1
+
+        # 5b. Merge standing intent timeline events (deduped by intent_id + created_at + summary)
+        inc_events = incoming.get("intent_events") or []
+        if inc_events and _table_exists(conn, "intent_events"):
+            intent_key_to_id = {
+                _norm_key(r["title"]): r["id"]
+                for r in conn.execute("SELECT id, title FROM standing_intents").fetchall()
+            }
+            existing_ev_keys = {
+                (int(r["intent_id"]), str(r["created_at"] or "")[:19], _norm_key(r["summary"]))
+                for r in conn.execute("SELECT intent_id, created_at, summary FROM intent_events").fetchall()
+            }
+            for ev in inc_events:
+                if not isinstance(ev, dict):
+                    continue
+                iid = intent_key_to_id.get(_norm_key(ev.get("intent_title") or ""))
+                summ = (ev.get("summary") or "").strip()
+                cts = str(ev.get("created_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+                if not iid or not summ:
+                    continue
+                ek = (iid, cts[:19], _norm_key(summ))
+                if ek not in existing_ev_keys:
+                    conn.execute(
+                        "INSERT INTO intent_events(intent_id, event_type, summary, status, created_at) VALUES(?, ?, ?, ?, ?)",
+                        (iid, ev.get("event_type") or "note", summ, ev.get("status") or "logged", cts),
+                    )
+                    existing_ev_keys.add(ek)
 
         # 6. Merge Agency Engine routines table (if present in incoming snapshot)
         incoming_routines = incoming.get("routines") or []
@@ -758,6 +892,11 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
                         stats["routines_updated"] += 1
 
         conn.commit()
+        if stats["memories_added"] or stats["memories_updated"]:
+            try:
+                cortex_engine.ensure_all_memory_sketches(conn)
+            except Exception:
+                pass
 
         routines_total = (
             conn.execute("SELECT COUNT(*) FROM routines").fetchone()[0]
@@ -922,9 +1061,10 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
         remote_snap = json.loads(read_res["content"])
         local_stats = merge_snapshot(remote_snap, cortex_dir)
 
-        # 4. Record sync timestamp
+        # 4. Record sync timestamp atomically
         state_path = cortex_dir / "sync_state.json"
-        state_path.write_text(
+        tmp_state = cortex_dir / f".sync_state.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+        tmp_state.write_text(
             json.dumps(
                 {
                     "last_sync_utc": datetime.now(timezone.utc).isoformat(),
@@ -936,6 +1076,7 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
             encoding="utf-8",
             newline="\n",
         )
+        tmp_state.replace(state_path)
 
         return {
             "ok": True,

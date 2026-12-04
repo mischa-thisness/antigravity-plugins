@@ -633,8 +633,8 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "iconKey": "keep-bridge",
     },
     "life-os_hub": {
-        "title": "Life OS Real-Life Command Center",
-        "description": "Master to-do ledger, P0 deadlines, Money Manager (Plaid), inbox auto-cleaner, action agents, and unified FTS archive.",
+        "title": "Life OS — Real-Life, Money & Privacy Command Center",
+        "description": "Master to-do ledger, P0 deadlines, Money Manager (Plaid), 7-pillar Privacy Command Center (155+ brokers, CCPA/DROP, 1Password & Passkeys, OSINT, debt defense), inbox auto-cleaner, action agents, and unified FTS archive.",
         "category": "Google & Notion",
         "iconKey": "life-os",
     },
@@ -661,12 +661,6 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "description": "Full ADB, Tasker HTTP, Termux SSH, scrcpy, SMS, notifications, clipboard, UI tree, and AirPods handoff for android-phone.",
         "category": "Devices & Mobile",
         "iconKey": "pixel-bridge",
-    },
-    "privacy-counsel_ledger": {
-        "title": "Privacy Counsel & Legal Ledger",
-        "description": "CCPA/CPRA & CA DROP deletion cases, 145+ broker registry, RFC 8058 spam tracker, FDCPA/FCRA debt ledger, and Privacy Hub.",
-        "category": "Privacy & Legal",
-        "iconKey": "privacy-counsel",
     },
     "sonos-bridge_sonos": {
         "title": "Sonos Beam Gen 2 Local UPnP",

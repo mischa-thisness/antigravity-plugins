@@ -1,20 +1,36 @@
 ---
 name: wrap
-description: End-of-session closeout trigger (/wrap). Distills durable facts, architectural decisions, preferences, file paths, and lessons learned from the current conversation into Cortex Memory and Knowledge Graph, indexes any new Markdown reports/audits, and bidirectionally syncs Cortex between win-host and mac-host before archiving.
+description: End-of-session closeout trigger (/wrap). Evaluates touched Git repos and commits/pushes session work when needed, distills durable facts, architectural decisions, preferences, file paths, and lessons learned into Cortex 2.0 Memory and Knowledge Graph, indexes reports & transcripts, updates the Git-tracked Obsidian Markdown Vault, bidirectionally syncs win-host <-> mac-host, and archives the conversation out of the Antigravity sidebar.
 ---
 
-# Session Closeout & Shared Cortex Sync (`/wrap`)
+# Session Closeout, Git Sync, Shared Cortex Sync & Archive (`/wrap`)
 
-Run this 3-step closeout procedure whenever the user invokes `/wrap` or says they are wrapping up, closing out, or archiving a session:
+Run this 5-step closeout procedure whenever the user invokes `/wrap` or asks to wrap up / archive a session:
 
-1. **Distill Durable Knowledge & Index Reports**:
-   - Review the session for durable facts, user preferences, system/project architecture decisions, key file paths, and hard-won debugging lessons (skip ephemeral chatter).
-   - Store concise, high-signal entries in Cortex Memory via `memory_store` (passing `supersedes_id` if an existing memory is now outdated) and record key entity links via `kg_upsert_relation`.
-   - If the session produced a major Markdown report, audit, blueprint, or dossier, call `artifact_scan` (with `mirror: true`) or `artifact_upsert` (with `link_entity` / `link_predicate`) so it is FTS5-indexed, mirrored in `~/Documents/Antigravity-Reports/`, and linked to its parent entity in the Knowledge Graph.
-   - If `memory_store` is disabled in the current session's MCP tool filter, note it clearly so the user can toggle it on in Plugins/MCP settings.
+1. **Audit Touched Git Repositories — Commit & Push Accordingly**:
+   - Inspect the active workspace repo and any other Git repositories modified during the session (`git status -sb`, `git diff --stat`, ahead/behind tracking status). If installed Antigravity plugins under `~/.gemini/config/plugins/` were edited in this session, also check the plugins repo (e.g., `sync.py status` / `sync.py export --plugins <changed>`).
+   - **Decide whether a commit and/or push is needed**:
+     - **Clean / untouched**: If no repo was modified and no session commits are unpushed, note "no repo commit/push needed" and proceed immediately to Step 2.
+     - **Ready to commit & push**: If completed, verified session work has uncommitted changes or unpushed local commits:
+       - Verify hygiene first: no secrets, tokens, `.env` files, private keys, runtime SQLite DBs (`.db`/`-wal`/`-shm`), or scratch/build artifacts; honor configured Git identity, signing, and `USER.md` privacy/attribution directives (zero surname / private email leaks).
+       - Stage **only** files belonging to this session's work (leave unrelated WIP untouched and report it), create a concise conventional commit, and push to the repo's tracking remote (`origin/<branch>`).
+       - If the repo is also checked out cleanly on a reachable peer host (`win-host` ↔ `mac-host`), fast-forward pull it (and run `sync.py install --plugins <changed>` when plugin code changed).
+     - **Hold & ask (safety gates)**: Do **not** auto-commit or push if changes are incomplete/failing verification, branches have diverged (never force-push or amend already-pushed commits), the target is a third-party `upstream` remote, or a public/release repo needs explicit user confirmation (e.g., sanitized public export via `export_public.py`). Flag the exact status in Step 5 instead.
 
-2. **Bidirectional Peer Sync (`win-host` ↔ `mac-host`)**:
-   - Call `cortex_sync` (on `cortex-memory_vault`) or run `cortex_sync.py --sync` so both `win-host` and `mac-host` immediately hold the exact same unified `cortex.db` (`memories`, `entities`, `relations`, `artifacts`, `standing_intents`) and profile docs (`SOUL.md`, `USER.md`, `HEARTBEAT.md`).
+2. **Distill Durable Knowledge & Index Reports**:
+   - Review the session for durable facts, preferences, decisions, paths, commit SHAs, and lessons (skip ephemeral chatter).
+   - Store concise entries via `memory_store` (set `memory_tier: "core"` ONLY for permanent guardrails/mandates, `project` for architecture/state, `working` + `valid_until` for temporary tasks; pass `supersedes_id` when updating outdated facts) and wire key relationships via `kg_upsert_relation`.
+   - Register any major Markdown reports via `artifact_upsert` (with `link_entity` / `link_predicate`) or `artifact_scan`.
 
-3. **Concise Handoff Confirmation**:
-   - Summarize in 3–5 bullets what was saved to Cortex, the unified memory/KG/report counts synced across `win-host` and `mac-host`, and any 1-click user actions left before archiving.
+3. **Dream Consolidation, Obsidian Vault Export & Bidirectional Peer Sync**:
+   - Call `cortex_dream(export_vault=true, sync_peers=true)` (or `cortex_sync` separately) so local transcripts are FTS5-indexed, the Obsidian Git Markdown Vault (`~/Documents/Cortex-Vault/`) commits a clean diff, and both `win-host` and `mac-host` immediately hold the unified `cortex.db` (schema v4) and profile docs.
+
+4. **Archive Current Conversation in Antigravity**:
+   - Run the cross-platform helper (`python "$HOME/.gemini/config/plugins/cortex-memory/scripts/archive_conversation.py"` on Windows PowerShell, or `python3 "$HOME/.gemini/config/plugins/cortex-memory/scripts/archive_conversation.py"` on macOS/Linux), which calls Antigravity's local `ConversationService/UpdateConversation` API with `annotations.archived = true` on `$ANTIGRAVITY_CONVERSATION_ID` so the chat clears out of the sidebar while keeping its full transcript intact (never call `DeleteConversation`).
+   - **Skip archiving (leave visible in sidebar)** if:
+     - the user explicitly asked to keep the conversation open / not archive it, OR
+     - Steps 1–3 hit an unresolved blocker or decision requiring an immediate reply in this conversation (e.g., held-back/diverged Git changes, failing verification, or failed sync).
+   - If `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` / `ANTIGRAVITY_CONVERSATION_ID` are unavailable (e.g., headless CLI / remote run), skip cleanly and note it.
+
+5. **Concise Handoff Confirmation**:
+   - Summarize in 3–6 bullets: Git repository action taken (repo, branch, commit SHA, push & peer sync status — or why no commit/push was needed / what was held back), what was saved to Cortex, the unified counts synced across `win-host` and `mac-host`, the Obsidian Vault Git commit SHA, whether the conversation was archived (or why it was kept open), and any pending user actions.

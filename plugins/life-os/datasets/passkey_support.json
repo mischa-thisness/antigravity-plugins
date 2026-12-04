@@ -1,6 +1,6 @@
 {
   "version": "2026-11-29",
-  "notes": "Curated Passkey/WebAuthn & SSO readiness dataset (portable across privacy-counsel + 1Password CLI v2, which hides native PASSKEY fields). Zero secrets.",
+  "notes": "Curated Passkey/WebAuthn & SSO readiness dataset (portable across life-os Privacy Command Center + 1Password CLI v2, which hides native PASSKEY fields). Zero secrets.",
   "verified_saved_passkeys": [
     {"title": "1Password", "domain": "1password.com", "created": "2025-12-24"},
     {"title": "Amazon (Passkey)", "domain": "amazon.com", "created": "2026-11-25"},

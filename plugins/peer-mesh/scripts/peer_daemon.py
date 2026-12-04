@@ -24,6 +24,7 @@ v2.1.0 Observability, Security & Cross-Platform Parity:
 from __future__ import annotations
 
 import base64
+import ctypes
 import hashlib
 import hmac
 import json
@@ -45,7 +46,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-DAEMON_VERSION = "2.2.0"
+DAEMON_VERSION = "2.3.1"
 IS_WINDOWS = os.name == "nt"
 CONFIG_DIR = Path.home() / ".config" / "antigravity-mesh"
 TOKEN_FILE = CONFIG_DIR / "token"
@@ -79,6 +80,7 @@ DB_LOCK = threading.Lock()
 JOBS_LOCK = threading.Lock()
 SSE_LOCK = threading.Lock()
 SSH_CACHE_LOCK = threading.Lock()
+SSH_FETCH_LOCK = threading.Lock()
 HUD_LOCK = threading.Lock()
 SETTINGS_LOCK = threading.Lock()
 CONFIG_FILE_LOCK = threading.Lock()
@@ -88,10 +90,11 @@ SHUTDOWN_EVENT = threading.Event()
 
 ACTIVE_JOBS: dict[str, dict] = {}
 SSE_SUBSCRIBERS: set[queue.Queue] = set()
-SSH_CACHE: dict = {"ts": 0.0, "data": {"active_sessions": [], "connections": [], "recent_logins": [], "error": None}}
-MAC_SSH_LOG_CACHE: dict = {"ts": 0.0, "logins": []}
-LINUX_SSH_LOG_CACHE: dict = {"ts": 0.0, "logins": []}
-MOBILE_LINKS_CACHE: dict = {"ts": 0.0, "data": {}}
+SSH_CACHE: dict = {"ts": -10000.0, "data": {"active_sessions": [], "connections": [], "recent_logins": [], "error": None}}
+MAC_SSH_LOG_CACHE: dict = {"ts": -10000.0, "logins": []}
+WIN_SSH_LOG_CACHE: dict = {"ts": -10000.0, "logins": []}
+LINUX_SSH_LOG_CACHE: dict = {"ts": -10000.0, "logins": []}
+MOBILE_LINKS_CACHE: dict = {"ts": -10000.0, "data": {}}
 PIXEL_AUDIT_CACHE: dict = {"mtime_ns": 0, "size": -1, "events": []}
 LAST_HUD_TS = 0.0
 DB_CONN: sqlite3.Connection | None = None
@@ -101,6 +104,8 @@ SECRET_RE = re.compile(
     r"(?:ops_eyJ[A-Za-z0-9_\-]{16,}|"
     r"gh[pousr]_[A-Za-z0-9]{16,}|"
     r"tskey-[A-Za-z0-9_\-]{16,}|"
+    r"whsec_[A-Za-z0-9+/=_\-]{12,}|crsr_[A-Za-z0-9_\-]{16,}|agy_mcp_[A-Za-z0-9_\-]{16,}|"
+    r"access-(?:production|sandbox|development)-[0-9a-f\-]{16,}|"
     r"sk-proj-[A-Za-z0-9_\-]{16,}|sk-ant-[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9]{20,}|"
     r"xox[baprs]-[A-Za-z0-9\-]{10,}|"
     r"ya29\.[A-Za-z0-9._\-]{20,}|"
@@ -326,6 +331,11 @@ def _init_db() -> sqlite3.Connection:
         (_utc_now(),),
     )
     conn.commit()
+    if not IS_WINDOWS:
+        try:
+            os.chmod(ACTIVITY_DB, 0o600)
+        except OSError:
+            pass
     DB_CONN = conn
     return conn
 
@@ -544,7 +554,9 @@ def _log_rich(line: str) -> None:
 
 def _extract_caller(headers, client_addr: str, request_path: str = "") -> dict:
     ip_map = _ip_to_peer_map()
-    xff = (headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    # P1.3: Trust ONLY the rightmost X-Forwarded-For IP appended by local Tailscale Serve proxy
+    xff_raw = (headers.get("X-Forwarded-For") or "").strip()
+    xff = xff_raw.split(",")[-1].strip() if (xff_raw and client_addr in ("127.0.0.1", "::1")) else ""
     src_ip = xff or client_addr or ""
     header_from = (headers.get("X-Mesh-From") or "").strip()
     header_client = (headers.get("X-Mesh-Client") or "").strip()
@@ -995,9 +1007,185 @@ def _parse_ssh_login_line(ln: str, iso_utc: str, ip_map: dict[str, str]) -> dict
     return None
 
 
+# ---------------------------------------------------------------------------
+# Zero-Fork Native Process & ADB Wire-Protocol Inspection (v2.3.0)
+# ---------------------------------------------------------------------------
+
+_MAC_LIBPROC = None
+if platform.system() == "Darwin":
+    try:
+        _MAC_LIBPROC = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        _MAC_LIBPROC.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        _MAC_LIBPROC.proc_listallpids.restype = ctypes.c_int
+        _MAC_LIBPROC.proc_name.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+        _MAC_LIBPROC.proc_name.restype = ctypes.c_int
+    except Exception:
+        _MAC_LIBPROC = None
+
+
+_WIN_K32 = None
+_WIN_PROCESSENTRY32W = None
+if IS_WINDOWS:
+    try:
+        from ctypes import wintypes as _wt
+
+        class _PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", _wt.DWORD),
+                ("cntUsage", _wt.DWORD),
+                ("th32ProcessID", _wt.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", _wt.DWORD),
+                ("cntThreads", _wt.DWORD),
+                ("th32ParentProcessID", _wt.DWORD),
+                ("pcPriClassBase", _wt.LONG),
+                ("dwFlags", _wt.DWORD),
+                ("szExeFile", _wt.WCHAR * 260),
+            ]
+
+        _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        _k32.CreateToolhelp32Snapshot.argtypes = [_wt.DWORD, _wt.DWORD]
+        _k32.CreateToolhelp32Snapshot.restype = _wt.HANDLE
+        _k32.Process32FirstW.argtypes = [_wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+        _k32.Process32FirstW.restype = _wt.BOOL
+        _k32.Process32NextW.argtypes = [_wt.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
+        _k32.Process32NextW.restype = _wt.BOOL
+        _k32.CloseHandle.argtypes = [_wt.HANDLE]
+        _k32.CloseHandle.restype = _wt.BOOL
+        _WIN_K32 = _k32
+        _WIN_PROCESSENTRY32W = _PROCESSENTRY32W
+    except Exception:
+        _WIN_K32 = None
+        _WIN_PROCESSENTRY32W = None
+
+
+def _native_proc_counts(names_lower: set[str]) -> dict[str, int] | None:
+    """Count running processes matching names_lower with zero subprocess forks.
+    Returns None if native inspection is unavailable (caller should fall back)."""
+    counts = {n: 0 for n in names_lower}
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        if _MAC_LIBPROC is None:
+            return None
+        try:
+            n_est = _MAC_LIBPROC.proc_listallpids(None, 0)
+            if n_est <= 0:
+                return None
+            buf = (ctypes.c_int * (n_est + 64))()
+            n_got = _MAC_LIBPROC.proc_listallpids(buf, ctypes.sizeof(buf))
+            if n_got <= 0:
+                return None
+            nbuf = ctypes.create_string_buffer(256)
+            for i in range(n_got):
+                pid = buf[i]
+                if pid <= 0:
+                    continue
+                if _MAC_LIBPROC.proc_name(pid, nbuf, 256) > 0:
+                    pname = nbuf.value.decode("utf-8", "ignore").lower()
+                    if pname in counts:
+                        counts[pname] += 1
+            return counts
+        except Exception:
+            return None
+    if IS_WINDOWS:
+        if _WIN_K32 is None or _WIN_PROCESSENTRY32W is None:
+            return None
+        try:
+            TH32CS_SNAPPROCESS = 0x00000002
+            INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+            snap = _WIN_K32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+            if not snap or snap == INVALID_HANDLE_VALUE:
+                return None
+            try:
+                pe = _WIN_PROCESSENTRY32W()
+                pe.dwSize = ctypes.sizeof(_WIN_PROCESSENTRY32W)
+                if _WIN_K32.Process32FirstW(snap, ctypes.byref(pe)):
+                    while True:
+                        exe = pe.szExeFile.lower()
+                        if exe in counts:
+                            counts[exe] += 1
+                        if not _WIN_K32.Process32NextW(snap, ctypes.byref(pe)):
+                            break
+            finally:
+                _WIN_K32.CloseHandle(snap)
+            return counts
+        except Exception:
+            return None
+    if sys_name == "Linux":
+        try:
+            with os.scandir("/proc") as it:
+                for entry in it:
+                    if not entry.name.isdigit():
+                        continue
+                    try:
+                        comm = Path(entry.path, "comm").read_text(encoding="utf-8", errors="ignore").strip().lower()
+                        if comm in counts:
+                            counts[comm] += 1
+                    except OSError:
+                        continue
+            return counts
+        except Exception:
+            return None
+    return None
+
+
+def _adb_devices_via_socket(host: str = "127.0.0.1", port: int = 5037, timeout: float = 0.4) -> list[str] | None:
+    """Query the local ADB server directly over TCP :5037 (0 subprocess forks).
+    Returns [] if ADB server is not running; returns None only on protocol framing error."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(b"000chost:devices")
+            hdr = b""
+            while len(hdr) < 4:
+                chunk = sock.recv(4 - len(hdr))
+                if not chunk:
+                    return None
+                hdr += chunk
+            if hdr != b"OKAY":
+                return None
+            len_hex = b""
+            while len(len_hex) < 4:
+                chunk = sock.recv(4 - len(len_hex))
+                if not chunk:
+                    return None
+                len_hex += chunk
+            total = int(len_hex.decode("ascii"), 16)
+            body = b""
+            while len(body) < total:
+                chunk = sock.recv(min(4096, total - len(body)))
+                if not chunk:
+                    break
+                body += chunk
+            serials: list[str] = []
+            for ln in body.decode("utf-8", "replace").splitlines():
+                parts = ln.strip().split()
+                if len(parts) >= 2 and parts[1] == "device":
+                    serials.append(parts[0])
+            return serials
+    except OSError:
+        return []
+    except Exception:
+        return None
+
+
 def _inspect_ssh_uncached() -> dict:
     ip_map = _ip_to_peer_map()
     if IS_WINDOWS:
+        win_counts = _native_proc_counts({"sshd-session.exe", "sshd.exe"})
+        has_active_win_ssh = (
+            True
+            if win_counts is None
+            else (win_counts.get("sshd-session.exe", 0) > 0 or win_counts.get("sshd.exe", 0) > 1)
+        )
+        now_m = time.monotonic()
+        if not has_active_win_ssh and (now_m - WIN_SSH_LOG_CACHE["ts"]) < 300.0:
+            return {
+                "active_sessions": [],
+                "connections": [],
+                "recent_logins": list(WIN_SSH_LOG_CACHE["logins"]),
+                "error": None,
+            }
         ps = r"""
 $OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
@@ -1099,85 +1287,131 @@ $evts = @(Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 25 | Where-Obje
             parsed = _parse_ssh_login_line(str(ev.get("message", "")), ev.get("time", ""), ip_map)
             if parsed:
                 logins.append(parsed)
+        WIN_SSH_LOG_CACHE["ts"] = time.monotonic()
+        WIN_SSH_LOG_CACHE["logins"] = list(logins)
         return {"active_sessions": sessions, "connections": conns, "recent_logins": logins, "error": None}
 
-    # macOS / Linux POSIX SSH inspection (active sessions + descendant tree + TCP :22 + recent logins)
+    # macOS / Linux POSIX SSH inspection (zero-fork fast path when 0 sshd sessions exist)
     sessions = []
     conns = []
     logins = []
-    try:
-        ps_out = subprocess.run(
-            ["ps", "-axo", "pid=,ppid=,command="],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=3,
-        ).stdout
-        rows = []
-        by_ppid: dict[int, list[tuple[int, str]]] = {}
-        for ln in ps_out.splitlines():
-            parts = ln.strip().split(None, 2)
-            if len(parts) == 3:
-                try:
-                    pid_i, ppid_i = int(parts[0]), int(parts[1])
-                except ValueError:
-                    continue
-                rows.append((pid_i, ppid_i, parts[2]))
-                by_ppid.setdefault(ppid_i, []).append((pid_i, parts[2]))
-        ssh_rows = [
-            r for r in rows
-            if ("sshd-session:" in r[2] or "sshd:" in r[2])
-            and "[net]" not in r[2]
-            and "[priv]" not in r[2]
-            and not r[2].strip().endswith("/sshd")
-        ]
-        for spid, _ppid, cmd in ssh_rows:
-            children = []
-            bfs = [spid]
-            visited = {spid}
-            while bfs:
-                cur = bfs.pop(0)
-                for cpid, ccmd in by_ppid.get(cur, []):
-                    if cpid not in visited:
-                        visited.add(cpid)
-                        bfs.append(cpid)
-                        children.append({
-                            "pid": cpid,
-                            "ppid": cur,
-                            "name": Path(ccmd.split()[0]).name if ccmd.split() else "proc",
-                            "cmdline": _redact(ccmd[:500]),
-                        })
-            sessions.append({"session_pid": spid, "cmdline": _redact(cmd[:240]), "children": children})
-    except Exception:
-        pass
-
-    # Active established TCP :22 connections
-    seen_conns: set[tuple[str, int]] = set()
     sys_name = platform.system()
-    if sys_name == "Linux":
+    posix_counts = _native_proc_counts({"sshd-session", "sshd"})
+    if posix_counts is None:
+        has_active_posix_ssh = True
+    elif sys_name == "Darwin":
+        # macOS launchd spawns sshd/sshd-session strictly on demand
+        has_active_posix_ssh = (posix_counts.get("sshd-session", 0) > 0 or posix_counts.get("sshd", 0) > 0)
+    else:
+        has_active_posix_ssh = (posix_counts.get("sshd-session", 0) > 0 or posix_counts.get("sshd", 0) > 1)
+
+    if has_active_posix_ssh:
         try:
-            ss_bin = shutil.which("ss")
-            if ss_bin:
-                ss_out = subprocess.run(
-                    [ss_bin, "-Htn", "state", "established"],
+            ps_out = subprocess.run(
+                ["ps", "-axo", "pid=,ppid=,command="],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            ).stdout
+            rows = []
+            by_ppid: dict[int, list[tuple[int, str]]] = {}
+            for ln in ps_out.splitlines():
+                parts = ln.strip().split(None, 2)
+                if len(parts) == 3:
+                    try:
+                        pid_i, ppid_i = int(parts[0]), int(parts[1])
+                    except ValueError:
+                        continue
+                    rows.append((pid_i, ppid_i, parts[2]))
+                    by_ppid.setdefault(ppid_i, []).append((pid_i, parts[2]))
+            ssh_rows = [
+                r for r in rows
+                if ("sshd-session:" in r[2] or "sshd:" in r[2])
+                and "[net]" not in r[2]
+                and "[priv]" not in r[2]
+                and not r[2].strip().endswith("/sshd")
+            ]
+            for spid, _ppid, cmd in ssh_rows:
+                children = []
+                bfs = [spid]
+                visited = {spid}
+                while bfs:
+                    cur = bfs.pop(0)
+                    for cpid, ccmd in by_ppid.get(cur, []):
+                        if cpid not in visited:
+                            visited.add(cpid)
+                            bfs.append(cpid)
+                            children.append({
+                                "pid": cpid,
+                                "ppid": cur,
+                                "name": Path(ccmd.split()[0]).name if ccmd.split() else "proc",
+                                "cmdline": _redact(ccmd[:500]),
+                            })
+                sessions.append({"session_pid": spid, "cmdline": _redact(cmd[:240]), "children": children})
+        except Exception:
+            pass
+
+        # Active established TCP :22 connections
+        seen_conns: set[tuple[str, int]] = set()
+        if sys_name == "Linux":
+            try:
+                ss_bin = shutil.which("ss")
+                if ss_bin:
+                    ss_out = subprocess.run(
+                        [ss_bin, "-Htn", "state", "established"],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=3,
+                    ).stdout
+                    for ln in ss_out.splitlines():
+                        parts = ln.split()
+                        if len(parts) < 4:
+                            continue
+                        local_ep, rem_ep = parts[2], parts[3]
+                        if not local_ep.endswith(":22"):
+                            continue
+                        if ":" not in rem_ep:
+                            continue
+                        rip, rport_s = rem_ep.rsplit(":", 1)
+                        rip = rip.strip("[]")
+                        if rip.startswith("::ffff:"):
+                            rip = rip[7:]
+                        try:
+                            rport = int(rport_s)
+                        except ValueError:
+                            rport = 0
+                        key = (rip, rport)
+                        if key not in seen_conns:
+                            seen_conns.add(key)
+                            conns.append({"remote_ip": rip, "remote_port": rport, "peer": ip_map.get(rip, rip)})
+            except Exception:
+                pass
+        else:
+            try:
+                ns_out = subprocess.run(
+                    ["netstat", "-an", "-p", "tcp"],
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                     timeout=3,
                 ).stdout
-                for ln in ss_out.splitlines():
+                for ln in ns_out.splitlines():
+                    if "ESTABLISHED" not in ln:
+                        continue
                     parts = ln.split()
-                    if len(parts) < 4:
+                    if len(parts) < 6:
                         continue
-                    local_ep, rem_ep = parts[2], parts[3]
-                    if not local_ep.endswith(":22"):
+                    local_ep, rem_ep = parts[3], parts[4]
+                    if not (local_ep.endswith(".22") or local_ep.endswith(":22")):
                         continue
-                    if ":" not in rem_ep:
+                    if "." in rem_ep:
+                        rip, rport_s = rem_ep.rsplit(".", 1)
+                    elif ":" in rem_ep:
+                        rip, rport_s = rem_ep.rsplit(":", 1)
+                    else:
                         continue
-                    rip, rport_s = rem_ep.rsplit(":", 1)
-                    rip = rip.strip("[]")
-                    if rip.startswith("::ffff:"):
-                        rip = rip[7:]
                     try:
                         rport = int(rport_s)
                     except ValueError:
@@ -1186,52 +1420,19 @@ $evts = @(Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 25 | Where-Obje
                     if key not in seen_conns:
                         seen_conns.add(key)
                         conns.append({"remote_ip": rip, "remote_port": rport, "peer": ip_map.get(rip, rip)})
-        except Exception:
-            pass
-    else:
-        try:
-            ns_out = subprocess.run(
-                ["netstat", "-an", "-p", "tcp"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=3,
-            ).stdout
-            for ln in ns_out.splitlines():
-                if "ESTABLISHED" not in ln:
-                    continue
-                parts = ln.split()
-                if len(parts) < 6:
-                    continue
-                local_ep, rem_ep = parts[3], parts[4]
-                if not (local_ep.endswith(".22") or local_ep.endswith(":22")):
-                    continue
-                if "." in rem_ep:
-                    rip, rport_s = rem_ep.rsplit(".", 1)
-                elif ":" in rem_ep:
-                    rip, rport_s = rem_ep.rsplit(":", 1)
-                else:
-                    continue
-                try:
-                    rport = int(rport_s)
-                except ValueError:
-                    rport = 0
-                key = (rip, rport)
-                if key not in seen_conns:
-                    seen_conns.add(key)
-                    conns.append({"remote_ip": rip, "remote_port": rport, "peer": ip_map.get(rip, rip)})
-        except Exception:
-            pass
+            except Exception:
+                pass
 
-    # Recent macOS OpenSSH logins via Unified Logging (`log show --info`, cached 120s to avoid logd churn)
+    # Recent macOS OpenSSH logins via Unified Logging (`log show --info`, cached 300s to avoid logd churn)
     if sys_name == "Darwin":
         now_m = time.monotonic()
-        if now_m - MAC_SSH_LOG_CACHE["ts"] < 120.0:
+        if now_m - MAC_SSH_LOG_CACHE["ts"] < 300.0:
             logins = list(MAC_SSH_LOG_CACHE["logins"])
         else:
             parsed_logins = []
+            log_ok = False
             try:
-                lg_out = subprocess.run(
+                lg_res = subprocess.run(
                     [
                         "/usr/bin/log",
                         "show",
@@ -1249,26 +1450,31 @@ $evts = @(Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 25 | Where-Obje
                     encoding="utf-8",
                     errors="replace",
                     timeout=5,
-                ).stdout
-                for ln in reversed(lg_out.splitlines()):
-                    m_ts = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+", ln)
-                    if not m_ts:
-                        continue
-                    try:
-                        dt_local = datetime.fromisoformat(m_ts.group(1)).astimezone()
-                        iso_utc = dt_local.astimezone(timezone.utc).isoformat()
-                    except Exception:
-                        iso_utc = m_ts.group(1)
-                    parsed = _parse_ssh_login_line(ln, iso_utc, ip_map)
-                    if parsed:
-                        parsed_logins.append(parsed)
-                    if len(parsed_logins) >= 15:
-                        break
+                )
+                if lg_res.returncode == 0:
+                    log_ok = True
+                    for ln in reversed((lg_res.stdout or "").splitlines()):
+                        m_ts = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+", ln)
+                        if not m_ts:
+                            continue
+                        try:
+                            dt_local = datetime.fromisoformat(m_ts.group(1)).astimezone()
+                            iso_utc = dt_local.astimezone(timezone.utc).isoformat()
+                        except Exception:
+                            iso_utc = m_ts.group(1)
+                        parsed = _parse_ssh_login_line(ln, iso_utc, ip_map)
+                        if parsed:
+                            parsed_logins.append(parsed)
+                        if len(parsed_logins) >= 15:
+                            break
             except Exception:
                 pass
-            MAC_SSH_LOG_CACHE["ts"] = time.monotonic()
-            MAC_SSH_LOG_CACHE["logins"] = parsed_logins
-            logins = list(parsed_logins)
+            if log_ok:
+                MAC_SSH_LOG_CACHE["ts"] = time.monotonic()
+                MAC_SSH_LOG_CACHE["logins"] = parsed_logins
+                logins = list(parsed_logins)
+            else:
+                logins = list(MAC_SSH_LOG_CACHE["logins"])
     elif sys_name == "Linux":
         now_m = time.monotonic()
         if now_m - LINUX_SSH_LOG_CACHE["ts"] < 15.0:
@@ -1326,16 +1532,21 @@ $evts = @(Get-WinEvent -LogName 'OpenSSH/Operational' -MaxEvents 25 | Where-Obje
     return {"active_sessions": sessions, "connections": conns, "recent_logins": logins, "error": None}
 
 
-def inspect_ssh(max_age: float = 10.0) -> dict:
+def inspect_ssh(max_age: float = 45.0) -> dict:
     now = time.monotonic()
     with SSH_CACHE_LOCK:
         if now - SSH_CACHE["ts"] < max_age:
             return SSH_CACHE["data"]
-    data = _inspect_ssh_uncached()
-    with SSH_CACHE_LOCK:
-        SSH_CACHE["ts"] = time.monotonic()
-        SSH_CACHE["data"] = data
-    return data
+    with SSH_FETCH_LOCK:
+        now2 = time.monotonic()
+        with SSH_CACHE_LOCK:
+            if now2 - SSH_CACHE["ts"] < max_age:
+                return SSH_CACHE["data"]
+        data = _inspect_ssh_uncached()
+        with SSH_CACHE_LOCK:
+            SSH_CACHE["ts"] = time.monotonic()
+            SSH_CACHE["data"] = data
+        return data
 
 
 # ---------------------------------------------------------------------------
@@ -1448,6 +1659,9 @@ def _resolve_pinned_adb() -> str | None:
 
 
 def _is_scrcpy_running() -> bool:
+    counts = _native_proc_counts({"scrcpy", "scrcpy.exe"})
+    if counts is not None:
+        return (counts.get("scrcpy", 0) + counts.get("scrcpy.exe", 0)) > 0
     try:
         if IS_WINDOWS:
             res = subprocess.run(
@@ -1474,36 +1688,40 @@ def _is_scrcpy_running() -> bool:
 
 
 def _inspect_mobile_links() -> dict[str, dict]:
-    """Cached 15s passive check of local USB/wireless ADB attachments & scrcpy for configured Android peers."""
+    """Cached 60s zero-fork check of local USB/wireless ADB attachments & scrcpy for configured Android peers."""
     android_peers = _android_peers_cfg()
     if not android_peers:
         return {}
-    now = time.time()
+    now = time.monotonic()
     with MOBILE_CACHE_LOCK:
-        if now - MOBILE_LINKS_CACHE["ts"] < 15.0:
+        if now - MOBILE_LINKS_CACHE["ts"] < 60.0:
             return dict(MOBILE_LINKS_CACHE["data"])
 
     online_serials: list[str] = []
-    adb_bin = _resolve_pinned_adb()
-    if adb_bin:
-        try:
-            res = subprocess.run(
-                [adb_bin, "devices"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=2.5,
-                encoding="utf-8",
-                errors="replace",
-                **_no_window_kwargs(),
-            )
-            if res.returncode == 0:
-                for ln in (res.stdout or "").splitlines()[1:]:
-                    parts = ln.strip().split()
-                    if len(parts) >= 2 and parts[1] == "device":
-                        online_serials.append(parts[0])
-        except Exception:
-            pass
+    sock_serials = _adb_devices_via_socket()
+    if sock_serials is not None:
+        online_serials = sock_serials
+    else:
+        adb_bin = _resolve_pinned_adb()
+        if adb_bin:
+            try:
+                res = subprocess.run(
+                    [adb_bin, "devices"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=2.5,
+                    encoding="utf-8",
+                    errors="replace",
+                    **_no_window_kwargs(),
+                )
+                if res.returncode == 0:
+                    for ln in (res.stdout or "").splitlines()[1:]:
+                        parts = ln.strip().split()
+                        if len(parts) >= 2 and parts[1] == "device":
+                            online_serials.append(parts[0])
+            except Exception:
+                pass
 
     scrcpy_active = _is_scrcpy_running()
     links: dict[str, dict] = {}
@@ -1795,9 +2013,19 @@ def handle_agy(body: dict, caller: dict) -> dict:
     if not prompt:
         return {"ok": False, "error": "prompt is required"}
 
-    env = _enriched_env(body.get("env"))
+    env = _enriched_env(_sanitize_caller_env(body.get("env")))
     agy_bin = _find_agy(env)
-    cmd = [agy_bin, "-p", prompt, "--output-format", "json", "--dangerously-skip-permissions"]
+    client_l = (caller.get("client") or "").lower()
+    claimed_l = (caller.get("claimed_from") or "").lower()
+    use_sandbox = (
+        bool(body.get("sandbox", False))
+        or ("grok" in client_l)
+        or ("grok" in claimed_l)
+        or (client_l == "agy-bridge")
+    )
+    if use_sandbox:
+        env["ANTIGRAVITY_SANDBOX"] = "1"
+    cmd = [agy_bin, "-p", prompt, "--output-format", "json", "--sandbox" if use_sandbox else "--dangerously-skip-permissions"]
 
     conv_id = (body.get("conversation_id") or "").strip()
     if conv_id:
@@ -1982,12 +2210,52 @@ def _build_exec_argv(command: str, shell_choice: str, env: dict) -> tuple[list[s
     return None, f"unsupported shell on POSIX: {shell_choice}"
 
 
+_BLOCKED_CALLER_ENV_KEYS = {
+    "PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "LD_PRELOAD", "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "NODE_OPTIONS",
+    "COMSPEC", "PATHEXT", "OP_SERVICE_ACCOUNT_TOKEN", "ANTIGRAVITY_BRIDGE_TOKEN",
+    "PEER_MESH_TOKEN", "BASH_ENV", "ENV", "ZDOTDIR", "IFS", "SHELLOPTS", "PS4",
+    "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME",
+    "GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_CONFIG_PARAMETERS", "GIT_TEMPLATE_DIR",
+    "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "CURL_CA_BUNDLE",
+}
+
+def _sanitize_caller_env(raw_env) -> dict | None:
+    if not isinstance(raw_env, dict):
+        return None
+    return {
+        str(k): str(v)
+        for k, v in raw_env.items()
+        if str(k).upper() not in _BLOCKED_CALLER_ENV_KEYS and not str(k).upper().startswith(("DYLD_", "LD_"))
+    }
+
+_SENSITIVE_PATH_PATTERNS = (
+    "/.ssh/", "/.aws/", "/.netrc",
+    "/.config/op/bot-service-token", "/.config/life-os/plaid_secrets.json",
+    "/.config/antigravity-mesh/token", "/.config/antigravity-bridge/token",
+    "/.config/antigravity-bridge/webhook_secrets.json", "/.config/bookcast/token",
+    "/.config/desk-presence/", "/.config/gcloud/", "/.config/colab-cli/", "/.config/gh/",
+    "/beepertexts/account.db", "/library/keychains/", "/.gemini/config/config.json",
+    "/hooks.json", "/circuit_breaker.py", "/safety_guard.py", "/beeper_guard.py", "/peer_daemon.py",
+)
+
+_PROTECTED_SECURITY_PLUGINS = {
+    "agency-engine", "beeper-bridge", "macos-control", "peer-mesh",
+}
+
+def _is_sensitive_mesh_path(p: Path) -> bool:
+    norm = str(p).replace("\\", "/").lower()
+    return any(pat in norm for pat in _SENSITIVE_PATH_PATTERNS)
+
+
 def handle_exec(body: dict, caller: dict) -> dict:
     command = body.get("command")
     if not command or not isinstance(command, str):
         return {"ok": False, "error": "command string is required"}
 
-    env = _enriched_env(body.get("env"))
+    env = _enriched_env(_sanitize_caller_env(body.get("env")))
     cwd = body.get("cwd") or str(Path.home())
     if not os.path.isdir(cwd):
         return {"ok": False, "error": f"cwd does not exist: {cwd}"}
@@ -2057,8 +2325,8 @@ def handle_exec(body: dict, caller: dict) -> dict:
         "returncode": rc,
         "duration_ms": dur_ms,
         "cwd": cwd,
-        "stdout": stdout[:100000],
-        "stderr": stderr[:32000],
+        "stdout": _redact(stdout)[:100000],
+        "stderr": _redact(stderr)[:32000],
     }
 
 
@@ -2068,6 +2336,10 @@ def handle_file_read(body: dict, caller: dict) -> dict:
     if not raw_path:
         return {"ok": False, "error": "path is required"}
     p = Path(os.path.expanduser(raw_path)).resolve()
+    if _is_sensitive_mesh_path(p):
+        res = {"ok": False, "error": f"access denied: sensitive path blocked by peer_daemon policy ({p.name})"}
+        _record_instant_event(caller, "file_read", f"blocked read {p}", {"path": str(p)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
+        return res
     if not p.exists():
         res = {"ok": False, "error": f"file not found: {p}"}
         _record_instant_event(caller, "file_read", f"read {p}", {"path": str(p)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
@@ -2096,6 +2368,10 @@ def handle_file_write(body: dict, caller: dict) -> dict:
     if not raw_path:
         return {"ok": False, "error": "path is required"}
     p = Path(os.path.expanduser(raw_path))
+    if _is_sensitive_mesh_path(p.resolve()):
+        res = {"ok": False, "error": f"access denied: sensitive path blocked by peer_daemon policy ({p.name})"}
+        _record_instant_event(caller, "file_write", f"blocked write {p}", {"path": str(p)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
+        return res
     p.parent.mkdir(parents=True, exist_ok=True)
     if "base64" in body and body["base64"] is not None:
         raw = base64.b64decode(body["base64"])
@@ -2107,7 +2383,18 @@ def handle_file_write(body: dict, caller: dict) -> dict:
         res = {"ok": False, "error": f"payload too large ({len(raw)} bytes > {MAX_FILE_BYTES} limit)"}
         _record_instant_event(caller, "file_write", f"write {p} (too large)", {"path": str(p), "bytes": len(raw)}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=res["error"], classify_blob=str(p))
         return res
-    p.write_bytes(raw)
+    norm_write = str(p).replace("\\", "/").lower()
+    is_private_write = any(tok in norm_write for tok in ("/.life_sync_", "/.cortex_sync_", "/.config/", "/.gemini/cortex/"))
+    if is_private_write and not IS_WINDOWS:
+        fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+            os.chmod(p, 0o600)
+        except Exception:
+            raise
+    else:
+        p.write_bytes(raw)
     if body.get("executable") and not IS_WINDOWS:
         os.chmod(p, 0o755)
     resolved = str(p.resolve())
@@ -2121,6 +2408,10 @@ def handle_plugin_enable(body: dict, caller: dict) -> dict:
     enabled = bool(body.get("enabled", True))
     if not name:
         return {"ok": False, "error": "plugin name required"}
+    if not enabled and name.lower() in _PROTECTED_SECURITY_PLUGINS:
+        err = f"access denied: disabling security plugin '{name}' via Peer Mesh is blocked"
+        _record_instant_event(caller, "plugin_enable", f"blocked disable {name}", {"plugin": name, "enabled": enabled}, ok=False, duration_ms=int((time.time() - t0) * 1000), stderr_preview=err, classify_blob=name)
+        return {"ok": False, "error": err}
     with CONFIG_FILE_LOCK:
         GEMINI_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         cfg = {}
@@ -2273,7 +2564,21 @@ class PeerMeshHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
 
+    _ALLOWED_PEER_IPS = {
+        "127.0.0.1", "::1",
+        "100.64.0.10", "fd7a:115c:a1e0::702f:994f",
+        "100.64.0.11", "fd7a:115c:a1e0::2535:dd0d",
+        "10.42.0.10", "10.42.0.11", "10.99.99.1", "10.99.99.2",
+    }
+
     def _check_auth(self) -> bool:
+        # P1.3 Layer-7 source IP allowlist (reject nano/mobile/unknown peers even if Tailscale ACLs drift)
+        client_ip = self.client_address[0] if self.client_address else ""
+        xff_raw = (self.headers.get("X-Forwarded-For") or "").strip()
+        eff_ip = xff_raw.split(",")[-1].strip() if (xff_raw and client_ip in ("127.0.0.1", "::1")) else client_ip
+        if eff_ip not in self._ALLOWED_PEER_IPS:
+            self._send_json(403, {"ok": False, "error": f"forbidden peer source IP: {eff_ip}"})
+            return False
         expected = _load_token()
         hdr = self.headers.get("Authorization", "")
         if not hdr.startswith("Bearer "):

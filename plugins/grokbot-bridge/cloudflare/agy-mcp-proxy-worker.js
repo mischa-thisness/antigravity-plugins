@@ -9,6 +9,25 @@ const HEALTH_CACHE_TTL_MS = 5000;
 
 let primaryHealthCache = { ts: 0, healthy: true };
 
+function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  const ba = enc.encode(String(a || ""));
+  const bb = enc.encode(String(b || ""));
+  if (ba.length === 0 || ba.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
+  return diff === 0;
+}
+
+function isAuthorizedEdge(request, env) {
+  const expected = (env.BRIDGE_TOKEN || "").trim();
+  if (!expected) return true; // Only if BRIDGE_TOKEN secret not yet provisioned
+  const auth = request.headers.get("authorization") || "";
+  const apiKey = request.headers.get("x-api-key") || "";
+  const got = auth.startsWith("Bearer ") ? auth.slice(7).trim() : apiKey.trim();
+  return timingSafeEqualStr(got, expected);
+}
+
 async function probeHealth(baseUrl, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort("health_timeout"), timeoutMs);
@@ -78,9 +97,21 @@ export default {
     const srcUrl = new URL(request.url);
     const healthTimeoutMs = Math.max(800, Number(env.HEALTH_TIMEOUT_MS || 2500) || 2500);
     const method = request.method;
+    const isHealth = method === "GET" && (srcUrl.pathname === "/health" || srcUrl.pathname === "/healthz");
+
+    // P1.5 Edge Auth: Reject unauthenticated non-health traffic at Cloudflare Edge before touching workstation Funnel!
+    const authed = isAuthorizedEdge(request, env);
+    if (!isHealth && !authed) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "Unauthorized" }),
+        { status: 401, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }
+      );
+    }
+
     const bodyBuf = method !== "GET" && method !== "HEAD" ? await request.arrayBuffer() : undefined;
 
-    const prefer = (request.headers.get("x-bridge-prefer") || "").trim().toLowerCase();
+    // Only honor X-Bridge-Prefer on authenticated requests (prevent unauthenticated failover forcing)
+    const prefer = authed ? (request.headers.get("x-bridge-prefer") || "").trim().toLowerCase() : "";
     const hasFallback = Boolean(fallbackBase && fallbackBase !== primaryBase);
 
     // Optional explicit fallback header for deterministic health/failover testing

@@ -7,6 +7,13 @@
         "command": "python3 ./scripts/session_boot.py",
         "timeout": 10
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/active_recall_hook.py",
+        "timeout": 5
+      }
     ]
   }
 }

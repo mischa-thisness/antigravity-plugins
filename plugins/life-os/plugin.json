@@ -1,14 +1,13 @@
 {
   "name": "life-os",
-  "displayName": "Life OS — Real-Life Command Center",
-  "version": "2.2.0",
-  "description": "Cross-platform (macOS + Windows) personal Life OS, Sovereign Money Manager (Plaid Production/Trial + Robinhood Investing/Banking/Gold Card, Chime, Venmo, PayPal), Autonomous Agent Action Engine & Multi-Channel Inbox Zero Auto-Cleaner. Interactive 9-tab sidebar MCP App with live Net Worth, portfolio holdings/P&L/dividends, 24-month transactions, recurring bills, budgets, 1-click autonomous to-dos, lossless Inbox Auto-Clean, FTS5 search, Life Vault, and lossless Mac <-> Windows CRDT sync.",
+  "displayName": "Life OS — Real-Life, Money & Privacy Command Center",
+  "version": "3.0.0",
+  "description": "Cross-platform (macOS + Windows) personal Life OS unifying Real-Life Tasks & Deadlines, Sovereign Money Manager (Plaid Production/Trial + Robinhood Investing/Banking/Gold Card, Chime, Venmo, PayPal), Sovereign Privacy Command Center (155+ broker umbrellas, CCPA/DROP, 1Password & Passkey hygiene, account deletion, OSINT diff, RFC 8058 spam & FDCPA/FCRA debt defense), Autonomous Agent Runners, Multi-Channel Inbox Zero Auto-Cleaner, FTS5 Search, Life Vault, and lossless Mac <-> Windows CRDT sync.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open my Life OS Money Manager dashboard and show my net worth, Robinhood portfolio, and recent transactions",
-    "Sync all my connected Plaid accounts and refresh live Robinhood stock & crypto quotes",
-    "Run a full delta sync across Gmail, Fastmail, Google Drive, Beeper texts, and Calendar and update my Life OS action items",
-    "Search across all my ingested emails, texts, transactions, and Google Drive files for ..."
+    "Open my Life OS Command Center and give me a full briefing across urgent tasks, net worth, and privacy alerts",
+    "Open the Life OS Privacy Command Center tab and run a closed-loop /privacy-sweep across Gmail, Fastmail, and 1Password",
+    "Sync all my connected Plaid accounts, refresh live Robinhood quotes, and sync my Mac <-> Windows Life OS databases"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",

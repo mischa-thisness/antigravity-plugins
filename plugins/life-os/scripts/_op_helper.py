@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Shared cross-platform 1Password CLI (`op` / `op.exe`) and subprocess helper
-for privacy-counsel (Windows / macOS / Linux, Python 3.9+ stdlib only).
+for life-os Privacy Command Center (Windows / macOS / Linux, Python 3.9+ stdlib only).
 """
 from __future__ import annotations
 

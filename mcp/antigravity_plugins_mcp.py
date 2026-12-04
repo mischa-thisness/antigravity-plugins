@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 antigravity_plugins_mcp.py — Universal Zero-Dependency MCP, REST, OpenAPI & SSE Server
-for Antigravity Plugins (17 local-first, cross-platform plugins).
+for Antigravity Plugins (16 local-first, cross-platform plugins).
 
 Pure Python 3.9+ stdlib (zero pip packages required). Works on macOS, Windows 11, and Linux:
   1. Stdio MCP Mode (default): Speaks MCP JSON-RPC 2.0 over stdin/stdout (proxies to
@@ -75,11 +75,6 @@ PLUGIN_CONFIG_MAP: Dict[str, Dict[str, str]] = {
     "pixel-bridge": {
         "example": "config.example.json",
         "target": ".config/pixel-bridge/config.json",
-        "format": "json",
-    },
-    "privacy-counsel": {
-        "example": "privacy_profile.example.json",
-        "target": ".gemini/cortex/privacy_profile.json",
         "format": "json",
     },
     "sonos-bridge": {
@@ -1376,7 +1371,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_list",
         "List Antigravity Plugins",
-        "List all 17 Antigravity plugins with platform compatibility, MCP server/tool/skill/agent/hook counts, and live install & sync status.",
+        "List all 16 Antigravity plugins with platform compatibility, MCP server/tool/skill/agent/hook counts, and live install & sync status.",
         {
             "platform": {"type": "string", "enum": ["all", "auto", "darwin", "windows", "linux"], "description": "Filter by target OS compatibility (default: all)."},
             "category": {"type": "string", "enum": ["portable", "macos", "windows"], "description": "Optional platform group filter."},
@@ -1387,7 +1382,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_search",
         "Search Plugins, Skills, Rules & Tools",
-        "Full-text ranked search across all 17 plugins' manifests, READMEs, skills, rules, subagents, MCP configs, and tool definitions.",
+        "Full-text ranked search across all 16 plugins' manifests, READMEs, skills, rules, subagents, MCP configs, and tool definitions.",
         {
             "query": {"type": "string", "description": "Search keywords or phrase (e.g., 'sonos', 'tailscale', 'ccpa', 'clipboard')."},
             "scope": {"type": "string", "enum": ["all", "readme", "skills", "rules", "mcp", "tools"], "description": "Restrict search scope (default: all)."},
@@ -1423,7 +1418,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
         "Validate Plugin Schemas, Syntax & Hygiene",
         "Validate JSON manifests (MIT license), portability (no hardcoded user paths), Python syntax, Node.js syntax, and PII/secret hygiene across one or all plugins.",
         {
-            "plugins": {"type": "array", "items": {"type": "string"}, "description": "Optional subset of plugins to validate (omit to validate all 17)."},
+            "plugins": {"type": "array", "items": {"type": "string"}, "description": "Optional subset of plugins to validate (omit to validate all 16)."},
             "checks": {
                 "type": "array",
                 "items": {"type": "string", "enum": ["json", "python", "node", "pii", "portability"]},
@@ -1495,7 +1490,7 @@ RESOURCES_SPEC: List[Dict[str, Any]] = [
     {
         "uri": "agy-plugins://catalog",
         "name": "Antigravity Plugins Catalog",
-        "description": "Complete 17-plugin catalog with platform groups, tool/skill/agent/hook counts, and live install states.",
+        "description": "Complete 16-plugin catalog with platform groups, tool/skill/agent/hook counts, and live install states.",
         "mimeType": "application/json",
     },
     {
@@ -1531,7 +1526,7 @@ PROMPTS_SPEC: List[Dict[str, Any]] = [
         "name": "audit-plugin-hygiene",
         "description": "Audit JSON manifests, Python/Node syntax, portability, and zero-PII/secret hygiene across one or all plugins.",
         "arguments": [
-            {"name": "plugin", "description": "Optional single plugin name to audit (omit for all 17 plugins).", "required": False}
+            {"name": "plugin", "description": "Optional single plugin name to audit (omit for all 16 plugins).", "required": False}
         ],
     },
 ]
@@ -1616,7 +1611,7 @@ def render_prompt(name: str, arguments: Dict[str, Any]) -> Tuple[bool, Dict[str,
         }
     if name == "audit-plugin-hygiene":
         plugin = str(arguments.get("plugin", "")).strip()
-        scope_text = f"plugin '{plugin}'" if plugin else "all 17 plugins"
+        scope_text = f"plugin '{plugin}'" if plugin else "all 16 plugins"
         call_hint = f"plugins_validate(plugins=['{plugin}'])" if plugin else "plugins_validate()"
         return True, {
             "description": "Audit manifest validity, syntax, portability, and zero-PII hygiene.",
@@ -1642,7 +1637,7 @@ def build_agent_manifest(base_url: str) -> Dict[str, Any]:
     return {
         "name": SERVER_NAME,
         "version": SERVER_VERSION,
-        "description": "AI-native MCP, REST, OpenAPI 3.1, and SSE management server for the 17 cross-platform Antigravity Plugins.",
+        "description": "AI-native MCP, REST, OpenAPI 3.1, and SSE management server for the 16 cross-platform Antigravity Plugins.",
         "license": "MIT",
         "repository": "https://github.com/mischa-thisness/antigravity-plugins",
         "endpoints": {
@@ -1673,7 +1668,7 @@ def build_openapi_spec(base_url: str) -> Dict[str, Any]:
         "info": {
             "title": "Antigravity Plugins Management API",
             "version": SERVER_VERSION,
-            "description": "Local-first MCP, REST v1, and SSE management server for the 17 cross-platform Google Antigravity plugins.",
+            "description": "Local-first MCP, REST v1, and SSE management server for the 16 cross-platform Google Antigravity plugins.",
             "license": {"name": "MIT"},
         },
         "servers": [{"url": base_url}],
@@ -1696,7 +1691,7 @@ def build_openapi_spec(base_url: str) -> Dict[str, Any]:
             },
             "/api/v1/plugins": {
                 "get": {
-                    "summary": "List all 17 Antigravity plugins",
+                    "summary": "List all 16 Antigravity plugins",
                     "parameters": [
                         {"name": "platform", "in": "query", "schema": {"type": "string", "enum": ["all", "auto", "darwin", "windows", "linux"]}},
                         {"name": "category", "in": "query", "schema": {"type": "string", "enum": ["portable", "macos", "windows"]}},
@@ -1804,7 +1799,7 @@ def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
                 },
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Manage the 17 local-first, cross-platform Google Antigravity plugins. "
+                    "Manage the 16 local-first, cross-platform Google Antigravity plugins. "
                     "Use plugins_list / plugins_search / plugins_inspect to explore, plugins_status and "
                     "plugins_validate to audit, and plugins_install / plugins_uninstall / plugins_configure "
                     "(with dry_run previews and automatic secret protection) to manage installations."
@@ -2309,7 +2304,7 @@ def run_self_test() -> int:
 
             res_list = call_tool("plugins_list", {"platform": "all"})
             sc = res_list["structuredContent"]
-            check("Tool plugins_list (17 plugins)", not res_list["isError"] and sc["total_catalog_plugins"] == len(installer.ALL_PLUGINS), f"plugins={sc['total_catalog_plugins']}, tools={sc['totals']['tools']}")
+            check("Tool plugins_list (16 plugins)", not res_list["isError"] and sc["total_catalog_plugins"] == len(installer.ALL_PLUGINS), f"plugins={sc['total_catalog_plugins']}, tools={sc['totals']['tools']}")
 
             res_search = call_tool("plugins_search", {"query": "sonos"})
             check("Tool plugins_search ('sonos')", not res_search["isError"] and res_search["structuredContent"]["results"][0]["plugin"] == "sonos-bridge")

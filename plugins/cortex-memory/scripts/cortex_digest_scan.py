@@ -22,19 +22,11 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-SECRET_RE = re.compile(
-    r"(?:ops_eyJ[A-Za-z0-9_\-]{20,}|ops_[A-Za-z0-9_\-]{16,}|"
-    r"sk-proj-[A-Za-z0-9_\-]{20,}|sk-ant-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|"
-    r"gh[pousr]_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9\-]{10,}|"
-    r"4/0[A-Za-z0-9_\-]{20,}|ya29\.[A-Za-z0-9._\-]{20,}|AIza[0-9A-Za-z_\-]{20,}|"
-    r"Bearer\s+[A-Za-z0-9._\-]{16,}|fmu1-[A-Za-z0-9_\-]{10,}|"
-    r"tskey-[A-Za-z0-9_\-]{10,}|tvly-[A-Za-z0-9_\-]{15,}|aas_et/[A-Za-z0-9_\-]{10,}|"
-    r"BEGIN (?:OPENSSH|RSA|EC|PRIVATE) PRIVATE KEY)"
-)
+import cortex_engine
 
 
 def redact_secrets(text: str) -> str:
-    return SECRET_RE.sub("[REDACTED_SECRET]", text)
+    return cortex_engine.redact_secrets(text)
 
 
 def validate_cid(cid: str, brain_dir: Path) -> Path:

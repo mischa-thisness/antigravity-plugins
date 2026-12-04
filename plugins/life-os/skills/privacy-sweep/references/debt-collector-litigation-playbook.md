@@ -46,7 +46,7 @@
 1. **Phase 1 — Silent Evidence Assembly (Zero Contact Yet)**:
    - Pull official PDF credit reports from `AnnualCreditReport.com` (Equifax, Experian, TransUnion) + LexisNexis Consumer Disclosure.
    - Archive every collector email (`.eml` + Message-ID), voicemail, and letter. Check NM FID license registry and CFPB enforcement database.
-   - Log each collector in `privacy-counsel_ledger` (`debt_case_upsert`).
+   - Log each collector in `life-os_hub` (`debt_case_upsert`).
 2. **Phase 2 — Trigger the Statutory Clocks (Certified Mail Only)**:
    - If any inaccurate, unverified, or re-aged tradeline appears on credit reports: send **Template H (FCRA Certified-Mail CRA Dispute)** to each reporting bureau (Equifax, Experian, TransUnion) detailing the exact inaccuracy and attaching documentary proof. This legally starts the **30-day `§ 1681s-2(b)` clock**.
    - If a collector is actively emailing/calling within the 1-year window: send **Template G (FDCPA `§ 1692g` Validation & `§ 1692c(c)` Electronic-Contact Cease Notice)** via certified mail (never admitting liability!).

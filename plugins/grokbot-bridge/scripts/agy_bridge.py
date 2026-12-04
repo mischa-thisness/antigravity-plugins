@@ -25,6 +25,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -83,7 +84,18 @@ LIFE_OS_DB = CORTEX_DIR / "life_os.db"
 SECRET_PATTERNS = [
     re.compile(r"(Authorization\s*:\s*Bearer\s+)[^\s\"']+", re.IGNORECASE),
     re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+/=]{16,}", re.IGNORECASE),
-    re.compile(r"\b(?:ops_eyJ[A-Za-z0-9_\-]{16,}|whsec_[A-Za-z0-9+/=_\-]{12,}|AIza[0-9A-Za-z_\-]{25,}|gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_\-]{20,}|tskey-[A-Za-z0-9_\-]{16,})"),
+    re.compile(r"(OP_SERVICE_ACCOUNT_TOKEN\s*[=:]\s*[\"']?)[^\s\"']+", re.IGNORECASE),
+    re.compile(
+        r"(?:\b(?:ops_eyJ[A-Za-z0-9_\-]{16,}|whsec_[A-Za-z0-9+/=_\-]{12,}|crsr_[A-Za-z0-9_\-]{16,}|"
+        r"agy_mcp_[A-Za-z0-9_\-]{16,}|AIza[0-9A-Za-z_\-]{25,}|gh[pousr]_[A-Za-z0-9]{16,}|"
+        r"sk-proj-[A-Za-z0-9_\-]{16,}|sk-ant-[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9_\-]{20,}|"
+        r"tskey-[A-Za-z0-9_\-]{16,}|tvly-[A-Za-z0-9_\-]{12,}|fmu1-[A-Za-z0-9_\-]{10,}|"
+        r"ya29\.[A-Za-z0-9._\-]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,}|"
+        r"access-(?:production|sandbox|development)-[0-9a-f\-]{16,})|"
+        r"aas_et/[A-Za-z0-9_\-]{10,}|"
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|"
+        r"BEGIN [A-Z0-9 ]*PRIVATE KEY)"
+    ),
 ]
 
 
@@ -271,6 +283,11 @@ def init_jobs_db() -> sqlite3.Connection:
         """
     )
     conn.commit()
+    if not IS_WINDOWS:
+        try:
+            os.chmod(JOBS_DB, 0o600)
+        except OSError:
+            pass
     return conn
 
 
@@ -734,7 +751,7 @@ def _run_agy_direct(
     agy_bin = find_bin("agy", env)
     if not agy_bin:
         return {"ok": False, "error": "agy binary not found in PATH"}
-    cmd = [agy_bin, "-p", prompt, "--output-format", "json", "--dangerously-skip-permissions"]
+    cmd = [agy_bin, "-p", prompt, "--output-format", "json", "--sandbox"]
     if conversation_id:
         cmd.extend(["--conversation", conversation_id])
     elif continue_last:
@@ -833,6 +850,7 @@ def run_ask(
         body: Dict[str, Any] = {
             "prompt": prompt,
             "timeout": min(max(timeout, 15), 580),
+            "sandbox": True,
         }
         if model:
             body["model"] = model
@@ -991,6 +1009,21 @@ def _run_gemini_api_deep_research(
     poll_interval: int = 10,
     timeout: int = 1500,
 ) -> Dict[str, Any]:
+    # Guard against runaway paid Gemini API spend (max 5 managed deep-research calls/hour)
+    try:
+        conn = init_jobs_db()
+        try:
+            cutoff = datetime.fromtimestamp(time.time() - 3600, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            recent_n = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE engine IN ('gemini-api', 'both') AND created_at >= ?",
+                (cutoff,),
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        if int(recent_n) > 5:
+            return {"ok": False, "engine": "gemini-api", "error": "Rate limit exceeded: max 5 paid gemini-api deep-research runs per hour."}
+    except Exception:
+        pass
     env = enriched_env()
     bin_path = find_bin("gemini-api", env)
     if not bin_path:
@@ -1528,7 +1561,8 @@ def cortex_search(query: str = "", category: str = "", limit: int = 12) -> Dict[
         if query.strip():
             # Sanitize FTS5 query tokens cleanly
             tokens = re.findall(r"[A-Za-z0-9_.\-]+", query)
-            fts_q = " OR ".join(f'"{t}"' for t in tokens[:10]) if tokens else f'"{query}"'
+            safe_q = query.replace('"', '""')
+            fts_q = " OR ".join(f'"{t}"' for t in tokens[:10]) if tokens else f'"{safe_q}"'
             sql = """
                 SELECT m.id, m.category, m.title, m.content, m.tags, m.importance, m.pinned, m.updated_at
                 FROM memories_fts f JOIN memories m ON m.id = f.rowid
@@ -1596,7 +1630,8 @@ def cortex_artifacts_search(query: str = "", limit: int = 15) -> Dict[str, Any]:
         lim = max(1, min(int(limit), 50))
         if query.strip():
             tokens = re.findall(r"[A-Za-z0-9_.\-]+", query)
-            fts_q = " OR ".join(f'"{t}"' for t in tokens[:10]) if tokens else f'"{query}"'
+            safe_q = query.replace('"', '""')
+            fts_q = " OR ".join(f'"{t}"' for t in tokens[:10]) if tokens else f'"{safe_q}"'
             rows = conn.execute(
                 """
                 SELECT a.id, a.host, a.title, a.doc_type, a.file_path, a.mirror_path, a.summary, a.tags, a.updated_at
@@ -2143,6 +2178,65 @@ def load_webhooks_config() -> Dict[str, Any]:
     return {"default": "inbox", "routines": {}}
 
 
+def _is_non_public_ip(ip_obj: Any) -> bool:
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    if mapped is not None:
+        ip_obj = mapped
+    return (
+        not ip_obj.is_global
+        or ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
+def _validate_webhook_url(raw_url: str) -> Optional[str]:
+    u = (raw_url or "").strip()
+    parsed = urllib.parse.urlparse(u)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        return "Webhook URL must use https:// with a valid public hostname."
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if host in ("localhost", "ip6-localhost") or host.endswith((".local", ".internal", ".arpa", ".ts.net")):
+        return f"Refusing private/internal webhook host: {host}"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if _is_non_public_ip(ip_obj):
+            return f"Refusing non-public webhook IP: {host}"
+    except ValueError:
+        try:
+            for info in socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM):
+                addr = info[4][0]
+                ip_obj = ipaddress.ip_address(addr.split("%", 1)[0])
+                if _is_non_public_ip(ip_obj):
+                    return f"Refusing webhook host resolving to non-public IP: {host} -> {addr}"
+        except Exception:
+            pass
+    return None
+
+
+def _write_secret_file_0600(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if IS_WINDOWS:
+        path.write_text(text, encoding="utf-8")
+        return
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+        raise
+
+
 def save_webhook_routine(
     name: str,
     url: str,
@@ -2152,6 +2246,9 @@ def save_webhook_routine(
     bearer_token: str = "",
     set_default: bool = False,
 ) -> Dict[str, Any]:
+    url_err = _validate_webhook_url(url)
+    if url_err:
+        return {"ok": False, "error": url_err}
     BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
     cfg = load_webhooks_config()
     entry: Dict[str, Any] = {"url": url.strip(), "updated_at": utc_now()}
@@ -2169,14 +2266,12 @@ def save_webhook_routine(
             secrets_map[name]["signing_secret"] = secret.strip()
         if bearer_token:
             secrets_map[name]["bearer_token"] = bearer_token.strip()
-        WEBHOOK_SECRETS_FILE.write_text(json.dumps(secrets_map, indent=2) + "\n", encoding="utf-8")
-        if not IS_WINDOWS:
-            WEBHOOK_SECRETS_FILE.chmod(0o600)
+        _write_secret_file_0600(WEBHOOK_SECRETS_FILE, json.dumps(secrets_map, indent=2) + "\n")
         entry["has_local_secret"] = True
     cfg.setdefault("routines", {})[name] = entry
     if set_default or not cfg.get("default"):
         cfg["default"] = name
-    WEBHOOKS_FILE.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    _write_secret_file_0600(WEBHOOKS_FILE, json.dumps(cfg, indent=2) + "\n")
     return {"ok": True, "routine": name, "url": url.strip(), "default": cfg["default"], "has_secret": bool(secret or op_ref or bearer_token)}
 
 
@@ -2268,6 +2363,9 @@ def send_grokbot_webhook(
         }
 
     url = str(entry["url"])
+    url_err = _validate_webhook_url(url)
+    if url_err:
+        return {"ok": False, "routine": rname, "error": url_err}
     signing_secret, bearer_token = _resolve_webhook_secrets(rname, entry)
     msg_id = f"msg_{uuid.uuid4().hex}"
     ts = str(int(time.time()))
@@ -2336,8 +2434,12 @@ def open_grokbot_chat(text: str, bot_id: str = "", node: str = "") -> Dict[str, 
     uri = "grokbot://app/v1/prompt?" + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
     cname, _, is_local = _resolve_node_endpoint(node)
     if not is_local:
-        cmd = f'open "{uri}"' if _peer_is_darwin(cname) else f'Start-Process "{uri}"'
-        r = mesh_post(cname, "/v1/exec", {"command": cmd}, timeout=20)
+        if _peer_is_darwin(cname):
+            cmd = f"open {shlex.quote(uri)}"
+            r = mesh_post(cname, "/v1/exec", {"command": cmd}, timeout=20)
+        else:
+            cmd = f"Start-Process {_ps_single_quote(uri)}"
+            r = mesh_post(cname, "/v1/exec", {"command": cmd, "shell": "powershell"}, timeout=20)
         return {"ok": bool(r.get("ok")), "node": cname, "uri": uri, "truncated": truncated, "detail": r}
     if IS_WINDOWS:
         os.startfile(uri)  # type: ignore[attr-defined]

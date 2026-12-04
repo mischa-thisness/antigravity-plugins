@@ -1,14 +1,14 @@
 {
   "name": "cortex-memory",
   "displayName": "Cortex Memory & Intents",
-  "version": "1.1.0",
-  "description": "Persistent bicameral memory (SOUL.md, USER.md, SQLite FTS5 vault), temporal knowledge graph, cross-peer Markdown Reports & Audits registry, transcript time-travel, and Standing Intents with an interactive sidebar hub.",
+  "version": "2.0.0",
+  "description": "Cortex 2.0 sovereign memory engine: workspace-aware SessionStart + PreInvocation Active Recall, bi-temporal hybrid RRF + HippoRAG PPR Knowledge Graph, unlimited Cortex Hub 2.0 Studio UI with 60fps Canvas Graph & Markdown Reader, FTS5 transcripts, Dots, Nightly Dreaming consolidation, and Obsidian Git Markdown Vault.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Cortex Memory, Knowledge Graph & Reports Hub",
-    "Search indexed Markdown reports and audits across mac-host and win-host",
-    "Store a standing intent and show my active persistent memories",
-    "Search past conversation transcripts and Cortex memory for recent decisions"
+    "Open the Cortex 2.0 Hub and show my Knowledge Graph Network",
+    "Run Cortex Dream to index transcripts, audit memory health, and commit the Obsidian Vault",
+    "Run unified Cortex recall across memories, reports, graph, and past chats",
+    "Store a Tier-0 core directive or Standing Intent and sync across mac-host and win-host"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",

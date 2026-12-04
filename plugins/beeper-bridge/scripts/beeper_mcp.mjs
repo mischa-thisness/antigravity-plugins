@@ -954,54 +954,66 @@ async function handleToolCall(name, args = {}) {
       const opOpts = {
         encoding: "utf8",
         env: opBotEnv(),
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
         timeout: 15000,
         windowsHide: true,
       };
-      let itemExists = false;
+      let existingItem = null;
       try {
-        execFileSync(OP_BIN, ["item", "get", "Beeper Desktop API", "--vault", "Bot", "--format", "json"], opOpts);
-        itemExists = true;
+        const rawItem = execFileSync(OP_BIN, ["item", "get", "Beeper Desktop API", "--vault", "Bot", "--format", "json"], opOpts);
+        existingItem = JSON.parse(rawItem);
       } catch {
-        itemExists = false;
+        existingItem = null;
       }
       try {
-        if (itemExists) {
-          execFileSync(
-            OP_BIN,
-            ["item", "edit", "Beeper Desktop API", "--vault", "Bot", `token[password]=${tok}`],
-            opOpts
-          );
+        // Security: pass secrets via stdin JSON template (never CLI argv, which is visible in ps).
+        if (existingItem && typeof existingItem === "object") {
+          const fields = Array.isArray(existingItem.fields) ? existingItem.fields : [];
+          let updated = false;
+          for (const f of fields) {
+            if (f && (f.id === "token" || f.label === "token")) {
+              f.value = tok;
+              f.type = f.type || "CONCEALED";
+              updated = true;
+              break;
+            }
+          }
+          if (!updated) {
+            fields.push({ id: "token", type: "CONCEALED", label: "token", value: tok });
+          }
+          existingItem.fields = fields;
+          execFileSync(OP_BIN, ["item", "edit", "Beeper Desktop API", "--vault", "Bot"], {
+            ...opOpts,
+            stdio: ["pipe", "ignore", "pipe"],
+            input: JSON.stringify(existingItem),
+          });
         } else {
-          execFileSync(
-            OP_BIN,
-            [
-              "item",
-              "create",
-              "--vault",
-              "Bot",
-              "--category",
-              "API Credential",
-              "--title",
-              "Beeper Desktop API",
-              `token[password]=${tok}`,
-              `base_url[text]=${BASE_URL}`,
-              `mcp_url[text]=${BASE_URL}/v0/mcp`,
+          const template = {
+            title: "Beeper Desktop API",
+            category: "API_CREDENTIAL",
+            fields: [
+              { id: "token", type: "CONCEALED", label: "token", value: tok },
+              { id: "base_url", type: "STRING", label: "base_url", value: BASE_URL },
+              { id: "mcp_url", type: "STRING", label: "mcp_url", value: `${BASE_URL}/v0/mcp` },
             ],
-            opOpts
-          );
+          };
+          execFileSync(OP_BIN, ["item", "create", "--vault", "Bot"], {
+            ...opOpts,
+            stdio: ["pipe", "ignore", "pipe"],
+            input: JSON.stringify(template),
+          });
         }
       } catch (opErr) {
         const rawErr = (opErr?.stderr && String(opErr.stderr).trim()) || opErr?.message || "1Password CLI failed";
         throw new Error(
-          `Failed to save Beeper Desktop API token to 1Password (${itemExists ? "item edit" : "item create"}): ${redactSecret(rawErr, tok).slice(0, 400)}`
+          `Failed to save Beeper Desktop API token to 1Password (${existingItem ? "item edit" : "item create"}): ${redactSecret(rawErr, tok).slice(0, 400)}`
         );
       }
       cachedOpToken = tok;
       return {
         configured: true,
         vaultRef: "op://Bot/Beeper Desktop API/token",
-        onepasswordAction: itemExists ? "updated" : "created",
+        onepasswordAction: existingItem ? "updated" : "created",
         verifiedAccountCount: Array.isArray(accounts) ? accounts.length : 1,
       };
     }

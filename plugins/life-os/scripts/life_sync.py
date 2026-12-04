@@ -16,6 +16,7 @@ import sqlite3
 import ssl
 import sys
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -30,10 +31,132 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_mcp as lm
+import privacy_mcp as pm
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
+
+
+def _resolve_data_dir(conn: sqlite3.Connection, data_dir: Optional[Path] = None) -> Path:
+    if data_dir is not None:
+        return data_dir
+    try:
+        db_list = conn.execute("PRAGMA database_list").fetchall()
+        for row in db_list:
+            if row[1] == "main" and row[2]:
+                return Path(row[2]).resolve().parent
+    except Exception:
+        pass
+    return lm.DEFAULT_DATA_DIR
+
+
+def _priv_ts_norm(ts: Optional[str]) -> str:
+    return str(ts or "").strip().replace("T", " ").rstrip("Z")[:19]
+
+
+def _export_privacy_bundle(data_dir: Path) -> Dict[str, List[Dict[str, Any]]]:
+    pconn = pm.init_db(data_dir)
+    try:
+        return {
+            "ccpa_cases": [dict(r) for r in pconn.execute("SELECT * FROM ccpa_cases").fetchall()],
+            "case_events": [dict(r) for r in pconn.execute("SELECT case_broker, event_type, status, detail, created_at FROM case_events ORDER BY id ASC").fetchall()],
+            "spam_senders": [dict(r) for r in pconn.execute("SELECT * FROM spam_senders").fetchall()],
+            "account_inventory": [dict(r) for r in pconn.execute("SELECT * FROM account_inventory").fetchall()],
+            "broker_registry": [dict(r) for r in pconn.execute("SELECT * FROM broker_registry").fetchall()],
+            "data_sharing_edges": [dict(r) for r in pconn.execute("SELECT * FROM data_sharing_edges").fetchall()],
+            "osint_snapshots": [dict(r) for r in pconn.execute("SELECT * FROM osint_snapshots").fetchall()],
+            "debt_collector_cases": [dict(r) for r in pconn.execute("SELECT * FROM debt_collector_cases").fetchall()],
+        }
+    finally:
+        pconn.close()
+
+
+def _merge_privacy_table_lww(
+    pconn: sqlite3.Connection,
+    table: str,
+    key_cols: Tuple[str, ...],
+    ts_col: str,
+    rows: List[Dict[str, Any]],
+    *,
+    protect_broker_checked: bool = False,
+) -> int:
+    if not rows:
+        return 0
+    col_info = pconn.execute(f"PRAGMA table_info({table})").fetchall()
+    cols = [r["name"] for r in col_info if r["name"] != "id"]
+    col_defaults = {r["name"]: ("" if "TEXT" in (r["type"] or "").upper() else 0) for r in col_info if r["name"] != "id"}
+    where_sql = " AND ".join(f"{k} = ?" for k in key_cols)
+    conflict_sql = ", ".join(key_cols)
+    update_cols = [c for c in cols if c not in key_cols]
+    update_sql = ", ".join(f"{c}=excluded.{c}" for c in update_cols)
+    placeholders = ", ".join("?" for _ in cols)
+    insert_sql = (
+        f"INSERT INTO {table}({', '.join(cols)}) VALUES({placeholders}) "
+        f"ON CONFLICT({conflict_sql}) DO UPDATE SET {update_sql}"
+    )
+    merged = 0
+    for row in rows:
+        if any(not str(row.get(k) or "").strip() for k in key_cols):
+            continue
+        key_vals = tuple(row[k] for k in key_cols)
+        select_cols = f"{ts_col}, status" if protect_broker_checked else ts_col
+        loc = pconn.execute(f"SELECT {select_cols} FROM {table} WHERE {where_sql}", key_vals).fetchone()
+        if loc:
+            if protect_broker_checked and loc["status"] != "not_checked" and row.get("status") == "not_checked":
+                continue
+            if _priv_ts_norm(row.get(ts_col)) <= _priv_ts_norm(loc[ts_col]):
+                continue
+        vals = [row[c] if c in row and row[c] is not None else col_defaults[c] for c in cols]
+        pconn.execute(insert_sql, vals)
+        merged += 1
+    return merged
+
+
+def _merge_privacy_bundle(data_dir: Path, priv: Dict[str, Any]) -> int:
+    if not priv or not isinstance(priv, dict):
+        return 0
+    pconn = pm.init_db(data_dir)
+    total = 0
+    try:
+        total += _merge_privacy_table_lww(pconn, "ccpa_cases", ("broker",), "updated_at", priv.get("ccpa_cases") or [])
+        total += _merge_privacy_table_lww(pconn, "spam_senders", ("sender_domain",), "updated_at", priv.get("spam_senders") or [])
+        total += _merge_privacy_table_lww(pconn, "account_inventory", ("service_name",), "updated_at", priv.get("account_inventory") or [])
+        total += _merge_privacy_table_lww(
+            pconn, "broker_registry", ("name",), "updated_at", priv.get("broker_registry") or [], protect_broker_checked=True
+        )
+        total += _merge_privacy_table_lww(
+            pconn, "data_sharing_edges", ("source_service", "target_entity", "edge_type"), "updated_at", priv.get("data_sharing_edges") or []
+        )
+        total += _merge_privacy_table_lww(
+            pconn, "osint_snapshots", ("source_tool", "finding_key"), "last_seen", priv.get("osint_snapshots") or []
+        )
+        total += _merge_privacy_table_lww(
+            pconn, "debt_collector_cases", ("collector_name",), "updated_at", priv.get("debt_collector_cases") or []
+        )
+        existing_evs = {
+            (r["case_broker"], r["event_type"], r["status"], r["detail"], r["created_at"])
+            for r in pconn.execute("SELECT case_broker, event_type, status, detail, created_at FROM case_events").fetchall()
+        }
+        for ev in priv.get("case_events") or []:
+            key = (
+                ev.get("case_broker") or "",
+                ev.get("event_type") or "",
+                ev.get("status") or "",
+                ev.get("detail") or "",
+                ev.get("created_at") or "",
+            )
+            if key[0] and key[1] and key not in existing_evs:
+                pconn.execute(
+                    "INSERT INTO case_events(case_broker, event_type, status, detail, created_at) VALUES(?, ?, ?, ?, ?)",
+                    key,
+                )
+                existing_evs.add(key)
+                total += 1
+        pconn.commit()
+        return total
+    finally:
+        pconn.close()
 
 
 def _ts_gt(remote_ts: Optional[str], local_ts: Optional[str]) -> bool:
@@ -43,8 +166,9 @@ def _ts_gt(remote_ts: Optional[str], local_ts: Optional[str]) -> bool:
     return r > l
 
 
-def export_bundle(conn: sqlite3.Connection) -> Dict[str, Any]:
+def export_bundle(conn: sqlite3.Connection, data_dir: Optional[Path] = None) -> Dict[str, Any]:
     lm.migrate_db(conn)
+    dd = _resolve_data_dir(conn, data_dir)
     schema_ver = int(conn.execute("PRAGMA user_version").fetchone()[0] or 0)
     return {
         "host": lm.hostname_id(),
@@ -103,6 +227,7 @@ def export_bundle(conn: sqlite3.Connection) -> Dict[str, Any]:
         "fin_net_worth_snapshots": [dict(r) for r in conn.execute("SELECT * FROM fin_net_worth_snapshots ORDER BY snap_date DESC LIMIT 365").fetchall()],
         "fin_budgets": [dict(r) for r in conn.execute("SELECT * FROM fin_budgets").fetchall()],
         "sync_tombstones": [dict(r) for r in conn.execute("SELECT entity_type, entity_key, deleted_at FROM sync_tombstones ORDER BY deleted_at DESC LIMIT 2000").fetchall()],
+        "privacy": _export_privacy_bundle(dd),
     }
 
 
@@ -119,10 +244,11 @@ def _ensure_tombstones(conn: sqlite3.Connection) -> None:
     )
 
 
-def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, int]:
+def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Optional[Path] = None) -> Dict[str, int]:
     lm.migrate_db(conn)
     _ensure_tombstones(conn)
-    counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "runs_merged": 0, "cleaner_merged": 0, "finance_merged": 0, "tombstones_applied": 0}
+    dd = _resolve_data_dir(conn, data_dir)
+    counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "runs_merged": 0, "cleaner_merged": 0, "finance_merged": 0, "privacy_merged": 0, "tombstones_applied": 0}
     remote_host = (remote.get("host") or "remote").strip() or "remote"
 
     # Merge incoming tombstones first so deleted rows don't resurrect
@@ -666,7 +792,23 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any]) -> Dict[str, 
             counts["tombstones_applied"] += cur_del.rowcount
 
     conn.commit()
+    if remote.get("privacy"):
+        counts["privacy_merged"] = _merge_privacy_bundle(dd, remote["privacy"])
     return counts
+
+
+def _pack_wire_bundle(bundle: Dict[str, Any]) -> str:
+    raw = json.dumps(bundle, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    comp = zlib.compress(raw, level=6)
+    return json.dumps({"_zlib_b64": base64.b64encode(comp).decode("ascii")}, separators=(",", ":"))
+
+
+def _unpack_wire_bundle(raw_txt: str) -> Dict[str, Any]:
+    obj = json.loads(raw_txt or "{}")
+    if isinstance(obj, dict) and "_zlib_b64" in obj:
+        decomp = zlib.decompress(base64.b64decode(obj["_zlib_b64"]))
+        return json.loads(decomp.decode("utf-8"))
+    return obj if isinstance(obj, dict) else {}
 
 
 def _probe_peer_reachable(peer_url: str, timeout: float = 4.0) -> Tuple[bool, str]:
@@ -756,13 +898,13 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
         if not alive:
             raise ConnectionError(f"{target_name}: {probe_err}")
 
-        # 1. Push our bundle to peer tmp file
-        local_bundle = export_bundle(conn)
+        # 1. Push our compressed bundle to peer tmp file
+        local_bundle = export_bundle(conn, data_dir)
         _mesh_call(
             peer_url,
             token,
             "/v1/file/write",
-            {"path": remote_tmp, "content": json.dumps(local_bundle, ensure_ascii=False)},
+            {"path": remote_tmp, "content": _pack_wire_bundle(local_bundle)},
             self_peer=self_peer,
             timeout=req_timeout,
         )
@@ -779,8 +921,8 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
         read_res = _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=req_timeout)
         if not read_res.get("ok"):
             return {"ok": False, "peer": target_name, "error": f"Failed reading remote bundle: {read_res}"}
-        remote_bundle = json.loads(read_res.get("content") or "{}")
-        local_counts = merge_bundle(conn, remote_bundle)
+        remote_bundle = _unpack_wire_bundle(read_res.get("content") or "{}")
+        local_counts = merge_bundle(conn, remote_bundle, data_dir)
 
         conn.execute(
             """
@@ -812,6 +954,18 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
             pass
         return {"ok": False, "peer": target_name, "error": str(exc)}
     finally:
+        # P2: Clean up transient plaintext sync dumps on remote peer so 7+ MB of financial/Life OS data never lingers on disk
+        try:
+            if is_remote_win:
+                rm_cmd = (
+                    f'foreach ($p in @("{remote_tmp}","{remote_out}")) {{ '
+                    f'if (Test-Path -LiteralPath $p) {{ Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }} }}; exit 0'
+                )
+            else:
+                rm_cmd = f'rm -f "{remote_tmp}" "{remote_out}"'
+            _mesh_call(peer_url, token, "/v1/exec", {"command": rm_cmd, "timeout": 10}, self_peer=self_peer, timeout=10)
+        except Exception:
+            pass
         conn.close()
 
 
@@ -829,12 +983,29 @@ def main() -> None:
         conn = lm.init_db(data_dir)
         res: Dict[str, Any] = {"ok": True}
         if ns.merge_from and Path(ns.merge_from).exists():
-            remote = json.loads(Path(ns.merge_from).read_text(encoding="utf-8"))
-            res["merged"] = merge_bundle(conn, remote)
+            in_path = Path(ns.merge_from)
+            try:
+                remote = _unpack_wire_bundle(in_path.read_text(encoding="utf-8"))
+                res["merged"] = merge_bundle(conn, remote, data_dir)
+            finally:
+                try:
+                    in_path.unlink()
+                except Exception:
+                    pass
         if ns.export_to:
             outp = Path(ns.export_to)
             outp.parent.mkdir(parents=True, exist_ok=True)
-            outp.write_text(json.dumps(export_bundle(conn)), encoding="utf-8")
+            payload_txt = _pack_wire_bundle(export_bundle(conn, data_dir))
+            if os.name != "nt":
+                fd = os.open(str(outp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload_txt)
+                try:
+                    outp.chmod(0o600)
+                except Exception:
+                    pass
+            else:
+                outp.write_text(payload_txt, encoding="utf-8")
             res["exported"] = str(outp)
         conn.close()
         print(json.dumps(res))

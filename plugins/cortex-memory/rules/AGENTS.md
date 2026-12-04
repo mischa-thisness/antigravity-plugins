@@ -1,5 +1,4 @@
-# Cortex Memory Operating Rules
-- Proactively store durable preferences, decisions, goals, and corrections via `memory_store` / `intent_manage`.
-- Query `memory_search`, `artifact_search`, or `transcript_search` before saying you lack prior context.
-- Index substantial standalone Markdown reports/audits via `artifact_upsert` (or `artifact_scan`) + KG edge (`audited_by`/`blueprinted_in`/`researched_in`) instead of duplicating raw Markdown in `memories`.
-- On wrap-up (`/wrap`), distill durable facts/decisions/paths into `memory_store` + `kg_upsert_relation`, index new reports, and run `cortex_sync`. Keep `SOUL.md`/`USER.md` concise.
+# Cortex 2.0 Operating Rules
+- **Active Recall & Search**: `SessionStart` loads `SOUL.md`, full `USER.md`, Tier-0 Core Guardrails, Dots, and workspace context; `PreInvocation` auto-recalls relevant memories/reports/KG edges per prompt. Call `cortex_recall` (unified hybrid FTS5 + semantic + 2-hop KG PPR + transcripts) or `memory_search` before saying you lack prior context.
+- **Bi-Temporal Storage & Tiers**: Store durable preferences/decisions/facts via `memory_store` (`memory_tier`: `core` for permanent hard directives/mandates, `project` for system decisions, `working` for temporary state with `valid_until`, `episodic` for point-in-time summaries). Pass `supersedes_id` when updating facts.
+- **Reports, Dreaming & Obsidian Vault**: Register standalone Markdown reports via `artifact_upsert` + KG edge (`audited_by`/`blueprinted_in`/`researched_in`). On `/wrap`, audit touched Git repos (commit & push if needed), distill durable facts, index reports, run `cortex_dream` (FTS5 transcripts + Git Obsidian Vault `~/Documents/Cortex-Vault/`), sync peers, and archive the conversation via `archive_conversation.py` unless held open.

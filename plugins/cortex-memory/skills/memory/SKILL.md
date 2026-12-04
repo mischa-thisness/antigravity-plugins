@@ -1,33 +1,30 @@
 ---
 name: memory
 description: >-
-  Manage persistent Cortex bicameral memory (SOUL.md, USER.md, HEARTBEAT.md, SQLite FTS5 vault),
-  temporal knowledge-graph links, cross-peer Markdown Reports & Audits registry, transcript
-  time-travel search, and Standing Intents (always-on 'Dots'). Use when the user asks to remember
-  something, recall past context, find past Markdown reports or audits, manage ongoing standing
-  responsibilities, edit agent persona, or open the Cortex Hub.
+  Manage persistent Cortex 2.0 bicameral memory (SOUL.md, USER.md, HEARTBEAT.md, SQLite FTS5 + hybrid
+  semantic vault), bi-temporal Knowledge Graph with HippoRAG PPR, cross-peer Markdown Reports & Audits
+  registry, FTS5 transcript time-travel, Standing Intents ('Dots'), Nightly Dreaming consolidation, and
+  the Obsidian-compatible Git-tracked Markdown Vault (~/Documents/Cortex-Vault/).
 ---
 
-# Cortex Memory, Reports Registry & Standing Intents (`/memory`)
+# Cortex 2.0 Memory, Knowledge Graph, Dreaming & Obsidian Vault (`/memory`)
 
-Use the `cortex-memory_vault` MCP tools to give Antigravity permanent, compounding memory across sessions:
+Use the `cortex-memory_vault` MCP tools for permanent, self-maintaining memory across sessions and hosts (`win-host` ↔ `mac-host`):
 
-1. **Store Durable Facts, Preferences & Decisions**:
-   - Call `memory_store` (`category`: `preference`, `decision`, `fact`, `lesson`, or `episode`).
-   - When an older fact changes, pass `supersedes_id` so stale knowledge is cleanly retired instead of conflicting.
-   - Set `pinned: true` only for ultra-high-leverage facts that belong in every `SessionStart` snapshot.
-2. **Search Semantic Vault, Indexed Reports & Past Trajectories**:
-   - Call `memory_search` for instant SQLite FTS5 BM25 retrieval of durable memories.
-   - Call `artifact_search` to FTS5-search all indexed Markdown reports, audits, blueprints, and research dossiers across both `mac-host` and `win-host` (mirrored locally in `~/Documents/Antigravity-Reports/`).
-   - Call `artifact_upsert` to register a newly authored Markdown report/audit (optionally passing `link_entity` and `link_predicate` such as `audited_by` or `blueprinted_in` to attach it to a core Knowledge Graph entity).
-   - Call `artifact_scan` to auto-discover new `~/.gemini/antigravity/brain/<conv>/*.md` reports, mirror them to `~/Documents/Antigravity-Reports/`, and optionally sync mirrors across peers (`sync_peers: true`).
-   - Call `transcript_search` to time-travel across prior `~/.gemini/antigravity/brain/*` conversation logs when exact commands, discussions, or outputs are needed.
-3. **Link Entities in the Knowledge Graph**:
-   - Call `kg_upsert_relation` and `kg_query_entity` to track relationships across projects, repositories, people, services, goals, and flagship audit/blueprint reports.
-4. **Manage Standing Intents ("Dots")**:
-   - Call `intent_manage` (`list`, `create`, `update_status`, `touch_checked`) for multi-day responsibilities and background monitoring goals.
-5. **Cross-Machine Cortex Sync (`win-host` ↔ `mac-host`)**:
-   - Call `cortex_sync` to bidirectionally merge `memories`, `entities`, `relations`, `artifacts`, `standing_intents`, and `SOUL.md` / `USER.md` / `HEARTBEAT.md` with configured mesh peers. All writes also trigger a background sync automatically.
-   - Use `/wrap` at the end of a session to distill durable notes, index new Markdown artifacts, and sync immediately before archiving.
-6. **Interactive Control Center**:
-   - Call `open_cortex_hub` when the user wants a visual UI to browse or filter Reports & Audits, Knowledge Graph edges, Semantic Vault memories, standing intents, or `SOUL.md` / `USER.md` / `HEARTBEAT.md`.
+1. **Unified Hybrid Recall (`cortex_recall`) & Search (`memory_search`)**:
+   - Call `cortex_recall` (Eager) to search **Memories + Knowledge Graph (2-hop HippoRAG PPR) + Reports + FTS5 Transcripts + Routines** in a single hybrid call.
+   - `SessionStart` automatically injects `SOUL.md`, full `USER.md`, Tier-0 Core Guardrails, active Dots, and workspace-matched project context; `PreInvocation` (`active_recall_hook.py`) automatically injects relevant memories/reports/graph links per user prompt.
+2. **Store Bi-Temporal Tiered Memories (`memory_store`)**:
+   - Classify `memory_tier` as `core` (permanent hard directives/mandates — always in Tier-0 boot), `project` (architecture/system facts), `working` (short-lived tasks with `valid_until`), or `episodic` (dated session logs).
+   - Pass `supersedes_id` to preserve clean lineage when replacing outdated facts.
+3. **Knowledge Graph (`kg_upsert_relation`, `kg_query_entity`) & Reports (`artifact_upsert`, `artifact_scan`)**:
+   - Record typed, bi-temporal entity edges (`valid_from`, `valid_until`, `weight`).
+   - Register substantial Markdown reports via `artifact_upsert` + `link_entity` / `link_predicate` (`audited_by`, `blueprinted_in`, `researched_in`).
+4. **Full-History Transcript Time-Travel (`transcript_search`)**:
+   - Instant SQLite FTS5 search across ALL local `~/.gemini/antigravity/brain/*` conversations (not limited to the latest 40 files).
+5. **Standing Intents ("Dots") (`intent_manage`)**:
+   - Actions: `list`, `create`, `update_status`, `touch_checked`, and `log_event` (records proactive check-in timeline entries).
+6. **Cortex Dreaming & Obsidian Git Vault (`cortex_dream`)**:
+   - Runs incremental transcript FTS5 indexing, local brain report scanning, semantic sketch refresh, KG entity-type canonicalization & duplicate merging, memory overlap/pin auditing, bidirectional Obsidian `Inbox/` note ingestion, and deterministic export + Git commit to `~/Documents/Cortex-Vault/`.
+7. **Interactive Studio (`open_cortex_hub`)**:
+   - Opens **Cortex Hub 2.0**: Overview & Context Budget Meter, 60fps Interactive Canvas Knowledge Graph Network, unlimited server-side paginated Semantic Vault w/ Markdown reader & inline CRUD, built-in Reports reader (`Open in Side Pane` + `Attach to Chat`), Transcripts FTS5, Dots & Routines, Profile & Dream Log, and `Ctrl+K` Global Omnibox.

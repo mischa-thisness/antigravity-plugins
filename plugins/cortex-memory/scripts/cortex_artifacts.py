@@ -37,11 +37,49 @@ MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
 
-SECRET_RE = re.compile(
-    r"(?:ops_[A-Za-z0-9_\-]{16,}|sk-[A-Za-z0-9_\-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|"
-    r"xox[baprs]-[A-Za-z0-9\-]{10,}|4/0[A-Za-z0-9_\-]{20,}|ya29\.[A-Za-z0-9._\-]{20,}|"
-    r"Bearer\s+[A-Za-z0-9._\-]{16,}|fmu1-[A-Za-z0-9_\-]{12,})"
+PEM_BLOCK_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+    re.IGNORECASE,
 )
+
+SECRET_RE = re.compile(
+    r"(?:ops_eyJ[A-Za-z0-9_\-.+/=]{20,}|ops_[A-Za-z0-9_\-.+/=]{16,}|"
+    r"sk-proj-[A-Za-z0-9_\-]{20,}|sk-ant-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|"
+    r"gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"(?:AKIA|ASIA)[0-9A-Z]{16}|"
+    r"xox[baprs]-[A-Za-z0-9\-]{10,}|"
+    r"4/0[A-Za-z0-9_\-]{20,}|ya29\.[A-Za-z0-9._\-]{20,}|AIza[0-9A-Za-z_\-]{20,}|"
+    r"(?i:Bearer|Basic)\s+[A-Za-z0-9._\-+/=]{16,}|fmu1-[A-Za-z0-9_\-]{10,}|"
+    r"tskey-[A-Za-z0-9_\-]{10,}|tvly-[A-Za-z0-9_\-]{15,}|aas_et/[A-Za-z0-9_\-]{10,}|"
+    r"access-(?:production|sandbox|development)-[0-9a-fA-F\-]{20,}|"
+    r"eyJ[A-Za-z0-9_\-]{12,}\.eyJ[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}|"
+    r"crsr_[0-9a-fA-F]{24,}|whsec_[A-Za-z0-9+/=_\-]{16,}|agy_mcp_[A-Za-z0-9_\-]{20,})"
+)
+
+SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def sanitize_host_segment(host: str) -> str:
+    h = (host or "").strip()
+    if not SAFE_HOST_RE.match(h) or h in (".", ".."):
+        raise ValueError(f"Invalid host identifier: {host!r}")
+    return h
+
+
+def safe_mirror_target(mirror_dir: Path, rel_path: str) -> Path:
+    raw = (rel_path or "").strip().replace("\\", "/")
+    if not raw or raw.startswith("/") or "\x00" in raw or re.match(r"^[A-Za-z]:", raw):
+        raise ValueError(f"Unsafe mirror path: {rel_path!r}")
+    parts = [p for p in raw.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"Unsafe mirror path traversal: {rel_path!r}")
+    root_res = mirror_dir.resolve()
+    cand = (root_res / Path(*parts)).resolve()
+    try:
+        cand.relative_to(root_res)
+    except ValueError as exc:
+        raise ValueError(f"Mirror path escapes root: {rel_path!r}") from exc
+    return cand
 
 ARTIFACTS_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS artifacts (
@@ -111,7 +149,7 @@ DOMAIN_KEYWORDS: Dict[str, List[str]] = {
 
 
 def redact_secrets(text: str) -> str:
-    return SECRET_RE.sub("[REDACTED_SECRET]", text)
+    return SECRET_RE.sub("[REDACTED_SECRET]", PEM_BLOCK_RE.sub("[REDACTED_PRIVATE_KEY]", text or ""))
 
 
 def detect_host() -> str:
@@ -324,7 +362,8 @@ def parse_markdown_metadata(path: Path, host: str, conversation_id: str = "", so
         mirror_fname = fname
     else:
         mirror_fname = f"{local_date}_{fname}"
-    mirror_path = f"{host}/{mirror_fname}"
+    safe_host = sanitize_host_segment(host)
+    mirror_path = f"{safe_host}/{mirror_fname}"
 
     return {
         "host": host,
@@ -694,9 +733,14 @@ def sync_mirrors_with_peers(
             pulled = 0
             pushed = 0
 
-            # 2. Pull remote peer's mirrored .md files into local mirror_dir (normalized LF)
+            # 2. Pull remote peer's mirrored .md files into local mirror_dir (normalized LF, containment-verified)
             for mpath, rinfo in remote_manifest.items():
-                local_dest = mirror_dir / mpath
+                try:
+                    local_dest = safe_mirror_target(mirror_dir, mpath)
+                    if local_dest.suffix.lower() not in (".md", ".markdown"):
+                        continue
+                except ValueError:
+                    continue
                 local_dest.parent.mkdir(parents=True, exist_ok=True)
                 if local_dest.exists():
                     if canonical_sha256_file(local_dest) == rinfo["sha256"]:
@@ -812,15 +856,17 @@ def main() -> int:
     mdir = Path(args.mirror_dir)
 
     if args.ensure_peer_dir:
-        (mdir / args.ensure_peer_dir).mkdir(parents=True, exist_ok=True)
+        safe_peer = sanitize_host_segment(args.ensure_peer_dir)
+        safe_mirror_target(mdir, safe_peer).mkdir(parents=True, exist_ok=True)
 
     if args.hash_subdir:
-        sub = mdir / args.hash_subdir
+        safe_sub = sanitize_host_segment(args.hash_subdir)
+        sub = safe_mirror_target(mdir, safe_sub)
         out: Dict[str, str] = {}
         if sub.exists():
             for f in sub.glob("*.md"):
-                if f.is_file():
-                    out[f"{args.hash_subdir}/{f.name}"] = canonical_sha256_file(f)
+                if f.is_file() and not f.is_symlink():
+                    out[f"{safe_sub}/{f.name}"] = canonical_sha256_file(f)
         print(json.dumps(out, ensure_ascii=False))
         return 0
 

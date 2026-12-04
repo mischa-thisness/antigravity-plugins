@@ -54,8 +54,8 @@ DEFAULT_DATA_DIR = Path(
 )
 
 MAX_CONCURRENT_RUNS = 8
-DEFAULT_TIMEOUT_SEC = 900
-MAX_TIMEOUT_SEC = 1800
+DEFAULT_TIMEOUT_SEC = 1200
+MAX_TIMEOUT_SEC = 2400
 REMOTE_STALE_SEC = 1800  # 30m heartbeat cutoff for remote peer runs
 MAX_PROMPT_CHARS = 14000
 SYSTEM_SLUGS = ("__full_sync__", "__inbox_clean__")
@@ -107,6 +107,11 @@ PLAYBOOK_META: Dict[str, Dict[str, str]] = {
         "label": "AI Deep Inbox Zero",
         "icon": "🧹",
         "short": "Semantically archive non-actionable Gmail, Fastmail & Texts",
+    },
+    "chat": {
+        "label": "Interactive Chat",
+        "icon": "💬",
+        "short": "Discuss this task, thread, doc, or record interactively",
     },
     "custom": {
         "label": "Custom Instruction",
@@ -840,7 +845,7 @@ def _collect_context_for_action(
         ).fetchall()
     ]
 
-    # 4. Sibling Privacy Counsel context if relevant
+    # 4. Life OS Privacy Command Center context if relevant
     sibling_note = ""
     if action.get("domain") in ("privacy_security", "legal_debt"):
         priv_db = data_dir / "privacy_cases.db"
@@ -855,7 +860,7 @@ def _collect_context_for_action(
                     ).fetchall()
                     if ccpa:
                         lines = [f"- {r['broker']} [{r['status']}] due {r['deadline_45d']}: {r['next_action']}" for r in ccpa]
-                        sibling_note = "Open Privacy Counsel CCPA Queue (top 12):\n" + "\n".join(lines)
+                        sibling_note = "Open Life OS Privacy Command Center CCPA Queue (top 12):\n" + "\n".join(lines)
                 else:
                     debts = pc.execute(
                         "SELECT collector_name, original_creditor, claimed_balance, status, is_time_barred, next_action "
@@ -866,7 +871,7 @@ def _collect_context_for_action(
                             f"- {r['collector_name']} ({r['original_creditor']}, {r['claimed_balance']}) [{r['status']}, time_barred={r['is_time_barred']}]: {r['next_action']}"
                             for r in debts
                         ]
-                        sibling_note = "Privacy Counsel Debt Cases:\n" + "\n".join(lines)
+                        sibling_note = "Life OS Privacy Command Center Debt Cases:\n" + "\n".join(lines)
                 pc.close()
             except Exception:
                 pass
@@ -977,6 +982,86 @@ Execute these steps end-to-end right now without asking for confirmation:
             prompt += f"\nAdditional User Directive: {instruction}\n"
         return title, prompt
 
+    if slug.startswith(("thread:", "drive:", "vault:", "context:")):
+        kind, ref_id = slug.split(":", 1)
+        title = f"Chat: {ref_id}"
+        ctx_block = ""
+        if kind == "thread":
+            # Load full correspondence item or Beeper thread
+            if ref_id.isdigit():
+                c_row = conn.execute("SELECT * FROM correspondence_index WHERE id = ?", (int(ref_id),)).fetchone()
+            else:
+                c_row = conn.execute(
+                    "SELECT * FROM correspondence_index WHERE thread_id = ? ORDER BY timestamp DESC LIMIT 1",
+                    (ref_id,),
+                ).fetchone()
+            if c_row:
+                cd = dict(c_row)
+                title = f"Chat: {cd.get('title_or_subject') or ref_id}"
+                if cd.get("thread_id"):
+                    t_rows = conn.execute(
+                        "SELECT timestamp, sender_or_owner, title_or_subject, snippet_or_body FROM correspondence_index WHERE thread_id = ? ORDER BY timestamp ASC LIMIT 20",
+                        (cd["thread_id"],),
+                    ).fetchall()
+                    msgs = "\n".join(
+                        f"- [{(tr['timestamp'] or '')[:16]}] **{tr['sender_or_owner']}**: {(tr['snippet_or_body'] or '')[:600]}"
+                        for tr in t_rows
+                    )
+                else:
+                    msgs = f"- [{(cd.get('timestamp') or '')[:16]}] **{cd.get('sender_or_owner')}**: {(cd.get('snippet_or_body') or '')[:2500]}"
+                cd_url = cd.get("url") or ""
+                url_line = f"- **URL**: {cd_url}\n" if cd_url else ""
+                ctx_block = (
+                    f"### Correspondence Thread ({cd.get('source', '').upper()})\n"
+                    f"- **Subject**: {cd.get('title_or_subject')}\n"
+                    f"- **Sender**: {cd.get('sender_or_owner')}\n"
+                    f"- **Category**: {cd.get('category')} | **Score**: {cd.get('importance_score')}\n"
+                    f"{url_line}"
+                    f"\n#### Messages\n{msgs}"
+                )
+        elif kind == "drive":
+            d_row = conn.execute(
+                "SELECT * FROM correspondence_index WHERE source = 'gdrive' AND (external_id = ? OR CAST(id AS TEXT) = ?) LIMIT 1",
+                (ref_id, ref_id),
+            ).fetchone()
+            if d_row:
+                dd = dict(d_row)
+                title = f"Chat: {dd.get('title_or_subject') or ref_id}"
+                ctx_block = (
+                    f"### Google Drive Document\n"
+                    f"- **Title**: {dd.get('title_or_subject')}\n"
+                    f"- **Modified**: {(dd.get('timestamp') or '')[:16]} | **MIME**: {dd.get('mime_type')}\n"
+                    f"- **URL**: {dd.get('url')}\n\n"
+                    f"#### Content Preview\n{(dd.get('snippet_or_body') or '')[:4000]}"
+                )
+        elif kind == "vault":
+            v_row = conn.execute("SELECT * FROM obligations_and_accounts WHERE slug = ?", (ref_id,)).fetchone()
+            if v_row:
+                vd = dict(v_row)
+                title = f"Chat: {vd.get('name') or ref_id}"
+                ctx_block = (
+                    f"### Life Vault Record (`{vd.get('slug')}`)\n"
+                    f"- **Name**: {vd.get('name')} ({vd.get('category')}, {vd.get('status')})\n"
+                    f"- **Identifier**: `{vd.get('identifier')}`\n"
+                    f"- **Key Date**: {vd.get('key_date')}\n"
+                    f"- **Contact**: {vd.get('contact_info')}\n"
+                    f"- **Portal**: {vd.get('portal_url')}\n\n"
+                    f"#### Details\n{(vd.get('details') or '')[:3500]}"
+                )
+        if is_followup:
+            prompt = f"Continuing conversation about **{title}** (`{slug}`).\n\nMischa says:\n{instruction or 'What should we do next?'}\n\nReply concisely and directly in clean Markdown. Use live tools if needed to verify facts, check emails/texts/Drive, draft messages, or update Life OS."
+            return title, prompt
+        prompt = (
+            f"You are Antigravity having an interactive **Life OS Chat** with Mischa on `{hostname_id()}`.\n\n"
+            f"{ctx_block}\n\n"
+            f"### your Message\n{instruction or 'Summarize what matters here and recommend the cleanest next step.'}\n\n"
+            f"### Style\n"
+            f"- Reply conversationally, concisely, and directly in clean Markdown.\n"
+            f"- Use live tools (`gmail`, `fastmail`, `beeper`, `gdrive`, `life_search`, `life_action_upsert`, `cortex_recall`, etc.) whenever helpful to check fresh facts or draft replies.\n"
+            f"- Do NOT send external emails/messages or make destructive changes unless Mischa explicitly asks.\n"
+        )
+        return title, prompt[:MAX_PROMPT_CHARS]
+
     row = conn.execute("SELECT * FROM action_items WHERE slug = ?", (slug,)).fetchone()
     if not row:
         raise ValueError(f"Action item not found: {slug}")
@@ -984,6 +1069,13 @@ Execute these steps end-to-end right now without asking for confirmation:
     title = action["title"]
 
     if is_followup:
+        if playbook == "chat":
+            prompt = (
+                f"Continuing our Life OS conversation about `{slug}`: **{title}**.\n\n"
+                f"Mischa says:\n{instruction or 'What should we do next?'}\n\n"
+                f"Reply concisely and directly in clean Markdown. Use tools if needed to inspect live threads/docs, stage drafts, or update Life OS (`life_action_upsert` / `life_action_complete`) when Mischa asks."
+            )
+            return title, prompt
         prompt = f"""Continuing work on Life OS action item `{slug}`: **{title}**.
 
 your Follow-Up Instruction / Input:
@@ -1024,7 +1116,7 @@ Rules:
         ),
         "draft_comms": (
             "**MODE: DRAFT & PREP COMMS** — Read all relevant email/text threads and inspect any existing staged drafts. "
-            "Verify every case number, date, dollar amount, and attachment against Life Vault / Drive / Privacy Counsel. "
+            "Verify every case number, date, dollar amount, and attachment against Life Vault / Drive / Life OS Privacy Command Center. "
             "Create or update crisp, legally/factually airtight **Drafts** in Gmail/Fastmail/Beeper (do NOT send unless explicitly told below). "
             "Update Life OS with exact draft IDs and a 10-second approval summary."
         ),
@@ -1037,6 +1129,12 @@ Rules:
             "**MODE: CALL & ACTION CHEAT-SHEET** — First check Gmail, Fastmail, Beeper, and tracking URLs in case the issue already resolved or updated! "
             "Then compile an ultra-crisp 30-second Call Cheat-Sheet: exact phone numbers, hours in PST, menu tree tips, "
             "account/tracking/case numbers, exact verified facts, and a 3-sentence verbatim script. Save key updates back to Life OS."
+        ),
+        "chat": (
+            "**MODE: INTERACTIVE TASK CHAT** — Mischa opened a direct conversation with you about this task/thread. "
+            "Answer your question or request directly, concisely, and conversationally in clean Markdown. "
+            "Check live Gmail/Fastmail/Beeper/Drive/Vault/Cortex if needed to give verified, up-to-date answers, "
+            "and only execute edits/drafts/automations when Mischa asks or when clearly read-only/helpful."
         ),
         "custom": (
             "**MODE: CUSTOM DIRECTIVE** — Follow your custom instruction below with maximum verified autonomy, "
@@ -1111,15 +1209,25 @@ Rules:
         for ev in events[:4]:
             parts.append(f"- [{ev['created_at'][:16]}] `{ev['event_type']}`: {ev['detail'][:160]}")
 
-    parts.append(
-        """
+    if playbook == "chat":
+        parts.append(
+            """
+### Conversation Style
+- Reply directly to your message in clean, concise Markdown (do NOT add boilerplate `## Completed Automatically` / `## Needs Your Action` headers unless you actually took autonomous actions).
+- Cite exact message IDs, dates, amounts, or URLs when referencing Gmail/Fastmail/Beeper/Drive/Vault.
+- If you update the task in Life OS, briefly mention what you updated.
+"""
+        )
+    else:
+        parts.append(
+            """
 ### Sovereign Automation Contract (CRITICAL)
-1. **Bias to Verified Execution**: Do not just restate the to-do or give generic advice. Use your live tools (`gmail` CLI, `fastmail-bridge`, `gdrive` CLI, `beeper-bridge`, `keep-bridge`, `browser` subagent, `op-bot` 1Password Bot vault, `privacy-counsel`, `cortex-memory`, `peer-mesh` to call `mac-host` for macOS-local tools, `search_web`, `run_command`) to actually DO the work!
+1. **Bias to Verified Execution**: Do not just restate the to-do or give generic advice. Use your live tools (`gmail` CLI, `fastmail-bridge`, `gdrive` CLI, `beeper-bridge`, `keep-bridge`, `browser` subagent, `op-bot` 1Password Bot vault, `life-os_hub` Privacy & Money tools, `statutory-counsel` subagent, `cortex-memory`, `peer-mesh` to call `mac-host` for macOS-local tools, `search_web`, `run_command`) to actually DO the work!
 2. **Speed & Browser Efficiency (DO NOT COLD-BOOT PLAYWRIGHT 10 TIMES)**:
    - For multi-page web portals, prefer the built-in `browser` subagent OR combine login + form inspection + filling into a **single persistent Playwright script** rather than writing & cold-booting 8–10 single-step scripts (which burns 10+ minutes).
    - Emit a brief 1-sentence progress update between major phases so Mischa sees live status in Life OS.
    - If `life_sync_peers` reports the peer is offline/asleep, move on immediately — do NOT retry an unreachable peer.
-   - Budget your time cleanly: always write verified progress back to Life OS (`life_action_upsert`) BEFORE hitting the 15-minute watchdog!
+   - Budget your time cleanly: always write verified progress back to Life OS (`life_action_upsert`) BEFORE hitting the 20-minute watchdog!
 3. **Safe Autonomous Scope**: Automatically read/search all channels, download/inspect Drive files, verify facts, check live portals/tracking, click harmless privacy/opt-out verification links, prefill web forms up to Submit, stage/update Gmail/Fastmail/Beeper **Drafts**, and update Life OS (`life_action_upsert` / `life_action_complete` / `life_obligation_upsert`).
 4. **Hard Safety Pause Gate**: Pause and hand off cleanly ONLY before:
    - Sending an external legal/financial/personal email or message (UNLESS explicitly authorized in your Explicit Instruction above)
@@ -1135,7 +1243,7 @@ Rules:
 ## Needs Your Action
 - Exact concise remaining step(s) for Mischa (if any), OR literally write: `None — 100% completed.`
 """.replace("{slug}", slug)
-    )
+        )
 
     full = "\n".join(parts)
     if len(full) > MAX_PROMPT_CHARS:
@@ -1284,9 +1392,9 @@ def dispatch_call_to_grok(
         INSERT INTO agent_runs(
             run_id, action_slug, action_title, playbook, execution_mode, host,
             status, pid, conversation_id, prompt, current_step, steps_json,
-            result_md, handoff_md, error, started_at, updated_at, finished_at
+            result_md, handoff_md, error, duration_ms, started_at, updated_at, finished_at
         )
-        VALUES(?, ?, ?, 'grok_call', 'grok_webhook', 'grok-bot', 'completed', NULL, '', ?, ?, ?, ?, '', '', ?, ?, ?)
+        VALUES(?, ?, ?, 'grok_call', 'grok_webhook', 'grok-bot', 'completed', NULL, '', ?, ?, ?, ?, '', '', 1000, ?, ?, ?)
         """,
         (
             run_id, slug, a.get("title") or slug, summary_txt[:MAX_PROMPT_CHARS],
@@ -1374,33 +1482,51 @@ def spawn_run(
             "Wait for one to finish or cancel an active run first."
         )
 
+    host = hostname_id()
     conv_id = ""
     is_followup = False
+    cross_host_prior_ctx = ""
     if continue_run_id:
         prev = conn.execute(
-            "SELECT action_slug, conversation_id, playbook FROM agent_runs WHERE run_id = ?",
+            "SELECT action_slug, conversation_id, playbook, host, status, result_md, handoff_md, error FROM agent_runs WHERE run_id = ?",
             (continue_run_id,),
         ).fetchone()
         if not prev:
             raise ValueError(f"Previous run not found: {continue_run_id}")
         if not slug:
             slug = prev["action_slug"]
-        conv_id = prev["conversation_id"] or ""
-        if conv_id:
+        prev_host = (prev["host"] or "").strip()
+        prev_cid = (prev["conversation_id"] or "").strip()
+        # Only resume a CLI conversation_id if it belongs to THIS host (agy CLI stores conversations locally per machine)
+        if prev_cid and (not prev_host or prev_host == host):
+            conv_id = prev_cid
             is_followup = True
+        else:
+            # Seamlessly start fresh on this host with prior run output injected so cross-host resumes never fail
+            prior_bits = [
+                f"Prior run `{continue_run_id}` ran on `{prev_host or 'other host'}` (status: `{prev['status']}`).",
+            ]
+            if prev["handoff_md"]:
+                prior_bits.append(f"Prior handoff:\n{prev['handoff_md'][:1200]}")
+            elif prev["result_md"]:
+                prior_bits.append(f"Prior output excerpt:\n{prev['result_md'][-1500:]}")
+            cross_host_prior_ctx = "\n".join(prior_bits)
         if not playbook or playbook == "autopilot":
             playbook = prev["playbook"] or "autopilot"
 
     if not slug:
         raise ValueError("slug is required")
 
+    eff_instruction = instruction
+    if cross_host_prior_ctx:
+        eff_instruction = (f"{instruction}\n\n### Context Carried From Prior Run\n{cross_host_prior_ctx}").strip()
+
     title, prompt = build_agent_prompt(
-        conn, data_dir, slug, playbook=playbook, instruction=instruction, is_followup=is_followup
+        conn, data_dir, slug, playbook=playbook, instruction=eff_instruction, is_followup=is_followup
     )
 
     run_id = f"lrun-{uuid.uuid4().hex[:10]}"
     now_iso = utc_now_iso()
-    host = hostname_id()
     init_steps = [{"ts": now_iso, "kind": "info", "label": f"Queued {PLAYBOOK_META.get(playbook, {}).get('label', playbook)}", "state": "DONE"}]
 
     conn.execute(
@@ -1426,7 +1552,7 @@ def spawn_run(
             now_iso,
         ),
     )
-    if slug not in ("__full_sync__", "__inbox_clean__"):
+    if slug not in ("__full_sync__", "__inbox_clean__") and not slug.startswith(("thread:", "drive:", "vault:", "context:")):
         ev_id = f"ev-run-{uuid.uuid4().hex[:24]}"
         conn.execute(
             "INSERT INTO action_events(event_id, action_slug, event_type, detail, actor, created_at) VALUES(?, ?, 'agent_started', ?, 'antigravity', ?) ON CONFLICT(event_id) DO NOTHING",
@@ -1589,14 +1715,6 @@ def execute_run_worker(run_id: str, data_dir: Path, model: str = "", effort: str
     conn.execute("UPDATE agent_runs SET pid = ? WHERE run_id = ?", (os.getpid(), run_id))
     conn.commit()
 
-    cmd = [agy_bin, "-p", row["prompt"], "--output-format", "stream-json", "--dangerously-skip-permissions"]
-    if row["conversation_id"]:
-        cmd.extend(["--conversation", row["conversation_id"]])
-    if model:
-        cmd.extend(["--model", model])
-    if effort and not (model and any(e in model.lower() for e in ("low", "medium", "high", "xhigh", "max"))):
-        cmd.extend(["--effort", effort])
-
     run_cwd = str(Path.home())
     proc_kwargs: Dict[str, Any] = {
         "cwd": run_cwd,
@@ -1612,39 +1730,6 @@ def execute_run_worker(run_id: str, data_dir: Path, model: str = "", effort: str
     if IS_WINDOWS:
         proc_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
-    proc = subprocess.Popen(cmd, **proc_kwargs)
-    timed_out = threading.Event()
-
-    def _watchdog() -> None:
-        if proc.poll() is None:
-            timed_out.set()
-            kill_pid_tree(proc.pid)
-
-    timer = threading.Timer(float(timeout_sec), _watchdog)
-    timer.daemon = True
-    timer.start()
-
-    stderr_chunks: List[str] = []
-
-    def _drain_stderr() -> None:
-        if proc.stderr:
-            for sline in proc.stderr:
-                stderr_chunks.append(sline)
-                if len(stderr_chunks) > 200:
-                    stderr_chunks.pop(0)
-
-    t_err = threading.Thread(target=_drain_stderr, daemon=True)
-    t_err.start()
-
-    conv_id = row["conversation_id"] or ""
-    text_chunks: List[str] = []
-    latest_narrative = ""
-    final_response = ""
-    final_ok: Optional[bool] = None
-    tokens_total: Optional[int] = None
-    step_idx_map: Dict[int, int] = {}
-    last_text_flush = time.time()
-
     def _last_narrative_line(md: str) -> str:
         for raw in reversed((md or "").splitlines()):
             s = re.sub(r"^[#>*\-\d.)\s]+", "", raw).strip()
@@ -1654,91 +1739,174 @@ def execute_run_worker(run_id: str, data_dir: Path, model: str = "", effort: str
                 return s[:95] + ("…" if len(s) > 95 else "")
         return ""
 
-    try:
-        assert proc.stdout is not None
-        for raw_line in proc.stdout:
-            line = raw_line.strip()
-            if not line or not line.startswith("{"):
-                continue
-            try:
-                ev = json.loads(line)
-            except Exception:
-                continue
+    def _run_agy_attempt(use_conv: str, prompt_text: str) -> Tuple[int, bool, str, str, Optional[bool], Optional[int], str]:
+        cmd = [agy_bin, "-p", prompt_text, "--output-format", "stream-json", "--dangerously-skip-permissions"]
+        if use_conv:
+            cmd.extend(["--conversation", use_conv])
+        if model:
+            cmd.extend(["--model", model])
+        if effort and not (model and any(e in model.lower() for e in ("low", "medium", "high", "xhigh", "max"))):
+            cmd.extend(["--effort", effort])
 
-            etype = ev.get("event")
-            if etype == "init":
-                conv_id = str(ev.get("conversation_id") or conv_id)
-                if steps and steps[-1]["state"] == "ACTIVE":
-                    steps[-1]["state"] = "DONE"
-                steps.append({"ts": utc_now_iso(), "kind": "init", "label": "Agent session ready — analyzing task", "state": "DONE"})
-                persist(conv_id=conv_id, current_step="Analyzing task & gathering context...")
+        proc = subprocess.Popen(cmd, **proc_kwargs)
+        timed_out_ev = threading.Event()
 
-            elif etype == "step_update":
-                su = ev.get("step_update") or {}
-                if su.get("conversation_id") and not conv_id:
-                    conv_id = str(su["conversation_id"])
-                stype = su.get("step_type") or ""
-                sstate = su.get("state") or ""
-                sidx = su.get("step_index")
-                if stype == "tool":
-                    tinfo = su.get("tool_info") or {}
-                    tname = su.get("tool_name") or tinfo.get("name") or "tool"
-                    flabel = friendly_tool_name(tname, tinfo, su)
-                    ctx_suffix = (
-                        f" — {latest_narrative[:68]}"
-                        if latest_narrative and flabel in ("Running CLI / OAuth tool", "Calling connected integration", "Reading local file")
-                        else ""
-                    )
-                    if sstate == "ACTIVE":
-                        entry = {"ts": utc_now_iso(), "kind": "tool", "tool": tname, "label": flabel, "state": "ACTIVE"}
-                        steps.append(entry)
-                        if isinstance(sidx, int):
-                            step_idx_map[sidx] = len(steps) - 1
-                        persist(conv_id=conv_id or None, current_step=f"🔧 {flabel}...{ctx_suffix}")
-                    elif sstate == "DONE":
-                        dur = su.get("duration_seconds")
-                        dur_s = f" ({dur:.1f}s)" if isinstance(dur, (int, float)) else ""
-                        if isinstance(sidx, int) and sidx in step_idx_map:
-                            idx = step_idx_map[sidx]
-                            if 0 <= idx < len(steps):
-                                steps[idx]["state"] = "DONE"
-                                steps[idx]["duration_s"] = round(float(dur), 1) if isinstance(dur, (int, float)) else None
-                        else:
-                            steps.append({"ts": utc_now_iso(), "kind": "tool", "tool": tname, "label": flabel, "state": "DONE"})
-                        persist(conv_id=conv_id or None, current_step=f"✓ {flabel}{dur_s}{ctx_suffix}")
-                elif stype == "agent_response":
-                    delta = su.get("text_delta") or ""
-                    if delta:
-                        text_chunks.append(delta)
-                    if time.time() - last_text_flush >= 1.5 or sstate == "DONE":
-                        last_text_flush = time.time()
-                        preview = "".join(text_chunks).strip()
-                        if preview:
-                            narr = _last_narrative_line(preview)
-                            if narr:
-                                latest_narrative = narr
-                            persist(
-                                conv_id=conv_id or None,
-                                current_step=f"✍️ {latest_narrative or 'Writing verified action summary...'}",
-                                result_md=preview[:32000],
-                            )
+        def _watchdog() -> None:
+            if proc.poll() is None:
+                timed_out_ev.set()
+                kill_pid_tree(proc.pid)
 
-            elif etype == "result":
-                res = ev.get("result") or {}
-                conv_id = str(res.get("conversation_id") or conv_id)
-                final_response = str(res.get("response") or "".join(text_chunks)).strip()
-                final_ok = str(res.get("status", "SUCCESS")).upper() == "SUCCESS"
-                usage = res.get("usage") or {}
-                if isinstance(usage.get("total_tokens"), int):
-                    tokens_total = usage["total_tokens"]
-    finally:
-        timer.cancel()
-        rc = proc.wait()
-        t_err.join(timeout=3)
+        timer = threading.Timer(float(timeout_sec), _watchdog)
+        timer.daemon = True
+        timer.start()
+
+        stderr_chunks: List[str] = []
+
+        def _drain_stderr() -> None:
+            if proc.stderr:
+                for sline in proc.stderr:
+                    stderr_chunks.append(sline)
+                    if len(stderr_chunks) > 200:
+                        stderr_chunks.pop(0)
+
+        t_err = threading.Thread(target=_drain_stderr, daemon=True)
+        t_err.start()
+
+        cur_conv = use_conv
+        text_chunks: List[str] = []
+        latest_narrative = ""
+        final_resp = ""
+        final_ok_v: Optional[bool] = None
+        toks_v: Optional[int] = None
+        step_idx_map: Dict[int, int] = {}
+        last_text_flush = time.time()
+
+        try:
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line or not line.startswith("{"):
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+
+                etype = ev.get("event")
+                if etype == "init":
+                    cur_conv = str(ev.get("conversation_id") or cur_conv)
+                    if steps and steps[-1]["state"] == "ACTIVE":
+                        steps[-1]["state"] = "DONE"
+                    steps.append({"ts": utc_now_iso(), "kind": "init", "label": "Agent session ready — analyzing task", "state": "DONE"})
+                    persist(conv_id=cur_conv, current_step="Analyzing task & gathering context...")
+
+                elif etype == "step_update":
+                    su = ev.get("step_update") or {}
+                    if su.get("conversation_id") and not cur_conv:
+                        cur_conv = str(su["conversation_id"])
+                    stype = su.get("step_type") or ""
+                    sstate = su.get("state") or ""
+                    sidx = su.get("step_index")
+                    if stype == "tool":
+                        tinfo = su.get("tool_info") or {}
+                        tname = su.get("tool_name") or tinfo.get("name") or "tool"
+                        flabel = friendly_tool_name(tname, tinfo, su)
+                        ctx_suffix = (
+                            f" — {latest_narrative[:68]}"
+                            if latest_narrative and flabel in ("Running CLI / OAuth tool", "Calling connected integration", "Reading local file")
+                            else ""
+                        )
+                        if sstate == "ACTIVE":
+                            entry = {"ts": utc_now_iso(), "kind": "tool", "tool": tname, "label": flabel, "state": "ACTIVE"}
+                            steps.append(entry)
+                            if isinstance(sidx, int):
+                                step_idx_map[sidx] = len(steps) - 1
+                            persist(conv_id=cur_conv or None, current_step=f"🔧 {flabel}...{ctx_suffix}")
+                        elif sstate == "DONE":
+                            dur = su.get("duration_seconds")
+                            dur_s = f" ({dur:.1f}s)" if isinstance(dur, (int, float)) else ""
+                            if isinstance(sidx, int) and sidx in step_idx_map:
+                                idx = step_idx_map[sidx]
+                                if 0 <= idx < len(steps):
+                                    steps[idx]["state"] = "DONE"
+                                    steps[idx]["duration_s"] = round(float(dur), 1) if isinstance(dur, (int, float)) else None
+                            else:
+                                steps.append({"ts": utc_now_iso(), "kind": "tool", "tool": tname, "label": flabel, "state": "DONE"})
+                            persist(conv_id=cur_conv or None, current_step=f"✓ {flabel}{dur_s}{ctx_suffix}")
+                    elif stype == "agent_response":
+                        delta = su.get("text_delta") or ""
+                        if delta:
+                            text_chunks.append(delta)
+                        if time.time() - last_text_flush >= 1.5 or sstate == "DONE":
+                            last_text_flush = time.time()
+                            preview = "".join(text_chunks).strip()
+                            if preview:
+                                narr = _last_narrative_line(preview)
+                                if narr:
+                                    latest_narrative = narr
+                                persist(
+                                    conv_id=cur_conv or None,
+                                    current_step=f"✍️ {latest_narrative or 'Writing response...'}",
+                                    result_md=preview[:32000],
+                                )
+
+                elif etype == "result":
+                    res = ev.get("result") or {}
+                    cur_conv = str(res.get("conversation_id") or cur_conv)
+                    final_resp = str(res.get("response") or "".join(text_chunks)).strip()
+                    final_ok_v = str(res.get("status", "SUCCESS")).upper() == "SUCCESS"
+                    usage = res.get("usage") or {}
+                    if isinstance(usage.get("total_tokens"), int):
+                        toks_v = usage["total_tokens"]
+        finally:
+            timer.cancel()
+            rc_v = proc.wait()
+            t_err.join(timeout=3)
+
+        return (
+            rc_v,
+            timed_out_ev.is_set(),
+            cur_conv,
+            (final_resp or "".join(text_chunks)).strip(),
+            final_ok_v,
+            toks_v,
+            "".join(stderr_chunks).strip(),
+        )
+
+    initial_conv = row["conversation_id"] or ""
+    rc, did_timeout, conv_id, result_md, final_ok, tokens_total, stderr_txt = _run_agy_attempt(
+        initial_conv, row["prompt"]
+    )
+
+    # Auto-recover if a resumed conversation ID is missing locally (e.g., created on peer host or pruned)
+    if (
+        initial_conv
+        and rc != 0
+        and not did_timeout
+        and "conversation" in stderr_txt.lower()
+        and "not found" in stderr_txt.lower()
+    ):
+        steps.append({
+            "ts": utc_now_iso(),
+            "kind": "info",
+            "label": "Prior CLI session not on this machine — restarting fresh with full context",
+            "state": "DONE",
+        })
+        persist(conv_id="", current_step="Restarting fresh local session with full context...")
+        try:
+            _, fresh_prompt = build_agent_prompt(
+                conn, data_dir, row["action_slug"], playbook=row["playbook"] or "autopilot",
+                instruction=row["prompt"][:1500] if row["playbook"] == "chat" else "",
+                is_followup=False,
+            )
+        except Exception:
+            fresh_prompt = row["prompt"]
+        rc, did_timeout, conv_id, result_md, final_ok, tokens_total, stderr_txt = _run_agy_attempt(
+            "", fresh_prompt
+        )
 
     dur_ms = int((time.time() - t0) * 1000)
     done_iso = utc_now_iso()
-    stderr_txt = "".join(stderr_chunks).strip()
 
     # Check if cancelled mid-run
     cur_row = conn.execute("SELECT status FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone()
@@ -1746,23 +1914,22 @@ def execute_run_worker(run_id: str, data_dir: Path, model: str = "", effort: str
         conn.close()
         return 0
 
-    result_md = (final_response or "".join(text_chunks)).strip()
-    if timed_out.is_set():
+    if did_timeout:
         last_step_lbl = next((str(s.get("label") or "") for s in reversed(steps) if s.get("kind") != "error" and s.get("label")), "")
         mins = max(1, round(timeout_sec / 60))
-        summary_step = f"Timed out after {mins}m ({len(steps)} steps)" + (f" · Last: {last_step_lbl[:65]}" if last_step_lbl else "")
+        summary_step = f"Paused at {mins}m limit ({len(steps)} steps)" + (f" · Last: {last_step_lbl[:65]}" if last_step_lbl else "")
         steps.append({"ts": done_iso, "kind": "error", "label": summary_step, "state": "ERROR"})
         persist(
             status="failed",
             current_step=summary_step,
             conv_id=conv_id,
             result_md=result_md[:32000],
-            error=f"Agent hit the {mins}-minute limit after {len(steps)-1} steps" + (f" while: {last_step_lbl}" if last_step_lbl else "") + ". Use Follow-Up below to resume right where it left off.",
+            error=f"Reached the {mins}-minute safety limit after {len(steps)-1} steps" + (f" while {last_step_lbl}" if last_step_lbl else "") + ". Click Resume or send a follow-up to pick up right where it paused.",
             duration_ms=dur_ms,
             tokens_total=tokens_total,
             finished_at=done_iso,
         )
-        _notify_user("Life OS Agent Timed Out", f"{row['action_title'][:90]}")
+        _notify_user("Life OS Agent Paused (Time Limit)", f"{row['action_title'][:90]}")
         conn.close()
         return 1
 
@@ -1785,9 +1952,13 @@ def execute_run_worker(run_id: str, data_dir: Path, model: str = "", effort: str
         return 1
 
     is_system_job = row["action_slug"] in SYSTEM_SLUGS
-    handoff = "" if is_system_job else _extract_handoff(result_md)
+    is_chat_job = (row["playbook"] or "") == "chat" or str(row["action_slug"]).startswith(("thread:", "drive:", "vault:", "context:"))
+    handoff = "" if (is_system_job or is_chat_job) else _extract_handoff(result_md)
     final_status = "needs_input" if handoff else "completed"
-    done_label = "Agent finished — quick handoff ready" if handoff else "Completed automatically"
+    done_label = (
+        "Reply ready" if is_chat_job
+        else ("Agent finished — quick handoff ready" if handoff else "Completed automatically")
+    )
     steps.append({"ts": done_iso, "kind": "done", "label": done_label, "state": "DONE"})
     persist(
         status=final_status,
@@ -1801,7 +1972,7 @@ def execute_run_worker(run_id: str, data_dir: Path, model: str = "", effort: str
         finished_at=done_iso,
     )
 
-    if not is_system_job:
+    if not is_system_job and not is_chat_job:
         ev_type = "agent_needs_input" if handoff else "agent_completed"
         ev_detail = f"Run {run_id} ({row['playbook']}) {final_status} in {dur_ms // 1000}s"
         ev_id = f"ev-run-{uuid.uuid4().hex[:24]}"

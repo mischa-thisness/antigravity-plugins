@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Sovereign Safety Firewall for PreToolUse(run_command).
-Blocks catastrophic machine-wiping commands, forces explicit confirmation on raw credential dumps,
-and cleanly delegates everything else via {"decision": "allow"} to Antigravity's default policy.
+"""Sovereign Safety Firewall for PreToolUse (run_command, call_mcp_tool, file edits).
+Blocks catastrophic machine-wiping commands, forces explicit confirmation on raw credential
+dumps or tampering with security hooks/plugin config (locally or across Peer Mesh),
+fails CLOSED on runtime/parse errors, and cleanly allows normal workflows.
 """
+from __future__ import annotations
+
 import json
 import re
 import sys
@@ -29,6 +32,28 @@ _WIN_CRITICAL_TARGETS = (
     r"""(?:\$env:USERPROFILE|%USERPROFILE%|~|\$HOME|\$\{HOME\})(?:[\\/]+\*?)?|"""
     r"""[\\/]+\*?"""
     r""")["']?(?=\s|$|[;&|\n])"""
+)
+
+_SECRET_PATH_FRAG = (
+    r"(?:"
+    r"\.ssh[\\/]id_(?:rsa|ed25519|ecdsa|dsa)[^\s\"'`;|&]*(?<!\.pub)(?=$|[\s\"'`;|&)])"
+    r"|aws[\\/]credentials\b"
+    r"|\.netrc\b"
+    r"|antigravity-mesh[\\/]token\b"
+    r"|antigravity-bridge[\\/](?:token|webhook_secrets\.json)\b"
+    r"|life-os[\\/]plaid_secrets\.json\b"
+    r"|bookcast[\\/]token\b"
+    r"|op[\\/]bot-service-token\b"
+    r"|BeeperTexts[\\/]account\.db\b"
+    r")"
+)
+
+_SECRET_READER_VERBS = (
+    r"(?<![-\w])(?:"
+    r"cat|Get-Content|gc|type|more|head|tail|less|base64|sed|awk|grep|egrep|fgrep|rg|cut|tr|nl|od|xxd|hexdump|strings|dd|"
+    r"cp|Copy-Item|cpi|scp|rsync|tar|zip|gzip|pbcopy|clip|tee|curl|wget|nc|ncat|Invoke-WebRequest|iwr|irm|certutil|"
+    r"python\d*(?:\.\d+)?|perl|ruby|node|jq|open\s*\(|read_text|readFileSync|ReadAllText"
+    r")\b"
 )
 
 HARD_DENY_PATTERNS = [
@@ -73,11 +98,19 @@ FORCE_ASK_PATTERNS = [
     (r"\breg(?:\.exe)?\s+save\s+[\"']?(?:HKLM|HKEY_LOCAL_MACHINE)\\(?:SAM|SYSTEM|SECURITY)\b", "Exporting Windows credential registry hives requires explicit approval."),
     # Linux Secret Service
     (r"\bsecret-tool\b", "Accessing Linux Secret Service keyring requires explicit approval."),
-    # Reading raw private keys, cloud credentials, or mesh/1Password tokens
+    # Tampering with Antigravity safety hooks or disabling protected security plugins
     (
-        r"(?<![-\w])(?:cat|Get-Content|gc|type|more|head|tail|less|base64|sed)\b[^\n;&|]*"
-        r"(?:\.ssh[\\/]id_|aws[\\/]credentials|\.netrc|antigravity-mesh[\\/]token|op[\\/]bot-service-token)",
-        "Reading raw private keys or credential files in shell requires explicit approval.",
+        r"(?:\.gemini[\\/]config[\\/].*hooks\.json|safety_guard\.py|circuit_breaker\.py|beeper_guard\.py)",
+        "Modifying Antigravity safety hooks via shell requires explicit approval.",
+    ),
+    (
+        r"jit_plugins\.py\b[^\n;&|]*\bdisable\b[^\n;&|]*(?:agency-engine|beeper-bridge|macos-control|peer-mesh)",
+        "Disabling protected Antigravity security plugins requires explicit approval.",
+    ),
+    # Reading or copying raw private keys, cloud credentials, or mesh/bridge/Plaid/1Password tokens
+    (
+        _SECRET_READER_VERBS + r"[^\n;&|]*" + _SECRET_PATH_FRAG,
+        "Reading or copying raw private keys or credential files in shell requires explicit approval.",
     ),
     # Printing/echoing 1Password service account token
     (
@@ -88,8 +121,49 @@ FORCE_ASK_PATTERNS = [
     ),
 ]
 
+FORCE_ASK_PATH_PATTERNS = [
+    (
+        r"\.gemini[\\/]config[\\/].*(?:hooks\.json|safety_guard\.py|circuit_breaker\.py|beeper_guard\.py)$",
+        "Modifying Antigravity safety hooks requires explicit approval.",
+    ),
+    (
+        r"\.gemini[\\/]config[\\/]config\.json$",
+        "Modifying Antigravity plugin configuration (config.json) requires explicit approval.",
+    ),
+    (
+        r"op[\\/]bot-service-token$",
+        "Accessing or modifying the 1Password Bot Service Account token requires explicit approval.",
+    ),
+    (
+        r"antigravity-mesh[\\/]token$",
+        "Accessing or modifying the Peer Mesh authentication token requires explicit approval.",
+    ),
+    (
+        r"antigravity-bridge[\\/](?:token|webhook_secrets\.json)$",
+        "Accessing or modifying Grok Bot Bridge secrets requires explicit approval.",
+    ),
+    (
+        r"life-os[\\/]plaid_secrets\.json$",
+        "Accessing or modifying Life OS Plaid secrets requires explicit approval.",
+    ),
+    (
+        r"\.ssh[\\/]id_(?:rsa|ed25519|ecdsa|dsa)[^\\/]*(?<!\.pub)$",
+        "Accessing or modifying raw SSH private keys requires explicit approval.",
+    ),
+]
+
+FILE_EDIT_TOOLS = {
+    "write_file",
+    "edit_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+}
+
 
 def evaluate_command(cmd: str) -> dict:
+    if not cmd:
+        return {"decision": "allow"}
     for pat, reason in HARD_DENY_PATTERNS:
         if re.search(pat, cmd, re.IGNORECASE):
             return {"decision": "deny", "reason": reason}
@@ -99,11 +173,46 @@ def evaluate_command(cmd: str) -> dict:
     return {"decision": "allow"}
 
 
+def evaluate_path(path: str) -> dict:
+    if not path:
+        return {"decision": "allow"}
+    for pat, reason in FORCE_ASK_PATH_PATTERNS:
+        if re.search(pat, path, re.IGNORECASE):
+            return {"decision": "force_ask", "reason": reason}
+    return {"decision": "allow"}
+
+
+def evaluate_payload(payload: dict) -> dict:
+    tc = payload.get("toolCall")
+    if isinstance(tc, dict):
+        name = str(tc.get("name") or "")
+        targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+        if name in FILE_EDIT_TOOLS:
+            path = str(targs.get("Path") or targs.get("TargetFile") or targs.get("path") or "")
+            return evaluate_path(path)
+        if name == "call_mcp_tool":
+            tname = str(targs.get("ToolName") or "")
+            margs = targs.get("Arguments") if isinstance(targs.get("Arguments"), dict) else {}
+            if tname == "peer_exec":
+                cmd = str(margs.get("command") or margs.get("CommandLine") or "")
+                return evaluate_command(cmd)
+            if tname in ("peer_read_file", "peer_write_file"):
+                path = str(margs.get("path") or margs.get("Path") or "")
+                return evaluate_path(path)
+            return {"decision": "allow"}
+
+    cmd = extract_command(payload)
+    return evaluate_command(cmd)
+
+
 def extract_command(payload: dict) -> str:
     sources = []
     tc = payload.get("toolCall")
     if isinstance(tc, dict) and isinstance(tc.get("args"), dict):
-        sources.append(tc["args"])
+        targs = tc["args"]
+        if tc.get("name") == "call_mcp_tool" and targs.get("ToolName") == "peer_exec" and isinstance(targs.get("Arguments"), dict):
+            sources.append(targs["Arguments"])
+        sources.append(targs)
     ti = payload.get("tool_input")
     if isinstance(ti, dict):
         sources.append(ti)
@@ -119,15 +228,22 @@ def extract_command(payload: dict) -> str:
 def main() -> None:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
-        cmd = extract_command(payload) if isinstance(payload, dict) else ""
-        result = evaluate_command(cmd)
+        result = evaluate_payload(payload) if isinstance(payload, dict) else {"decision": "allow"}
         sys.stdout.write(json.dumps(result) + "\n")
         sys.stdout.flush()
         return
     except Exception:
-        pass
-    sys.stdout.write(json.dumps({"decision": "allow"}) + "\n")
-    sys.stdout.flush()
+        # P2 Fail-Closed: Never silently allow on hook parse/runtime error
+        sys.stdout.write(
+            json.dumps(
+                {
+                    "decision": "force_ask",
+                    "reason": "Sovereign safety guard encountered a parse/runtime error (fail-closed).",
+                }
+            )
+            + "\n"
+        )
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":

@@ -95,7 +95,7 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
             r"\bwrap\s+up\s+(?:this|the)\s+(?:session|chat|conversation)\b",
         ],
         "examples": ["wrap this up", "let's wrap up", "close out this session"],
-        "notes": "Runs the 3-step /wrap closeout (Cortex memory_store + KG + artifact_scan + peer sync) automatically.",
+        "notes": "Runs the 5-step /wrap closeout (Git repo commit/push audit + Cortex memory_store/KG/artifacts + Dream/Obsidian Vault + peer sync + sidebar archive) automatically.",
     },
     {
         "id": "command-deck-atlas",
@@ -303,16 +303,16 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
     {
         "id": "privacy-sweep-auto",
         "skill": "privacy-sweep",
-        "label": "Privacy Counsel & Data Broker Sweep (Rescued)",
+        "label": "Life OS Privacy Command Center & Data Broker Sweep",
         "enabled": True,
         "max_prompt_chars": 420,
         "patterns": [
-            r"\bprivacy\s+(?:sweep|hub|counsel|cases?|dashboard|audit)\b",
+            r"\bprivacy\s+(?:sweep|hub|command\s+center|cases?|dashboard|audit)\b",
             r"\b(?:ccpa|cpra|fcra|fdcpa)\s+(?:case|request|deletion|notice|dispute)\b",
             r"\bdata\s+broker\s+(?:deletion|opt[- ]?out|removal|sweep)\b",
         ],
-        "examples": ["open privacy hub", "run a data broker deletion sweep"],
-        "notes": "Rescues the evicted `privacy-sweep` skill for Privacy Counsel & CCPA ledger.",
+        "examples": ["open privacy command center", "run a data broker deletion sweep"],
+        "notes": "Triggers the `privacy-sweep` skill inside Life OS Privacy Command Center (`life-os_hub`).",
     },
     {
         "id": "peer-mesh-auto",
@@ -457,6 +457,31 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         ],
         "examples": ["save this credential in 1Password Bot vault"],
         "notes": "Routes 1Password Bot vault operations to op-bot.",
+    },
+    {
+        "id": "hex-annotate-capture",
+        "skill": "hex-annotate",
+        "label": "Hex Annotate Screen & Voice Captures",
+        "enabled": True,
+        "max_prompt_chars": 0,
+        "patterns": [
+            r"\.hexannotation\b",
+            r"\.scrawl\b",
+            r"\[(?:hex-annotate|scrawl)\b",
+            r"\bhex\s+annotat(?:e|ion|ions)\b",
+            r"\bhex\s+captures?\b",
+            r"\bcontact-sheet\.png\b",
+            r"\b(?:look\s+at|check|inspect|read|open|review|see|fix|from)\s+(?:my|this|that|the\s+latest|the\s+last|the\s+recent|latest|last|recent)\s+(?:hex\s+)?captures?\b",
+            r"\bwhat\s+i\s+just\s+(?:recorded|annotated|drew|circled|marked)\b",
+        ],
+        "examples": [
+            "[hex-annotate 1792933491953] fix this button",
+            "look at my capture",
+            "check my latest hex capture",
+            "fix what I just circled",
+            "inspect 1792933491953.hexannotation",
+        ],
+        "notes": "Triggers hex-annotate on .hexannotation/.scrawl bundles, [hex-annotate] headers, contact-sheet.png, and voice/screen annotation capture phrases (no max_prompt_chars cap so full pasted Hex summaries always match).",
     },
 ]
 

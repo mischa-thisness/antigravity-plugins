@@ -503,14 +503,13 @@ def _mobile_host_and_ports(meta: dict) -> tuple[str, int, int, int]:
 
 
 def _mobile_http_headers(mesh_token: str) -> dict[str, str]:
+    # P1.3 Security: NEVER transmit workstation master mesh_token to Android HTTP :1821!
     sec = _load_pixel_secrets()
-    tok = (sec.get("tasker_token") or "").strip() or mesh_token
+    tok = (sec.get("tasker_token") or "").strip()
     hdrs = {"Accept": "application/json", "X-Mesh-Client": "mesh-monitor"}
     if tok:
         hdrs["Authorization"] = f"Bearer {tok}"
         hdrs["X-Token"] = tok
-    if mesh_token and mesh_token != tok:
-        hdrs["X-Mesh-Token"] = mesh_token
     return hdrs
 
 
@@ -570,21 +569,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
                 if he.code == 404 and path == "/status":
                     continue
                 if he.code in (401, 403):
-                    # Retry with mesh_token directly if tasker_token differed
-                    if mesh_token and hdrs.get("Authorization") != f"Bearer {mesh_token}":
-                        try:
-                            req2 = urllib.request.Request(
-                                f"http://{host}:{status_port}{path}",
-                                headers={"Authorization": f"Bearer {mesh_token}", "Accept": "application/json"},
-                                method="GET",
-                            )
-                            with urllib.request.urlopen(req2, timeout=2.8) as resp2:
-                                raw2 = resp2.read().decode("utf-8", errors="replace")
-                                rtt2 = int((time.time() - t0) * 1000)
-                                p2 = json.loads(raw2)
-                                return True, rtt2, p2.get("service") or "pixel-mesh-status", p2 if path == "/status" else None
-                        except Exception:
-                            pass
+                    # P1.3 Security: Do NOT fall back to desktop master mesh_token on Android :1821
                     return True, int((time.time() - t0) * 1000), f"auth-required ({he.code})", None
             except Exception:
                 return False, None, None, None

@@ -82,7 +82,7 @@ SYNONYMS = {
     "audio": ["sonos", "sonos-bridge", "speaker", "volume", "macos-control", "windows-control"],
     "media": ["media-arr", "jellyfin", "prowlarr", "sonarr", "radarr", "qbittorrent", "torrent"],
     "phone": ["pixel", "pixel-bridge", "android", "adb", "scrcpy"],
-    "privacy": ["privacy-counsel", "ccpa", "cpra", "fcra", "fdcpa", "broker", "legal", "deletion"],
+    "privacy": ["life-os", "privacy-sweep", "statutory-counsel", "ccpa", "cpra", "fcra", "fdcpa", "broker", "legal", "deletion"],
     "math": ["physproof-lean", "lean", "lean4", "proof", "theorem", "physics"],
     "shortcut": ["keysight", "hotkey", "keybinding", "productivity"],
     "analytics": ["usage", "frequency", "stats", "command-deck", "atlas", "autoroute", "metrics"],
@@ -200,13 +200,13 @@ def get_starter_cards(os_key: str = None) -> list:
         },
         {
             "group": "6. Home, Media, Photos, Privacy & Security",
-            "iconKey": "privacy-counsel",
-            "subtitle": "Local-only Sonos Beam Gen 2, Google Photos vault, Tailscale admin, Privacy Counsel & 1Password.",
+            "iconKey": "life-os",
+            "subtitle": "Local-only Sonos Beam Gen 2, Google Photos vault, Tailscale admin, Life OS Privacy Command Center & 1Password.",
             "items": [
                 {"label": "Sonos Beam Gen 2 local UPnP audio", "cmd": "/sonos", "iconKey": "sonos-bridge", "cue": "Auto-routed: say 'Sonos'", "prompt": "Check Sonos Beam Gen 2 status, volume, Night Sound, and Speech Enhancement."},
                 {"label": "Google Photos AI search & EXIF vault", "cmd": "/google-photos", "iconKey": "google-photos-bridge", "cue": "Say 'search Google Photos'", "prompt": "Check Google Photos bridge status and search recent photos."},
                 {"label": "Tailscale tailnet devices, DNS & ACLs", "cmd": "/tailscale", "iconKey": "tailscale-admin", "cue": "Auto-routed: say 'tailnet'", "prompt": "Inspect my Tailscale tailnet devices, exit nodes, and DNS health."},
-                {"label": "Privacy Counsel, CCPA/DROP & Debt Ledger", "cmd": "/privacy-sweep", "iconKey": "privacy-counsel", "cue": "Auto-routed: 'privacy hub'", "prompt": "Open the Privacy Hub and show active CCPA deletion cases and pending follow-ups."},
+                {"label": "Life OS Privacy Command Center, CCPA/DROP & Debt Ledger", "cmd": "/privacy-sweep", "iconKey": "life-os", "cue": "Auto-routed: 'privacy command center'", "prompt": "Open Life OS to the Privacy Command Center tab and show active CCPA deletion cases, P0 password rotations, and pending follow-ups."},
                 {"label": "1Password Bot Vault CLI (zero-prompt)", "cmd": "/op-bot", "iconKey": "op-bot", "cue": "Auto-triggered (24x)", "prompt": "Search the 1Password Bot vault for matching credentials using op-bot."},
                 {"label": "Dual-vantage home network DFIR audit", "cmd": "/weekly-home-network-audit", "iconKey": "skill:weekly-home-network-audit", "cue": "Say 'home network audit'", "prompt": "Run the read-only dual-vantage weekly home network & DFIR audit."},
             ],
@@ -259,11 +259,11 @@ def classify_domain(plugin_name: str, item_name: str = "", os_key: str = None) -
         return "Sovereign & Research"
     if any(x in key for x in ("peer-mesh", "tailscale", "home-network")):
         return "Mesh & Networking"
-    if any(x in key for x in ("windows-control", "windows-bridge", "op-bot", "hex-annotate")):
+    if any(x in key for x in ("windows-control", "windows-bridge", "op-bot")):
         return "Windows & Desktop"
     if any(x in key for x in ("macos-control", "macos-bridge", "macos", "peekaboo", "automator")):
         return "macOS & Desktop"
-    if any(x in key for x in ("browse", "chrome-devtools", "chrome_devtools", "onepassword")):
+    if any(x in key for x in ("browse", "chrome-devtools", "chrome_devtools", "onepassword", "hex-annotate")):
         return _desktop_domain(os_key)
     if any(x in key for x in ("beeper", "fastmail")):
         return "Comms & Messaging"
@@ -273,7 +273,7 @@ def classify_domain(plugin_name: str, item_name: str = "", os_key: str = None) -
         return "Media & Home"
     if any(x in key for x in ("garmin", "strava")):
         return "Health & Fitness"
-    if any(x in key for x in ("privacy-counsel",)):
+    if any(x in key for x in ("privacy-sweep", "statutory-counsel")):
         return "Privacy & Legal"
     if any(x in key for x in ("physproof", "lean", "scien", "arxiv", "biorxiv", "europepmc", "pubmed", "clinical", "openfda", "predictingthepast")):
         return "Science & Math"

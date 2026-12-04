@@ -21,6 +21,7 @@ Life OS Money Manager & Plaid Financial Engine (v1.0.0).
 from __future__ import annotations
 
 import argparse
+import calendar
 import concurrent.futures
 import csv
 import hashlib
@@ -501,8 +502,17 @@ def backup_plaid_keys_to_1password(cfg: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": False, "error": "client_id missing"}
     try:
         op_env = os.environ.copy()
+        if not op_env.get("OP_SERVICE_ACCOUNT_TOKEN"):
+            tok_file = Path.home() / ".config" / "op" / "bot-service-token"
+            if tok_file.exists():
+                try:
+                    tok = tok_file.read_text(encoding="utf-8").strip()
+                    if tok:
+                        op_env["OP_SERVICE_ACCOUNT_TOKEN"] = tok
+                except Exception:
+                    pass
         if IS_WIN and not op_env.get("OP_SERVICE_ACCOUNT_TOKEN"):
-            # Read User env var if inherited process lacked it
+            # Fallback: Read User env var if file absent
             p_env = subprocess.run(
                 ["powershell", "-NoProfile", "-Command", "[Environment]::GetEnvironmentVariable('OP_SERVICE_ACCOUNT_TOKEN','User')"],
                 stdin=subprocess.DEVNULL,
@@ -1036,19 +1046,238 @@ def _is_transfer_category(cat_primary: str, cat_detailed: str, name: str) -> int
     return 0
 
 
+_GAMING_RE = re.compile(
+    r"\b(steam|steamgames|valve|playstation|xbox|nintendo|epic games|humble bundle|"
+    r"gog\.com|blizzard|battle\.net|riot games|discord|itch\.io|twitch|google play|"
+    r"ubisoft|ea app|green man gaming)\b",
+    re.I,
+)
 _AI_CLOUD_RE = re.compile(
     r"\b(anthropic|claude|openai|chatgpt|xai|grok|cloudflare|cursor|google one|"
-    r"github|vercel|fastmail|1password|raycast|mullvad|tailscale|obscura)\b",
+    r"github|vercel|fastmail|1password|raycast|mullvad|tailscale|obscura|"
+    r"dataforseo|paddle\.net|beeper|notion|linear|figma|namecheap|porkbun|"
+    r"hetzner|digitalocean|autosync|gold annual subscription|x corp\. paid|"
+    r"brilliant\.org|peak finder|apple\.com/bill|icloud)\b",
+    re.I,
+)
+_STREAMING_RE = re.compile(
+    r"\b(youtube|you tube|spotify|netflix|hulu|disney\+|prime video|audible|"
+    r"amc|cinema|cinemas|theater|theatre|apple tv|peacock|paramount|substack|kindle)\b",
+    re.I,
+)
+_AUTO_TRANSIT_RE = re.compile(
+    r"\b(fuel|speedway|shell|chevron|valero|pilot flying|exxon|mobil|sinclair|"
+    r"ferries|wsferries|parking|autozone|o'reilly|napa auto|bmw|tesla|towing|"
+    r"bimmer|jiffy lube|discount tire|uber|lyft|monorail|transit|port of kingston)\b",
+    re.I,
+)
+_GROCERY_RE = re.compile(
+    r"\b(smith's food|supermarket|sprouts|trader joe|whole foods|safeway|qfc|"
+    r"albertsons|kroger|aldi|food co-op|food market|manzanita market|aldrich market|"
+    r"cid's food|natural grocers|costco)\b",
+    re.I,
+)
+_TECH_HW_RE = re.compile(
+    r"\b(best buy|zimaboard|keychron|newegg|micro center|b&h photo|apple store|"
+    r"framework computer|lenovo|ubiquiti|sipeed|gl\.inet|sonos)\b",
+    re.I,
+)
+_OUTDOORS_RE = re.compile(
+    r"\b(rei|hoka|patagonia|arc'teryx|north face|joe's jeans|columbia sportswear|"
+    r"salomon|backcountry|darn tough)\b",
+    re.I,
+)
+_SHOPPING_RE = re.compile(
+    r"\b(amazon prime|amazon\.com|\bamazon\b|walmart|sam's club|sams club|target|"
+    r"daiso|maverik|7-eleven|five & dime|sunnyside outpost|dino mart)\b",
     re.I,
 )
 
+# Parent budget rollups so legacy broad budgets (Food & Drink, General Merchandise)
+# automatically capture granular subcategories without zeroing out.
+BUDGET_CATEGORY_GROUPS: Dict[str, Tuple[str, ...]] = {
+    "FOOD_AND_DRINK": ("FOOD_AND_DRINK", "GROCERIES", "DINING_AND_COFFEE"),
+    "GENERAL_MERCHANDISE": ("GENERAL_MERCHANDISE", "SHOPPING", "TECH_AND_HARDWARE", "OUTDOORS_AND_APPAREL"),
+    "ENTERTAINMENT": ("ENTERTAINMENT", "GAMING", "STREAMING_AND_MEDIA"),
+}
 
-def _auto_category_override(cat_primary: str, name: str, merchant: str) -> str:
-    if (cat_primary or "").upper() in ("TRANSFER_IN", "TRANSFER_OUT", "INCOME"):
-        return cat_primary.upper()
-    if _AI_CLOUD_RE.search(f"{name} {merchant}"):
+
+def _auto_category_override(cat_primary: str, name: str, merchant: str, cat_detailed: str = "") -> str:
+    cp = (cat_primary or "UNCATEGORIZED").upper()
+    cd = (cat_detailed or "").upper()
+    if cp in ("TRANSFER_IN", "TRANSFER_OUT", "INCOME", "LOAN_PAYMENTS"):
+        return cp
+    blob = f"{name or ''} {merchant or ''}".strip()
+    if cd == "ENTERTAINMENT_VIDEO_GAMES" or _GAMING_RE.search(blob):
+        return "GAMING"
+    if _AI_CLOUD_RE.search(blob):
         return "SOFTWARE_AND_AI"
-    return (cat_primary or "UNCATEGORIZED").upper()
+    if cd in ("ENTERTAINMENT_TV_AND_MOVIES", "ENTERTAINMENT_MUSIC_AND_AUDIO") or _STREAMING_RE.search(blob):
+        return "STREAMING_AND_MEDIA"
+    if cd in (
+        "GENERAL_SERVICES_AUTOMOTIVE",
+        "TRANSPORTATION_GAS",
+        "TRANSPORTATION_PARKING",
+        "TRANSPORTATION_PUBLIC_TRANSIT",
+        "TRANSPORTATION_TAXIS_AND_RIDE_SHARES",
+        "TRANSPORTATION_TOLLS",
+    ) or _AUTO_TRANSIT_RE.search(blob):
+        return "TRANSPORTATION"
+    if cd == "FOOD_AND_DRINK_GROCERIES" or _GROCERY_RE.search(blob):
+        return "GROCERIES"
+    if cp == "FOOD_AND_DRINK" or cd.startswith("FOOD_AND_DRINK_"):
+        return "DINING_AND_COFFEE"
+    if cd == "GENERAL_MERCHANDISE_ELECTRONICS" or _TECH_HW_RE.search(blob):
+        return "TECH_AND_HARDWARE"
+    if cd in ("GENERAL_MERCHANDISE_SPORTING_GOODS", "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES") or _OUTDOORS_RE.search(blob):
+        return "OUTDOORS_AND_APPAREL"
+    if cd in (
+        "GENERAL_MERCHANDISE_ONLINE_MARKETPLACES",
+        "GENERAL_MERCHANDISE_SUPERSTORES",
+        "GENERAL_MERCHANDISE_DISCOUNT_STORES",
+        "GENERAL_MERCHANDISE_CONVENIENCE_STORES",
+        "GENERAL_MERCHANDISE_DEPARTMENT_STORES",
+    ) or _SHOPPING_RE.search(blob):
+        return "SHOPPING"
+    return cp
+
+
+def recategorize_auto_transactions(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """Re-apply merchant-aware smart categories to existing transactions & recurring streams (preserves user_category)."""
+    ensure_finance_schema(conn)
+    now = utc_now_iso()
+    tx_rows = conn.execute(
+        "SELECT transaction_id, name, merchant_name, category_primary, category_detailed FROM fin_transactions"
+    ).fetchall()
+    tx_updated = 0
+    for r in tx_rows:
+        old_cat = (r["category_primary"] or "UNCATEGORIZED").upper()
+        new_cat = _auto_category_override(old_cat, r["name"] or "", r["merchant_name"] or "", r["category_detailed"] or "")
+        if new_cat != old_cat:
+            conn.execute(
+                "UPDATE fin_transactions SET category_primary = ?, updated_at = ? WHERE transaction_id = ?",
+                (new_cat, now, r["transaction_id"]),
+            )
+            tx_updated += 1
+
+    rec_rows = conn.execute(
+        "SELECT stream_id, direction, merchant_name, description, category FROM fin_recurring"
+    ).fetchall()
+    rec_updated = 0
+    for r in rec_rows:
+        if (r["direction"] or "").lower() == "inflow":
+            continue
+        old_cat = (r["category"] or "UNCATEGORIZED").upper()
+        new_cat = _auto_category_override(old_cat, r["description"] or "", r["merchant_name"] or "")
+        if new_cat != old_cat:
+            conn.execute(
+                "UPDATE fin_recurring SET category = ?, updated_at = ? WHERE stream_id = ?",
+                (new_cat, now, r["stream_id"]),
+            )
+            rec_updated += 1
+    if tx_updated or rec_updated:
+        conn.commit()
+    return {"ok": True, "transactions_updated": tx_updated, "recurring_updated": rec_updated}
+
+
+def _add_months_safe(d: date, months: int) -> date:
+    total = (d.year * 12 + (d.month - 1)) + months
+    y, m0 = divmod(total, 12)
+    m = m0 + 1
+    day = min(d.day, calendar.monthrange(y, m)[1])
+    return date(y, m, day)
+
+
+def _step_recurring_date(d: date, freq: str) -> date:
+    f = (freq or "MONTHLY").upper()
+    if f == "WEEKLY":
+        return d + timedelta(days=7)
+    if f == "BIWEEKLY":
+        return d + timedelta(days=14)
+    if f == "SEMI_MONTHLY":
+        if d.day < 15:
+            return date(d.year, d.month, min(d.day + 15, calendar.monthrange(d.year, d.month)[1]))
+        nm = _add_months_safe(date(d.year, d.month, 1), 1)
+        return date(nm.year, nm.month, max(1, min(d.day - 15, 14)))
+    if f == "ANNUALLY":
+        return _add_months_safe(d, 12)
+    if f == "QUARTERLY":
+        return _add_months_safe(d, 3)
+    return _add_months_safe(d, 1)
+
+
+def project_recurring_occurrences(
+    rc: Dict[str, Any],
+    *,
+    today: date,
+    window_start: date,
+    window_end: date,
+) -> Tuple[str, List[str]]:
+    """
+    Compute the next upcoming occurrence date (>= today) and all occurrence dates
+    inside [window_start, window_end] for a recurring stream, even when Plaid
+    leaves next_expected_date blank (annual streams) or stale in the past.
+    """
+    freq = (rc.get("frequency") or "MONTHLY").upper()
+    anchor_str = (rc.get("next_expected_date") or "").strip()[:10] or (rc.get("last_date") or "").strip()[:10]
+    if not anchor_str or len(anchor_str) < 10:
+        return "", []
+    try:
+        anchor = date.fromisoformat(anchor_str)
+    except Exception:
+        return "", []
+
+    # If we only had last_date, step once forward to get the first expected occurrence
+    used_last_only = not bool((rc.get("next_expected_date") or "").strip())
+    cur = _step_recurring_date(anchor, freq) if used_last_only else anchor
+
+    # Roll forward until cur >= window_start (guard against infinite loops)
+    guard = 0
+    while cur < window_start and guard < 200:
+        nxt = _step_recurring_date(cur, freq)
+        if nxt <= cur:
+            break
+        cur = nxt
+        guard += 1
+
+    # Also walk backwards slightly if anchor was in the future beyond window_start? Only needed for last_date inside window
+    occurrences: List[str] = []
+    if not used_last_only:
+        ld_str = (rc.get("last_date") or "").strip()[:10]
+        if ld_str:
+            try:
+                ld = date.fromisoformat(ld_str)
+                if window_start <= ld < cur:
+                    occurrences.append(ld.isoformat())
+            except Exception:
+                pass
+
+    next_upcoming = ""
+    scan = cur
+    guard = 0
+    while scan <= window_end and guard < 120:
+        iso = scan.isoformat()
+        if scan >= window_start and iso not in occurrences:
+            occurrences.append(iso)
+        if not next_upcoming and scan >= today:
+            next_upcoming = iso
+        nxt = _step_recurring_date(scan, freq)
+        if nxt <= scan:
+            break
+        scan = nxt
+        guard += 1
+
+    if not next_upcoming:
+        # e.g., annual stream > 12 months out or anchor > window_end
+        while scan < today and guard < 200:
+            nxt = _step_recurring_date(scan, freq)
+            if nxt <= scan:
+                break
+            scan = nxt
+            guard += 1
+        next_upcoming = scan.isoformat()
+    occurrences.sort()
+    return next_upcoming, occurrences
 
 
 def _upsert_plaid_transactions(
@@ -1074,7 +1303,7 @@ def _upsert_plaid_transactions(
         if not merchant and t.get("counterparties"):
             merchant = (t["counterparties"][0] or {}).get("name") or ""
         name = t.get("name") or merchant or "Transaction"
-        cat_p = _auto_category_override(cat_p, name, merchant)
+        cat_p = _auto_category_override(cat_p, name, merchant, cat_d)
         is_xfer = _is_transfer_category(cat_p, cat_d, name)
         conn.execute(
             """
@@ -1320,6 +1549,9 @@ def sync_item(conn: sqlite3.Connection, item_id: str, inv_days: int = 730) -> Di
                     last_a = _safe_float((st_obj.get("last_amount") or {}).get("amount"), 0.0) or 0.0
                     pfc = st_obj.get("personal_finance_category") or {}
                     cat = pfc.get("primary") or ((st_obj.get("category") or [""])[0] if st_obj.get("category") else "")
+                    cat_det = pfc.get("detailed") or ""
+                    if direction == "outflow":
+                        cat = _auto_category_override(cat, st_obj.get("description") or "", st_obj.get("merchant_name") or "", cat_det)
                     conn.execute(
                         """
                         INSERT INTO fin_recurring(
@@ -2023,8 +2255,15 @@ def query_transactions(
         clauses.append("t.account_id = ?")
         params.append(account_id.strip())
     if category.strip():
-        clauses.append("(COALESCE(NULLIF(t.user_category, ''), t.category_primary) = ?)")
-        params.append(category.strip().upper())
+        cat_u = category.strip().upper()
+        grp = BUDGET_CATEGORY_GROUPS.get(cat_u)
+        if grp:
+            qmarks = ",".join("?" for _ in grp)
+            clauses.append(f"(COALESCE(NULLIF(t.user_category, ''), t.category_primary) IN ({qmarks}))")
+            params.extend(grp)
+        else:
+            clauses.append("(COALESCE(NULLIF(t.user_category, ''), t.category_primary) = ?)")
+            params.append(cat_u)
     if direction == "outflow":
         clauses.append("t.amount < 0")
     elif direction == "inflow":
@@ -2192,6 +2431,7 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
     tx_6m = conn.execute(
         """
         SELECT t.date, t.amount, t.is_transfer,
+               COALESCE(NULLIF(t.merchant_name, ''), t.name) AS merch,
                COALESCE(NULLIF(t.user_category, ''), t.category_primary) AS cat,
                COALESCE(a.type, 'depository') AS acct_type
         FROM fin_transactions t
@@ -2205,6 +2445,8 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
     spend_30d = 0.0
     cat_30d: Dict[str, float] = {}
     cat_mtd: Dict[str, float] = {}
+    cat_30d_merch: Dict[str, Dict[str, List[Any]]] = {}
+    cat_mtd_merch: Dict[str, Dict[str, List[Any]]] = {}
     by_month: Dict[str, Dict[str, float]] = {}
 
     for tr in tx_6m:
@@ -2214,6 +2456,7 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         dt = (tr["date"] or "")[:10]
         ym = dt[:7]
         cat = (tr["cat"] or "UNCATEGORIZED").upper()
+        merch = (tr["merch"] or "Other").strip()[:42]
         acct_type = (tr["acct_type"] or "depository").lower()
         if ym not in by_month:
             by_month[ym] = {"income": 0.0, "spend": 0.0}
@@ -2237,8 +2480,49 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
             if dt >= d30:
                 spend_30d += out_abs
                 cat_30d[cat] = round(cat_30d.get(cat, 0.0) + out_abs, 2)
+                m_map = cat_30d_merch.setdefault(cat, {})
+                entry = m_map.get(merch)
+                if entry:
+                    entry[0] = round(entry[0] + out_abs, 2)
+                    entry[1] += 1
+                else:
+                    m_map[merch] = [round(out_abs, 2), 1]
             if dt >= mtd_start:
                 cat_mtd[cat] = round(cat_mtd.get(cat, 0.0) + out_abs, 2)
+                m_map2 = cat_mtd_merch.setdefault(cat, {})
+                entry2 = m_map2.get(merch)
+                if entry2:
+                    entry2[0] = round(entry2[0] + out_abs, 2)
+                    entry2[1] += 1
+                else:
+                    m_map2[merch] = [round(out_abs, 2), 1]
+
+    # All-time category & top-merchant rollup (fast indexed aggregate for drilldown tooltips & gaming/Steam totals!)
+    all_time_by_cat: Dict[str, float] = {}
+    all_time_top_merch: Dict[str, List[Dict[str, Any]]] = {}
+    for ar in conn.execute(
+        """
+        SELECT COALESCE(NULLIF(user_category, ''), category_primary) AS cat,
+               COALESCE(NULLIF(merchant_name, ''), name) AS merch,
+               COUNT(*) AS cnt, ROUND(SUM(ABS(amount)), 2) AS total
+        FROM fin_transactions
+        WHERE amount < 0 AND COALESCE(is_transfer, 0) = 0
+        GROUP BY cat, merch
+        ORDER BY total DESC
+        """
+    ).fetchall():
+        c_key = (ar["cat"] or "UNCATEGORIZED").upper()
+        tot_v = float(ar["total"] or 0.0)
+        all_time_by_cat[c_key] = round(all_time_by_cat.get(c_key, 0.0) + tot_v, 2)
+        lst = all_time_top_merch.setdefault(c_key, [])
+        if len(lst) < 5:
+            lst.append({"merchant": (ar["merch"] or "Other")[:38], "total": round(tot_v, 2), "count": int(ar["cnt"] or 0)})
+
+    def _top_merch_list(m_dict: Dict[str, List[Any]], limit_n: int = 3) -> List[Dict[str, Any]]:
+        return [
+            {"merchant": k, "total": round(v[0], 2), "count": v[1]}
+            for k, v in sorted(m_dict.items(), key=lambda kv: kv[1][0], reverse=True)[:limit_n]
+        ]
 
     cashflow_by_month = [
         {"month": ym, "income": round(v["income"], 2), "spend": round(v["spend"], 2), "net": round(v["income"] - v["spend"], 2)}
@@ -2247,19 +2531,34 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
     net_30d = round(inc_30d - spend_30d, 2)
     savings_rate_30d = round((net_30d / inc_30d) * 100.0, 1) if inc_30d > 0 else None
 
-    # Budgets + MTD progress
+    # Budgets + MTD progress (respecting parent rollups like FOOD_AND_DRINK -> GROCERIES + DINING_AND_COFFEE)
     budget_rows = [dict(r) for r in conn.execute("SELECT * FROM fin_budgets ORDER BY category ASC").fetchall()]
     budget_map = {b["category"].upper(): b for b in budget_rows}
     budgets_out = []
     for b in budget_rows:
         cat = b["category"].upper()
         lim_u = float(b["monthly_limit_usd"] or 0.0)
-        sp_u = round(cat_mtd.get(cat, 0.0), 2)
+        sub_cats = BUDGET_CATEGORY_GROUPS.get(cat, (cat,))
+        sp_u = round(sum(cat_mtd.get(sc, 0.0) for sc in sub_cats), 2)
+        sp_30 = round(sum(cat_30d.get(sc, 0.0) for sc in sub_cats), 2)
+        sp_all = round(sum(all_time_by_cat.get(sc, 0.0) for sc in sub_cats), 2)
+        merged_mtd_m: Dict[str, List[Any]] = {}
+        for sc in sub_cats:
+            for mk, mv in (cat_mtd_merch.get(sc) or {}).items():
+                cur_m = merged_mtd_m.get(mk)
+                if cur_m:
+                    cur_m[0] = round(cur_m[0] + mv[0], 2)
+                    cur_m[1] += mv[1]
+                else:
+                    merged_mtd_m[mk] = [mv[0], mv[1]]
         budgets_out.append({
             "category": cat,
             "monthly_limit_usd": lim_u,
             "spent_mtd_usd": sp_u,
+            "spent_30d_usd": sp_30,
+            "spent_all_time_usd": sp_all,
             "pct_used": round((sp_u / lim_u) * 100.0, 1) if lim_u > 0 else 0.0,
+            "top_merchants_mtd": _top_merch_list(merged_mtd_m, 3),
             "notes": b.get("notes") or "",
         })
 
@@ -2268,10 +2567,13 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
             "category": k,
             "spent_30d": round(v, 2),
             "spent_mtd": round(cat_mtd.get(k, 0.0), 2),
+            "spent_all_time": round(all_time_by_cat.get(k, 0.0), 2),
             "pct_of_spend": round((v / spend_30d) * 100.0, 1) if spend_30d > 0 else 0.0,
             "budget_limit": budget_map[k]["monthly_limit_usd"] if k in budget_map else None,
+            "top_merchants": _top_merch_list(cat_30d_merch.get(k) or {}, 3),
+            "top_merchants_all_time": (all_time_top_merch.get(k) or [])[:3],
         }
-        for k, v in sorted(cat_30d.items(), key=lambda kv: kv[1], reverse=True)[:12]
+        for k, v in sorted(cat_30d.items(), key=lambda kv: kv[1], reverse=True)[:15]
         if v > 0
     ]
 
@@ -2283,7 +2585,7 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
             "ORDER BY direction DESC, last_date DESC, average_amount DESC LIMIT 100"
         ).fetchall()
     ]
-    freq_mult = {"WEEKLY": 4.333, "BIWEEKLY": 2.167, "SEMI_MONTHLY": 2.0, "MONTHLY": 1.0, "ANNUALLY": 1.0 / 12.0}
+    freq_mult = {"WEEKLY": 4.333, "BIWEEKLY": 2.167, "SEMI_MONTHLY": 2.0, "MONTHLY": 1.0, "QUARTERLY": 1.0 / 3.0, "ANNUALLY": 1.0 / 12.0}
     dedup_rec: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
     for rc in raw_recurring:
         rc["average_amount"] = round(float(rc.get("average_amount") or 0.0), 2)
@@ -2302,23 +2604,63 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
     recurring_rows = sorted(dedup_rec.values(), key=lambda x: (0 if x["direction"] == "outflow" else 1, -x["average_amount"]))
     rec_out_mo = 0.0
     rec_in_mo = 0.0
+    cal_win_start = today - timedelta(days=35)
+    cal_win_end = today + timedelta(days=365)
+    in_45d = (today + timedelta(days=45)).strftime("%Y-%m-%d")
+    calendar_recurring: List[Dict[str, Any]] = []
+
     for rc in recurring_rows:
         mult = freq_mult.get((rc.get("frequency") or "MONTHLY").upper(), 1.0)
         mo_est = round(float(rc["average_amount"] or 0.0) * mult, 2)
         rc["monthly_estimate"] = mo_est
+        proj_next, occ_dates = project_recurring_occurrences(
+            rc, today=today, window_start=cal_win_start, window_end=cal_win_end
+        )
+        rc["projected_next_date"] = proj_next
+        rc["effective_next_date"] = proj_next or (rc.get("next_expected_date") or "")
+        rc["is_projected_date"] = bool(proj_next and proj_next != (rc.get("next_expected_date") or ""))
+        disp_name = rc.get("merchant_name") or rc.get("description") or "Subscription"
+        amt_est = round(float(rc.get("average_amount") or rc.get("last_amount") or 0.0), 2)
+        for occ in occ_dates:
+            calendar_recurring.append({
+                "stream_id": rc["stream_id"],
+                "kind": "recurring_inflow" if rc["direction"] == "inflow" else "recurring",
+                "direction": rc["direction"],
+                "name": disp_name,
+                "due_date": occ,
+                "amount": amt_est,
+                "frequency": rc.get("frequency") or "MONTHLY",
+                "category": rc.get("category") or "",
+                "projected": occ != (rc.get("next_expected_date") or "") and occ != (rc.get("last_date") or ""),
+            })
         if rc["direction"] == "outflow":
             rec_out_mo += mo_est
-            nd = rc.get("next_expected_date") or ""
-            if nd and today_iso <= nd <= in_21d:
+            nd = rc["effective_next_date"]
+            if nd and today_iso <= nd <= in_45d:
                 upcoming_bills.append({
                     "kind": "recurring",
-                    "name": rc.get("merchant_name") or rc.get("description") or "Subscription",
+                    "direction": "outflow",
+                    "name": disp_name,
                     "due_date": nd,
-                    "amount": round(float(rc.get("average_amount") or rc.get("last_amount") or 0.0), 2),
+                    "amount": amt_est,
+                    "frequency": rc.get("frequency") or "MONTHLY",
+                    "projected": rc["is_projected_date"],
                 })
         else:
             rec_in_mo += mo_est
+            nd = rc["effective_next_date"]
+            if nd and today_iso <= nd <= in_45d:
+                upcoming_bills.append({
+                    "kind": "recurring_inflow",
+                    "direction": "inflow",
+                    "name": disp_name,
+                    "due_date": nd,
+                    "amount": amt_est,
+                    "frequency": rc.get("frequency") or "MONTHLY",
+                    "projected": rc["is_projected_date"],
+                })
 
+    calendar_recurring.sort(key=lambda x: (x.get("due_date") or "9999-99-99", x.get("name") or ""))
     upcoming_bills.sort(key=lambda x: x.get("due_date") or "9999-99-99")
     recent_txns = query_transactions(conn, limit=tx_limit)
     wallet_signals = scan_email_wallet_signals(conn, limit=20)
@@ -2365,11 +2707,17 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         "portfolio": portfolio,
         "recent_transactions": recent_txns,
         "spending_by_category_30d": spending_by_cat,
+        "all_time_by_category": [
+            {"category": k, "total": round(v, 2), "top_merchants": (all_time_top_merch.get(k) or [])[:4]}
+            for k, v in sorted(all_time_by_cat.items(), key=lambda kv: kv[1], reverse=True)[:18]
+            if v > 0
+        ],
         "cashflow_by_month": cashflow_by_month,
         "net_worth_history": nw_hist,
         "recurring": recurring_rows,
+        "calendar_recurring": calendar_recurring,
         "budgets": budgets_out,
-        "upcoming_bills": upcoming_bills[:15],
+        "upcoming_bills": upcoming_bills[:25],
         "wallet_signals": wallet_signals,
     }
 

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-Life OS — Real-Life Command Center MCP Server & Interactive SEP-1865 MCP App (v1.0.0).
+Life OS — Real-Life, Money & Privacy Command Center MCP Server & Interactive SEP-1865 MCP App (v3.0.0).
 
 100% Cross-Platform (macOS + Windows, Python 3.9+ stdlib only, zero external dependencies):
-- Canonical SQLite FTS5 ledger at ~/.gemini/cortex/life_os.db (or $LIFE_OS_DATA_DIR).
-- Live read-through integration with sibling privacy_cases.db & cortex.db (zero duplication).
-- Serves interactive 6-tab sidebar & side-pane MCP App at ui://life-os/app.html via open_life_hub.
-- Calls life_ingest.py (Fastmail JMAP, Beeper SMS/RCS/Matrix, Keep) & life_sync.py (Mac <-> Win CRDT)
+- Canonical SQLite FTS5 ledger at ~/.gemini/cortex/life_os.db + Privacy Command Center ledger at ~/.gemini/cortex/privacy_cases.db (or $LIFE_OS_DATA_DIR).
+- Serves unified interactive sidebar & side-pane MCP App at ui://life-os/app.html via open_life_hub (including full 7-subview Privacy Command Center).
+- Calls life_ingest.py (Fastmail JMAP, Beeper SMS/RCS/Matrix, Keep) & life_sync.py (Mac <-> Win CRDT across both life_os.db and privacy_cases.db)
   directly from inside the MCP server or dashboard buttons.
 """
 from __future__ import annotations
@@ -17,11 +16,15 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
+import urllib.error
+import urllib.request
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -39,7 +42,7 @@ if hasattr(sys.stderr, "reconfigure"):
         pass
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
-SERVER_VERSION = "2.3.0"
+SERVER_VERSION = "3.0.0"
 SCHEMA_VERSION = 1
 APP_URI = "ui://life-os/app.html"
 
@@ -50,6 +53,7 @@ import life_agent_runner as lar  # noqa: E402
 import life_cleaner as lc  # noqa: E402
 import life_finance as lf  # noqa: E402
 import life_plaid_link as lpl  # noqa: E402
+import privacy_mcp as pm  # noqa: E402
 
 PLUGIN_ROOT = SCRIPT_DIR.parent
 DEFAULT_DATA_DIR = Path(
@@ -303,6 +307,11 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
     lc.ensure_cleaner_schema(conn)
     lf.ensure_finance_schema(conn)
     migrate_db(conn)
+    try:
+        pconn = pm.init_db(data_dir)
+        pconn.close()
+    except Exception:
+        pass
     return conn
 
 
@@ -369,9 +378,28 @@ def log_action_event(
 
 
 def _read_sibling_ledgers(data_dir: Path) -> Dict[str, Any]:
-    """Live read-only bridge into sibling privacy_cases.db and cortex.db (zero duplication)."""
+    """Read Privacy Command Center summary (privacy_cases.db) and Cortex Standing Intents (cortex.db)."""
     out: Dict[str, Any] = {
-        "privacy": {"available": False, "open_ccpa": 0, "debt_cases": [], "urgent_ccpa": []},
+        "privacy": {
+            "available": False,
+            "open_ccpa": 0,
+            "debt_cases": [],
+            "urgent_ccpa": [],
+            "rotate_p0": 0,
+            "rotate_p1": 0,
+            "needs_rotation_total": 0,
+            "total_in_1password": 0,
+            "has_passkey": 0,
+            "passkey_available": 0,
+            "brokers_cleared": 0,
+            "total_brokers": 0,
+            "accounts_deleted": 0,
+            "accounts_unreviewed": 0,
+            "active_leaks": 0,
+            "osint_reappeared": 0,
+            "spam_violations": 0,
+            "last_op_sync": "",
+        },
         "cortex": {"available": False, "standing_intents": []},
     }
     priv_db = data_dir / "privacy_cases.db"
@@ -386,7 +414,7 @@ def _read_sibling_ledgers(data_dir: Path) -> Dict[str, Any]:
             out["privacy"]["urgent_ccpa"] = [
                 dict(r)
                 for r in pc.execute(
-                    "SELECT broker, status, deadline_45d, next_action FROM ccpa_cases "
+                    "SELECT broker, status, sent_date, deadline_45d, ticket_ref, optout_url, next_action FROM ccpa_cases "
                     "WHERE status NOT IN ('completed','verified_removed') "
                     "ORDER BY CASE status WHEN 'action_required' THEN 1 WHEN 'needs_reply' THEN 2 "
                     "WHEN 'escalated' THEN 3 WHEN 'blocked_captcha' THEN 4 WHEN 'portal_required' THEN 5 ELSE 6 END, "
@@ -397,9 +425,38 @@ def _read_sibling_ledgers(data_dir: Path) -> Dict[str, Any]:
                 dict(r)
                 for r in pc.execute(
                     "SELECT collector_name, original_creditor, claimed_balance, status, is_time_barred, "
-                    "fdcpa_sol_1yr_cutoff, next_action FROM debt_collector_cases ORDER BY is_time_barred ASC, id ASC"
+                    "cra_dispute_deadline_30d, fdcpa_sol_1yr_cutoff, next_action FROM debt_collector_cases ORDER BY is_time_barred ASC, id ASC"
                 ).fetchall()
             ]
+            try:
+                psum = pm.build_summary(pc, local_today().strftime("%Y-%m-%d"))
+                p2 = psum.get("pillar_2_email_spam_hygiene") or {}
+                p3 = psum.get("pillar_3_selective_account_removal") or {}
+                p4 = psum.get("pillar_4_broker_umbrella_coverage") or {}
+                p5 = psum.get("pillar_5_data_sharing_and_osint") or {}
+                p7 = psum.get("pillar_7_password_and_1p_hygiene") or {}
+                del_by = p3.get("by_deletion_status") or {}
+                dec_by = p3.get("by_user_decision") or {}
+                out["privacy"].update(
+                    {
+                        "rotate_p0": int(p7.get("rotate_p0") or 0),
+                        "rotate_p1": int(p7.get("rotate_p1") or 0),
+                        "needs_rotation_total": int(p7.get("needs_rotation_total") or 0),
+                        "total_in_1password": int(p7.get("total_in_1password") or 0),
+                        "has_passkey": int(p7.get("has_passkey") or 0),
+                        "passkey_available": int(p7.get("passkey_available") or 0),
+                        "brokers_cleared": int(p4.get("suppressed_or_removed") or 0),
+                        "total_brokers": int(p4.get("total_brokers") or 0),
+                        "accounts_deleted": int(del_by.get("deleted") or 0) + int(del_by.get("archived_in_1p") or 0),
+                        "accounts_unreviewed": int(dec_by.get("unreviewed") or 0),
+                        "active_leaks": int(p5.get("active_sharing_edges") or 0),
+                        "osint_reappeared": int(p5.get("osint_reappeared_alerts") or 0),
+                        "spam_violations": int(p2.get("can_spam_violation_senders") or 0),
+                        "last_op_sync": str(p7.get("last_op_sync") or ""),
+                    }
+                )
+            except Exception:
+                pass
             pc.close()
         except Exception as exc:
             out["privacy"]["error"] = str(exc)
@@ -756,11 +813,17 @@ def _safe_fts_query(raw: str) -> str:
     return " ".join(out) if out else '""'
 
 
-def search_all(conn: sqlite3.Connection, query: str, source_filter: str = "", limit: int = 40) -> Dict[str, Any]:
+def search_all(
+    conn: sqlite3.Connection,
+    query: str,
+    source_filter: str = "",
+    limit: int = 40,
+    data_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     q = (query or "").strip()
     limit = max(1, min(int(limit or 40), 120))
     if not q:
-        return {"query": "", "actions": [], "correspondence": [], "vault": []}
+        return {"query": "", "actions": [], "correspondence": [], "vault": [], "transactions": [], "privacy": {}}
 
     fts_q = _safe_fts_query(q)
     like_q = f"%{q}%"
@@ -847,7 +910,209 @@ def search_all(conn: sqlite3.Connection, query: str, source_filter: str = "", li
         ).fetchall()
     ]
     fin_txns = lf.query_transactions(conn, query=q, limit=min(limit, 30)) if (not source_filter or source_filter in ("all", "plaid", "money")) else []
-    return {"query": q, "actions": actions, "correspondence": corr, "vault": vault, "transactions": fin_txns}
+    priv_hits: Dict[str, Any] = {}
+    if not source_filter or source_filter in ("all", "privacy"):
+        try:
+            dd = data_dir or DEFAULT_DATA_DIR
+            pconn = pm.init_db(dd)
+            priv_hits = pm.search_privacy(pconn, q, limit=min(limit, 25))
+            pconn.close()
+        except Exception:
+            priv_hits = {}
+    if source_filter == "privacy":
+        return {"query": q, "actions": [a for a in actions if a.get("domain") in ("privacy_security", "legal_debt")], "correspondence": [], "vault": [], "transactions": [], "privacy": priv_hits}
+    return {"query": q, "actions": actions, "correspondence": corr, "vault": vault, "transactions": fin_txns, "privacy": priv_hits}
+
+
+def _strip_yaml_frontmatter(text: str) -> str:
+    s = (text or "").strip()
+    if s.startswith("---"):
+        # Handle both multi-line YAML frontmatter and single-line flattened frontmatter
+        m = re.match(r"^---\s*\n[\s\S]*?\n---\s*(?:\n|$)", s)
+        if m:
+            return s[m.end():].strip()
+        m2 = re.match(r"^---\s+generated_by:.*?---\s*", s)
+        if m2:
+            return s[m2.end():].strip()
+    return s
+
+
+def _extract_md_heading(text: str, filename: str = "") -> str:
+    stem = Path(filename).stem.lower() if filename else ""
+    for line in (text or "").splitlines()[:8]:
+        m = re.match(r"^#{1,3}\s+(.+)$", line.strip())
+        if m:
+            h = re.split(r"\s+(?:##|---|>)\s+", m.group(1).strip())[0].strip()[:90]
+            if h and h.lower() != stem:
+                return h
+    m_inline = re.search(r"(?:^|\s)#\s+([^#\n>]{3,90})", (text or "")[:220])
+    if m_inline:
+        h = re.split(r"\s+(?:##|---|>)\s+", m_inline.group(1).strip())[0].strip().rstrip("#").strip()[:90]
+        if h and h.lower() != stem:
+            return h
+    return ""
+
+
+def _parse_yaml_frontmatter(text: str) -> Dict[str, str]:
+    s = (text or "").strip()
+    meta: Dict[str, str] = {}
+    if not s.startswith("---"):
+        return meta
+    m = re.match(r"^---\s*\n([\s\S]*?)\n---", s)
+    if m:
+        for line in m.group(1).splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                meta[k.strip()] = v.strip().strip('"').strip("'")
+    else:
+        m2 = re.match(r"^---\s+(.*?)---", s)
+        if m2:
+            for k, v in re.findall(r'([a-zA-Z0-9_]+):\s*("[^"]*"|\S+)', m2.group(1)):
+                meta[k] = v.strip('"').strip("'")
+    return meta
+
+
+def _preview_drive_doc(
+    conn: sqlite3.Connection,
+    *,
+    doc_id: int = 0,
+    external_id: str = "",
+    fetch_live: bool = False,
+) -> Dict[str, Any]:
+    row = None
+    if doc_id:
+        row = conn.execute("SELECT * FROM correspondence_index WHERE id = ? AND source = 'gdrive'", (doc_id,)).fetchone()
+    elif external_id:
+        row = conn.execute("SELECT * FROM correspondence_index WHERE external_id = ? AND source = 'gdrive' LIMIT 1", (external_id,)).fetchone()
+    if not row:
+        raise ValueError("Drive document not found in Life OS index")
+    d = dict(row)
+    raw = str(d.get("snippet_or_body") or "")
+    title = str(d.get("title_or_subject") or "")
+    mt = str(d.get("mime_type") or "")
+    ext_id = str(d.get("external_id") or "")
+    source_of_body = "sqlite"
+
+    # If it's a Cortex Vault markdown file, read full crisp local file if available (for complete body + unflattened newlines!)
+    is_cortex = ("generated_by: cortex-dream" in raw) or ("Cortex Sovereign Knowledge Vault" in raw) or ("Antigravity Reports & Audits Archive" in raw)
+    vault_root = Path.home() / "Documents" / "Cortex-Vault"
+    if is_cortex and vault_root.is_dir() and title.endswith(".md"):
+        try:
+            candidates = list(vault_root.rglob(title))
+            if candidates:
+                best = candidates[0]
+                if len(candidates) > 1:
+                    # Disambiguate e.g. README.md at root vs Reports/README.md using snippet overlap
+                    for c in candidates:
+                        txt_c = c.read_text(encoding="utf-8", errors="replace")[:500]
+                        if ("Reports & Audits Archive" in raw and "Reports & Audits Archive" in txt_c) or (
+                            "Cortex Sovereign Knowledge Vault" in raw and "Cortex Sovereign Knowledge Vault" in txt_c
+                        ):
+                            best = c
+                            break
+                full_local = best.read_text(encoding="utf-8", errors="replace")
+                if len(full_local) > 20:
+                    raw = full_local[:32000]
+                    source_of_body = f"local_cortex_vault:{best.relative_to(vault_root)}"
+        except Exception:
+            pass
+
+    # Optional live fetch from Google Drive via gdrive CLI if requested or stub snippet
+    is_stub = (len(raw.strip()) < 90) and ("(" in raw and ")" in raw)
+    if (fetch_live or is_stub) and source_of_body == "sqlite" and ext_id:
+        gdrive_bin = shutil.which("gdrive")
+        if not gdrive_bin:
+            cand = Path.home() / ".gemini" / "antigravity" / "bin" / ("gdrive.cmd" if sys.platform == "win32" else "gdrive")
+            if cand.is_file():
+                gdrive_bin = str(cand)
+        if gdrive_bin and (
+            mt in ("application/vnd.google-apps.document", "application/vnd.google-apps.spreadsheet", "text/markdown", "text/plain", "text/csv", "application/json", "text/html")
+            or title.lower().endswith((".md", ".txt", ".csv", ".json", ".html", ".log"))
+        ):
+            try:
+                with tempfile.TemporaryDirectory() as tmpd:
+                    outp = Path(tmpd) / "preview.txt"
+                    if mt == "application/vnd.google-apps.document":
+                        cmd = [gdrive_bin, "readonly", "export", ext_id, str(outp), "--format", "txt"]
+                    elif mt == "application/vnd.google-apps.spreadsheet":
+                        cmd = [gdrive_bin, "readonly", "export", ext_id, str(outp), "--format", "csv"]
+                    else:
+                        cmd = [gdrive_bin, "readonly", "download", ext_id, str(outp)]
+                    p = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        timeout=18,
+                        creationflags=0x08000000 if sys.platform == "win32" else 0,
+                    )
+                    if p.returncode == 0 and outp.exists() and outp.stat().st_size < 500_000:
+                        fetched = outp.read_text(encoding="utf-8", errors="replace")[:24000]
+                        if fetched.strip():
+                            raw = fetched
+                            source_of_body = "gdrive_live"
+                            # Cache preview back into SQLite for instant subsequent opens
+                            conn.execute(
+                                "UPDATE correspondence_index SET snippet_or_body = ?, updated_at = ? WHERE id = ?",
+                                (fetched[:8000], utc_now_iso(), d["id"]),
+                            )
+                            conn.commit()
+            except Exception:
+                pass
+
+    fm = _parse_yaml_frontmatter(raw)
+    body_clean = _strip_yaml_frontmatter(raw)
+    heading = _extract_md_heading(body_clean)
+    return {
+        "ok": True,
+        "id": d["id"],
+        "external_id": ext_id,
+        "title": title,
+        "heading": heading,
+        "mime_type": mt,
+        "category": d.get("category") or "",
+        "labels_or_path": d.get("labels_or_path") or "",
+        "timestamp": d.get("timestamp") or "",
+        "url": d.get("url") or "",
+        "is_cortex": is_cortex or bool(fm.get("generated_by")),
+        "frontmatter": fm,
+        "body": body_clean[:24000],
+        "body_len": len(body_clean),
+        "source_of_body": source_of_body,
+    }
+
+
+def _try_create_antigravity_conversation(title: str, prompt: str, tags: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Best-effort call to Antigravity's local ConversationService/CreateConversation if LS env vars are present."""
+    addr = (os.environ.get("ANTIGRAVITY_LS_ADDRESS") or "").strip()
+    csrf = (os.environ.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
+    if not addr or not csrf:
+        return {"ok": False, "available": False, "reason": "ConversationService env not injected into MCP process"}
+    payload: Dict[str, Any] = {
+        "title": title[:80],
+        "tags": tags or ["life-os"],
+        "prompt": [{"text": prompt}],
+    }
+    proj = (os.environ.get("ANTIGRAVITY_PROJECT_ID") or "").strip()
+    if proj:
+        payload["projectId"] = proj
+    try:
+        req = urllib.request.Request(
+            f"http://{addr}/product.v1.ConversationService/CreateConversation",
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Connect-Protocol-Version": "1",
+                "x-antigravity-csrf-token": csrf,
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        data = json.loads(raw) if raw.strip() else {}
+        conv = data.get("conversation") or data
+        cid = str(conv.get("id") or "")
+        return {"ok": bool(cid), "available": True, "conversation_id": cid, "title": title[:80]}
+    except Exception as exc:
+        return {"ok": False, "available": True, "reason": f"{type(exc).__name__}: {exc}"}
 
 
 def _clean_preview_line(md: str, limit: int = 125) -> str:
@@ -869,13 +1134,19 @@ def _format_run_row(r: Any, *, full: bool = False, compact: bool = False) -> Dic
     d["is_system"] = d.get("action_slug") in lar.SYSTEM_SLUGS
     d["step_count"] = len(steps)
     st = d.get("status") or ""
+    raw_err = str(d.get("error") or "")
+    raw_err_low = raw_err.lower()
+    d["is_missing_session"] = ("conversation" in raw_err_low and "not found" in raw_err_low)
+    d["is_timeout"] = ("timed out" in (d.get("current_step") or "").lower()) or ("minute limit" in raw_err_low) or ("time limit" in raw_err_low) or ("paused at" in (d.get("current_step") or "").lower())
     last_good = next((str(s.get("label") or "") for s in reversed(steps) if s.get("kind") != "error" and s.get("label")), "")
     if st == "failed":
-        err_line = _clean_preview_line(d.get("error") or "", 115)
+        err_line = _clean_preview_line(raw_err, 115)
         cs = d.get("current_step") or ""
-        if "Last:" in cs:
+        if d["is_missing_session"]:
+            d["status_detail"] = "Prior session not found on this host (created on peer or pruned) — click Retry Fresh"
+        elif "Last:" in cs:
             d["status_detail"] = cs
-        elif last_good and "Timed out" in cs:
+        elif last_good and ("Timed out" in cs or "Paused at" in cs):
             d["status_detail"] = f"{cs} · Last: {last_good[:70]}"
         elif err_line:
             d["status_detail"] = err_line
@@ -963,6 +1234,10 @@ def _record_and_diff_briefing(conn: sqlite3.Connection, today_iso: str, kpis: Di
             "open_delta": metrics["open_actions"] - int(prev_m.get("open_actions") or 0),
             "p0_delta": metrics["p0_critical"] - int(prev_m.get("p0_critical") or 0),
             "signals_delta": metrics["new_signals"] - int(prev_m.get("new_signals") or 0),
+            "prev_done": int(prev_m.get("done_actions") or 0),
+            "cur_done": int(metrics["done_actions"]),
+            "prev_signals": int(prev_m.get("new_signals") or 0),
+            "cur_signals": int(metrics["new_signals"]),
             "net_worth_delta": round(float(metrics["net_worth"]) - float(prev_m.get("net_worth") or 0.0), 2),
         }
     except Exception:
@@ -1109,6 +1384,9 @@ def build_dashboard_snapshot(
                 "error": (run.get("error") or "")[:400],
                 "duration_ms": run.get("duration_ms"),
                 "started_at": run.get("started_at", ""),
+                "finished_at": run.get("finished_at", ""),
+                "is_timeout": bool(run.get("is_timeout")),
+                "is_missing_session": bool(run.get("is_missing_session")),
                 "has_more_output": True,
             }
 
@@ -1194,14 +1472,16 @@ def build_dashboard_snapshot(
         finance_state = lf.build_finance_dashboard(conn, tx_limit=100)
         fk = finance_state.get("kpis") or {}
     else:
-        # Fast KPI-only finance read for shell/non-money tabs (saves ~150 KB!)
+        # Fast KPI + Calendar recurring projection slice for shell/calendar/briefing tabs (keeps payload lean!)
         fin_full_lite = lf.build_finance_dashboard(conn, tx_limit=1)
         fk = fin_full_lite.get("kpis") or {}
         finance_state = {
             "partial": True,
             "config": fin_full_lite.get("config") or {},
             "kpis": fk,
-            "upcoming_bills": (fin_full_lite.get("upcoming_bills") or [])[:15],
+            "upcoming_bills": (fin_full_lite.get("upcoming_bills") or [])[:25],
+            "calendar_recurring": fin_full_lite.get("calendar_recurring") or [] if want in ("calendar", "briefing") else [],
+            "recurring": fin_full_lite.get("recurring") or [] if want == "calendar" else [],
         }
 
     upcoming_bills_7d = [
@@ -1230,6 +1510,23 @@ def build_dashboard_snapshot(
         "vault_count": vault_count,
         "open_ccpa": siblings["privacy"]["open_ccpa"],
         "debt_cases": len(siblings["privacy"]["debt_cases"]),
+        "priv_rotate_p0": siblings["privacy"].get("rotate_p0", 0),
+        "priv_rotate_p1": siblings["privacy"].get("rotate_p1", 0),
+        "priv_needs_rotation": siblings["privacy"].get("needs_rotation_total", 0),
+        "priv_in_1p": siblings["privacy"].get("total_in_1password", 0),
+        "priv_brokers_cleared": siblings["privacy"].get("brokers_cleared", 0),
+        "priv_total_brokers": siblings["privacy"].get("total_brokers", 0),
+        "priv_accounts_deleted": siblings["privacy"].get("accounts_deleted", 0),
+        "priv_unreviewed": siblings["privacy"].get("accounts_unreviewed", 0),
+        "priv_active_leaks": siblings["privacy"].get("active_leaks", 0),
+        "priv_osint_reappeared": siblings["privacy"].get("osint_reappeared", 0),
+        "priv_last_op_sync": siblings["privacy"].get("last_op_sync", ""),
+        "priv_attention_count": (
+            int(siblings["privacy"].get("rotate_p0", 0))
+            + int(siblings["privacy"]["open_ccpa"] or 0)
+            + int(siblings["privacy"].get("osint_reappeared", 0))
+            + len(siblings["privacy"]["debt_cases"])
+        ),
         "standing_intents": len(siblings["cortex"]["standing_intents"]),
         "agent_ready_actions": agent_ready_count,
         "max_concurrent_agents": lar.MAX_CONCURRENT_RUNS,
@@ -1252,6 +1549,7 @@ def build_dashboard_snapshot(
         "today": today_iso,
         "in_7d": in_7d,
         "host": hostname_id(),
+        "platform": sys.platform,
         "kpis": kpis,
         "daily_delta": daily_delta,
         "by_domain": by_domain,
@@ -1310,7 +1608,8 @@ def build_dashboard_snapshot(
         payload["inbox_feed"] = _group_beeper_rows(raw_feed)[:150]
 
     if want in ("all", "briefing", "calendar"):
-        # Upcoming calendar events ONLY (>= today, never clogged by old past events!)
+        # Calendar events from 45 days ago onward so full monthly calendar grid shows current month + upcoming year
+        cal_since = (today - timedelta(days=45)).strftime("%Y-%m-%d")
         all_cal = [
             dict(r)
             for r in conn.execute(
@@ -1319,9 +1618,9 @@ def build_dashboard_snapshot(
                 FROM correspondence_index
                 WHERE source = 'gcalendar' AND substr(timestamp, 1, 10) >= ?
                 ORDER BY timestamp ASC
-                LIMIT 60
+                LIMIT 120
                 """,
-                (today_iso,),
+                (cal_since,),
             ).fetchall()
         ]
         payload["calendar_events"] = all_cal
@@ -1333,20 +1632,42 @@ def build_dashboard_snapshot(
         payload["cleaner"] = lc.get_cleaner_dashboard_state(conn)
 
     if want in ("all", "drive"):
-        payload["drive_docs"] = [
-            dict(r)
-            for r in conn.execute(
-                """
-                SELECT id, source, external_id, timestamp, sender_or_owner,
-                       title_or_subject, substr(snippet_or_body, 1, 280) AS snippet_or_body,
-                       labels_or_path, url, mime_type, importance_score, category, triage_status
-                FROM correspondence_index
-                WHERE source = 'gdrive' AND category != 'noise'
-                ORDER BY timestamp DESC, importance_score DESC
-                LIMIT 180
-                """
-            ).fetchall()
-        ]
+        raw_drv = conn.execute(
+            """
+            SELECT id, source, external_id, timestamp, sender_or_owner,
+                   title_or_subject, substr(snippet_or_body, 1, 900) AS raw_snip,
+                   length(snippet_or_body) AS body_len,
+                   labels_or_path, url, mime_type, importance_score, category, triage_status
+            FROM correspondence_index
+            WHERE source = 'gdrive' AND category != 'noise'
+            ORDER BY CASE WHEN substr(timestamp, 1, 4) > '2035' THEN '1970-01-01' ELSE timestamp END DESC,
+                     importance_score DESC
+            LIMIT 260
+            """
+        ).fetchall()
+        _git_junk = {"HEAD", "MERGE_RR", "COMMIT_EDITMSG", "FETCH_HEAD", "ORIG_HEAD", "index", "packed-refs", "main", "master"}
+        _git_hex = re.compile(r"^[0-9a-f]{38,40}$")
+        drive_out: List[Dict[str, Any]] = []
+        for r in raw_drv:
+            d = dict(r)
+            nm = (d.get("title_or_subject") or "").strip()
+            mt = (d.get("mime_type") or "").strip()
+            if mt == "application/octet-stream" and (nm in _git_junk or _git_hex.match(nm)):
+                continue
+            raw_s = d.pop("raw_snip", "") or ""
+            is_cortex = ("generated_by: cortex-dream" in raw_s) or ("Cortex Sovereign Knowledge Vault" in raw_s) or ("Antigravity Reports & Audits Archive" in raw_s)
+            body_clean = _strip_yaml_frontmatter(raw_s)
+            heading = _extract_md_heading(body_clean, nm)
+            d["is_cortex"] = is_cortex
+            d["heading"] = heading
+            d["snippet_or_body"] = body_clean[:320]
+            d["has_preview"] = int(d.get("body_len") or 0) > 45 or mt in (
+                "text/markdown", "text/plain", "text/html", "application/vnd.google-apps.document",
+            )
+            drive_out.append(d)
+            if len(drive_out) >= 180:
+                break
+        payload["drive_docs"] = drive_out
 
     if want in ("all", "vault"):
         payload["vault"] = [
@@ -1360,6 +1681,13 @@ def build_dashboard_snapshot(
                 """
             ).fetchall()
         ]
+
+    if want in ("all", "privacy"):
+        pconn = pm.init_db(data_dir)
+        try:
+            payload["privacy_hub"] = pm.build_privacy_snapshot(pconn, today_iso)
+        finally:
+            pconn.close()
 
     return payload
 
@@ -1416,14 +1744,16 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "open_life_hub",
         "title": "Life OS",
         "description": (
-            "Open your interactive Life OS Real-Life Command Center in the side pane or sidebar: "
+            "Open your interactive Life OS Real-Life, Money & Privacy Command Center in the side pane or sidebar: "
             "live briefing, P0 deadlines, master to-do ledger, Money Manager & Plaid Robinhood/Chime/Venmo/PayPal portfolio dashboard, "
-            "unified Gmail/Fastmail/Beeper SMS feed, Google Drive key docs, Life Vault cases/IDs/accounts, live Privacy/Cortex bridges, and universal FTS5 search."
+            "7-pillar Sovereign Privacy Command Center (155+ broker umbrellas, CCPA/DROP, 1Password & Passkey hygiene, account deletions, leaks/spam, OSINT diff, debt defense), "
+            "unified Gmail/Fastmail/Beeper SMS feed, Google Drive key docs, Life Vault cases/IDs/accounts, and universal FTS5 search."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "tab": {"type": "string", "description": "Optional initial tab: briefing, actions, calendar, money, agents, cleaner, inbox, drive, vault, search."},
+                "tab": {"type": "string", "description": "Optional initial tab: briefing, actions, calendar, inbox, cleaner, money, privacy, agents, drive, vault, search."},
+                "subtab": {"type": "string", "description": "Optional initial subtab (e.g. for privacy: overview, passwords, accounts, brokers, sharing, osint, debt; for money: overview, portfolio, transactions, recurring, connect)."},
             },
         },
         "_meta": {
@@ -1438,7 +1768,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_briefing",
-        "description": "Return a concise real-life executive briefing: overdue & P0 critical items, due within 14 days, newly arrived untriaged emails/texts, calendar events, sync freshness, and Privacy/Cortex rollups.",
+        "description": "Return a concise real-life executive briefing: overdue & P0 critical items, due within 14 days, newly arrived untriaged emails/texts, calendar events, sync freshness, Money Manager summary, and Privacy Command Center / Cortex rollups.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
@@ -1517,12 +1847,12 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_search",
-        "description": "Sub-10ms universal FTS5 full-text search across ALL ingested Gmail, Fastmail, Google Drive, Beeper SMS/RCS/Matrix texts, Keep notes, Action Items, and Life Vault.",
+        "description": "Sub-10ms universal FTS5 full-text search across ALL ingested Gmail, Fastmail, Google Drive, Beeper SMS/RCS/Matrix texts, Keep notes, Money transactions, Action Items, Life Vault, and Privacy Command Center accounts/brokers/cases.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
-                "source": {"type": "string", "description": "Optional source filter: all, gmail, fastmail, gdrive, beeper, keep, gcalendar."},
+                "source": {"type": "string", "description": "Optional source filter: all, gmail, fastmail, gdrive, beeper, keep, gcalendar, money, privacy."},
                 "limit": {"type": "integer"},
             },
             "required": ["query"],
@@ -1564,7 +1894,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "slug": {"type": "string", "description": "Action item slug (or '__full_sync__' for full AI delta sync, '__inbox_clean__' for AI Deep Inbox Zero)."},
                 "playbook": {
                     "type": "string",
-                    "enum": ["autopilot", "grok_call", "verify_links", "research_check", "draft_comms", "browser_copilot", "call_prep", "full_sync", "inbox_clean", "custom"],
+                    "enum": ["autopilot", "grok_call", "verify_links", "research_check", "draft_comms", "browser_copilot", "call_prep", "full_sync", "inbox_clean", "chat", "custom"],
                 },
                 "instruction": {"type": "string", "description": "Optional custom directive or follow-up reply/OTP/authorization."},
                 "continue_run_id": {"type": "string", "description": "Optional prior run_id to resume in the same Antigravity conversation."},
@@ -1863,6 +2193,7 @@ TOOLS: List[Dict[str, Any]] = [
                         "toggle_hide_account",
                         "rename_account",
                         "mute_recurring",
+                        "recategorize",
                         "import_csv",
                         "upsert_budget",
                         "delete_budget",
@@ -1907,13 +2238,14 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "include_google_cli": {"type": "boolean", "description": "Attempt gmail/gdrive/gcalendar CLI delta if present in PATH."},
+                "sources": {"type": "string", "description": "Optional comma-separated subset of sources (e.g. 'gcalendar' or 'fastmail,beeper,keep')."},
             },
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "life_sync_peers",
-        "description": "Bidirectionally CRDT-merge life_os.db between mac-host (macOS) and win-host (Windows) over Tailscale Peer Mesh HTTPS (:8443).",
+        "description": "Bidirectionally CRDT-merge BOTH life_os.db and privacy_cases.db between mac-host (macOS) and win-host (Windows) over Tailscale Peer Mesh HTTPS (:8443).",
         "inputSchema": {"type": "object", "properties": {}},
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
@@ -1923,7 +2255,7 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "tab": {"type": "string", "description": "briefing, actions, calendar, money, agents, cleaner, inbox, drive, vault, runs_poll, or all."},
+                "tab": {"type": "string", "description": "briefing, actions, calendar, money, privacy, agents, cleaner, inbox, drive, vault, runs_poll, or all."},
             },
         },
         "_meta": {"ui": {"visibility": ["app"]}},
@@ -1961,24 +2293,69 @@ TOOLS: List[Dict[str, Any]] = [
         },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
-]
+    {
+        "name": "life_drive_preview",
+        "description": "App-only: fetch full body preview & frontmatter for an indexed Google Drive / Cortex Vault document (optionally pulling fresh text from gdrive CLI).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "external_id": {"type": "string"},
+                "fetch_live": {"type": "boolean"},
+            },
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "life_chat_history",
+        "description": "App-only: list chronological chat & agent turns for a Life OS task, thread, Drive doc, or Vault record slug.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["slug"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "life_open_conversation",
+        "description": "App-only: create an Antigravity Desktop sidebar conversation seeded with full Life OS task/thread/doc/record context (falls back gracefully when LS env is unavailable).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string"},
+                "instruction": {"type": "string"},
+                "playbook": {"type": "string"},
+            },
+            "required": ["slug"],
+        },
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
+] + pm.TOOLS
 
 
 def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_dir: Path) -> Dict[str, Any]:
-    if name == "open_life_hub":
-        init_tab = str(args.get("tab") or "briefing").strip().lower()
-        if init_tab not in ("briefing", "actions", "calendar", "money", "agents", "cleaner", "inbox", "drive", "vault", "search"):
+    if name in ("open_life_hub", "open_privacy_hub"):
+        init_tab = "privacy" if name == "open_privacy_hub" else str(args.get("tab") or "briefing").strip().lower()
+        if init_tab not in ("briefing", "actions", "calendar", "money", "privacy", "agents", "cleaner", "inbox", "drive", "vault", "search"):
             init_tab = "briefing"
-        snap = build_dashboard_snapshot(conn, data_dir, tab="briefing" if init_tab == "search" else init_tab)
+        init_subtab = str(args.get("subtab") or "").strip().lower()
+        # Keep trajectory CallToolResult ultra-lean (<70 KB); heavy tabs ('privacy', 'money') lazy-hydrate via app-only life_app_dashboard_data
+        eager_tab = "briefing" if init_tab in ("search", "privacy", "money") else init_tab
+        snap = build_dashboard_snapshot(conn, data_dir, tab=eager_tab)
         snap["initial_tab"] = init_tab
+        if init_subtab:
+            snap["initial_subtab"] = init_subtab
         k = snap["kpis"]
         summary_text = (
-            f"Life OS opened ({snap['host']}, as of {snap['as_of_local']}): "
+            f"Life OS v{SERVER_VERSION} opened ({snap['host']}, tab={init_tab}, as of {snap['as_of_local']}): "
             f"{k['open_actions']} open actions ({k['p0_critical']} P0 critical, {k['overdue']} overdue, {k['due_72h']} due <=72h), "
-            f"{k['new_signals']} untriaged signals, {k['total_indexed']} total indexed items "
-            f"(Gmail {k['source_counts'].get('gmail', 0)}, Fastmail {k['source_counts'].get('fastmail', 0)}, "
-            f"Drive {k['source_counts'].get('gdrive', 0)}, Texts {k['source_counts'].get('beeper', 0)}, "
-            f"Keep {k['source_counts'].get('keep', 0)}), {k['vault_count']} Life Vault cards."
+            f"{k['new_signals']} untriaged signals, {k['total_indexed']} total indexed items, "
+            f"Privacy Command Center ({k['open_ccpa']} open CCPA, {k['priv_brokers_cleared']}/{k['priv_total_brokers']} brokers cleared, "
+            f"{k['priv_in_1p']} 1P logins, {k['priv_rotate_p0']} P0 / {k['priv_rotate_p1']} P1 rotations, {k['debt_cases']} debt cases), "
+            f"{k['vault_count']} Life Vault cards."
         )
         return {"content": [{"type": "text", "text": summary_text}], "structuredContent": snap}
 
@@ -2011,6 +2388,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             "sync_state": snap["sync_state"],
             "privacy_open_ccpa": snap["siblings"]["privacy"]["open_ccpa"],
             "debt_cases_count": len(snap["siblings"]["privacy"]["debt_cases"]),
+            "privacy_summary": snap["siblings"]["privacy"],
             "standing_intents": [i["title"] for i in snap["siblings"]["cortex"]["standing_intents"]],
             "finance": {
                 "configured": (snap.get("finance") or {}).get("config", {}).get("configured", False),
@@ -2104,8 +2482,73 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
         conn.commit()
         return _text_result({"ok": True, "deleted_slug": slug})
 
+    if name == "life_drive_preview":
+        res_dp = _preview_drive_doc(
+            conn,
+            doc_id=int(args.get("id") or 0),
+            external_id=str(args.get("external_id") or "").strip(),
+            fetch_live=bool(args.get("fetch_live")),
+        )
+        return {"content": [{"type": "text", "text": json.dumps(res_dp, indent=2, default=str)}], "structuredContent": res_dp}
+
+    if name == "life_chat_history":
+        slug = (args.get("slug") or "").strip()
+        if not slug:
+            raise ValueError("slug is required")
+        lim = max(1, min(int(args.get("limit") or 12), 40))
+        rows = [
+            _format_run_row(r, full=True)
+            for r in conn.execute(
+                """
+                SELECT run_id, action_slug, action_title, playbook, execution_mode, host,
+                       status, pid, conversation_id, prompt, current_step, steps_json,
+                       result_md, handoff_md, error, duration_ms, tokens_total,
+                       started_at, updated_at, finished_at
+                FROM agent_runs
+                WHERE action_slug = ?
+                ORDER BY started_at ASC
+                LIMIT ?
+                """,
+                (slug, lim),
+            ).fetchall()
+        ]
+        # Extract concise user turn text when prompt came from interactive chat/follow-up
+        turns = []
+        for r in rows:
+            pr = str(r.get("prompt") or "")
+            user_msg = ""
+            for marker in ("### your Message\n", "### your Explicit Instruction\n", "Mischa says:\n", "your Follow-Up Instruction / Input:\n"):
+                if marker in pr:
+                    tail = pr.split(marker, 1)[1]
+                    user_msg = tail.split("\n### ", 1)[0].split("\nRules:", 1)[0].split("\nReply concisely", 1)[0].strip()
+                    break
+            r["user_message"] = user_msg[:1200]
+            r.pop("prompt", None)
+            turns.append(r)
+        out_ch = {"ok": True, "slug": slug, "turns": turns}
+        return {"content": [{"type": "text", "text": json.dumps(out_ch, indent=2, default=str)}], "structuredContent": out_ch}
+
+    if name == "life_open_conversation":
+        slug = (args.get("slug") or "").strip()
+        if not slug:
+            raise ValueError("slug is required")
+        pb = (args.get("playbook") or "chat").strip()
+        inst = (args.get("instruction") or "").strip()
+        title, prompt = lar.build_agent_prompt(conn, data_dir, slug, playbook=pb, instruction=inst, is_followup=False)
+        conv_title = f"Life OS: {title}" if not title.startswith("Life OS:") else title
+        cs_res = _try_create_antigravity_conversation(conv_title, prompt, tags=["life-os"])
+        out_oc = {
+            "ok": True,
+            "mode": "sidebar_conversation" if cs_res.get("ok") else "inline_fallback",
+            "conversation_id": cs_res.get("conversation_id") or "",
+            "title": conv_title,
+            "prompt": prompt,
+            "reason": cs_res.get("reason") or "",
+        }
+        return {"content": [{"type": "text", "text": json.dumps(out_oc, indent=2, default=str)}], "structuredContent": out_oc}
+
     if name == "life_search":
-        res = search_all(conn, args.get("query", ""), args.get("source", ""), int(args.get("limit") or 40))
+        res = search_all(conn, args.get("query", ""), args.get("source", ""), int(args.get("limit") or 40), data_dir=data_dir)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}], "structuredContent": res}
 
     if name == "life_correspondence_triage":
@@ -2563,6 +3006,8 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             conn.execute(f"UPDATE fin_recurring SET is_muted = ?, updated_at = ? WHERE stream_id IN ({qmarks})", [muted, utc_now_iso()] + sids)
             conn.commit()
             res_m = {"ok": True, "stream_ids": sids, "is_muted": bool(muted)}
+        elif act == "recategorize":
+            res_m = lf.recategorize_auto_transactions(conn)
         elif act == "import_csv":
             res_m = lf.import_csv_transactions(
                 conn,
@@ -2643,12 +3088,22 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
 
     if name == "life_sync_local":
         extra = ["--delta", "--json", "--data-dir", str(data_dir)]
-        if not args.get("include_google_cli"):
+        src_subset = str(args.get("sources") or "").strip()
+        if src_subset:
+            extra.extend(["--sources", src_subset])
+        elif not args.get("include_google_cli"):
             extra.append("--local-only")
         return _text_result(_run_helper_script("life_ingest.py", extra, timeout=75))
 
     if name == "life_sync_peers":
         return _text_result(_run_helper_script("life_sync.py", ["--data-dir", str(data_dir), "--timeout", "18", "--json"], timeout=45))
+
+    if name in pm.PRIVACY_TOOL_NAMES:
+        pconn = pm.init_db(data_dir)
+        try:
+            return pm.handle_tool(name, args, pconn)
+        finally:
+            pconn.close()
 
     raise ValueError(f"Unknown tool: {name}")
 
@@ -2712,7 +3167,10 @@ def serve_stdio(data_dir: Path) -> None:
                     sep = sys.stdin.buffer.readline()
                     if sep in (b"\r\n", b"\n", b""):
                         break
-                msg = json.loads(sys.stdin.buffer.read(length).decode("utf-8"))
+                body = pm._read_exact(sys.stdin.buffer, length)
+                if len(body) < length:
+                    break
+                msg = json.loads(body.decode("utf-8"))
             else:
                 msg = json.loads(raw.decode("utf-8"))
             method = msg.get("method")
@@ -2731,8 +3189,9 @@ def serve_stdio(data_dir: Path) -> None:
                         },
                         "serverInfo": {"name": "life-os-hub", "version": SERVER_VERSION},
                         "instructions": (
-                            "your Cross-Platform Life OS SQLite FTS5 ledger & Interactive Sidebar Dashboard: "
+                            "your Cross-Platform Life OS SQLite FTS5 ledger, Money Manager & Sovereign Privacy Command Center: "
                             "real-life action items, deadlines, Life Vault cases/IDs/policies, Money Manager & Portfolio, "
+                            "7-pillar Privacy Command Center (155+ broker umbrellas, CCPA/DROP, 1Password & Passkey hygiene, account deletions, OSINT diff, spam & debt defense), "
                             "unified Gmail/Fastmail/Drive/Beeper SMS/Keep/Calendar index, incremental delta auto-sync, and Mac <-> Windows CRDT sync."
                         ),
                     }
@@ -2749,8 +3208,8 @@ def serve_stdio(data_dir: Path) -> None:
                         "resources": [
                             {
                                 "uri": APP_URI,
-                                "name": "Life OS — Real-Life Command Center",
-                                "description": "Interactive Life OS Command Center for action items, deadlines, Money Manager, Inbox Zero & Triage, Drive docs, Life Vault, and universal search",
+                                "name": "Life OS — Real-Life, Money & Privacy Command Center",
+                                "description": "Interactive Life OS Command Center for action items, deadlines, Money Manager, 7-pillar Privacy Command Center, Inbox Zero & Triage, Drive docs, Life Vault, and universal search",
                                 "mimeType": "text/html;profile=mcp-app",
                                 "_meta": {"ui": {"prefersBorder": False}},
                             }

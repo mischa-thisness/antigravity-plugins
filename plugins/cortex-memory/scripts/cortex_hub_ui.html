@@ -1,0 +1,2234 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cortex 2.0 — Sovereign Memory, Knowledge Graph &amp; Vault Hub</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b0f17);
+    --surface: var(--color-background-secondary, #121826);
+    --surface2: var(--color-background-tertiary, #1a2234);
+    --surface3: #232d44;
+    --fg: var(--color-text-primary, #f1f5f9);
+    --muted: var(--color-text-secondary, #94a3b8);
+    --dim: #64748b;
+    --border: var(--color-border-primary, rgba(148,163,184,0.20));
+    --border-strong: rgba(148,163,184,0.36);
+    --accent: #6366f1;
+    --accent-soft: rgba(99,102,241,0.18);
+    --accent-fg: #a5b4fc;
+    --ok: #10b981;
+    --ok-soft: rgba(16,185,129,0.16);
+    --ok-fg: #34d399;
+    --warn: #f59e0b;
+    --warn-soft: rgba(245,158,11,0.16);
+    --warn-fg: #fbbf24;
+    --cyan: #06b6d4;
+    --cyan-soft: rgba(6,182,212,0.16);
+    --cyan-fg: #67e8f9;
+    --rose: #f43f5e;
+    --rose-soft: rgba(244,63,94,0.16);
+    --rose-fg: #fda4af;
+    --violet: #a855f7;
+    --violet-soft: rgba(168,85,247,0.16);
+    --violet-fg: #d8b4fe;
+    --canvas-bg: #080c14;
+    --shadow: 0 14px 36px rgba(0,0,0,0.45);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  }
+  :root[data-theme="light"] {
+    --bg: var(--color-background-primary, #f8fafc);
+    --surface: var(--color-background-secondary, #ffffff);
+    --surface2: var(--color-background-tertiary, #f1f5f9);
+    --surface3: #e2e8f0;
+    --fg: var(--color-text-primary, #0f172a);
+    --muted: var(--color-text-secondary, #475569);
+    --dim: #64748b;
+    --border: var(--color-border-primary, rgba(15,23,42,0.14));
+    --border-strong: rgba(15,23,42,0.28);
+    --accent: #4f46e5;
+    --accent-soft: rgba(79,70,229,0.12);
+    --accent-fg: #3730a3;
+    --ok: #059669;
+    --ok-soft: rgba(5,150,105,0.12);
+    --ok-fg: #047857;
+    --warn: #d97706;
+    --warn-soft: rgba(217,119,6,0.14);
+    --warn-fg: #92400e;
+    --cyan: #0891b2;
+    --cyan-soft: rgba(8,145,178,0.12);
+    --cyan-fg: #0e7490;
+    --rose: #e11d48;
+    --rose-soft: rgba(225,29,72,0.12);
+    --rose-fg: #9f1239;
+    --violet: #7c3aed;
+    --violet-soft: rgba(124,58,237,0.12);
+    --violet-fg: #5b21b6;
+    --canvas-bg: #f1f5f9;
+    --shadow: 0 12px 30px rgba(15,23,42,0.14);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.48;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px 8px; border-bottom: 1px solid var(--border); flex-wrap: wrap;
+    background: var(--surface); flex-shrink: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .brand-title { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 7px; }
+  .dot-live { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; background: var(--surface2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .chip-accent { background: var(--accent-soft); color: var(--accent-fg); border-color: transparent; }
+  .chip-ok { background: var(--ok-soft); color: var(--ok-fg); border-color: transparent; }
+  .chip-warn { background: var(--warn-soft); color: var(--warn-fg); border-color: transparent; }
+  .chip-cyan { background: var(--cyan-soft); color: var(--cyan-fg); border-color: transparent; }
+  .chip-rose { background: var(--rose-soft); color: var(--rose-fg); border-color: transparent; }
+  .chip-violet { background: var(--violet-soft); color: var(--violet-fg); border-color: transparent; }
+
+  .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  button {
+    font-family: inherit; font-size: 12px; font-weight: 600; border-radius: 7px; cursor: pointer;
+    padding: 5px 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--fg);
+    display: inline-flex; align-items: center; gap: 5px; transition: border-color 0.12s, background 0.12s;
+    white-space: nowrap;
+  }
+  button:hover { border-color: var(--border-strong); background: var(--surface3); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover { filter: brightness(1.08); background: var(--accent); }
+  .btn-dream { background: linear-gradient(135deg, #6366f1, #8b5cf6); border-color: transparent; color: #fff; }
+  .btn-dream:hover { filter: brightness(1.08); background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+  .btn-sm { padding: 3px 8px; font-size: 11px; border-radius: 6px; }
+  .btn-danger { color: var(--rose-fg); border-color: rgba(244,63,94,0.35); }
+  .kbd {
+    font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted);
+  }
+
+  .nav {
+    display: flex; gap: 4px; padding: 7px 14px; border-bottom: 1px solid var(--border);
+    background: var(--bg); overflow-x: auto; flex-shrink: 0;
+  }
+  .tab {
+    padding: 5px 10px; border-radius: 7px; border: 1px solid transparent; background: transparent;
+    color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .tab:hover { background: var(--surface2); color: var(--fg); }
+  .tab.active { background: var(--accent); color: #fff; }
+  .tab .cnt { font-size: 10.5px; padding: 0 6px; border-radius: 999px; background: rgba(148,163,184,0.18); color: inherit; font-weight: 700; }
+  .tab.active .cnt { background: rgba(255,255,255,0.22); }
+
+  .main { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .pane { display: none; flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
+  .pane.active { display: flex; flex-direction: column; }
+  .pane.nopad { padding: 0; overflow: hidden; }
+
+  input, textarea, select {
+    background: var(--surface2); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 9px; font-family: inherit; font-size: 12px; outline: none;
+  }
+  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+  textarea { resize: vertical; line-height: 1.5; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; margin-bottom: 12px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; cursor: pointer; transition: border-color 0.12s; }
+  .kpi:hover { border-color: var(--accent); }
+  .kpi-label { font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin-top: 2px; }
+  .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .ov-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+  .sec-title { font-size: 12.5px; font-weight: 700; margin: 0 0 9px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .bar-row { margin-bottom: 8px; }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 3px; }
+  .bar-track { height: 7px; border-radius: 999px; background: var(--surface2); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--ok); transition: width 0.25s; }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-fill.danger { background: var(--rose); }
+  .hub-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .hub-chip {
+    padding: 4px 9px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--border);
+    font-size: 11.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .hub-chip:hover { border-color: var(--accent); color: var(--accent-fg); }
+
+  .split { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+  .split-left {
+    width: 39%; min-width: 260px; max-width: 480px; border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0; background: var(--bg);
+  }
+  .split-right {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0;
+    overflow: auto; padding: 14px 16px; background: var(--surface);
+  }
+  .toolbar {
+    padding: 9px 10px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap;
+    gap: 6px; align-items: center; background: var(--surface); flex-shrink: 0;
+  }
+  .toolbar input[type="search"], .toolbar input[type="text"] { flex: 1; min-width: 140px; }
+  .list-scroll { flex: 1; overflow-y: auto; padding: 8px; }
+  .list-meta { padding: 6px 10px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 6px; background: var(--bg); }
+  .item-row {
+    padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+    margin-bottom: 6px; cursor: pointer; transition: border-color 0.12s, background 0.12s;
+  }
+  .item-row:hover { border-color: var(--border-strong); }
+  .item-row.selected { border-color: var(--accent); background: var(--accent-soft); }
+  .item-title { font-weight: 700; font-size: 12.5px; line-height: 1.3; margin-bottom: 4px; display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+  .item-prev { font-size: 11.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .item-foot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 6px; font-size: 10.5px; color: var(--muted); }
+  .imp-dots { letter-spacing: 1px; color: var(--warn-fg); font-size: 10px; }
+
+  .md-body { font-size: 13px; line-height: 1.62; color: var(--fg); word-wrap: break-word; }
+  .md-body h1 { font-size: 18px; margin: 4px 0 10px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .md-body h2 { font-size: 15px; margin: 16px 0 8px; color: var(--accent-fg); }
+  .md-body h3 { font-size: 13.5px; margin: 12px 0 6px; }
+  .md-body p { margin: 0 0 9px; }
+  .md-body ul, .md-body ol { margin: 4px 0 10px; padding-left: 20px; }
+  .md-body li { margin-bottom: 3px; }
+  .md-body code { font-family: var(--mono); font-size: 11.5px; background: var(--surface2); padding: 1px 5px; border-radius: 4px; }
+  .md-body pre { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow-x: auto; margin: 8px 0; }
+  .md-body pre code { background: transparent; padding: 0; font-size: 11.5px; }
+  .md-body blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--accent); background: var(--surface2); border-radius: 0 6px 6px 0; color: var(--muted); }
+  .md-body table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12px; }
+  .md-body th, .md-body td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+  .md-body th { background: var(--surface2); font-weight: 700; }
+  .md-body mark { background: var(--warn-soft); color: var(--fg); padding: 0 2px; border-radius: 3px; }
+  .md-link { color: var(--accent-fg); text-decoration: underline; cursor: pointer; }
+
+  .graph-shell { display: flex; flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  .graph-stage { flex: 1; min-width: 0; position: relative; background: var(--canvas-bg); display: flex; flex-direction: column; }
+  .graph-bar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 7px 10px;
+    background: var(--surface); border-bottom: 1px solid var(--border); z-index: 4;
+  }
+  .graph-wrap { flex: 1; position: relative; min-height: 360px; overflow: hidden; }
+  #graphCanvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  #graphCanvas:active { cursor: grabbing; }
+  .graph-hud {
+    position: absolute; left: 10px; bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
+    background: rgba(15,23,42,0.78); color: #e2e8f0; backdrop-filter: blur(6px);
+    padding: 5px 9px; border-radius: 8px; font-size: 11px; border: 1px solid rgba(148,163,184,0.22); pointer-events: none;
+  }
+  :root[data-theme="light"] .graph-hud { background: rgba(255,255,255,0.88); color: #0f172a; }
+  .graph-legend {
+    position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 3px;
+    background: rgba(15,23,42,0.72); color: #e2e8f0; backdrop-filter: blur(6px);
+    padding: 6px 9px; border-radius: 8px; font-size: 10.5px; border: 1px solid rgba(148,163,184,0.2); pointer-events: none;
+  }
+  :root[data-theme="light"] .graph-legend { background: rgba(255,255,255,0.88); color: #0f172a; }
+  .leg-row { display: flex; align-items: center; gap: 6px; }
+  .leg-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .graph-inspector {
+    width: 340px; max-width: 44%; border-left: 1px solid var(--border); background: var(--surface);
+    overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .graph-inspector.collapsed { display: none; }
+  .edge-pill {
+    padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface2);
+    margin-bottom: 5px; font-size: 11.5px; display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  }
+  .edge-pill .clickable { cursor: pointer; font-weight: 700; color: var(--accent-fg); }
+  .edge-pill .clickable:hover { text-decoration: underline; }
+
+  .backdrop {
+    position: fixed; inset: 0; background: rgba(2,6,23,0.68); backdrop-filter: blur(3px);
+    display: none; align-items: flex-start; justify-content: center; padding-top: 8vh; z-index: 50;
+  }
+  .backdrop.open { display: flex; }
+  .modal {
+    width: min(620px, 92vw); max-height: 78vh; overflow: hidden; display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow);
+  }
+  .modal-hdr { padding: 10px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .modal-body { padding: 12px 14px; overflow-y: auto; }
+  .omni-group { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 8px 0 4px; }
+  .omni-item { padding: 7px 9px; border-radius: 7px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .omni-item:hover { background: var(--accent-soft); }
+
+  .toast-bar {
+    position: fixed; right: 14px; bottom: 14px; z-index: 60;
+    background: var(--surface); border: 1px solid var(--accent); color: var(--fg);
+    padding: 8px 12px; border-radius: 8px; box-shadow: var(--shadow); font-size: 12px; font-weight: 600;
+    display: none;
+  }
+  .toast-bar.show { display: block; }
+  .empty { color: var(--muted); padding: 20px; text-align: center; font-size: 12.5px; }
+  .mono { font-family: var(--mono); }
+  .row-flex { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .check-lbl { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; user-select: none; }
+
+  @media (max-width: 720px) {
+    .split { flex-direction: column; }
+    .split-left { width: 100%; max-width: none; height: 44%; border-right: none; border-bottom: 1px solid var(--border); }
+    .split-right { height: 56%; }
+    .graph-shell { flex-direction: column; }
+    .graph-inspector { width: 100%; max-width: none; height: 42%; border-left: none; border-top: 1px solid var(--border); }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand">
+    <div class="brand-title"><span class="dot-live"></span> Cortex 2.0 Hub</div>
+    <span id="hostChip" class="chip chip-accent">loading...</span>
+    <span id="vaultChip" class="chip" title="Obsidian Git Markdown Vault">Obsidian Vault</span>
+  </div>
+  <div class="actions">
+    <button data-action="open-omnibox" title="Unified Search (Ctrl+K or /)">Search All <span class="kbd">Ctrl+K</span></button>
+    <button class="btn-dream" id="dreamBtn" data-action="run-dream" title="Index transcripts, refresh vectors, clean graph &amp; commit Obsidian Markdown Vault">Dream &amp; Vault</button>
+    <button id="syncBtn" data-action="sync-peers">Sync Peers</button>
+    <button data-action="refresh-all" title="Reload live database stats">Refresh</button>
+  </div>
+</div>
+
+<div class="nav" id="navTabs">
+  <button class="tab active" data-action="switch-tab" data-tab="overview">Overview</button>
+  <button class="tab" data-action="switch-tab" data-tab="graph">Graph Network <span class="cnt" id="cnt-graph">0</span></button>
+  <button class="tab" data-action="switch-tab" data-tab="memories">Semantic Vault <span class="cnt" id="cnt-mem">0</span></button>
+  <button class="tab" data-action="switch-tab" data-tab="reports">Reports <span class="cnt" id="cnt-rep">0</span></button>
+  <button class="tab" data-action="switch-tab" data-tab="transcripts">Chats FTS5 <span class="cnt" id="cnt-tx">0</span></button>
+  <button class="tab" data-action="switch-tab" data-tab="intents">Dots &amp; Routines <span class="cnt" id="cnt-dot">0</span></button>
+  <button class="tab" data-action="switch-tab" data-tab="docs">Profile &amp; Dreams</button>
+</div>
+
+<div class="main">
+  <!-- 1. OVERVIEW -->
+  <div id="pane-overview" class="pane active">
+    <div class="kpi-grid" id="kpiGrid"></div>
+    <div class="ov-grid">
+      <div class="card">
+        <div class="sec-title"><span>SessionStart Context Budget</span><span class="chip chip-ok">Active Recall ON</span></div>
+        <div id="budgetBars"></div>
+        <div style="font-size:11px;color:var(--muted);margin-top:8px;">
+          Tier-0 Core Guardrails are always injected separately so recent episodes never evict permanent mandates. Every user prompt also runs &lt;25ms hybrid Active Recall via <code>PreInvocation</code>.
+        </div>
+      </div>
+      <div class="card">
+        <div class="sec-title"><span>Top Knowledge Graph Hubs</span><button class="btn-sm" data-action="switch-tab" data-tab="graph">Open Graph</button></div>
+        <div class="hub-chips" id="topHubsChips"></div>
+      </div>
+      <div class="card">
+        <div class="sec-title"><span>Obsidian Git Vault &amp; Dreaming</span><span id="dreamCommitChip" class="chip">Ready</span></div>
+        <div id="vaultStatusBody" style="font-size:12px;"></div>
+      </div>
+      <div class="card">
+        <div class="sec-title"><span>Memory Distribution &amp; Peer Sync</span><span id="syncStatusChip" class="chip">—</span></div>
+        <div id="distBody" style="font-size:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. INTERACTIVE KNOWLEDGE GRAPH NETWORK -->
+  <div id="pane-graph" class="pane nopad">
+    <div class="graph-shell">
+      <div class="graph-stage">
+        <div class="graph-bar">
+          <input id="gFocusInput" type="search" placeholder="Focus / jump to entity (e.g. mac-host, PhysProof)..." style="width:200px;flex:1;min-width:130px;" />
+          <select id="gLayout" title="Graph Layout Mode">
+            <option value="force">Force-Directed</option>
+            <option value="radial">Radial Hubs</option>
+            <option value="cluster">Type Clusters</option>
+          </select>
+          <select id="gTypeFilter" title="Filter by Entity Type"><option value="">All Types</option></select>
+          <select id="gPredFilter" title="Filter by Predicate"><option value="">All Predicates</option></select>
+          <label class="check-lbl" title="Hide report leaf nodes for cleaner architecture view"><input type="checkbox" id="gCollapseRep" checked /> Collapse Reports</label>
+          <label class="check-lbl" title="Include bi-temporal invalidated historical edges"><input type="checkbox" id="gHistorical" /> Historical</label>
+          <button class="btn-sm" data-action="fit-graph" title="Fit graph to view">Fit</button>
+          <button class="btn-sm btn-primary" data-action="open-modal" data-modal="linkModal">+ Link</button>
+        </div>
+        <div class="graph-wrap" id="graphWrap">
+          <canvas id="graphCanvas"></canvas>
+          <div class="graph-hud" id="graphHud">Loading graph...</div>
+          <div class="graph-legend" id="graphLegend"></div>
+        </div>
+      </div>
+      <div class="graph-inspector" id="graphInspector">
+        <div class="empty">Click any node in the Knowledge Graph to inspect its summary, typed edges, related memories, and linked reports.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. SEMANTIC VAULT -->
+  <div id="pane-memories" class="pane nopad">
+    <div class="split">
+      <div class="split-left">
+        <div class="toolbar">
+          <input id="memQ" type="search" placeholder="Hybrid search ALL memories (BM25 + Semantic + KG)..." />
+          <select id="memCat">
+            <option value="">All Cats</option>
+            <option value="decision">decision</option>
+            <option value="preference">preference</option>
+            <option value="fact">fact</option>
+            <option value="lesson">lesson</option>
+            <option value="episode">episode</option>
+            <option value="architecture">architecture</option>
+          </select>
+          <select id="memTier">
+            <option value="">All Tiers</option>
+            <option value="core">core (Tier-0)</option>
+            <option value="project">project</option>
+            <option value="working">working</option>
+            <option value="episodic">episodic</option>
+          </select>
+          <label class="check-lbl"><input type="checkbox" id="memPinned" /> Pinned</label>
+          <label class="check-lbl"><input type="checkbox" id="memSup" /> Historical</label>
+          <button class="btn-sm btn-primary" data-action="open-modal" data-modal="newMemModal">+ Memory</button>
+        </div>
+        <div class="list-meta">
+          <span id="memMetaText">Loading...</span>
+          <div class="row-flex">
+            <button class="btn-sm" id="memPrevBtn" data-action="page-memories" data-dir="-1">Prev</button>
+            <button class="btn-sm" id="memNextBtn" data-action="page-memories" data-dir="1">Next</button>
+          </div>
+        </div>
+        <div class="list-scroll" id="memList"></div>
+      </div>
+      <div class="split-right" id="memDetail">
+        <div class="empty">Select a memory on the left to read formatted Markdown, inspect lineage, edit inline, or attach directly to your next chat.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. REPORTS & AUDITS -->
+  <div id="pane-reports" class="pane nopad">
+    <div class="split">
+      <div class="split-left">
+        <div class="toolbar">
+          <input id="repQ" type="search" placeholder="FTS5 search reports, headings, tags..." />
+          <select id="repHost"><option value="">All Hosts</option></select>
+          <select id="repType"><option value="">All Types</option></select>
+          <button class="btn-sm" id="scanBtn" data-action="scan-artifacts" data-sync="0">Scan Brain</button>
+          <button class="btn-sm" id="mirrorSyncBtn" data-action="scan-artifacts" data-sync="1" title="Bidirectionally mirror reports across mac-host &amp; win-host">Sync Mirrors</button>
+        </div>
+        <div class="list-meta">
+          <span id="repMetaText">Loading...</span>
+          <div class="row-flex">
+            <button class="btn-sm" id="repPrevBtn" data-action="page-reports" data-dir="-1">Prev</button>
+            <button class="btn-sm" id="repNextBtn" data-action="page-reports" data-dir="1">Next</button>
+          </div>
+        </div>
+        <div class="list-scroll" id="repList"></div>
+      </div>
+      <div class="split-right" id="repDetail">
+        <div class="empty">Select a Markdown report on the left to read it live here or open it natively in Antigravity's side pane.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. TRANSCRIPTS FTS5 -->
+  <div id="pane-transcripts" class="pane nopad">
+    <div class="toolbar">
+      <input id="txQ" type="search" placeholder="FTS5 search across ALL past Antigravity conversations..." />
+      <button class="btn-sm" id="txReindexBtn" data-action="reindex-transcripts">Re-Index Local Brain</button>
+      <span id="txMetaText" style="font-size:11.5px;color:var(--muted);"></span>
+      <button class="btn-sm" id="txPrevBtn" data-action="page-transcripts" data-dir="-1">Prev</button>
+      <button class="btn-sm" id="txNextBtn" data-action="page-transcripts" data-dir="1">Next</button>
+    </div>
+    <div class="list-scroll" id="txList" style="padding:12px 14px;"></div>
+  </div>
+
+  <!-- 6. DOTS & ROUTINES -->
+  <div id="pane-intents" class="pane">
+    <div class="ov-grid">
+      <div>
+        <div class="sec-title">
+          <span>Standing Intents ("Dots")</span>
+          <button class="btn-sm btn-primary" data-action="open-modal" data-modal="newIntentModal">+ New Dot</button>
+        </div>
+        <div id="intentsList"></div>
+      </div>
+      <div>
+        <div class="sec-title"><span>Agency Engine Routines</span><span class="chip">Synced in cortex.db</span></div>
+        <div id="routinesList"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 7. PROFILE & DREAM LOG -->
+  <div id="pane-docs" class="pane">
+    <div class="ov-grid">
+      <div class="card">
+        <div class="sec-title">
+          <select id="docSelect" style="width:auto;">
+            <option value="SOUL.md">SOUL.md (Agent Identity)</option>
+            <option value="USER.md">USER.md (Principal Profile)</option>
+            <option value="HEARTBEAT.md">HEARTBEAT.md (Proactive Checklist)</option>
+          </select>
+          <div class="row-flex">
+            <span id="docBudgetChip" class="chip">0 chars</span>
+            <button class="btn-sm" id="docPrevToggle" data-action="toggle-doc-preview">Preview</button>
+            <button class="btn-sm btn-primary" data-action="save-doc">Save Markdown</button>
+          </div>
+        </div>
+        <textarea id="docEditor" style="width:100%;min-height:340px;font-family:var(--mono);font-size:12px;"></textarea>
+        <div id="docPreview" class="md-body" style="display:none;min-height:340px;padding:8px;"></div>
+      </div>
+      <div class="card">
+        <div class="sec-title">
+          <span>Dreaming Consolidation Runs</span>
+          <button class="btn-sm btn-dream" data-action="run-dream">Run Dream Now</button>
+        </div>
+        <div id="dreamRunsList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODALS -->
+<div class="backdrop" id="omniBackdrop" data-backdrop="1">
+  <div class="modal">
+    <div class="modal-hdr">
+      <input id="omniInput" type="search" placeholder="Search Memories, Entities, Reports, Chats, Dots, Routines..." style="flex:1;border:none;background:transparent;font-size:13.5px;padding:4px;" />
+      <span class="kbd">Esc</span>
+    </div>
+    <div class="modal-body" id="omniResults" style="min-height:180px;">
+      <div class="empty">Type to search across your entire Cortex database...</div>
+    </div>
+  </div>
+</div>
+
+<div class="backdrop" id="newMemModal" data-backdrop="1">
+  <div class="modal">
+    <div class="modal-hdr"><strong>+ Commit Durable Memory</strong><button class="btn-sm" data-action="close-modals">Close</button></div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:8px;">
+      <input id="nmTitle" placeholder="Concise descriptive title..." />
+      <div class="row-flex">
+        <select id="nmCat" style="flex:1;">
+          <option value="decision">Architectural Decision</option>
+          <option value="preference">Preference / Mandate</option>
+          <option value="fact">Domain / System Fact</option>
+          <option value="lesson">Procedural Lesson</option>
+          <option value="episode">Operational Episode</option>
+        </select>
+        <select id="nmTier" style="flex:1;">
+          <option value="project">Tier: project</option>
+          <option value="core">Tier: core (Always in Boot!)</option>
+          <option value="working">Tier: working</option>
+          <option value="episodic">Tier: episodic</option>
+        </select>
+        <select id="nmImp" style="width:90px;">
+          <option value="5">Imp 5</option>
+          <option value="4" selected>Imp 4</option>
+          <option value="3">Imp 3</option>
+          <option value="2">Imp 2</option>
+        </select>
+        <label class="check-lbl"><input type="checkbox" id="nmPin" /> Pin</label>
+      </div>
+      <textarea id="nmContent" rows="6" placeholder="Detailed Markdown content..."></textarea>
+      <div class="row-flex">
+        <input id="nmTags" style="flex:1;" placeholder="Comma-separated tags (e.g. obsidian, cortex, windows)" />
+        <input id="nmWs" style="width:180px;" placeholder="Workspace hint (optional)" />
+      </div>
+      <div class="row-flex" style="justify-content:flex-end;">
+        <button data-action="close-modals">Cancel</button>
+        <button class="btn-primary" data-action="create-memory">Commit to Vault</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="backdrop" id="linkModal" data-backdrop="1">
+  <div class="modal">
+    <div class="modal-hdr"><strong>+ Link Knowledge Graph Entities</strong><button class="btn-sm" data-action="close-modals">Close</button></div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:8px;">
+      <div class="row-flex">
+        <input id="lkSub" style="flex:1;" placeholder="Subject (e.g. win-host)" />
+        <input id="lkPred" style="flex:1;" placeholder="Predicate (e.g. runs_on, audited_by)" />
+        <input id="lkObj" style="flex:1;" placeholder="Object (e.g. Cortex 2.0)" />
+      </div>
+      <div class="row-flex">
+        <select id="lkSubType" style="flex:1;">
+          <option value="entity">Subj Type: auto</option><option value="hardware">hardware</option><option value="project">project</option>
+          <option value="repository">repository</option><option value="plugin">plugin</option><option value="service">service</option>
+          <option value="software">software</option><option value="infrastructure">infrastructure</option><option value="person">person</option>
+        </select>
+        <select id="lkObjType" style="flex:1;">
+          <option value="entity">Obj Type: auto</option><option value="project">project</option><option value="repository">repository</option>
+          <option value="plugin">plugin</option><option value="service">service</option><option value="software">software</option>
+          <option value="report">report</option><option value="hardware">hardware</option><option value="infrastructure">infrastructure</option>
+        </select>
+      </div>
+      <input id="lkNotes" placeholder="Optional context notes or file path..." />
+      <div class="row-flex" style="justify-content:flex-end;">
+        <button data-action="close-modals">Cancel</button>
+        <button class="btn-primary" data-action="create-link">Create Edge</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="backdrop" id="newIntentModal" data-backdrop="1">
+  <div class="modal">
+    <div class="modal-hdr"><strong>+ New Standing Intent ("Dot")</strong><button class="btn-sm" data-action="close-modals">Close</button></div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:8px;">
+      <input id="niTitle" placeholder="Intent title..." />
+      <div class="row-flex">
+        <input id="niCadence" style="flex:1;" value="continuous" placeholder="Cadence hint (daily, every-session...)" />
+        <select id="niPrio" style="width:110px;">
+          <option value="5">P5 Critical</option><option value="4" selected>P4 High</option><option value="3">P3 Normal</option><option value="2">P2 Low</option>
+        </select>
+      </div>
+      <textarea id="niDir" rows="4" placeholder="Autonomous monitoring directive &amp; escalation gates..."></textarea>
+      <div class="row-flex" style="justify-content:flex-end;">
+        <button data-action="close-modals">Cancel</button>
+        <button class="btn-primary" data-action="create-intent">Save Standing Intent</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast-bar" id="toastBar"></div>
+
+<script>
+/* ---------------- SEP-1865 MCP App Bridge (Zero Inline Event Handlers) ---------------- */
+const VALID_TABS = new Set(["overview", "graph", "memories", "reports", "transcripts", "intents", "docs"]);
+let rpcId = 1;
+const pending = new Map();
+let hostCaps = {};
+let bootData = null;
+let activeTab = "overview";
+
+function rpcSend(method, params) {
+  const id = rpcId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("RPC timeout")); } }, 35000);
+  });
+}
+function rpcNotify(method, params) {
+  window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+}
+async function callTool(name, args) {
+  const res = await rpcSend("tools/call", { name, arguments: args || {} });
+  if (res && res.isError) {
+    const errTxt = (res.content && res.content[0] && res.content[0].text) || "Tool error";
+    throw new Error(errTxt);
+  }
+  if (res && res.structuredContent) return res.structuredContent;
+  if (res && res.content && res.content[0] && res.content[0].text) {
+    try { return JSON.parse(res.content[0].text); } catch (e) { return { text: res.content[0].text }; }
+  }
+  return res || {};
+}
+
+function applyHostContext(ctx) {
+  if (!ctx) return;
+  if (ctx.theme === "light" || ctx.theme === "dark") {
+    document.documentElement.dataset.theme = ctx.theme;
+  }
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      if (v) document.documentElement.style.setProperty(k, v);
+    }
+  }
+  if (graphState.nodes.length) drawGraph();
+}
+
+window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent) return;
+  const msg = ev.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(msg.error); else resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
+    hydrateBoot(msg.params.structuredContent);
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    applyHostContext(msg.params);
+  }
+});
+
+/* ---------------- Utilities & Safe Markdown Renderer ---------------- */
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById("toastBar");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+function copyText(txt, label) {
+  const done = () => toast(label || "Copied to clipboard");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+  } else fallbackCopy(txt, done);
+}
+function fallbackCopy(txt, cb) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select(); document.execCommand("copy");
+    document.body.removeChild(ta); if (cb) cb();
+  } catch (e) {}
+}
+
+function renderMarkdown(md) {
+  const src = String(md || "").replace(/\r\n/g, "\n");
+  const lines = src.split("\n");
+  const out = [];
+  let inCode = false, codeBuf = [], inUl = false, inTable = false, tblRows = [];
+  const flushUl = () => { if (inUl) { out.push("</ul>"); inUl = false; } };
+  const flushTbl = () => {
+    if (!inTable) return;
+    let h = "<table>";
+    tblRows.forEach((row, idx) => {
+      if (idx === 1 && row.every(c => /^:?-{2,}:?$/.test(c.trim()))) return;
+      const tag = idx === 0 ? "th" : "td";
+      h += "<tr>" + row.map(c => `<${tag}>${inlineMd(c.trim())}</${tag}>`).join("") + "</tr>";
+    });
+    h += "</table>";
+    out.push(h);
+    inTable = false; tblRows = [];
+  };
+  const inlineMd = (t) => {
+    // Protect inline `code` spans first so markdown syntax inside code isn't mangled
+    const codeSpans = [];
+    const rawWithTokens = String(t).replace(/`([^`]+)`/g, (_, inner) => {
+      const idx = codeSpans.push(`<code>${esc(inner)}</code>`) - 1;
+      return `\x00CODE${idx}\x00`;
+    });
+    let s = esc(rawWithTokens);
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, lbl, url) =>
+      `<a href="#" class="md-link" data-action="open-url" data-url="${url}">${lbl}</a>`
+    );
+    s = s.replace(/«([^»]+)»/g, "<mark>$1</mark>");
+    s = s.replace(/\x00CODE(\d+)\x00/g, (_, i) => codeSpans[Number(i)] || "");
+    return s;
+  };
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith("```")) {
+      flushUl(); flushTbl();
+      if (!inCode) { inCode = true; codeBuf = []; }
+      else { out.push("<pre><code>" + esc(codeBuf.join("\n")) + "</code></pre>"); inCode = false; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(line); continue; }
+    if (t.startsWith("|") && t.endsWith("|")) {
+      flushUl(); inTable = true;
+      tblRows.push(t.slice(1, -1).split("|"));
+      continue;
+    } else flushTbl();
+    if (!t) { flushUl(); continue; }
+    if (t.startsWith("# ")) { flushUl(); out.push("<h1>" + inlineMd(t.slice(2)) + "</h1>"); continue; }
+    if (t.startsWith("## ")) { flushUl(); out.push("<h2>" + inlineMd(t.slice(3)) + "</h2>"); continue; }
+    if (t.startsWith("### ")) { flushUl(); out.push("<h3>" + inlineMd(t.slice(4)) + "</h3>"); continue; }
+    if (t.startsWith("> ")) { flushUl(); out.push("<blockquote>" + inlineMd(t.slice(2)) + "</blockquote>"); continue; }
+    if (/^[-*•]\s+/.test(t)) {
+      if (!inUl) { out.push("<ul>"); inUl = true; }
+      out.push("<li>" + inlineMd(t.replace(/^[-*•]\s+/, "")) + "</li>");
+      continue;
+    }
+    flushUl();
+    out.push("<p>" + inlineMd(line) + "</p>");
+  }
+  flushUl(); flushTbl();
+  if (inCode) out.push("<pre><code>" + esc(codeBuf.join("\n")) + "</code></pre>");
+  return out.join("");
+}
+
+/* Native Antigravity Host Integrations */
+async function openExternalUrl(url) {
+  if (!/^https?:\/\//i.test(url || "")) return;
+  if (hostCaps.openLinks) {
+    try { await rpcSend("ui/open-link", { url }); return; } catch (e) {}
+  }
+  copyText(url, "Copied URL to clipboard");
+}
+async function attachToChat(label, text) {
+  if (!hostCaps.updateModelContext) {
+    copyText(text, "Copied context (global view has no active chat)");
+    return;
+  }
+  try {
+    await rpcSend("ui/update-model-context", {
+      content: [{ type: "text", text: `[Attached from Cortex Hub: ${label}]\n${text}` }]
+    });
+    toast(`Attached "${label.slice(0, 36)}" to next message`);
+  } catch (e) {
+    copyText(text, "Copied context to clipboard");
+  }
+}
+async function startNewChat(promptText) {
+  if (!hostCaps.message) {
+    copyText(promptText, "Copied prompt (open from side pane to auto-launch chat)");
+    return;
+  }
+  try {
+    await rpcSend("ui/message", {
+      role: "user",
+      content: { type: "text", text: promptText },
+      _meta: { "com.google.antigravity/message": { target: "new" } }
+    });
+    toast("Launched background investigation chat");
+  } catch (e) {
+    toast("Could not launch chat on this surface");
+  }
+}
+async function openFileInPane(fileUri, fallbackPath) {
+  if (!fileUri) { copyText(fallbackPath || "", "Copied path"); return; }
+  try {
+    const res = await rpcSend("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri: fileUri });
+    if (res && res.isError) copyText(fallbackPath || fileUri, "Copied path (side pane unavailable here)");
+    else toast("Opened file in Antigravity side pane");
+  } catch (e) {
+    copyText(fallbackPath || fileUri, "Copied path to clipboard");
+  }
+}
+
+/* ---------------- Tab Switching & Boot Hydration ---------------- */
+const tabLoaded = { graph: false, memories: false, reports: false, transcripts: false };
+function switchTab(name) {
+  if (!VALID_TABS.has(name)) return;
+  activeTab = name;
+  document.querySelectorAll(".pane").forEach(p => p.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  const pane = document.getElementById("pane-" + name);
+  const btn = document.querySelector(`.tab[data-tab="${name}"]`);
+  if (pane) pane.classList.add("active");
+  if (btn) btn.classList.add("active");
+
+  if (name === "graph") {
+    resizeCanvas();
+    if (!tabLoaded.graph) { tabLoaded.graph = true; loadGraph(); }
+    else drawGraph();
+  } else if (name === "memories" && !tabLoaded.memories) {
+    tabLoaded.memories = true; loadMemories(0);
+  } else if (name === "reports" && !tabLoaded.reports) {
+    tabLoaded.reports = true; loadReports(0);
+  } else if (name === "transcripts" && !tabLoaded.transcripts) {
+    tabLoaded.transcripts = true; loadTranscripts(0, false);
+  }
+}
+
+function hydrateBoot(data) {
+  if (!data || !data.stats) return;
+  bootData = data;
+  const s = data.stats;
+  const c = s.counts || {};
+
+  document.getElementById("hostChip").textContent = `${s.host_self || "local"} · v${s.schema_version || 4}`;
+  const vc = document.getElementById("vaultChip");
+  vc.textContent = s.vault_git_ready ? "Obsidian Git Vault ✓" : "Obsidian Vault (Run Dream)";
+  vc.className = s.vault_git_ready ? "chip chip-ok" : "chip chip-warn";
+
+  document.getElementById("cnt-graph").textContent = `${c.entities || 0}/${c.relations_active || 0}`;
+  document.getElementById("cnt-mem").textContent = String(c.memories_active || 0);
+  document.getElementById("cnt-rep").textContent = String(c.artifacts || 0);
+  document.getElementById("cnt-tx").textContent = String(c.transcripts_indexed || 0);
+  document.getElementById("cnt-dot").textContent = `${c.intents_active || 0}+${c.routines || 0}`;
+
+  renderOverview(s, data);
+  renderIntentsAndRoutines(data.intents || [], data.routines || []);
+  renderDocEditor();
+  renderDreamRuns(data.dream_runs || []);
+
+  if (data.initial_focus) {
+    document.getElementById("gFocusInput").value = String(data.initial_focus);
+  }
+  if (data.initial_tab && VALID_TABS.has(data.initial_tab) && data.initial_tab !== activeTab) {
+    switchTab(data.initial_tab);
+  }
+}
+
+function renderOverview(s) {
+  const c = s.counts || {};
+  document.getElementById("kpiGrid").innerHTML = `
+    <div class="kpi" data-action="switch-tab" data-tab="memories"><div class="kpi-label">Active Memories</div><div class="kpi-val">${c.memories_active || 0}</div><div class="kpi-sub">${c.memories_core || 0} core · ${c.memories_pinned || 0} pinned · ${c.memories_superseded || 0} hist</div></div>
+    <div class="kpi" data-action="switch-tab" data-tab="graph"><div class="kpi-label">Knowledge Graph</div><div class="kpi-val">${c.entities || 0}</div><div class="kpi-sub">${c.relations_active || 0} active edges · ${c.relations_historical || 0} hist</div></div>
+    <div class="kpi" data-action="switch-tab" data-tab="reports"><div class="kpi-label">Reports &amp; Audits</div><div class="kpi-val">${c.artifacts || 0}</div><div class="kpi-sub">Cross-peer FTS5 &amp; mirrored</div></div>
+    <div class="kpi" data-action="switch-tab" data-tab="transcripts"><div class="kpi-label">Chats Indexed</div><div class="kpi-val">${c.transcripts_indexed || 0}</div><div class="kpi-sub">Full-history SQLite FTS5</div></div>
+    <div class="kpi" data-action="switch-tab" data-tab="intents"><div class="kpi-label">Active Dots</div><div class="kpi-val">${c.intents_active || 0}</div><div class="kpi-sub">${c.routines || 0} Agency Engine routines</div></div>
+    <div class="kpi" data-action="switch-tab" data-tab="memories"><div class="kpi-label">Semantic Vectors</div><div class="kpi-val">${c.memory_vectors || 0}</div><div class="kpi-sub">Hybrid RRF + PPR (${s.numpy_accel ? "numpy" : "stdlib"})</div></div>
+  `;
+
+  const caps = s.boot_caps || { "SOUL.md": 2200, "USER.md": 5000, "HEARTBEAT.md": 1200 };
+  const dch = s.docs_chars || {};
+  document.getElementById("budgetBars").innerHTML = Object.entries(caps).map(([doc, cap]) => {
+    const val = dch[doc] || 0;
+    const pct = Math.min(100, Math.round((val / cap) * 100));
+    const cls = pct >= 95 ? "danger" : (pct >= 80 ? "warn" : "");
+    return `
+      <div class="bar-row">
+        <div class="bar-lbl"><strong>${esc(doc)}</strong><span>${val.toLocaleString()} / ${cap.toLocaleString()} chars (${pct}%)</span></div>
+        <div class="bar-track"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div>
+      </div>`;
+  }).join("") + `
+    <div class="bar-row" style="margin-top:8px;">
+      <div class="bar-lbl"><strong>Tier-0 Core Guardrails</strong><span>${c.memories_core || 0} guaranteed in SessionStart (zero eviction)</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(((c.memories_core || 0) / 18) * 100))}%"></div></div>
+    </div>`;
+
+  document.getElementById("topHubsChips").innerHTML = (s.top_hubs || []).map(h => `
+    <span class="hub-chip" data-action="jump-entity" data-entity="${esc(h.name)}">
+      ${esc(h.name)} <span class="chip chip-accent" style="padding:0 5px;font-size:10px;">${h.degree}</span>
+    </span>
+  `).join("") || '<span class="empty">No graph hubs yet</span>';
+
+  const ld = s.last_dream;
+  document.getElementById("dreamCommitChip").textContent = ld && ld.vault_commit ? `git:${ld.vault_commit}` : (s.vault_git_ready ? "Git Ready" : "Not Run");
+  document.getElementById("vaultStatusBody").innerHTML = `
+    <div style="margin-bottom:6px;"><strong>Obsidian Vault:</strong> <code class="mono">${esc(s.vault_dir || "~/Documents/Cortex-Vault")}</code>
+      <button class="btn-sm" style="margin-left:6px;" data-action="copy-vault-path">Copy</button>
+    </div>
+    <div style="margin-bottom:6px;color:var(--muted);">Open directly in Obsidian Desktop or sync to Android — YAML frontmatter, Dataview predicates, <code>[[Wikilinks]]</code>, and bidirectional <code>Inbox/</code> capture included.</div>
+    ${ld ? `<div style="padding:7px 9px;background:var(--surface2);border-radius:7px;font-size:11.5px;">
+      <strong>Last Dream:</strong> ${esc(ld.finished_at)} on <code>${esc(ld.host)}</code><br/>
+      <span style="color:var(--muted);">${esc(ld.notes || "")}</span>
+    </div>` : `<div style="color:var(--warn-fg);">Click <strong>Dream &amp; Vault</strong> above to build the Obsidian Git vault and index all local transcripts.</div>`}
+  `;
+
+  const ss = s.sync_state || {};
+  document.getElementById("syncStatusChip").textContent = ss.last_sync_utc ? `Peer: ${ss.peer || "mesh"}` : "Local";
+  const tiers = s.tier_counts || {};
+  const cats = s.category_counts || {};
+  document.getElementById("distBody").innerHTML = `
+    <div style="margin-bottom:8px;"><strong>By Lifecycle Tier:</strong><br/>
+      <div class="row-flex" style="margin-top:4px;">
+        <span class="chip chip-warn">core: ${tiers.core || 0}</span>
+        <span class="chip chip-accent">project: ${tiers.project || 0}</span>
+        <span class="chip chip-cyan">working: ${tiers.working || 0}</span>
+        <span class="chip">episodic: ${tiers.episodic || 0}</span>
+      </div>
+    </div>
+    <div style="margin-bottom:8px;"><strong>By Category:</strong><br/>
+      <div class="row-flex" style="margin-top:4px;">
+        ${Object.entries(cats).map(([k,v]) => `<span class="chip">${esc(k)}: ${v}</span>`).join("")}
+      </div>
+    </div>
+    <div style="font-size:11px;color:var(--muted);">
+      ${ss.last_sync_utc ? `Last CRDT peer sync with <strong>${esc(ss.peer)}</strong>: ${esc(String(ss.last_sync_utc).slice(0,19).replace("T"," "))} UTC` : "Not synced yet in this session."}
+    </div>
+  `;
+}
+
+/* ---------------- 60fps Interactive Canvas Knowledge Graph Engine ---------------- */
+const TYPE_COLORS = {
+  hardware: "#06b6d4", project: "#6366f1", repository: "#10b981", plugin: "#a855f7",
+  service: "#f59e0b", software: "#3b82f6", infrastructure: "#14b8a6", report: "#f43f5e",
+  person: "#ec4899", tool: "#84cc16", system: "#8b5cf6", entity: "#94a3b8", concept: "#94a3b8",
+};
+function nodeColor(t) { return TYPE_COLORS[t] || "#818cf8"; }
+
+const graphState = {
+  nodes: [], edges: [], nodeById: new Map(), adj: new Map(),
+  layout: "force", camX: 0, camY: 0, zoom: 1,
+  hoverId: null, selectedId: null, dragId: null,
+  panning: false, panStartX: 0, panStartY: 0,
+  simAlpha: 0, raf: null, w: 600, h: 420, meta: {}, curDossier: null,
+};
+
+function resizeCanvas() {
+  const wrap = document.getElementById("graphWrap");
+  const canvas = document.getElementById("graphCanvas");
+  if (!wrap || !canvas) return;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width < 10 || rect.height < 10) return;
+  const dpr = window.devicePixelRatio || 1;
+  graphState.w = rect.width;
+  graphState.h = rect.height;
+  canvas.width = Math.floor(rect.width * dpr);
+  canvas.height = Math.floor(rect.height * dpr);
+  drawGraph();
+}
+window.addEventListener("resize", () => { if (activeTab === "graph") resizeCanvas(); });
+if (typeof ResizeObserver !== "undefined") {
+  const ro = new ResizeObserver(() => { if (activeTab === "graph") resizeCanvas(); });
+  ro.observe(document.getElementById("graphWrap"));
+}
+
+async function loadGraph() {
+  const focus = document.getElementById("gFocusInput").value.trim();
+  const etype = document.getElementById("gTypeFilter").value;
+  const pred = document.getElementById("gPredFilter").value;
+  const collapseRep = document.getElementById("gCollapseRep").checked;
+  const hist = document.getElementById("gHistorical").checked;
+  document.getElementById("graphHud").textContent = "Loading Knowledge Graph...";
+
+  let data;
+  try {
+    data = await callTool("cortex_ui_graph", {
+      focus_entity: focus, entity_type: etype, predicate: pred,
+      collapse_reports: collapseRep, include_historical: hist, hops: 2
+    });
+  } catch (e) {
+    document.getElementById("graphHud").textContent = "Failed to load graph";
+    toast("Graph load error");
+    return;
+  }
+  graphState.meta = data;
+
+  const tf = document.getElementById("gTypeFilter"), prevT = tf.value;
+  tf.innerHTML = '<option value="">All Types</option>' + (data.entity_types || []).map(x => `<option value="${esc(x.name)}">${esc(x.name)} (${x.count})</option>`).join("");
+  tf.value = prevT;
+
+  const pf = document.getElementById("gPredFilter"), prevP = pf.value;
+  pf.innerHTML = '<option value="">All Predicates</option>' + (data.predicates || []).map(x => `<option value="${esc(x.name)}">${esc(x.name)} (${x.count})</option>`).join("");
+  pf.value = prevP;
+
+  const nodes = (data.nodes || []).map((n, idx) => {
+    const angle = idx * 2.3999632;
+    const rad = 28 * Math.sqrt(idx + 1);
+    return {
+      ...n,
+      r: Math.max(5.5, Math.min(20, 5 + Math.sqrt(n.degree || 1) * 2.2)),
+      x: Math.cos(angle) * rad, y: Math.sin(angle) * rad,
+      vx: 0, vy: 0, pinned: false
+    };
+  });
+  graphState.nodes = nodes;
+  graphState.edges = data.edges || [];
+  graphState.nodeById = new Map(nodes.map(n => [n.id, n]));
+  graphState.adj = new Map();
+  for (const e of graphState.edges) {
+    if (!graphState.adj.has(e.subject)) graphState.adj.set(e.subject, new Set());
+    if (!graphState.adj.has(e.object)) graphState.adj.set(e.object, new Set());
+    graphState.adj.get(e.subject).add(e.object);
+    graphState.adj.get(e.object).add(e.subject);
+  }
+
+  const usedTypes = Array.from(new Set(nodes.map(n => n.type))).slice(0, 8);
+  document.getElementById("graphLegend").innerHTML = usedTypes.map(t =>
+    `<div class="leg-row"><span class="leg-dot" style="background:${nodeColor(t)}"></span>${esc(t)}</div>`
+  ).join("");
+
+  document.getElementById("graphHud").textContent = nodes.length
+    ? `Showing ${data.shown_nodes || 0}/${data.total_nodes || 0} nodes · ${data.shown_edges || 0}/${data.total_edges || 0} edges · Scroll zoom · Drag node · Click inspect`
+    : (focus ? `No entities matched "${focus}"` : "No graph nodes match current filter.");
+
+  resizeCanvas();
+  setGraphLayout(graphState.layout);
+  if (focus && nodes.length) {
+    const exact = nodes.find(n => n.id.toLowerCase() === focus.toLowerCase()) || nodes[0];
+    if (exact) selectGraphNode(exact.id);
+  }
+}
+
+function stopSimLoop() {
+  if (graphState.raf) { cancelAnimationFrame(graphState.raf); graphState.raf = null; }
+  graphState.simAlpha = 0;
+}
+
+function setGraphLayout(mode) {
+  graphState.layout = mode;
+  document.getElementById("gLayout").value = mode;
+  const nodes = graphState.nodes;
+  if (!nodes.length) { stopSimLoop(); drawGraph(); return; }
+
+  if (mode === "radial") {
+    stopSimLoop();
+    const maxDeg = Math.max(1, ...nodes.map(n => n.degree || 1));
+    const tiers = [[], [], [], []];
+    nodes.forEach(n => {
+      const ratio = (n.degree || 1) / maxDeg;
+      if (ratio >= 0.45) tiers[0].push(n);
+      else if (ratio >= 0.16) tiers[1].push(n);
+      else if (ratio >= 0.06) tiers[2].push(n);
+      else tiers[3].push(n);
+    });
+    const radii = [0, 145, 290, 440];
+    tiers.forEach((grp, ti) => {
+      const r = ti === 0 && grp.length <= 1 ? 0 : (ti === 0 ? 68 : radii[ti]);
+      grp.forEach((n, i) => {
+        const a = (i / Math.max(1, grp.length)) * Math.PI * 2;
+        n.x = Math.cos(a) * r; n.y = Math.sin(a) * r; n.vx = 0; n.vy = 0;
+      });
+    });
+    fitGraph();
+    return;
+  }
+
+  if (mode === "cluster") {
+    stopSimLoop();
+    const byType = new Map();
+    nodes.forEach(n => {
+      if (!byType.has(n.type)) byType.set(n.type, []);
+      byType.get(n.type).push(n);
+    });
+    const types = Array.from(byType.keys());
+    const cols = Math.max(2, Math.ceil(Math.sqrt(types.length)));
+    types.forEach((t, ti) => {
+      const cx = ((ti % cols) - (cols - 1) / 2) * 320;
+      const cy = (Math.floor(ti / cols) - Math.floor((types.length - 1) / cols) / 2) * 280;
+      const grp = byType.get(t);
+      grp.forEach((n, i) => {
+        const a = i * 2.39996;
+        const r = 20 * Math.sqrt(i + 1);
+        n.x = cx + Math.cos(a) * r; n.y = cy + Math.sin(a) * r; n.vx = 0; n.vy = 0;
+      });
+    });
+    fitGraph();
+    return;
+  }
+
+  graphState.simAlpha = 1.0;
+  startSimLoop();
+  setTimeout(fitGraph, 280);
+}
+
+function startSimLoop() {
+  if (graphState.raf) cancelAnimationFrame(graphState.raf);
+  const step = () => {
+    if (graphState.layout === "force" && graphState.simAlpha > 0.012 && graphState.nodes.length) {
+      tickForce(graphState.simAlpha);
+      graphState.simAlpha *= 0.968;
+      drawGraph();
+      graphState.raf = requestAnimationFrame(step);
+    } else {
+      graphState.raf = null;
+      drawGraph();
+    }
+  };
+  graphState.raf = requestAnimationFrame(step);
+}
+
+function tickForce(alpha) {
+  const nodes = graphState.nodes;
+  const edges = graphState.edges;
+  const nLen = nodes.length;
+  const repulse = nLen > 160 ? 2200 : 3400;
+  const linkDist = nLen > 160 ? 84 : 105;
+
+  for (let i = 0; i < nLen; i++) {
+    const a = nodes[i];
+    for (let j = i + 1; j < nLen; j++) {
+      const b = nodes[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d2 = dx * dx + dy * dy + 16;
+      if (d2 > 180000) continue;
+      const f = (repulse * alpha) / d2;
+      const inv = 1 / Math.sqrt(d2);
+      const fx = dx * inv * f, fy = dy * inv * f;
+      a.vx -= fx; a.vy -= fy;
+      b.vx += fx; b.vy += fy;
+    }
+  }
+  for (const e of edges) {
+    const a = graphState.nodeById.get(e.subject);
+    const b = graphState.nodeById.get(e.object);
+    if (!a || !b) continue;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+    const force = (dist - linkDist) * 0.042 * alpha;
+    const fx = (dx / dist) * force, fy = (dy / dist) * force;
+    a.vx += fx; a.vy += fy;
+    b.vx -= fx; b.vy -= fy;
+  }
+  for (const n of nodes) {
+    if (n.pinned || n.id === graphState.dragId) { n.vx = 0; n.vy = 0; continue; }
+    n.vx += (-n.x) * 0.008 * alpha;
+    n.vy += (-n.y) * 0.008 * alpha;
+    n.vx *= 0.80; n.vy *= 0.80;
+    n.x += Math.max(-24, Math.min(24, n.vx));
+    n.y += Math.max(-24, Math.min(24, n.vy));
+  }
+}
+
+function fitGraph() {
+  const nodes = graphState.nodes;
+  if (!nodes.length) { drawGraph(); return; }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of nodes) {
+    if (n.x < minX) minX = n.x; if (n.x > maxX) maxX = n.x;
+    if (n.y < minY) minY = n.y; if (n.y > maxY) maxY = n.y;
+  }
+  const gw = Math.max(80, maxX - minX + 90);
+  const gh = Math.max(80, maxY - minY + 90);
+  graphState.camX = (minX + maxX) / 2;
+  graphState.camY = (minY + maxY) / 2;
+  graphState.zoom = Math.max(0.22, Math.min(2.2, Math.min(graphState.w / gw, graphState.h / gh) * 0.88));
+  drawGraph();
+}
+
+function screenToWorld(sx, sy) {
+  return [
+    (sx - graphState.w / 2) / graphState.zoom + graphState.camX,
+    (sy - graphState.h / 2) / graphState.zoom + graphState.camY
+  ];
+}
+
+function drawGraph() {
+  const canvas = document.getElementById("graphCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const isLight = document.documentElement.dataset.theme === "light";
+  ctx.fillStyle = isLight ? "#f1f5f9" : "#080c14";
+  ctx.fillRect(0, 0, graphState.w, graphState.h);
+
+  const focusId = graphState.hoverId || graphState.selectedId;
+  const focusNbrs = focusId ? (graphState.adj.get(focusId) || new Set()) : null;
+
+  ctx.translate(graphState.w / 2, graphState.h / 2);
+  ctx.scale(graphState.zoom, graphState.zoom);
+  ctx.translate(-graphState.camX, -graphState.camY);
+
+  for (const e of graphState.edges) {
+    const a = graphState.nodeById.get(e.subject);
+    const b = graphState.nodeById.get(e.object);
+    if (!a || !b) continue;
+    const isHit = focusId && (e.subject === focusId || e.object === focusId);
+    const alpha = focusId ? (isHit ? 0.92 : 0.08) : 0.34;
+    ctx.beginPath();
+    if (e.valid_until) ctx.setLineDash([4, 4]); else ctx.setLineDash([]);
+    ctx.strokeStyle = isHit
+      ? (isLight ? "#4f46e5" : "#818cf8")
+      : (isLight ? `rgba(71,85,105,${alpha})` : `rgba(148,163,184,${alpha})`);
+    ctx.lineWidth = (isHit ? 2.0 : 1.0) / Math.max(0.6, graphState.zoom * 0.7);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+
+    if (isHit) {
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      const ax = b.x - Math.cos(ang) * (b.r + 4);
+      const ay = b.y - Math.sin(ang) * (b.r + 4);
+      ctx.beginPath();
+      ctx.fillStyle = isLight ? "#4f46e5" : "#818cf8";
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - 7 * Math.cos(ang - 0.38), ay - 7 * Math.sin(ang - 0.38));
+      ctx.lineTo(ax - 7 * Math.cos(ang + 0.38), ay - 7 * Math.sin(ang + 0.38));
+      ctx.closePath();
+      ctx.fill();
+
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      ctx.font = `${Math.max(8, 10 / Math.sqrt(graphState.zoom))}px sans-serif`;
+      ctx.fillStyle = isLight ? "#334155" : "#cbd5e1";
+      ctx.textAlign = "center";
+      ctx.fillText(e.predicate, mx, my - 3);
+    }
+  }
+  ctx.setLineDash([]);
+
+  const showCollapsedBadges = document.getElementById("gCollapseRep").checked;
+  for (const n of graphState.nodes) {
+    const isSel = n.id === graphState.selectedId;
+    const isHov = n.id === graphState.hoverId;
+    const isRelated = !focusId || n.id === focusId || (focusNbrs && focusNbrs.has(n.id));
+    ctx.globalAlpha = isRelated ? 1.0 : 0.14;
+
+    if (isSel || isHov) {
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r + 5, 0, Math.PI * 2);
+      ctx.fillStyle = isLight ? "rgba(79,70,229,0.22)" : "rgba(129,140,248,0.28)";
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+    ctx.fillStyle = nodeColor(n.type);
+    ctx.fill();
+    ctx.lineWidth = isSel ? 2.4 : 1.1;
+    ctx.strokeStyle = isSel ? "#ffffff" : (isLight ? "rgba(15,23,42,0.35)" : "rgba(255,255,255,0.25)");
+    ctx.stroke();
+
+    if (showCollapsedBadges && n.report_count > 0 && graphState.zoom >= 0.55) {
+      ctx.fillStyle = "#f43f5e";
+      ctx.beginPath();
+      ctx.arc(n.x + n.r * 0.72, n.y - n.r * 0.72, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 7.5px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(n.report_count), n.x + n.r * 0.72, n.y - n.r * 0.72);
+    }
+
+    const showLbl = isSel || isHov || (focusId && isRelated) || n.degree >= 4 || graphState.zoom >= 1.15;
+    if (showLbl) {
+      const fSize = Math.max(9.5, Math.min(13, (n.degree >= 8 ? 12 : 10.5) / Math.pow(graphState.zoom, 0.35)));
+      ctx.font = `${n.degree >= 6 || isSel ? "700" : "500"} ${fSize}px -apple-system, Segoe UI, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = isLight ? "#0f172a" : "#f1f5f9";
+      const lbl = n.id.length > 26 && !isSel && !isHov ? n.id.slice(0, 24) + "…" : n.id;
+      ctx.fillText(lbl, n.x, n.y + n.r + 3);
+    }
+  }
+  ctx.globalAlpha = 1.0;
+  ctx.restore();
+}
+
+function hitTestNode(sx, sy) {
+  const [wx, wy] = screenToWorld(sx, sy);
+  for (let i = graphState.nodes.length - 1; i >= 0; i--) {
+    const n = graphState.nodes[i];
+    const dx = wx - n.x, dy = wy - n.y;
+    const hitR = n.r + 5 / graphState.zoom;
+    if (dx * dx + dy * dy <= hitR * hitR) return n;
+  }
+  return null;
+}
+
+const gCanvas = document.getElementById("graphCanvas");
+let dragMoved = false;
+gCanvas.addEventListener("mousedown", (ev) => {
+  const rect = gCanvas.getBoundingClientRect();
+  const hit = hitTestNode(ev.clientX - rect.left, ev.clientY - rect.top);
+  dragMoved = false;
+  if (hit) {
+    graphState.dragId = hit.id;
+  } else {
+    graphState.panning = true;
+    graphState.panStartX = ev.clientX;
+    graphState.panStartY = ev.clientY;
+  }
+});
+window.addEventListener("mousemove", (ev) => {
+  if (activeTab !== "graph") return;
+  const rect = gCanvas.getBoundingClientRect();
+  const sx = ev.clientX - rect.left, sy = ev.clientY - rect.top;
+  if (graphState.dragId) {
+    dragMoved = true;
+    const n = graphState.nodeById.get(graphState.dragId);
+    if (n) {
+      n.pinned = true;
+      const [wx, wy] = screenToWorld(sx, sy);
+      n.x = wx; n.y = wy;
+      if (graphState.layout === "force") { graphState.simAlpha = Math.max(graphState.simAlpha, 0.18); startSimLoop(); }
+      else drawGraph();
+    }
+    return;
+  }
+  if (graphState.panning) {
+    dragMoved = true;
+    graphState.camX -= (ev.clientX - graphState.panStartX) / graphState.zoom;
+    graphState.camY -= (ev.clientY - graphState.panStartY) / graphState.zoom;
+    graphState.panStartX = ev.clientX; graphState.panStartY = ev.clientY;
+    drawGraph();
+    return;
+  }
+  if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height) {
+    const hit = hitTestNode(sx, sy);
+    const nid = hit ? hit.id : null;
+    if (nid !== graphState.hoverId) {
+      graphState.hoverId = nid;
+      gCanvas.style.cursor = nid ? "pointer" : "grab";
+      drawGraph();
+    }
+  }
+});
+window.addEventListener("mouseup", () => {
+  if (graphState.dragId) {
+    const clickedId = graphState.dragId;
+    graphState.dragId = null;
+    if (!dragMoved) selectGraphNode(clickedId);
+  }
+  graphState.panning = false;
+});
+gCanvas.addEventListener("dblclick", (ev) => {
+  const rect = gCanvas.getBoundingClientRect();
+  const hit = hitTestNode(ev.clientX - rect.left, ev.clientY - rect.top);
+  if (hit) {
+    document.getElementById("gFocusInput").value = hit.id;
+    loadGraph();
+  }
+});
+gCanvas.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const rect = gCanvas.getBoundingClientRect();
+  const sx = ev.clientX - rect.left, sy = ev.clientY - rect.top;
+  const [beforeX, beforeY] = screenToWorld(sx, sy);
+  const factor = ev.deltaY < 0 ? 1.15 : 0.87;
+  graphState.zoom = Math.max(0.18, Math.min(4.0, graphState.zoom * factor));
+  const [afterX, afterY] = screenToWorld(sx, sy);
+  graphState.camX += (beforeX - afterX);
+  graphState.camY += (beforeY - afterY);
+  drawGraph();
+}, { passive: false });
+
+async function selectGraphNode(entityName) {
+  graphState.selectedId = entityName;
+  const n = graphState.nodeById.get(entityName);
+  if (n) { graphState.camX = n.x; graphState.camY = n.y; }
+  drawGraph();
+  const insp = document.getElementById("graphInspector");
+  insp.classList.remove("collapsed");
+  insp.innerHTML = `<div class="empty">Loading dossier for <strong>${esc(entityName)}</strong>...</div>`;
+  try {
+    const d = await callTool("cortex_ui_entity_dossier", { entity: entityName, action: "get" });
+    graphState.curDossier = d;
+    renderEntityInspector(d);
+  } catch (e) {
+    insp.innerHTML = '<div class="empty">Could not load entity dossier.</div>';
+  }
+}
+
+function renderEntityInspector(d) {
+  const ent = d.entity || { name: "", entity_type: "entity", summary: "", aliases: "" };
+  const outE = d.outgoing || [];
+  const inE = d.incoming || [];
+  const mems = d.related_memories || [];
+  const reps = d.related_reports || [];
+
+  document.getElementById("graphInspector").innerHTML = `
+    <div>
+      <div class="row-flex" style="justify-content:space-between;">
+        <strong style="font-size:14.5px;word-break:break-word;">${esc(ent.name)}</strong>
+        <span class="chip" style="background:${nodeColor(ent.entity_type)}28;color:${nodeColor(ent.entity_type)};border:none;">${esc(ent.entity_type)}</span>
+      </div>
+      ${ent.summary ? `<div style="font-size:12px;color:var(--muted);margin-top:5px;">${esc(ent.summary)}</div>` : ""}
+      <div class="row-flex" style="margin-top:8px;">
+        <button class="btn-sm btn-primary" data-action="attach-dossier">Attach to Chat</button>
+        <button class="btn-sm" data-action="chat-dossier">New Chat</button>
+        <button class="btn-sm" data-action="focus-dossier">2-Hop Ego</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title"><span>Outgoing Links (${outE.length})</span><button class="btn-sm" data-action="add-link-from-dossier">+ Add</button></div>
+      ${outE.map(e => `
+        <div class="edge-pill">
+          <div><span class="chip" style="padding:0 5px;font-size:10px;">${esc(e.predicate)}</span> <span class="clickable" data-action="jump-entity" data-entity="${esc(e.object)}">${esc(e.object)}</span>${e.valid_until ? ' <span class="chip chip-warn">hist</span>' : ""}</div>
+          ${!e.valid_until ? `<button class="btn-sm" title="Mark edge historical (bi-temporal valid_until)" data-action="expire-edge" data-edge-id="${Number(e.id)}">Expire</button>` : ""}
+        </div>`).join("") || '<div style="font-size:11.5px;color:var(--muted);">No outgoing edges.</div>'}
+    </div>
+
+    <div>
+      <div class="sec-title"><span>Incoming Links (${inE.length})</span></div>
+      ${inE.map(e => `
+        <div class="edge-pill">
+          <div><span class="clickable" data-action="jump-entity" data-entity="${esc(e.subject)}">${esc(e.subject)}</span> <span class="chip" style="padding:0 5px;font-size:10px;">${esc(e.predicate)}</span></div>
+        </div>`).join("") || '<div style="font-size:11.5px;color:var(--muted);">No incoming edges.</div>'}
+    </div>
+
+    <div>
+      <div class="sec-title"><span>Related Memories (${mems.length})</span></div>
+      ${mems.slice(0, 8).map(m => `
+        <div class="item-row" data-action="jump-memory" data-id="${Number(m.id)}">
+          <div class="item-title"><span>M#${Number(m.id)} ${esc(m.title)}</span></div>
+          <div class="item-prev">${esc(m.content)}</div>
+        </div>`).join("") || '<div style="font-size:11.5px;color:var(--muted);">No linked memories matched.</div>'}
+    </div>
+
+    <div>
+      <div class="sec-title"><span>Linked Reports (${reps.length})</span></div>
+      ${reps.slice(0, 6).map(a => `
+        <div class="item-row" data-action="jump-report" data-id="${Number(a.id)}">
+          <div class="item-title"><span>${esc(a.title)}</span><span class="chip chip-cyan">${esc(a.host)}</span></div>
+          <div class="item-prev">${esc(a.summary || a.headings)}</div>
+        </div>`).join("") || '<div style="font-size:11.5px;color:var(--muted);">No linked reports.</div>'}
+    </div>
+  `;
+}
+
+async function invalidateEdge(edgeId) {
+  const ent = graphState.curDossier && graphState.curDossier.entity && graphState.curDossier.entity.name;
+  if (!ent || !edgeId) return;
+  try {
+    const d = await callTool("cortex_ui_entity_dossier", { entity: ent, action: "invalidate_edge", edge_id: edgeId });
+    graphState.curDossier = d;
+    renderEntityInspector(d);
+    toast("Edge marked historical (bi-temporal valid_until set)");
+    loadGraph();
+  } catch (e) { toast("Could not expire edge"); }
+}
+
+function jumpToGraphNode(entityName) {
+  switchTab("graph");
+  if (graphState.nodeById.has(entityName)) {
+    selectGraphNode(entityName);
+  } else {
+    document.getElementById("gFocusInput").value = entityName;
+    document.getElementById("gCollapseRep").checked = false;
+    loadGraph();
+  }
+}
+
+/* ---------------- Semantic Vault (Unlimited Paginated Master-Detail) ---------------- */
+const memState = { offset: 0, limit: 60, matched: 0, total_active: 0, items: [], selectedId: null, editMode: false, curDetail: null };
+let memTimer = null;
+function debouncedLoadMemories() { clearTimeout(memTimer); memTimer = setTimeout(() => loadMemories(0), 180); }
+
+async function loadMemories(offset) {
+  memState.offset = Math.max(0, offset || 0);
+  let res;
+  try {
+    res = await callTool("cortex_ui_memories", {
+      query: document.getElementById("memQ").value.trim(),
+      category: document.getElementById("memCat").value,
+      tier: document.getElementById("memTier").value,
+      pinned_only: document.getElementById("memPinned").checked,
+      include_superseded: document.getElementById("memSup").checked,
+      limit: memState.limit, offset: memState.offset,
+    });
+  } catch (e) { toast("Memory query error"); return; }
+
+  memState.items = res.items || [];
+  memState.matched = res.matched || 0;
+  memState.total_active = res.total_active || 0;
+
+  const start = memState.matched ? memState.offset + 1 : 0;
+  const end = Math.min(memState.offset + memState.items.length, memState.matched);
+  document.getElementById("memMetaText").textContent =
+    `Showing ${start}–${end} of ${memState.matched} matched (${memState.total_active} active in DB)`;
+  document.getElementById("memPrevBtn").disabled = memState.offset <= 0;
+  document.getElementById("memNextBtn").disabled = end >= memState.matched;
+
+  document.getElementById("memList").innerHTML = memState.items.map(m => {
+    const tierCls = m.memory_tier === "core" ? "chip-warn" : (m.memory_tier === "working" ? "chip-cyan" : "chip-accent");
+    const sel = m.id === memState.selectedId ? "selected" : "";
+    const stars = "●".repeat(Math.max(1, Math.min(5, m.importance || 3)));
+    return `
+      <div class="item-row ${sel}" data-action="open-memory" data-id="${Number(m.id)}">
+        <div class="item-title">
+          <span>${m.pinned ? "📌 " : ""}${esc(m.title)}</span>
+          <span class="mono" style="font-size:10.5px;color:var(--muted);">M#${Number(m.id)}</span>
+        </div>
+        <div class="item-prev">${esc(m.content)}</div>
+        <div class="item-foot">
+          <span class="chip ${tierCls}">${esc(m.memory_tier || "project")}</span>
+          <span class="chip">${esc(m.category)}</span>
+          ${m.superseded_by ? '<span class="chip chip-rose">superseded</span>' : ''}
+          <span class="imp-dots" title="Importance ${Number(m.importance)}/5">${stars}</span>
+          ${m.recall_count ? `<span>⚡${Number(m.recall_count)}</span>` : ""}
+          <span class="spacer"></span>
+          <span>${esc(String(m.updated_at || "").slice(0, 10))}</span>
+        </div>
+      </div>`;
+  }).join("") || '<div class="empty">No matching memories found.</div>';
+}
+
+async function openMemoryDetail(id) {
+  memState.selectedId = id;
+  memState.editMode = false;
+  document.querySelectorAll("#memList .item-row").forEach(el => {
+    el.classList.toggle("selected", Number(el.dataset.id) === id);
+  });
+  try {
+    const res = await callTool("cortex_ui_memories", { memory_id: id });
+    if (!res || !res.memory) return;
+    memState.curDetail = res;
+    renderMemoryDetail();
+  } catch (e) { toast("Could not load memory"); }
+}
+
+function renderMemoryDetail() {
+  const res = memState.curDetail;
+  if (!res || !res.memory) return;
+  const m = res.memory;
+  const el = document.getElementById("memDetail");
+
+  if (memState.editMode) {
+    el.innerHTML = `
+      <div class="sec-title"><strong>Edit M#${Number(m.id)}</strong><button class="btn-sm" data-action="cancel-mem-edit">Cancel</button></div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <input id="edTitle" value="${esc(m.title)}" />
+        <div class="row-flex">
+          <select id="edCat" style="flex:1;">
+            ${["decision","preference","fact","lesson","episode","architecture"].map(c => `<option value="${c}" ${m.category===c?"selected":""}>${c}</option>`).join("")}
+          </select>
+          <select id="edTier" style="flex:1;">
+            ${["core","project","working","episodic"].map(t => `<option value="${t}" ${(m.memory_tier||"project")===t?"selected":""}>tier: ${t}</option>`).join("")}
+          </select>
+          <select id="edImp" style="width:90px;">
+            ${[5,4,3,2,1].map(i => `<option value="${i}" ${Number(m.importance)===i?"selected":""}>Imp ${i}</option>`).join("")}
+          </select>
+          <label class="check-lbl"><input type="checkbox" id="edPin" ${m.pinned?"checked":""} /> Pinned</label>
+        </div>
+        <textarea id="edContent" rows="12" style="font-family:var(--mono);font-size:12px;">${esc(m.content)}</textarea>
+        <div class="row-flex">
+          <input id="edTags" style="flex:1;" value="${esc(m.tags || "")}" placeholder="tags..." />
+          <input id="edWs" style="width:180px;" value="${esc(m.workspace_hint || "")}" placeholder="workspace hint..." />
+          <input id="edVu" style="width:130px;" value="${esc(m.valid_until || "")}" placeholder="valid_until YYYY-MM-DD" />
+        </div>
+        <div class="row-flex" style="justify-content:flex-end;">
+          <button class="btn-primary" data-action="save-mem-edit" data-id="${Number(m.id)}">Save Changes</button>
+          <button data-action="supersede-mem-edit" data-id="${Number(m.id)}" title="Keep old version in lineage history and save this as new active replacement">Save as Superseding Version</button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const supBanner = res.superseded_by_ref
+    ? `<div style="padding:7px 10px;border-radius:7px;background:var(--rose-soft);color:var(--rose-fg);margin-bottom:10px;font-size:12px;">
+         Superseded by <strong style="cursor:pointer;text-decoration:underline;" data-action="open-memory" data-id="${Number(res.superseded_by_ref.id)}">M#${Number(res.superseded_by_ref.id)} ${esc(res.superseded_by_ref.title)}</strong>
+       </div>` : "";
+  const prevBanner = (res.supersedes_refs && res.supersedes_refs.length)
+    ? `<div style="padding:7px 10px;border-radius:7px;background:var(--surface2);margin-bottom:10px;font-size:11.5px;color:var(--muted);">
+         Supersedes: ${res.supersedes_refs.map(r => `<a href="#" class="md-link" data-action="open-memory" data-id="${Number(r.id)}">M#${Number(r.id)} (${esc(String(r.updated_at).slice(0,10))})</a>`).join(" · ")}
+       </div>` : "";
+
+  el.innerHTML = `
+    <div class="row-flex" style="justify-content:space-between;margin-bottom:8px;">
+      <div class="row-flex">
+        <span class="chip chip-accent mono">M#${Number(m.id)}</span>
+        <span class="chip ${m.memory_tier==='core'?'chip-warn':'chip-accent'}">${esc(m.memory_tier || "project")}</span>
+        <span class="chip">${esc(m.category)}</span>
+        <span class="chip">Imp ${Number(m.importance)}/5</span>
+        ${m.pinned ? '<span class="chip chip-warn">📌 Pinned</span>' : ''}
+        ${m.workspace_hint ? `<span class="chip chip-cyan">ws:${esc(m.workspace_hint)}</span>` : ''}
+      </div>
+      <div class="row-flex">
+        <button class="btn-sm btn-primary" data-action="attach-cur-memory">Attach to Chat</button>
+        <button class="btn-sm" data-action="start-mem-edit">Edit / Supersede</button>
+        <button class="btn-sm" data-action="mutate-memory" data-id="${Number(m.id)}" data-mut="toggle_pin">${m.pinned ? "Unpin" : "Pin"}</button>
+        ${m.superseded_by ? `<button class="btn-sm" data-action="mutate-memory" data-id="${Number(m.id)}" data-mut="restore">Restore</button>` : `<button class="btn-sm btn-danger" data-action="mutate-memory" data-id="${Number(m.id)}" data-mut="archive">Archive</button>`}
+      </div>
+    </div>
+    <h2 style="margin:2px 0 10px;font-size:16px;line-height:1.35;">${esc(m.title)}</h2>
+    ${supBanner}${prevBanner}
+    <div class="md-body">${renderMarkdown(m.content)}</div>
+    <div style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border);font-size:11.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px;">
+      <span><strong>Tags:</strong> ${esc(m.tags || "none")}</span>
+      <span><strong>Recalls:</strong> ${Number(m.recall_count || 0)}</span>
+      <span><strong>Created:</strong> ${esc(m.created_at)}</span>
+      <span><strong>Updated:</strong> ${esc(m.updated_at)}</span>
+      ${m.uuid ? `<span class="mono">uuid:${esc(m.uuid.slice(0,8))}</span>` : ""}
+    </div>
+  `;
+}
+
+async function mutateMemory(id, action, extra) {
+  try {
+    const res = await callTool("cortex_ui_memory_mutate", { memory_id: id, action, ...(extra || {}) });
+    if (res && res.ok) {
+      toast(`Memory M#${id}: ${action} complete`);
+      await loadMemories(memState.offset);
+      await openMemoryDetail(res.new_id || id);
+      refreshBootStatsOnly();
+    } else {
+      toast((res && res.error) || "Mutation failed");
+    }
+  } catch (e) { toast("Mutation failed: " + e.message); }
+}
+
+function jumpToMemory(id) { switchTab("memories"); openMemoryDetail(id); }
+
+/* ---------------- Reports & Built-in Markdown Reader ---------------- */
+const repState = { offset: 0, limit: 60, matched: 0, total: 0, items: [], selectedId: null, curDetail: null };
+let repTimer = null;
+function debouncedLoadReports() { clearTimeout(repTimer); repTimer = setTimeout(() => loadReports(0), 180); }
+
+async function loadReports(offset) {
+  repState.offset = Math.max(0, offset || 0);
+  let res;
+  try {
+    res = await callTool("cortex_ui_reports", {
+      query: document.getElementById("repQ").value.trim(),
+      host: document.getElementById("repHost").value,
+      doc_type: document.getElementById("repType").value,
+      limit: repState.limit, offset: repState.offset,
+    });
+  } catch (e) { toast("Report query error"); return; }
+
+  repState.items = res.items || [];
+  repState.matched = res.matched || 0;
+  repState.total = res.total || 0;
+
+  const hs = document.getElementById("repHost"), prevH = hs.value;
+  hs.innerHTML = '<option value="">All Hosts</option>' + (res.hosts || []).map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join("");
+  hs.value = prevH;
+  const ts = document.getElementById("repType"), prevT = ts.value;
+  ts.innerHTML = '<option value="">All Types</option>' + (res.doc_types || []).map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+  ts.value = prevT;
+
+  const start = repState.matched ? repState.offset + 1 : 0;
+  const end = Math.min(repState.offset + repState.items.length, repState.matched);
+  document.getElementById("repMetaText").textContent = `Showing ${start}–${end} of ${repState.matched} (${repState.total} total)`;
+  document.getElementById("repPrevBtn").disabled = repState.offset <= 0;
+  document.getElementById("repNextBtn").disabled = end >= repState.matched;
+
+  document.getElementById("repList").innerHTML = repState.items.map(a => {
+    const kb = Math.max(1, Math.round((a.size_bytes || 0) / 1024));
+    const sel = a.id === repState.selectedId ? "selected" : "";
+    const hostCls = (a.host || "").includes("win") ? "chip-cyan" : "chip-accent";
+    return `
+      <div class="item-row ${sel}" data-action="open-report" data-id="${Number(a.id)}">
+        <div class="item-title"><span>${esc(a.title)}</span></div>
+        <div class="item-prev">${esc(a.summary || a.headings)}</div>
+        <div class="item-foot">
+          <span class="chip ${hostCls}">${esc(a.host)}</span>
+          <span class="chip chip-warn">${esc(a.doc_type)}</span>
+          <span>${kb} KB</span>
+          <span class="spacer"></span>
+          <span>${esc(String(a.updated_at || "").slice(0, 10))}</span>
+        </div>
+      </div>`;
+  }).join("") || '<div class="empty">No matching reports found.</div>';
+}
+
+async function openReportReader(id) {
+  repState.selectedId = id;
+  document.querySelectorAll("#repList .item-row").forEach(el => {
+    el.classList.toggle("selected", Number(el.dataset.id) === id);
+  });
+  const el = document.getElementById("repDetail");
+  el.innerHTML = '<div class="empty">Loading Markdown report...</div>';
+  let res;
+  try {
+    res = await callTool("cortex_ui_read_artifact", { artifact_id: id });
+  } catch (e) {
+    el.innerHTML = '<div class="empty">Failed to load report.</div>';
+    return;
+  }
+  repState.curDetail = res;
+  const a = res.artifact || {};
+  if (!res.ok) {
+    el.innerHTML = `
+      <h2>${esc(a.title || "Report")}</h2>
+      <div class="card" style="color:var(--warn-fg);margin-bottom:10px;">${esc(res.error)}</div>
+      <div class="mono" style="font-size:11.5px;color:var(--muted);">Source: ${esc(a.file_path || "")}</div>
+      <button class="btn-sm" style="margin-top:10px;" data-action="scan-artifacts" data-sync="1">Sync Peer Mirrors Now</button>`;
+    return;
+  }
+  el.innerHTML = `
+    <div class="row-flex" style="justify-content:space-between;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);">
+      <div class="row-flex">
+        <span class="chip chip-cyan">${esc(a.host)}</span>
+        <span class="chip chip-warn">${esc(a.doc_type)}</span>
+        <span class="chip">${esc(String(a.updated_at || "").slice(0, 10))}</span>
+      </div>
+      <div class="row-flex">
+        <button class="btn-sm btn-primary" data-action="open-cur-report-pane">Open in Side Pane</button>
+        <button class="btn-sm" data-action="attach-cur-report">Attach to Chat</button>
+        <button class="btn-sm" data-action="copy-cur-report-path">Copy Path</button>
+      </div>
+    </div>
+    ${res.truncated ? '<div class="chip chip-warn" style="margin-bottom:8px;">Preview truncated at 120 KB — use Open in Side Pane for full file</div>' : ''}
+    <div class="md-body">${renderMarkdown(res.content)}</div>
+  `;
+}
+function jumpToReport(id) { switchTab("reports"); openReportReader(id); }
+
+/* ---------------- Transcripts FTS5 ---------------- */
+const txState = { offset: 0, limit: 40, matched: 0, total: 0, items: [] };
+let txTimer = null;
+function debouncedLoadTranscripts() { clearTimeout(txTimer); txTimer = setTimeout(() => loadTranscripts(0, false), 220); }
+
+async function loadTranscripts(offset, reindex) {
+  txState.offset = Math.max(0, offset || 0);
+  if (reindex) { document.getElementById("txReindexBtn").textContent = "Indexing..."; }
+  let res;
+  try {
+    res = await callTool("cortex_ui_transcripts", {
+      query: document.getElementById("txQ").value.trim(),
+      limit: txState.limit, offset: txState.offset, reindex: !!reindex
+    });
+  } catch (e) {
+    if (reindex) document.getElementById("txReindexBtn").textContent = "Re-Index Local Brain";
+    toast("Transcript query error");
+    return;
+  }
+  if (reindex) { document.getElementById("txReindexBtn").textContent = "Re-Index Local Brain"; toast(`Indexed ${res.total} transcripts`); }
+  txState.items = res.items || [];
+  txState.matched = res.matched || 0;
+  txState.total = res.total || 0;
+  document.getElementById("cnt-tx").textContent = String(txState.total);
+  const start = txState.matched ? txState.offset + 1 : 0;
+  const end = Math.min(txState.offset + txState.items.length, txState.matched);
+  document.getElementById("txMetaText").textContent = `Showing ${start}–${end} of ${txState.matched} (${txState.total} indexed)`;
+  document.getElementById("txPrevBtn").disabled = txState.offset <= 0;
+  document.getElementById("txNextBtn").disabled = end >= txState.matched;
+
+  document.getElementById("txList").innerHTML = txState.items.map((t, idx) => {
+    const kb = Math.max(1, Math.round((t.size_bytes || 0) / 1024));
+    const snippetHtml = renderMarkdown((t.user_snippet || "") + (t.reply_snippet ? "\n\n> " + t.reply_snippet : ""));
+    return `
+      <div class="card" style="margin-bottom:8px;">
+        <div class="row-flex" style="justify-content:space-between;margin-bottom:5px;">
+          <strong>${esc(t.title || t.conversation_id)}</strong>
+          <div class="row-flex">
+            <span class="chip chip-cyan">${esc(t.host || "local")}</span>
+            <span class="chip">${Number(t.step_count || 0)} steps · ${kb} KB</span>
+            <span class="chip">${esc(String(t.updated_at || "").slice(0, 10))}</span>
+            <button class="btn-sm" data-action="copy-tx-link" data-idx="${idx}">Copy Link</button>
+            <button class="btn-sm btn-primary" data-action="attach-tx" data-idx="${idx}">Attach</button>
+          </div>
+        </div>
+        <div class="md-body" style="font-size:12px;color:var(--muted);">${snippetHtml}</div>
+        ${t.artifacts_list ? `<div style="margin-top:5px;font-size:11px;color:var(--accent-fg);">Artifacts: ${esc(t.artifacts_list)}</div>` : ""}
+      </div>`;
+  }).join("") || '<div class="empty">No matching transcripts. Click <strong>Re-Index Local Brain</strong> to index all local conversations.</div>';
+}
+
+/* ---------------- Standing Intents ("Dots") & Routines ---------------- */
+function renderIntentsAndRoutines(intents, routines) {
+  document.getElementById("intentsList").innerHTML = intents.map((i, idx) => {
+    const nextSt = i.status === "active" ? "completed" : "active";
+    const evs = i.events || [];
+    return `
+      <div class="card" style="margin-bottom:9px;">
+        <div class="row-flex" style="justify-content:space-between;">
+          <div><strong>#${Number(i.id)} ${esc(i.title)}</strong> <span class="chip ${i.status==='active'?'chip-ok':'chip'}">${esc(i.status)}</span> <span class="chip chip-warn">P${Number(i.priority)}</span></div>
+          <div class="row-flex">
+            <button class="btn-sm" data-action="check-intent" data-idx="${idx}">Check Now</button>
+            <button class="btn-sm" data-action="toggle-intent" data-id="${Number(i.id)}" data-status="${nextSt}">${i.status === "active" ? "Complete" : "Reopen"}</button>
+          </div>
+        </div>
+        <div style="margin-top:6px;font-size:12.5px;">${esc(i.directive)}</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:5px;">Cadence: ${esc(i.cadence_hint)} · Updated: ${esc(String(i.updated_at || i.created_at).slice(0, 16))}</div>
+        ${evs.length ? `<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--border);font-size:11.5px;">
+          ${evs.slice(0, 4).map(ev => `<div style="color:var(--muted);margin-bottom:3px;"><span class="mono">${esc(String(ev.created_at).slice(0,16))}</span> [${esc(ev.event_type)}] ${esc(ev.summary)}</div>`).join("")}
+        </div>` : ""}
+        <div class="row-flex" style="margin-top:7px;">
+          <input id="evIn-${Number(i.id)}" data-intent-input="${Number(i.id)}" style="flex:1;" placeholder="Log progress or check-in note..." />
+          <button class="btn-sm" data-action="log-intent-event" data-id="${Number(i.id)}">+ Log</button>
+        </div>
+      </div>`;
+  }).join("") || '<div class="empty">No standing intents yet.</div>';
+
+  document.getElementById("routinesList").innerHTML = routines.map(r => `
+    <div class="card" style="margin-bottom:9px;">
+      <div class="row-flex" style="justify-content:space-between;">
+        <strong>${esc(r.title)}</strong>
+        <div class="row-flex">
+          <span class="chip chip-violet mono">${esc(r.slug)}</span>
+          <span class="chip">runs: ${Number(r.run_count || 0)}</span>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px;">${esc(r.description)}</div>
+      ${r.schedule_hint ? `<div style="font-size:11px;color:var(--cyan-fg);margin-top:4px;">Schedule: ${esc(r.schedule_hint)}</div>` : ""}
+      <details style="margin-top:7px;">
+        <summary style="cursor:pointer;font-size:11.5px;color:var(--accent-fg);font-weight:600;">View Playbook Steps</summary>
+        <div class="md-body" style="margin-top:6px;font-size:12px;">${renderMarkdown(r.steps_markdown)}</div>
+      </details>
+    </div>
+  `).join("") || '<div class="empty">No Agency Engine routines stored yet.</div>';
+}
+
+async function logIntentEvent(id) {
+  const inp = document.getElementById("evIn-" + id);
+  const txt = (inp && inp.value || "").trim();
+  if (!txt) return;
+  try {
+    await callTool("intent_manage", { action: "log_event", intent_id: id, summary: txt, event_type: "checkin" });
+    inp.value = "";
+    toast("Logged Dot check-in event");
+    await refreshAll();
+  } catch (e) { toast("Could not log event"); }
+}
+
+/* ---------------- Profile Docs & Dream Runs ---------------- */
+let docPreviewMode = false;
+function renderDocEditor() {
+  const name = document.getElementById("docSelect").value;
+  const txt = (bootData && bootData.docs && bootData.docs[name]) || "";
+  document.getElementById("docEditor").value = txt;
+  document.getElementById("docPreview").innerHTML = renderMarkdown(txt);
+  updateDocBudget();
+}
+function updateDocBudget() {
+  const name = document.getElementById("docSelect").value;
+  const len = document.getElementById("docEditor").value.length;
+  const cap = (bootData && bootData.stats && bootData.stats.boot_caps && bootData.stats.boot_caps[name]) || 4000;
+  const chip = document.getElementById("docBudgetChip");
+  chip.textContent = `${len.toLocaleString()} / ${cap.toLocaleString()} chars`;
+  chip.className = len > cap ? "chip chip-rose" : (len > cap * 0.85 ? "chip chip-warn" : "chip chip-ok");
+}
+function toggleDocPreview() {
+  docPreviewMode = !docPreviewMode;
+  document.getElementById("docEditor").style.display = docPreviewMode ? "none" : "block";
+  document.getElementById("docPreview").style.display = docPreviewMode ? "block" : "none";
+  document.getElementById("docPrevToggle").textContent = docPreviewMode ? "Edit Raw" : "Preview";
+  if (docPreviewMode) document.getElementById("docPreview").innerHTML = renderMarkdown(document.getElementById("docEditor").value);
+}
+async function saveDoc() {
+  const doc_name = document.getElementById("docSelect").value;
+  const content = document.getElementById("docEditor").value;
+  try {
+    await callTool("profile_doc", { action: "write", doc_name, content });
+    toast(`Saved ${doc_name} & triggered peer sync`);
+    await refreshAll();
+  } catch (e) { toast("Save failed"); }
+}
+
+function renderDreamRuns(runs) {
+  document.getElementById("dreamRunsList").innerHTML = runs.map(r => {
+    let parsed = {};
+    try { parsed = JSON.parse(r.summary_json || "{}"); } catch (e) {}
+    const mh = parsed.memory_health || {};
+    const ov = (mh.high_overlap_pairs || []).length;
+    const sp = (mh.stale_pin_candidates || []).length;
+    return `
+      <div class="card" style="margin-bottom:8px;background:var(--surface2);">
+        <div class="row-flex" style="justify-content:space-between;">
+          <strong>Dream #${Number(r.id)} · ${esc(String(r.finished_at || "").slice(0, 16))}</strong>
+          <div class="row-flex">
+            <span class="chip chip-cyan">${esc(r.host)}</span>
+            ${r.vault_commit ? `<span class="chip chip-ok mono">git:${esc(r.vault_commit)}</span>` : ""}
+          </div>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">${esc(r.notes || "")}</div>
+        ${(ov || sp) ? `<div style="font-size:11px;color:var(--warn-fg);margin-top:4px;">Audit flags: ${ov} high-overlap pairs · ${sp} stale non-core pins</div>` : ""}
+      </div>`;
+  }).join("") || '<div class="empty">No Dream consolidation runs recorded yet. Click <strong>Run Dream Now</strong>.</div>';
+}
+
+/* ---------------- Global Actions & Modals ---------------- */
+async function refreshBootStatsOnly() {
+  try {
+    const snap = await callTool("open_cortex_hub", {});
+    if (snap && snap.stats) hydrateBoot(snap);
+  } catch (e) {}
+}
+async function refreshAll() {
+  await refreshBootStatsOnly();
+  if (tabLoaded.graph) loadGraph();
+  if (tabLoaded.memories) loadMemories(memState.offset);
+  if (tabLoaded.reports) loadReports(repState.offset);
+  if (tabLoaded.transcripts) loadTranscripts(txState.offset, false);
+}
+async function syncPeers() {
+  const btn = document.getElementById("syncBtn");
+  btn.textContent = "Syncing..."; btn.disabled = true;
+  try {
+    const res = await callTool("cortex_sync", {});
+    toast(res && res.ok ? "Bidirectional CRDT peer sync complete!" : "Sync completed with warnings");
+    await refreshAll();
+  } catch (e) { toast("Peer sync failed"); }
+  btn.textContent = "Sync Peers"; btn.disabled = false;
+}
+async function runDream() {
+  const btn = document.getElementById("dreamBtn");
+  btn.textContent = "Dreaming..."; btn.disabled = true;
+  try {
+    const res = await callTool("cortex_dream", { export_vault: true, sync_peers: false });
+    const v = res.vault || {};
+    toast(`Dream complete! Vault: ${v.files_written || 0} updated${v.git_commit ? " (git:" + v.git_commit + ")" : ""}`);
+    await refreshAll();
+  } catch (e) { toast("Dream run error"); }
+  btn.textContent = "Dream & Vault"; btn.disabled = false;
+}
+async function scanArtifacts(syncPeersFlag) {
+  const btn = document.getElementById(syncPeersFlag ? "mirrorSyncBtn" : "scanBtn");
+  const old = btn.textContent; btn.textContent = "Working..."; btn.disabled = true;
+  try {
+    await callTool("artifact_scan", { mirror: true, sync_peers: syncPeersFlag });
+    toast(syncPeersFlag ? "Cross-peer report mirrors synced!" : "Local brain reports scanned!");
+    await loadReports(0);
+    await refreshBootStatsOnly();
+  } catch (e) { toast("Scan failed"); }
+  btn.textContent = old; btn.disabled = false;
+}
+
+function openModal(id) { const el = document.getElementById(id); if (el) el.classList.add("open"); }
+function closeModals() { document.querySelectorAll(".backdrop").forEach(b => b.classList.remove("open")); }
+
+async function createMemory() {
+  const title = document.getElementById("nmTitle").value.trim();
+  const content = document.getElementById("nmContent").value.trim();
+  if (!title || !content) return;
+  try {
+    await callTool("memory_store", {
+      title, content,
+      category: document.getElementById("nmCat").value,
+      memory_tier: document.getElementById("nmTier").value,
+      importance: parseInt(document.getElementById("nmImp").value, 10),
+      pinned: document.getElementById("nmPin").checked,
+      tags: document.getElementById("nmTags").value.trim(),
+      workspace_hint: document.getElementById("nmWs").value.trim(),
+    });
+    document.getElementById("nmTitle").value = "";
+    document.getElementById("nmContent").value = "";
+    closeModals();
+    toast("Memory committed & synced");
+    await refreshAll();
+  } catch (e) { toast("Commit failed: " + e.message); }
+}
+async function createLink() {
+  const subject = document.getElementById("lkSub").value.trim();
+  const predicate = document.getElementById("lkPred").value.trim();
+  const object = document.getElementById("lkObj").value.trim();
+  if (!subject || !predicate || !object) return;
+  try {
+    await callTool("kg_upsert_relation", {
+      subject, predicate, object,
+      subject_type: document.getElementById("lkSubType").value,
+      object_type: document.getElementById("lkObjType").value,
+      notes: document.getElementById("lkNotes").value.trim(),
+    });
+    document.getElementById("lkSub").value = ""; document.getElementById("lkPred").value = ""; document.getElementById("lkObj").value = ""; document.getElementById("lkNotes").value = "";
+    closeModals();
+    toast("Knowledge Graph edge linked");
+    await refreshAll();
+  } catch (e) { toast("Link failed: " + e.message); }
+}
+async function createIntent() {
+  const title = document.getElementById("niTitle").value.trim();
+  const directive = document.getElementById("niDir").value.trim();
+  if (!title || !directive) return;
+  try {
+    await callTool("intent_manage", {
+      action: "create", title, directive,
+      cadence_hint: document.getElementById("niCadence").value.trim() || "continuous",
+      priority: parseInt(document.getElementById("niPrio").value, 10),
+    });
+    document.getElementById("niTitle").value = ""; document.getElementById("niDir").value = "";
+    closeModals();
+    toast("Standing Intent saved");
+    await refreshAll();
+  } catch (e) { toast("Save failed"); }
+}
+
+/* ---------------- Ctrl+K Global Omnibox ---------------- */
+let omniTimer = null;
+let omniLastQuery = "";
+function openOmnibox() {
+  openModal("omniBackdrop");
+  const inp = document.getElementById("omniInput");
+  inp.value = ""; inp.focus();
+  document.getElementById("omniResults").innerHTML = '<div class="empty">Search across all Memories, Knowledge Graph entities, Reports, Transcripts, Dots &amp; Routines...</div>';
+}
+function debouncedOmnibox() { clearTimeout(omniTimer); omniTimer = setTimeout(runOmnibox, 160); }
+async function runOmnibox() {
+  const q = document.getElementById("omniInput").value.trim();
+  omniLastQuery = q;
+  if (!q) return;
+  let r;
+  try { r = await callTool("cortex_ui_omnibox", { query: q }); }
+  catch (e) { document.getElementById("omniResults").innerHTML = '<div class="empty">Search failed.</div>'; return; }
+
+  const parts = [];
+  if ((r.entities || []).length) {
+    parts.push('<div class="omni-group">Knowledge Graph Entities</div>' + r.entities.map(e =>
+      `<div class="omni-item" data-action="omni-entity" data-entity="${esc(e.name)}"><strong>${esc(e.name)}</strong><span class="chip chip-accent">PPR ${Number(e.ppr)}</span></div>`
+    ).join(""));
+  }
+  if ((r.memories || []).length) {
+    parts.push('<div class="omni-group">Semantic Vault Memories</div>' + r.memories.map(m =>
+      `<div class="omni-item" data-action="omni-memory" data-id="${Number(m.id)}"><span><strong>M#${Number(m.id)}</strong> ${esc(m.title)}</span><span class="chip">${esc(m.category)}</span></div>`
+    ).join(""));
+  }
+  if ((r.artifacts || []).length) {
+    parts.push('<div class="omni-group">Reports &amp; Audits</div>' + r.artifacts.map(a =>
+      `<div class="omni-item" data-action="omni-report" data-id="${Number(a.id)}"><span>${esc(a.title)}</span><span class="chip chip-cyan">${esc(a.host)}</span></div>`
+    ).join(""));
+  }
+  if ((r.transcripts || []).length) {
+    parts.push('<div class="omni-group">Past Conversations (FTS5)</div>' + r.transcripts.map(t =>
+      `<div class="omni-item" data-action="omni-tx"><span>${esc(t.title)}</span><span class="chip">${esc(String(t.updated_at).slice(0,10))}</span></div>`
+    ).join(""));
+  }
+  if ((r.intents || []).length) {
+    parts.push('<div class="omni-group">Standing Intents ("Dots")</div>' + r.intents.map(i =>
+      `<div class="omni-item" data-action="omni-intent"><span>#${Number(i.id)} ${esc(i.title)}</span><span class="chip chip-ok">${esc(i.status)}</span></div>`
+    ).join(""));
+  }
+  document.getElementById("omniResults").innerHTML = parts.join("") || '<div class="empty">No results across Cortex.</div>';
+}
+
+/* ---------------- Unified Delegated Event Listeners (100% CSP-Safe) ---------------- */
+document.addEventListener("click", (ev) => {
+  if (ev.target && ev.target.dataset && ev.target.dataset.backdrop === "1") {
+    closeModals(); return;
+  }
+  const el = ev.target.closest("[data-action]");
+  if (!el) return;
+  const act = el.dataset.action;
+  if (el.tagName === "A") ev.preventDefault();
+
+  switch (act) {
+    case "open-omnibox": openOmnibox(); break;
+    case "run-dream": runDream(); break;
+    case "sync-peers": syncPeers(); break;
+    case "refresh-all": refreshAll(); break;
+    case "switch-tab": switchTab(el.dataset.tab); break;
+    case "fit-graph": fitGraph(); break;
+    case "open-modal": openModal(el.dataset.modal); break;
+    case "close-modals": closeModals(); break;
+    case "create-memory": createMemory(); break;
+    case "create-link": createLink(); break;
+    case "create-intent": createIntent(); break;
+    case "copy-vault-path": copyText((bootData && bootData.stats && bootData.stats.vault_dir) || "", "Copied Obsidian Vault path"); break;
+    case "jump-entity": jumpToGraphNode(el.dataset.entity || ""); break;
+    case "jump-memory": jumpToMemory(Number(el.dataset.id)); break;
+    case "jump-report": jumpToReport(Number(el.dataset.id)); break;
+    case "open-memory": openMemoryDetail(Number(el.dataset.id)); break;
+    case "open-report": openReportReader(Number(el.dataset.id)); break;
+    case "page-memories": loadMemories(memState.offset + Number(el.dataset.dir) * memState.limit); break;
+    case "page-reports": loadReports(repState.offset + Number(el.dataset.dir) * repState.limit); break;
+    case "page-transcripts": loadTranscripts(txState.offset + Number(el.dataset.dir) * txState.limit, false); break;
+    case "reindex-transcripts": loadTranscripts(0, true); break;
+    case "scan-artifacts": scanArtifacts(el.dataset.sync === "1"); break;
+    case "toggle-doc-preview": toggleDocPreview(); break;
+    case "save-doc": saveDoc(); break;
+    case "open-url": openExternalUrl(el.dataset.url || ""); break;
+    case "attach-dossier": {
+      const d = graphState.curDossier;
+      if (!d || !d.entity) break;
+      const summary = `Entity: ${d.entity.name} (${d.entity.entity_type})\nSummary: ${d.entity.summary || "none"}\nEdges:\n` +
+        (d.outgoing || []).slice(0, 8).map(e => `- ${e.subject} -[${e.predicate}]-> ${e.object}`).join("\n");
+      attachToChat(d.entity.name, summary);
+      break;
+    }
+    case "chat-dossier": {
+      const nm = graphState.curDossier && graphState.curDossier.entity && graphState.curDossier.entity.name;
+      if (nm) startNewChat(`Summarize current Cortex state, linked reports, and next actions for ${nm}`);
+      break;
+    }
+    case "focus-dossier": {
+      const nm = graphState.curDossier && graphState.curDossier.entity && graphState.curDossier.entity.name;
+      if (nm) { document.getElementById("gFocusInput").value = nm; loadGraph(); }
+      break;
+    }
+    case "add-link-from-dossier": {
+      const nm = graphState.curDossier && graphState.curDossier.entity && graphState.curDossier.entity.name;
+      if (nm) document.getElementById("lkSub").value = nm;
+      openModal("linkModal");
+      break;
+    }
+    case "expire-edge": invalidateEdge(Number(el.dataset.edgeId)); break;
+    case "attach-cur-memory": {
+      const m = memState.curDetail && memState.curDetail.memory;
+      if (m) attachToChat(`M#${m.id} ${m.title}`, m.content);
+      break;
+    }
+    case "start-mem-edit": memState.editMode = true; renderMemoryDetail(); break;
+    case "cancel-mem-edit": memState.editMode = false; renderMemoryDetail(); break;
+    case "mutate-memory": mutateMemory(Number(el.dataset.id), el.dataset.mut); break;
+    case "save-mem-edit": mutateMemory(Number(el.dataset.id), "update", {
+      title: document.getElementById("edTitle").value.trim(),
+      category: document.getElementById("edCat").value,
+      memory_tier: document.getElementById("edTier").value,
+      importance: parseInt(document.getElementById("edImp").value, 10),
+      pinned: document.getElementById("edPin").checked,
+      content: document.getElementById("edContent").value.trim(),
+      tags: document.getElementById("edTags").value.trim(),
+      workspace_hint: document.getElementById("edWs").value.trim(),
+      valid_until: document.getElementById("edVu").value.trim(),
+    }); break;
+    case "supersede-mem-edit": mutateMemory(Number(el.dataset.id), "supersede", {
+      title: document.getElementById("edTitle").value.trim(),
+      category: document.getElementById("edCat").value,
+      memory_tier: document.getElementById("edTier").value,
+      importance: parseInt(document.getElementById("edImp").value, 10),
+      pinned: document.getElementById("edPin").checked,
+      content: document.getElementById("edContent").value.trim(),
+      tags: document.getElementById("edTags").value.trim(),
+    }); break;
+    case "open-cur-report-pane": {
+      const r = repState.curDetail;
+      if (r) openFileInPane(r.file_uri, r.resolved_path);
+      break;
+    }
+    case "attach-cur-report": {
+      const r = repState.curDetail;
+      if (r && r.artifact) attachToChat(r.artifact.title || "Report", (r.content || "").slice(0, 8000));
+      break;
+    }
+    case "copy-cur-report-path": {
+      const r = repState.curDetail;
+      if (r && r.resolved_path) copyText(r.resolved_path, "Copied report path");
+      break;
+    }
+    case "copy-tx-link": {
+      const t = txState.items[Number(el.dataset.idx)];
+      if (t) copyText(`conversation://${t.conversation_id}`, "Copied conversation:// link");
+      break;
+    }
+    case "attach-tx": {
+      const t = txState.items[Number(el.dataset.idx)];
+      if (t) attachToChat(`Chat ${String(t.conversation_id).slice(0,8)}`, `Link: conversation://${t.conversation_id}\nTitle: ${t.title}\n${t.user_snippet || ""}`);
+      break;
+    }
+    case "check-intent": {
+      const it = bootData && bootData.intents && bootData.intents[Number(el.dataset.idx)];
+      if (it) startNewChat(`Check progress and perform read-only proactive review for Standing Intent #${it.id}: ${it.title} — ${it.directive}`);
+      break;
+    }
+    case "toggle-intent": {
+      const id = Number(el.dataset.id), status = el.dataset.status;
+      callTool("intent_manage", { action: "update_status", intent_id: id, status })
+        .then(() => { toast(`Intent #${id} -> ${status}`); refreshAll(); })
+        .catch(() => toast("Could not update intent"));
+      break;
+    }
+    case "log-intent-event": logIntentEvent(Number(el.dataset.id)); break;
+    case "omni-entity": closeModals(); jumpToGraphNode(el.dataset.entity || ""); break;
+    case "omni-memory": closeModals(); jumpToMemory(Number(el.dataset.id)); break;
+    case "omni-report": closeModals(); jumpToReport(Number(el.dataset.id)); break;
+    case "omni-tx": closeModals(); document.getElementById("txQ").value = omniLastQuery; switchTab("transcripts"); loadTranscripts(0, false); break;
+    case "omni-intent": closeModals(); switchTab("intents"); break;
+  }
+});
+
+/* Static Form & Filter Bindings */
+document.getElementById("gFocusInput").addEventListener("keydown", (e) => { if (e.key === "Enter") loadGraph(); });
+document.getElementById("gLayout").addEventListener("change", (e) => setGraphLayout(e.target.value));
+document.getElementById("gTypeFilter").addEventListener("change", loadGraph);
+document.getElementById("gPredFilter").addEventListener("change", loadGraph);
+document.getElementById("gCollapseRep").addEventListener("change", loadGraph);
+document.getElementById("gHistorical").addEventListener("change", loadGraph);
+
+document.getElementById("memQ").addEventListener("input", debouncedLoadMemories);
+document.getElementById("memCat").addEventListener("change", () => loadMemories(0));
+document.getElementById("memTier").addEventListener("change", () => loadMemories(0));
+document.getElementById("memPinned").addEventListener("change", () => loadMemories(0));
+document.getElementById("memSup").addEventListener("change", () => loadMemories(0));
+
+document.getElementById("repQ").addEventListener("input", debouncedLoadReports);
+document.getElementById("repHost").addEventListener("change", () => loadReports(0));
+document.getElementById("repType").addEventListener("change", () => loadReports(0));
+
+document.getElementById("txQ").addEventListener("input", debouncedLoadTranscripts);
+document.getElementById("docSelect").addEventListener("change", renderDocEditor);
+document.getElementById("docEditor").addEventListener("input", updateDocBudget);
+document.getElementById("omniInput").addEventListener("input", debouncedOmnibox);
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && ev.target && ev.target.dataset && ev.target.dataset.intentInput) {
+    logIntentEvent(Number(ev.target.dataset.intentInput));
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault(); openOmnibox();
+  } else if (ev.key === "Escape") {
+    closeModals();
+  } else if (ev.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+    ev.preventDefault(); openOmnibox();
+  }
+});
+
+/* ---------------- Startup Handshake ---------------- */
+(async () => {
+  try {
+    const init = await rpcSend("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Cortex Hub 2.0", version: "2.0.0" },
+      appCapabilities: {}
+    });
+    if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
+    if (init && init.hostContext) applyHostContext(init.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+    await refreshBootStatsOnly();
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
 Sovereign Privacy Sweep, Spam Hygiene, Account Erasure, OSINT Diff, Data-Sharing,
-Debt-Collector Statutory Enforcement & 1Password Credential Hygiene MCP Ledger Server + Interactive MCP App (v3.1.0).
+Debt-Collector Statutory Enforcement & 1Password Credential Hygiene Engine (v3.1.0),
+integrated into Life OS (`life-os_hub`).
 
 100% Portable & Shareable (Python 3.9+ stdlib only, zero external dependencies):
-- Data directory defaults to $PRIVACY_COUNSEL_DATA_DIR or ~/.gemini/cortex.
+- Data directory defaults to $LIFE_OS_DATA_DIR or $PRIVACY_COUNSEL_DATA_DIR or ~/.gemini/cortex.
 - Non-destructive migrations preserve all v1/v2/v3 rows in privacy_cases.db.
-- Auto-seeds 140+ data broker & umbrella rows from datasets/broker_umbrellas.json.
+- Auto-seeds 155+ data broker & umbrella rows from datasets/broker_umbrellas.json.
 - Tracks 1Password logins, accounts without passwords, rotation queues (P0/P1/weak/breached), and passkey readiness (ZERO plaintext secrets stored).
-- Serves SEP-1865 interactive MCP App UI at ui://privacy-counsel/app.html via open_privacy_hub.
 """
 from __future__ import annotations
 
@@ -23,12 +23,14 @@ from typing import Any, Dict, List, Optional
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 SERVER_VERSION = "3.1.0"
-APP_URI = "ui://privacy-counsel/app.html"
+APP_URI = "ui://life-os/app.html"
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PLUGIN_ROOT = SCRIPT_DIR.parent
 DEFAULT_DATA_DIR = Path(
-    os.environ.get("PRIVACY_COUNSEL_DATA_DIR") or os.path.expanduser("~/.gemini/cortex")
+    os.environ.get("LIFE_OS_DATA_DIR")
+    or os.environ.get("PRIVACY_COUNSEL_DATA_DIR")
+    or os.path.expanduser("~/.gemini/cortex")
 )
 
 
@@ -634,6 +636,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "limit": {"type": "integer", "default": 50},
             },
         },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "spam_upsert_sender",
@@ -657,6 +660,7 @@ TOOLS: List[Dict[str, Any]] = [
             },
             "required": ["sender_domain"],
         },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "spam_list_senders",
@@ -670,6 +674,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "violations_only": {"type": "boolean", "default": False},
             },
         },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "account_upsert",
@@ -937,23 +942,186 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "open_privacy_hub",
-        "description": "Open the interactive Sovereign Privacy Command Center v3.1 MCP App (side panel or sidebar) showing live CCPA cases, 140+ broker umbrellas, account inventory, 1Password login/rotation/passkey hygiene, data-sharing risks, OSINT diffs, and debt-collector cases.",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "Alias for open_life_hub(tab='privacy'): opens the Life OS Privacy Command Center tab showing live CCPA cases, 155+ broker umbrellas, account inventory, 1Password login/rotation/passkey hygiene, data-sharing risks, spam senders, OSINT diffs, and debt-collector cases.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "subtab": {
+                    "type": "string",
+                    "description": "Optional Privacy sub-view: overview, passwords, accounts, brokers, sharing, osint, debt.",
+                },
+            },
+        },
         "_meta": {
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
-            "com.google.antigravity/ui": {
-                "entrypoints": [
-                    {"type": "aux_pane", "title": "Privacy Command Center"},
-                    {"type": "global", "title": "Privacy Command Center"},
-                ]
-            },
         },
     },
 ]
 
+PRIVACY_TOOL_NAMES = {t["name"] for t in TOOLS if t["name"] != "open_privacy_hub"}
+
 
 def _text_result(payload: Any) -> Dict[str, Any]:
-    return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}]}
+    res: Dict[str, Any] = {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}]}
+    if isinstance(payload, dict):
+        res["structuredContent"] = payload
+    elif isinstance(payload, list):
+        res["structuredContent"] = {"items": payload}
+    return res
+
+
+def build_privacy_snapshot(conn: sqlite3.Connection, today: Optional[str] = None) -> Dict[str, Any]:
+    today_iso = today or local_today().strftime("%Y-%m-%d")
+    summary = build_summary(conn, today_iso)
+
+    def _compact(row: sqlite3.Row, keep_keys: tuple = ()) -> Dict[str, Any]:
+        d = dict(row)
+        return {
+            k: v
+            for k, v in d.items()
+            if k in keep_keys or (v is not None and v != "" and v != 0 and v != "none" and v != "unknown")
+        }
+
+    raw_accounts = [
+        _compact(r, ("id", "service_name", "user_decision", "deletion_status", "auth_method", "rotation_status"))
+        for r in conn.execute(
+            """
+            SELECT
+                id, service_name, domain, account_email, username, discovery_sources,
+                oauth_provider, sso_dependents, has_financial_or_tax_data,
+                jdm_difficulty, jdm_delete_url, jgmd_export_url, dpo_email,
+                user_decision, deletion_status, grace_period_end, deadline_45d,
+                alias_to_burn, tosdr_grade,
+                in_1password, op_item_id, op_vault, op_title, op_url,
+                has_password, auth_method, password_strength, is_reused_password,
+                has_totp, has_passkey, passkey_supported, passkey_setup_url,
+                rotation_status, rotation_reason, rotated_at, hibp_breached,
+                op_tags,
+                CASE WHEN length(notes) > 220 THEN substr(notes, 1, 217) || '...' ELSE notes END AS notes
+            FROM account_inventory
+            ORDER BY
+                CASE rotation_status WHEN 'rotate_p0' THEN 1 WHEN 'breached' THEN 2 WHEN 'rotate_p1' THEN 3 WHEN 'weak' THEN 4 ELSE 5 END,
+                CASE user_decision WHEN 'delete_selected' THEN 1 WHEN 'export_first' THEN 2 WHEN 'unreviewed' THEN 3 ELSE 4 END,
+                service_name ASC
+            LIMIT 1500
+            """
+        ).fetchall()
+    ]
+    return {
+        "summary": summary,
+        "unified_cascade_umbrellas": sorted(UNIFIED_CASCADE_UMBRELLAS),
+        "urgent_cases": [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed') ORDER BY deadline_45d ASC LIMIT 60"
+            ).fetchall()
+        ],
+        "brokers": [
+            _compact(r, ("id", "name", "status", "priority", "parent_umbrella"))
+            for r in conn.execute(
+                "SELECT * FROM broker_registry ORDER BY CASE priority WHEN 'crucial' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, parent_umbrella ASC, name ASC"
+            ).fetchall()
+        ],
+        "accounts": raw_accounts,
+        "sharing": [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM data_sharing_edges ORDER BY CASE risk_level WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, updated_at DESC LIMIT 150"
+            ).fetchall()
+        ],
+        "spam_senders": [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM spam_senders ORDER BY post_unsub_violations DESC, message_count DESC, sender_domain ASC LIMIT 150"
+            ).fetchall()
+        ],
+        "osint": [
+            dict(r)
+            for r in conn.execute("SELECT * FROM osint_snapshots ORDER BY last_seen DESC LIMIT 150").fetchall()
+        ],
+        "debt_cases": [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM debt_collector_cases ORDER BY is_time_barred DESC, latest_contact_date DESC"
+            ).fetchall()
+        ],
+    }
+
+
+def search_privacy(conn: sqlite3.Connection, query: str, limit: int = 25) -> Dict[str, Any]:
+    q = (query or "").strip()
+    if not q:
+        return {"accounts": [], "brokers": [], "ccpa_cases": [], "debt_cases": [], "osint": []}
+    like = f"%{q}%"
+    lim = max(1, min(int(limit or 25), 50))
+    accounts = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT service_name, domain, account_email, username, user_decision, deletion_status,
+                   in_1password, auth_method, rotation_status, rotation_reason, has_passkey, tosdr_grade, jdm_delete_url
+            FROM account_inventory
+            WHERE service_name LIKE ? OR domain LIKE ? OR op_title LIKE ? OR account_email LIKE ? OR notes LIKE ?
+            ORDER BY in_1password DESC, service_name ASC LIMIT ?
+            """,
+            (like, like, like, like, like, lim),
+        ).fetchall()
+    ]
+    brokers = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT name, domain, parent_umbrella, category, priority, status, optout_url, dpo_email
+            FROM broker_registry
+            WHERE name LIKE ? OR domain LIKE ? OR parent_umbrella LIKE ? OR notes LIKE ?
+            ORDER BY CASE priority WHEN 'crucial' THEN 1 WHEN 'high' THEN 2 ELSE 3 END, name ASC LIMIT ?
+            """,
+            (like, like, like, like, lim),
+        ).fetchall()
+    ]
+    ccpa = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT broker, status, sent_date, deadline_45d, ticket_ref, next_action, optout_url
+            FROM ccpa_cases
+            WHERE broker LIKE ? OR ticket_ref LIKE ? OR next_action LIKE ? OR notes LIKE ?
+            ORDER BY deadline_45d ASC LIMIT ?
+            """,
+            (like, like, like, like, lim),
+        ).fetchall()
+    ]
+    debts = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT collector_name, original_creditor, claimed_balance, status, is_time_barred, next_action, suspected_violations
+            FROM debt_collector_cases
+            WHERE collector_name LIKE ? OR original_creditor LIKE ? OR suspected_violations LIKE ? OR notes LIKE ?
+            LIMIT ?
+            """,
+            (like, like, like, like, lim),
+        ).fetchall()
+    ]
+    osint = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT source_tool, query_target, finding_key, finding_url, status, severity, last_seen
+            FROM osint_snapshots
+            WHERE finding_key LIKE ? OR query_target LIKE ? OR source_tool LIKE ?
+            ORDER BY last_seen DESC LIMIT ?
+            """,
+            (like, like, like, lim),
+        ).fetchall()
+    ]
+    return {
+        "accounts": accounts,
+        "brokers": brokers,
+        "ccpa_cases": ccpa,
+        "debt_cases": debts,
+        "osint": osint,
+    }
 
 
 def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Dict[str, Any]:
@@ -1636,56 +1804,14 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
         return _text_result(rows)
 
     if name == "open_privacy_hub":
-        summary = build_summary(conn, today)
-
-        def _compact(row: sqlite3.Row, keep_keys: tuple = ()) -> Dict[str, Any]:
-            d = dict(row)
-            return {
-                k: v for k, v in d.items()
-                if k in keep_keys or (v is not None and v != "" and v != 0 and v != "none" and v != "unknown")
-            }
-
-        raw_accounts = [
-            _compact(r, ("id", "service_name", "user_decision", "deletion_status", "auth_method", "rotation_status"))
-            for r in conn.execute(
-                """
-                SELECT
-                    id, service_name, domain, account_email, username, discovery_sources,
-                    oauth_provider, sso_dependents, has_financial_or_tax_data,
-                    jdm_difficulty, jdm_delete_url, jgmd_export_url, dpo_email,
-                    user_decision, deletion_status, grace_period_end, deadline_45d,
-                    alias_to_burn, tosdr_grade,
-                    in_1password, op_item_id, op_vault, op_title, op_url,
-                    has_password, auth_method, password_strength, is_reused_password,
-                    has_totp, has_passkey, passkey_supported, passkey_setup_url,
-                    rotation_status, rotation_reason, rotated_at, hibp_breached,
-                    op_tags,
-                    CASE WHEN length(notes) > 220 THEN substr(notes, 1, 217) || '...' ELSE notes END AS notes
-                FROM account_inventory
-                ORDER BY
-                    CASE rotation_status WHEN 'rotate_p0' THEN 1 WHEN 'breached' THEN 2 WHEN 'rotate_p1' THEN 3 WHEN 'weak' THEN 4 ELSE 5 END,
-                    CASE user_decision WHEN 'delete_selected' THEN 1 WHEN 'export_first' THEN 2 WHEN 'unreviewed' THEN 3 ELSE 4 END,
-                    service_name ASC
-                LIMIT 1500
-                """
-            ).fetchall()
-        ]
-        snap = {
-            "summary": summary,
-            "unified_cascade_umbrellas": sorted(UNIFIED_CASCADE_UMBRELLAS),
-            "urgent_cases": [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed') ORDER BY deadline_45d ASC LIMIT 40").fetchall()],
-            "brokers": [_compact(r, ("id", "name", "status", "priority", "parent_umbrella")) for r in conn.execute("SELECT * FROM broker_registry ORDER BY CASE priority WHEN 'crucial' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, parent_umbrella ASC, name ASC").fetchall()],
-            "accounts": raw_accounts,
-            "sharing": [dict(r) for r in conn.execute("SELECT * FROM data_sharing_edges ORDER BY CASE risk_level WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, updated_at DESC LIMIT 100").fetchall()],
-            "osint": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots ORDER BY last_seen DESC LIMIT 100").fetchall()],
-            "debt_cases": [dict(r) for r in conn.execute("SELECT * FROM debt_collector_cases ORDER BY is_time_barred DESC, latest_contact_date DESC").fetchall()],
-        }
+        snap = build_privacy_snapshot(conn, today)
+        summary = snap["summary"]
         p4 = summary["pillar_4_broker_umbrella_coverage"]
         p3 = summary["pillar_3_selective_account_removal"]
         p6 = summary["pillar_6_debt_collector_enforcement"]
         p7 = summary["pillar_7_password_and_1p_hygiene"]
         text = (
-            f"Privacy Command Center v{SERVER_VERSION} opened: {summary['pillar_1_internet_erasure']['total_cases']} CCPA cases, "
+            f"Life OS Privacy Command Center v{SERVER_VERSION} opened: {summary['pillar_1_internet_erasure']['total_cases']} CCPA cases, "
             f"{p4['total_brokers']} brokers ({p4['suppressed_or_removed']} cleared), "
             f"{p3['total_discovered']} accounts ({p7['total_in_1password']} in 1Password, "
             f"{p7['not_in_1password_active'] + p7['in_1p_missing_password']} without saved password, "
@@ -1788,7 +1914,7 @@ def serve_stdio(data_dir: Path) -> None:
                         "tools": {"listChanged": False},
                         "resources": {"listChanged": False, "subscribe": False},
                     },
-                    "serverInfo": {"name": "privacy-counsel-ledger", "version": SERVER_VERSION},
+                    "serverInfo": {"name": "life-os-privacy-engine", "version": SERVER_VERSION},
                     "instructions": (
                         "Sovereign Privacy Suite v3.1 SQLite ledger & Interactive Command Center covering "
                         "(1) CCPA/CPRA/DROP/GDPR cases, (2) Spam/CAN-SPAM hygiene, (3) Account inventory, "

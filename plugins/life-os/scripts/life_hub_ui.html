@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Life OS — Autonomous Real-Life Command Center</title>
+<title>Life OS — Real-Life, Money &amp; Privacy Command Center</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #0b0f17);
@@ -125,7 +125,8 @@
   .btn-ghost:hover { color: var(--fg); background: var(--surface2); }
   .btn-sm { padding: 4px 8px; font-size: 11.5px; }
   .btn-xs { padding: 2px 7px; font-size: 11px; }
-  .kbd { font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
+  .btn-search { padding: 3px 7px; font-size: 11px; gap: 4px; }
+  .kbd { font-family: var(--mono); font-size: 9.5px; padding: 0.5px 4px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); line-height: 1.3; }
 
   /* Popovers (Sync & Card Menus) */
   .pop-wrap { position: relative; display: inline-flex; }
@@ -237,6 +238,7 @@
   }
   .msub.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .msub.money-on.active { background: var(--ok); color: #052e16; border-color: var(--ok); }
+  .msub.priv-on.active { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; border-color: #818cf8; }
 
   /* Layout & Cards */
   .panel { display: none; }
@@ -307,6 +309,8 @@
   .pill.ok { background: var(--ok-soft); color: var(--ok-fg); border-color: rgba(16,185,129,0.4); }
   .pill.info { background: var(--sky-soft); color: var(--sky-fg); border-color: rgba(56,189,248,0.35); }
   .pill.accent { background: var(--accent-soft); color: var(--accent-fg); border-color: rgba(99,102,241,0.4); }
+  .pill.purple { background: rgba(168,85,247,0.18); color: #d8b4fe; border-color: rgba(168,85,247,0.38); }
+  :root[data-theme="light"] .pill.purple { background: rgba(147,51,234,0.12); color: #7e22ce; }
 
   /* Inline Agent Run Drawer */
   .run-strip {
@@ -509,16 +513,29 @@
   .bucket-hdr.agent { border-left: 3.5px solid var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--surface)); }
   .bucket-sub { font-size: 11.2px; color: var(--muted); margin-top: 1px; }
 
-  .agenda7-box {
-    background: var(--surface); border: 1px solid rgba(56,189,248,0.35);
-    border-left: 3.5px solid var(--sky); border-radius: 9px;
-    padding: 8px 11px; margin-bottom: 10px;
+  /* Ultra-Compact Single-Line Top Agenda + Delta Strip on Today */
+  .agenda7-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--sky);
+    border-radius: 8px; padding: 5px 9px; margin-bottom: 8px; font-size: 11.5px;
   }
-  .agenda7-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 4px 0; border-bottom: 1px solid rgba(148,163,184,0.12); font-size: 12px;
+  .agenda7-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; flex: 1; min-width: 180px; }
+  .agenda7-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: var(--surface2); border: 1px solid var(--border); color: var(--fg);
+    cursor: pointer; transition: border-color 0.12s;
   }
-  .agenda7-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .agenda7-chip:hover { border-color: var(--accent); }
+  .agenda7-chip.bill { border-color: rgba(245,158,11,0.4); background: var(--warn-soft); }
+  .agenda7-chip.income { border-color: rgba(16,185,129,0.4); background: var(--ok-soft); }
+  .agenda7-chip.ev { border-color: rgba(56,189,248,0.4); background: var(--sky-soft); }
+  .delta-pill {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted);
+    padding: 2px 8px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--border);
+  }
+  .delta-pill .pos { color: var(--ok-fg); font-weight: 700; }
+  .delta-pill .neg { color: var(--danger-fg); font-weight: 700; }
 
   /* Grouped Beeper Thread Drawer */
   .thread-drawer {
@@ -530,7 +547,67 @@
     background: var(--surface2); border: 1px solid var(--border);
   }
 
-  /* Unified Calendar Timeline */
+  /* Unified Calendar: Full Monthly Grid + Schedule Timeline */
+  .cal-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
+    padding: 7px 10px; margin-bottom: 8px;
+  }
+  .cal-month-title { font-size: 14.5px; font-weight: 800; letter-spacing: -0.01em; min-width: 145px; text-align: center; }
+  .cal-legend { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 10.8px; color: var(--muted); }
+  .cal-leg-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 3px; vertical-align: middle; }
+  .cal-grid-wrap {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 10px;
+  }
+  .cal-dow-row {
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+    background: var(--surface2); border-bottom: 1px solid var(--border);
+  }
+  .cal-dow {
+    padding: 5px 7px; font-size: 10.5px; font-weight: 800; text-transform: uppercase;
+    letter-spacing: 0.05em; color: var(--muted); text-align: center;
+  }
+  .cal-grid {
+    display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .cal-cell {
+    min-height: 92px; padding: 5px 5px 4px; border-right: 1px solid rgba(148,163,184,0.14);
+    border-bottom: 1px solid rgba(148,163,184,0.14); cursor: pointer;
+    display: flex; flex-direction: column; gap: 3px; transition: background 0.1s;
+    position: relative; overflow: hidden;
+  }
+  .cal-cell:nth-child(7n) { border-right: none; }
+  .cal-cell:hover { background: rgba(99,102,241,0.08); }
+  .cal-cell.other-mo { opacity: 0.42; background: rgba(2,6,23,0.15); }
+  :root[data-theme="light"] .cal-cell.other-mo { background: rgba(15,23,42,0.03); }
+  .cal-cell.is-today { background: rgba(99,102,241,0.12); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .cal-cell.is-sel { background: rgba(56,189,248,0.12); box-shadow: inset 0 0 0 2px var(--sky); }
+  .cal-cell-top { display: flex; align-items: center; justify-content: space-between; gap: 3px; margin-bottom: 1px; }
+  .cal-day-num {
+    font-size: 11.5px; font-weight: 700; color: var(--fg); line-height: 1;
+    width: 21px; height: 21px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .cal-cell.is-today .cal-day-num { background: var(--accent); color: #fff; font-weight: 800; }
+  .cal-add-day {
+    opacity: 0; border: none; background: transparent; color: var(--muted); padding: 0 3px; font-size: 12px; line-height: 1;
+  }
+  .cal-cell:hover .cal-add-day { opacity: 0.9; }
+  .cal-ev-pill {
+    font-size: 10.3px; font-weight: 600; line-height: 1.25; padding: 1.5px 5px; border-radius: 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2.5px solid transparent;
+  }
+  .cal-ev-pill.ev-event { background: var(--sky-soft); color: var(--sky-fg); border-left-color: var(--sky); }
+  .cal-ev-pill.ev-task { background: var(--accent-soft); color: var(--accent-fg); border-left-color: var(--accent); }
+  .cal-ev-pill.ev-task.p0 { background: var(--danger-soft); color: var(--danger-fg); border-left-color: var(--danger); }
+  .cal-ev-pill.ev-task.p1 { background: var(--warn-soft); color: var(--warn-fg); border-left-color: var(--warn); }
+  .cal-ev-pill.ev-bill { background: var(--warn-soft); color: var(--warn-fg); border-left-color: var(--warn); }
+  .cal-ev-pill.ev-income { background: var(--ok-soft); color: var(--ok-fg); border-left-color: var(--ok); }
+  .cal-ev-pill.ev-privacy { background: rgba(168,85,247,0.18); color: #d8b4fe; border-left-color: #a855f7; }
+  :root[data-theme="light"] .cal-ev-pill.ev-privacy { color: #7e22ce; }
+  .cal-more { font-size: 10px; color: var(--muted); font-weight: 700; padding-left: 3px; }
+  .cal-day-panel {
+    background: var(--surface); border: 1px solid rgba(56,189,248,0.38); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
+  }
   .cal-group { margin-bottom: 12px; }
   .cal-day-hdr {
     font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em;
@@ -547,6 +624,127 @@
   .cal-row.kind-task { border-left: 3.5px solid var(--accent); }
   .cal-row.kind-task.prio-p0 { border-left: 3.5px solid var(--danger); }
   .cal-row.kind-bill { border-left: 3.5px solid var(--warn); }
+  .cal-row.kind-income { border-left: 3.5px solid var(--ok); }
+  .cal-row.kind-privacy { border-left: 3.5px solid #818cf8; }
+
+  /* Clickable Money Category Rows + Merchant Subtext */
+  .cat-row-btn {
+    padding: 5px 7px; margin: 0 -7px 4px; border-radius: 7px; cursor: pointer; transition: background 0.12s;
+  }
+  .cat-row-btn:hover { background: var(--accent-soft); }
+  .cat-merch-sub { font-size: 10.8px; color: var(--muted); margin-top: 2px; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+
+  /* Redesigned Compact Uniform Records & IDs (Life Vault) Grid */
+  .vault-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(305px, 1fr));
+    gap: 9px; align-items: start;
+  }
+  .vault-card {
+    background: var(--surface); border: 1px solid var(--border); border-left: 3.5px solid var(--sky);
+    border-radius: 9px; padding: 10px 11px; display: flex; flex-direction: column; gap: 6px;
+    cursor: pointer; transition: border-color 0.13s, transform 0.1s;
+  }
+  .vault-card:hover { border-color: rgba(99,102,241,0.55); transform: translateY(-1px); }
+  .vault-card.urgent { border-left-color: var(--danger); }
+  .vault-card.pending { border-left-color: var(--warn); }
+  .vault-card-hdr { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+  .vault-card-title { font-weight: 750; font-size: 13px; color: var(--fg); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .vault-id-chip {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 100%;
+    font-family: var(--mono); font-size: 10.8px; padding: 3px 7px; border-radius: 6px;
+    background: var(--sky-soft); color: var(--sky-fg); border: 1px solid rgba(56,189,248,0.3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  }
+  .vault-id-chip:hover { filter: brightness(1.12); }
+  .vault-summary {
+    font-size: 11.7px; color: var(--muted); line-height: 1.42;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .vault-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding-top: 6px; border-top: 1px solid rgba(148,163,184,0.14); margin-top: 2px; flex-wrap: wrap;
+  }
+  .vault-sec-box {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 9px 11px; margin-bottom: 8px; font-size: 12.2px; line-height: 1.5;
+  }
+  .vault-sec-hdr { font-size: 11.5px; font-weight: 800; color: var(--accent-fg); margin-bottom: 4px; }
+  .vault-contact-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 4px 8px; border-radius: 6px; background: var(--surface2); border: 1px solid var(--border);
+    font-size: 11.8px; margin-bottom: 4px;
+  }
+
+  /* Interactive Task/Thread Chat Modal */
+  .chat-modal { max-width: 760px !important; width: min(760px, 95vw) !important; display: flex; flex-direction: column; max-height: 86vh; }
+  .chat-ctx-bar {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 10px; margin: 8px 0; font-size: 11.6px; color: var(--muted);
+  }
+  .chat-messages {
+    flex: 1; overflow-y: auto; min-height: 190px; max-height: 46vh;
+    display: flex; flex-direction: column; gap: 8px; padding: 6px 2px;
+  }
+  .chat-bubble {
+    border-radius: 9px; padding: 8px 11px; font-size: 12.3px; line-height: 1.5; max-width: 94%;
+  }
+  .chat-bubble.user {
+    align-self: flex-end; background: var(--accent-soft); border: 1px solid rgba(99,102,241,0.45); color: var(--fg);
+  }
+  .chat-bubble.agent {
+    align-self: flex-start; background: var(--surface2); border: 1px solid var(--border); color: var(--fg); width: 100%;
+  }
+  .chat-bubble-meta { font-size: 10.5px; color: var(--muted); margin-bottom: 3px; display: flex; justify-content: space-between; gap: 8px; }
+  .chat-starters { display: flex; gap: 5px; flex-wrap: wrap; margin: 6px 0; }
+  .chat-input-bar { display: flex; gap: 6px; margin-top: 8px; align-items: flex-end; }
+  .chat-input-bar textarea { flex: 1; min-height: 38px; max-height: 110px; resize: vertical; }
+
+  /* Document Preview Modal */
+  .doc-modal { max-width: 780px !important; width: min(780px, 95vw) !important; max-height: 86vh; display: flex; flex-direction: column; }
+  .doc-fm-bar { display: flex; gap: 5px; flex-wrap: wrap; margin: 7px 0; }
+  .doc-preview-body {
+    flex: 1; overflow-y: auto; background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 14px; font-size: 12.5px; line-height: 1.55; max-height: 58vh;
+  }
+  .doc-preview-body pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 11.6px; margin: 0; }
+
+  /* Privacy Command Center */
+  .priv-deck {
+    background: linear-gradient(135deg, rgba(99,102,241,0.18), rgba(139,92,246,0.14), var(--sky-soft));
+    border: 1px solid rgba(129,140,248,0.42);
+    border-radius: 10px;
+    padding: 11px 13px;
+    margin-bottom: 10px;
+  }
+  .priv-help-box {
+    margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border);
+    font-size: 11.8px; color: var(--muted); display: none;
+  }
+  .priv-help-box.open { display: block; }
+  .priv-help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); gap: 8px; margin-top: 4px; }
+  .priv-help-item { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .priv-help-item strong { color: var(--fg); display: block; margin-bottom: 2px; font-size: 12px; }
+  .priv-todo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(225px, 1fr)); gap: 8px; margin-bottom: 11px; }
+  .priv-todo {
+    background: var(--surface); border: 1px solid var(--border); border-left: 3.5px solid var(--accent);
+    border-radius: 9px; padding: 9px 11px; display: flex; flex-direction: column; justify-content: space-between; gap: 7px;
+  }
+  .priv-todo.warn { border-left-color: var(--warn); }
+  .priv-todo.crit { border-left-color: var(--danger); }
+  .priv-todo.ok { border-left-color: var(--ok); }
+  .priv-chips { display: flex; gap: 5px; margin-bottom: 9px; flex-wrap: wrap; align-items: center; }
+  .pchip {
+    background: var(--surface); color: var(--muted); border: 1px solid var(--border);
+    border-radius: 999px; padding: 3.5px 9px; font-size: 11.3px; font-weight: 600; cursor: pointer;
+  }
+  .pchip:hover { color: var(--fg); border-color: rgba(148,163,184,0.55); }
+  .pchip.active { background: var(--accent-soft); color: var(--accent-fg); border-color: var(--accent); }
+  .priv-count-bar { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .priv-notice {
+    background: var(--warn-soft); border: 1px solid rgba(245,158,11,0.42);
+    border-radius: 9px; padding: 9px 12px; margin-bottom: 10px; font-size: 12px; color: var(--fg);
+  }
+  .load-more-wrap { text-align: center; margin: 10px 0; }
 
   @media (max-width: 580px) {
     body { padding: 10px; }
@@ -564,9 +762,9 @@
     <span class="chip live" id="liveRunsChip" style="display:none;" onclick="switchTab('agents')"></span>
   </div>
   <div class="hdr-actions">
-    <button class="btn-ghost btn-sm" onclick="switchTab('search'); setTimeout(() => document.getElementById('ftsQ')?.focus(), 40);" title="Universal Full-Text Search (Ctrl+K or /)">
-      <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      Search <span class="kbd">⌘K</span>
+    <button class="btn-ghost btn-search" id="btnHdrSearch" onclick="switchTab('search'); setTimeout(() => document.getElementById('ftsQ')?.focus(), 40);" title="Universal Full-Text Search (Ctrl+K / ⌘K or /)">
+      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      Search <span class="kbd" id="searchKbd">Ctrl+K</span>
     </button>
     <div class="pop-wrap">
       <button class="btn-ghost btn-sm" id="btnSyncPop" onclick="toggleSyncPopover(event)" title="Inspect sync freshness across Fastmail, Gmail, Texts, Keep, Drive, Calendar, Plaid &amp; Peer Sync">
@@ -578,6 +776,7 @@
           <strong style="font-size:12.5px;">Sync Freshness &amp; Channels</strong>
           <span class="meta" style="margin:0;" id="syncLocalClock"></span>
         </div>
+        <div id="syncDeltaNote"></div>
         <div class="sync-grid" id="syncGrid"></div>
         <div style="display:flex;flex-direction:column;gap:6px;">
           <button class="btn-ok btn-sm" id="btnSyncLocal" onclick="syncLocalNow()" style="justify-content:center;">↻ Sync Local (Fastmail · Texts · Keep)</button>
@@ -614,6 +813,10 @@
     <svg class="ico" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
     Money <span class="tab-count" id="tcMoney">…</span>
   </button>
+  <button class="tab" data-tab="privacy" onclick="switchTab('privacy')">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+    Privacy <span class="tab-count" id="tcPrivacy">0</span>
+  </button>
   <button class="tab" data-tab="agents" onclick="switchTab('agents')">
     <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>
     Agents <span class="tab-count" id="tcAgents">0</span>
@@ -630,8 +833,7 @@
 
 <!-- TAB 1: TODAY -->
 <div class="panel active" id="panel-briefing">
-  <div id="dailyDeltaBar"></div>
-  <div id="briefingNext7d"></div>
+  <div id="briefingTopStrip"></div>
 
   <div class="bucket-hdr human" style="margin-top:2px;">
     <div>
@@ -726,29 +928,35 @@
       <button class="btn-ghost btn-xs" onclick="clearSelection()">Clear</button>
     </div>
   </div>
+  <div id="actionsDomainShortcut"></div>
   <div id="actionsList"></div>
 </div>
 
-<!-- TAB 3: UNIFIED CALENDAR (Events + Task Deadlines + Bills) -->
+<!-- TAB 3: UNIFIED CALENDAR (Full Monthly Grid + Schedule List: Google Calendar + Deadlines + Recurring Bills/Payroll + Statutory) -->
 <div class="panel" id="panel-calendar">
   <div class="sec-hdr" style="margin-top:2px;">
     <div>
       <h3 class="sec-title">
         <svg class="ico" style="color:var(--sky-fg);" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-        Unified Schedule
+        Unified Calendar
       </h3>
-      <div class="meta" style="margin-top:2px;">Chronological timeline combining your Google Calendar events, task deadlines, and upcoming bills.</div>
+      <div class="meta" style="margin-top:2px;">Combines Google Calendar events, task deadlines, all recurring bills &amp; payroll, card due dates, and statutory clocks.</div>
     </div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;">
-      <button class="btn-ghost btn-xs" onclick="triggerFullAiSync()">↻ Sync Calendar</button>
-      <button class="btn-primary btn-xs" onclick="openActionModal()">+ Add Deadline</button>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <div style="display:inline-flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;">
+        <button class="btn-xs" id="btnCalMonth" style="border:none;border-radius:0;" onclick="setCalViewMode('month')">📅 Month</button>
+        <button class="btn-xs" id="btnCalList" style="border:none;border-radius:0;border-left:1px solid var(--border);" onclick="setCalViewMode('list')">📋 Schedule</button>
+      </div>
+      <button class="btn-ghost btn-xs" id="btnSyncCal" onclick="syncCalendarNow()" title="Sync Google Calendar &amp; refresh in-place without leaving Calendar">↻ Sync Calendar</button>
+      <button class="btn-primary btn-xs" onclick="openActionModal('', '', selectedCalDay || '')">+ Add Deadline</button>
     </div>
   </div>
   <div class="subtabs" id="calFilterTabs">
-    <button class="msub active" data-cf="all" onclick="setCalFilter('all')">All Timeline</button>
-    <button class="msub" data-cf="event" onclick="setCalFilter('event')">Calendar Events</button>
+    <button class="msub active" data-cf="all" onclick="setCalFilter('all')">All</button>
+    <button class="msub" data-cf="event" onclick="setCalFilter('event')">Google Calendar</button>
     <button class="msub" data-cf="task" onclick="setCalFilter('task')">Task Deadlines</button>
-    <button class="msub" data-cf="bill" onclick="setCalFilter('bill')">Upcoming Bills</button>
+    <button class="msub" data-cf="bill" onclick="setCalFilter('bill')">Bills &amp; Recurring</button>
+    <button class="msub" data-cf="privacy" onclick="setCalFilter('privacy')">Privacy &amp; Statutory</button>
   </div>
   <div id="calendarTimeline"></div>
 </div>
@@ -1025,23 +1233,38 @@
   <div class="subpanel" id="fsub-recurring">
     <div class="grid-2">
       <div>
-        <div class="sec-hdr" style="margin-top:0;"><h3 class="sec-title">🔁 Deduplicated Recurring Streams</h3><span class="chip" id="finRecChip">0/mo</span></div>
+        <div class="sec-hdr" style="margin-top:0;">
+          <h3 class="sec-title">🔁 Deduplicated Recurring Streams</h3>
+          <div style="display:flex;gap:5px;align-items:center;">
+            <span class="chip" id="finRecChip">0/mo</span>
+            <button class="btn-ghost btn-xs" onclick="activeCalFilter='bill'; switchTab('calendar');" title="View all recurring bills &amp; payroll on the monthly calendar">📅 Calendar →</button>
+          </div>
+        </div>
         <div id="finRecurringList"></div>
       </div>
       <div>
-        <div class="sec-hdr" style="margin-top:0;"><h3 class="sec-title">🎯 Monthly Category Budgets (MTD)</h3></div>
+        <div class="sec-hdr" style="margin-top:0;">
+          <h3 class="sec-title">🎯 Monthly Category Budgets (MTD)</h3>
+          <button class="btn-ghost btn-xs" onclick="recategorizeTransactionsUi()" title="Re-apply smart merchant categories (Gaming/Steam, AI &amp; Cloud, Groceries vs Dining, etc.)">✨ Auto-Categorize</button>
+        </div>
         <div class="card">
           <div class="filters" style="margin-bottom:8px;">
             <select id="budCat" class="grow">
-              <option value="FOOD_AND_DRINK">Food &amp; Drink</option>
+              <option value="GAMING">Gaming (Steam, Console &amp; PC)</option>
               <option value="SOFTWARE_AND_AI">AI, Cloud &amp; Software</option>
+              <option value="DINING_AND_COFFEE">Dining &amp; Coffee</option>
               <option value="GROCERIES">Groceries</option>
-              <option value="GENERAL_MERCHANDISE">Shopping / Merchandise</option>
-              <option value="TRANSPORTATION">Transportation / Gas</option>
-              <option value="ENTERTAINMENT">Entertainment</option>
-              <option value="RENT_AND_UTILITIES">Rent &amp; Utilities</option>
-              <option value="TRAVEL">Travel</option>
+              <option value="FOOD_AND_DRINK">Food &amp; Drink (All)</option>
+              <option value="STREAMING_AND_MEDIA">Streaming &amp; Movies</option>
+              <option value="SHOPPING">Shopping &amp; Amazon</option>
+              <option value="TECH_AND_HARDWARE">Tech &amp; Hardware</option>
+              <option value="OUTDOORS_AND_APPAREL">Outdoors &amp; Apparel</option>
+              <option value="TRANSPORTATION">Auto, Gas &amp; Transit</option>
+              <option value="TRAVEL">Travel &amp; Lodging</option>
               <option value="MEDICAL">Health &amp; Medical</option>
+              <option value="HOME_IMPROVEMENT">Home &amp; Hardware</option>
+              <option value="RENT_AND_UTILITIES">Rent &amp; Utilities</option>
+              <option value="ENTERTAINMENT">Live Events &amp; Outings</option>
               <option value="PERSONAL_CARE">Personal Care</option>
               <option value="GENERAL_SERVICES">Services</option>
             </select>
@@ -1112,7 +1335,252 @@
   </div>
 </div>
 
-<!-- TAB 5: AGENTS -->
+<!-- TAB 5: SOVEREIGN PRIVACY COMMAND CENTER -->
+<div class="panel" id="panel-privacy">
+  <div class="priv-deck">
+    <div class="cln-row">
+      <div>
+        <strong style="font-size:14px;">🛡️ Privacy Command Center</strong>
+        <div class="pills" id="privStatusPills" style="margin-top:4px;"></div>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+        <button class="btn-ok btn-xs" id="privSyncOpBtn" title="Incremental 1Password Bot audit (1 list call + changed items only). Shift+Click to use 1Password Desktop App (Option A: Windows Hello / Touch ID, zero SA quota)." onclick="sync1PasswordNow(event)">🔐 Sync 1Password</button>
+        <button class="btn-agent btn-xs" title="Scan Gmail/Fastmail, check live WHOIS &amp; 45-day deadlines, and run weekly OSINT diff" onclick="triggerPrivacyChat('Run a full /privacy-sweep: scan Gmail and Fastmail for replies/verifications, check live WHOIS and 45-day deadlines, run weekly_osint_sweep.py, and give me the delta summary (read-only & draft-only).')">▶ Full Sweep</button>
+        <button class="btn-ghost btn-xs" title="Scan Gmail &amp; Fastmail for deletion confirmations, verification links, bounces, and redirects" onclick="triggerPrivacyChat('Scan all Gmail and Fastmail emails for privacy replies, verification links, and deletion confirmations, and update the Life OS Privacy ledger.')">✉ Scan Replies</button>
+        <button class="btn-ghost btn-xs" title="Work through top unchecked data broker umbrellas" onclick="triggerPrivacyChat('Work through my next batch of highest-priority unchecked data broker umbrellas (pausing cleanly only at CAPTCHAs).')">🛡 Top Umbrellas</button>
+        <button class="btn-warn btn-xs" title="Execute deletions for accounts marked Queue Delete (draft-first / browser-assisted)" onclick="triggerPrivacyChat('Review my accounts marked Queue Delete (delete_selected & not_started) and draft or execute the next removal batch.')">🗑 Run Deletions</button>
+        <button class="btn-ghost btn-xs" title="Work through P0 password rotations and Tier-1 Passkey upgrades" onclick="triggerPrivacyChat('Help me work through my next batch of Rotate P0 passwords and Tier-1 Passkey upgrades tracked in the Life OS Privacy Command Center.')">🔑 Rotate P0</button>
+        <button class="btn-ghost btn-xs" onclick="loadTab('privacy', true)" title="Reload latest Privacy ledger">↻</button>
+        <button class="btn-ghost btn-xs" id="privHelpBtn" onclick="togglePrivHelp()">Guide ▾</button>
+      </div>
+    </div>
+    <div class="priv-help-box" id="privHelpBox">
+      <div class="priv-help-grid">
+        <div class="priv-help-item">
+          <strong>▶ Top Bar = Live Agent Actions</strong>
+          Top bar buttons send structured `/privacy-sweep` workflows to Antigravity chat. <em>Sync 1Password</em> runs a live metadata-only scan (zero passwords stored).
+        </div>
+        <div class="priv-help-item">
+          <strong>Passwords &amp; 1P</strong>
+          Track every active 1Password login, missing passwords, Passkey readiness, and your P0/P1 rotation queue. <em>Mark Rotated</em> / <em>Flag P0</em> / <em>Flag P1</em> update immediately.
+        </div>
+        <div class="priv-help-item">
+          <strong>Accounts: Keep vs. Queue Delete</strong>
+          Safe bookkeeping: <em>Queue Delete</em> stages an account for your next batch without deleting yet; <em>Keep</em> locks it permanently.
+        </div>
+        <div class="priv-help-item">
+          <strong>Brokers &amp; Tasks</strong>
+          Click <em>Log All N</em> on unified conglomerates (PeopleConnect = 19 sites, InfoPay = 9, LTVCO = 7) after opting out, or click <em>+ Task</em> to track any item in Life OS Tasks.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="subtabs" id="privSubTabs">
+    <button class="msub priv-on active" data-psub="overview" onclick="switchPrivSub('overview')">📊 Overview</button>
+    <button class="msub priv-on" data-psub="passwords" onclick="switchPrivSub('passwords')">🔑 Passwords &amp; 1P <span class="chip" id="cntPrivPasswords" style="margin-left:3px;">0</span></button>
+    <button class="msub priv-on" data-psub="accounts" onclick="switchPrivSub('accounts')">👤 Accounts <span class="chip" id="cntPrivAccounts" style="margin-left:3px;">0</span></button>
+    <button class="msub priv-on" data-psub="brokers" onclick="switchPrivSub('brokers')">🛡️ Brokers <span class="chip" id="cntPrivBrokers" style="margin-left:3px;">0</span></button>
+    <button class="msub priv-on" data-psub="sharing" onclick="switchPrivSub('sharing')">📡 Leaks &amp; Spam <span class="chip" id="cntPrivSharing" style="margin-left:3px;">0</span></button>
+    <button class="msub priv-on" data-psub="osint" onclick="switchPrivSub('osint')">🔍 OSINT Diff <span class="chip" id="cntPrivOsint" style="margin-left:3px;">0</span></button>
+    <button class="msub priv-on" data-psub="debt" onclick="switchPrivSub('debt')">⚖️ Debt Cases <span class="chip" id="cntPrivDebt" style="margin-left:3px;">0</span></button>
+  </div>
+
+  <!-- PRIVACY SUBTAB 1: OVERVIEW -->
+  <div class="subpanel active" id="psub-overview">
+    <div class="kpis" id="privKpiGrid"></div>
+    <div class="sec-hdr" style="margin-top:4px;"><h3 class="sec-title">⚡ Actionable Right Now</h3></div>
+    <div class="priv-todo-grid" id="privActionableGrid"></div>
+    <div class="card">
+      <div class="sec-hdr" style="margin-top:0;">
+        <h3 class="sec-title">🏛️ Open Statutory &amp; Reconciler Queue</h3>
+        <span class="chip" id="privUrgentCount">0 open</span>
+      </div>
+      <div id="privUrgentList"></div>
+    </div>
+  </div>
+
+  <!-- PRIVACY SUBTAB 2: PASSWORDS & 1P -->
+  <div class="subpanel" id="psub-passwords">
+    <div class="kpis" id="privPwdSummaryStrip"></div>
+    <div class="priv-chips" id="privPwdChips">
+      <button class="pchip active" data-chip="all" onclick="setPrivPwdChip('all', this)">All Active</button>
+      <button class="pchip" data-chip="in_1p" onclick="setPrivPwdChip('in_1p', this)">🔐 In 1Password</button>
+      <button class="pchip" data-chip="no_password" onclick="setPrivPwdChip('no_password', this)">❌ No Password Saved</button>
+      <button class="pchip" data-chip="in_1p_missing_pw" onclick="setPrivPwdChip('in_1p_missing_pw', this)">⚠ 1P Stubs</button>
+      <button class="pchip" data-chip="passwordless" onclick="setPrivPwdChip('passwordless', this)">🔑 Passwordless (Passkey/SSO)</button>
+      <button class="pchip" data-chip="needs_rotation" onclick="setPrivPwdChip('needs_rotation', this)">🚨 All Needs Rotation</button>
+      <button class="pchip" data-chip="rotate_p0" onclick="setPrivPwdChip('rotate_p0', this)">🔥 Rotate P0</button>
+      <button class="pchip" data-chip="rotate_p1" onclick="setPrivPwdChip('rotate_p1', this)">🔄 Rotate P1 (Reused)</button>
+      <button class="pchip" data-chip="weak_breached" onclick="setPrivPwdChip('weak_breached', this)">⚡ Weak / Breached</button>
+      <button class="pchip" data-chip="passkey_ready" onclick="setPrivPwdChip('passkey_ready', this)">🛡 Passkey Ready</button>
+      <button class="pchip" data-chip="has_passkey" onclick="setPrivPwdChip('has_passkey', this)">✓ Passkey Saved</button>
+      <button class="pchip" data-chip="rotated_ok" onclick="setPrivPwdChip('rotated_ok', this)">✅ Rotated / Strong</button>
+    </div>
+    <div class="filters">
+      <input id="privPwdQ" type="text" class="grow" placeholder="Search logins, websites, emails, tags, or rotation notes..." oninput="privPwdPage=50;renderPrivPasswords()" />
+      <select id="privPwdAuth" onchange="onPrivPwdFilterChange()">
+        <option value="">All Auth Methods</option>
+        <option value="password">Password (1P)</option>
+        <option value="passkey+password">Passkey + Password (1P)</option>
+        <option value="passkey">Passkey Only (1P)</option>
+        <option value="sso">SSO Only (1P)</option>
+        <option value="missing_password">Missing Password (1P Stub)</option>
+        <option value="not_in_1p">Not in 1Password</option>
+        <option value="archived_1p">Archived / Consolidated 1P</option>
+      </select>
+      <select id="privPwdRot" onchange="onPrivPwdFilterChange()">
+        <option value="">All Rotation States</option>
+        <option value="needs_rotation">All Needs Rotation</option>
+        <option value="rotate_p0">Rotate P0 (Critical)</option>
+        <option value="rotate_p1">Rotate P1 (Reused)</option>
+        <option value="weak">Weak / Short</option>
+        <option value="breached">HIBP Breached</option>
+        <option value="rotated">Marked Rotated</option>
+        <option value="ok">Strong / Passwordless OK</option>
+        <option value="none">Unflagged</option>
+      </select>
+      <label class="ch-chk"><input type="checkbox" id="privPwdHideDeleted" checked onchange="privPwdPage=50;renderPrivPasswords()" /> Hide Deleted</label>
+      <label class="ch-chk"><input type="checkbox" id="privPwdHideNoise" checked onchange="privPwdPage=50;renderPrivPasswords()" /> Hide Noise</label>
+    </div>
+    <div id="privPwdCountBar" class="priv-count-bar"></div>
+    <div id="privPwdList"></div>
+  </div>
+
+  <!-- PRIVACY SUBTAB 3: ACCOUNTS -->
+  <div class="subpanel" id="psub-accounts">
+    <div class="priv-chips" id="privAccChips">
+      <button class="pchip active" data-chip="all" onclick="setPrivAccChip('all', this)">All Loaded</button>
+      <button class="pchip" data-chip="unreviewed" onclick="setPrivAccChip('unreviewed', this)">Needs Decision</button>
+      <button class="pchip" data-chip="queued_ready" onclick="setPrivAccChip('queued_ready', this)">Queued (Not Started)</button>
+      <button class="pchip" data-chip="portal" onclick="setPrivAccChip('portal', this)">Needs Portal Form</button>
+      <button class="pchip" data-chip="in_flight" onclick="setPrivAccChip('in_flight', this)">Deletion Emailed</button>
+      <button class="pchip" data-chip="deleted" onclick="setPrivAccChip('deleted', this)">Confirmed Deleted</button>
+      <button class="pchip" data-chip="keep" onclick="setPrivAccChip('keep', this)">Protected (Keep)</button>
+    </div>
+    <div class="filters">
+      <input id="privAccQ" type="text" class="grow" placeholder="Search accounts, domains, or email aliases..." oninput="privAccPage=50;renderPrivAccounts()" />
+      <select id="privAccDec" onchange="onPrivAccFilterChange()">
+        <option value="">All Decisions</option>
+        <option value="unreviewed">Needs Decision</option>
+        <option value="delete_selected">Queued to Delete</option>
+        <option value="keep">Protected (Keep)</option>
+        <option value="export_first">Export Data First</option>
+      </select>
+      <select id="privAccDel" onchange="onPrivAccFilterChange()">
+        <option value="">All Progress States</option>
+        <option value="not_started">Not Started</option>
+        <option value="requested_email">Deletion Emailed</option>
+        <option value="requested_portal">Needs Portal Form</option>
+        <option value="awaiting_grace_period">In Grace Period</option>
+        <option value="deleted">Confirmed Deleted</option>
+        <option value="archived_in_1p">Archived in 1Password</option>
+        <option value="blocked">Blocked / Bounced</option>
+      </select>
+    </div>
+    <div id="privAccCountBar" class="priv-count-bar"></div>
+    <div id="privAccountList"></div>
+  </div>
+
+  <!-- PRIVACY SUBTAB 4: BROKERS -->
+  <div class="subpanel" id="psub-brokers">
+    <div class="priv-chips" id="privBrokerChips">
+      <button class="pchip active" data-chip="" onclick="setPrivBrokerChip('', this)">All</button>
+      <button class="pchip" data-chip="crucial" onclick="setPrivBrokerChip('crucial', this)">Crucial Priority</button>
+      <button class="pchip" data-chip="portal_required" onclick="setPrivBrokerChip('portal_required', this)">Needs Web Form</button>
+      <button class="pchip" data-chip="blocked_captcha" onclick="setPrivBrokerChip('blocked_captcha', this)">CAPTCHA Blocked</button>
+      <button class="pchip" data-chip="not_checked" onclick="setPrivBrokerChip('not_checked', this)">Not Checked Yet</button>
+      <button class="pchip" data-chip="cleared" onclick="setPrivBrokerChip('cleared', this)">Cleared</button>
+    </div>
+    <div class="filters">
+      <input id="privBrokerQ" type="text" class="grow" placeholder="Search brokers, domains, or conglomerates..." oninput="privBrokerPage=50;renderPrivBrokers()" />
+      <select id="privBrokerUmbrella" onchange="privBrokerPage=50;renderPrivBrokers()"><option value="">All Umbrellas</option></select>
+      <select id="privBrokerStatus" onchange="onPrivBrokerStatusChange()">
+        <option value="">All Statuses</option>
+        <option value="not_checked">Not Checked Yet</option>
+        <option value="listed">Confirmed Listed</option>
+        <option value="requested">Opt-Out Sent</option>
+        <option value="portal_required">Needs Web Form</option>
+        <option value="blocked_captcha">CAPTCHA Blocked</option>
+        <option value="suppressed">Suppressed</option>
+        <option value="verified_removed">Verified Removed</option>
+        <option value="not_listed">Not Listed</option>
+        <option value="defunct">Defunct</option>
+        <option value="relisted">Relisted Alert</option>
+      </select>
+    </div>
+    <div id="privBrokerCountBar" class="priv-count-bar"></div>
+    <div id="privBrokerList"></div>
+  </div>
+
+  <!-- PRIVACY SUBTAB 5: DATA LEAKS & SPAM HYGIENE -->
+  <div class="subpanel" id="psub-sharing">
+    <div class="sec-hdr" style="margin-top:0;">
+      <h3 class="sec-title">📡 Data-Sharing &amp; WHOIS Exposure Edges</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <select id="privShareRisk" onchange="renderPrivSharing()">
+          <option value="">All Severities</option>
+          <option value="critical">Critical Risk</option>
+          <option value="high">High Risk</option>
+          <option value="medium">Medium Risk</option>
+          <option value="low">Low Risk</option>
+        </select>
+        <select id="privShareStatus" onchange="renderPrivSharing()">
+          <option value="">All Statuses</option>
+          <option value="active">Active Leak</option>
+          <option value="monitoring">Monitoring</option>
+          <option value="mitigated">Mitigated</option>
+          <option value="revoked">Revoked</option>
+        </select>
+      </div>
+    </div>
+    <div id="privSharingList"></div>
+
+    <div class="sec-hdr" style="margin-top:16px;">
+      <h3 class="sec-title">📨 Email Spam, RFC 8058 &amp; Burned Alias Ledger</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <input id="privSpamQ" type="text" placeholder="Filter sender domain or alias..." oninput="privSpamPage=40;renderPrivSpam()" style="width:190px;" />
+        <select id="privSpamAction" onchange="privSpamPage=40;renderPrivSpam()">
+          <option value="">All Sender Actions</option>
+          <option value="violations">🚨 CAN-SPAM Violations (&gt;0)</option>
+          <option value="pending">Pending Triage</option>
+          <option value="rfc8058_unsubscribed">RFC 8058 Unsubscribed</option>
+          <option value="reported_spam">Reported Spam</option>
+          <option value="filter_blocked">Filter Blocked</option>
+          <option value="alias_burned">Alias Burned</option>
+          <option value="can_spam_escalated">CAN-SPAM Escalated</option>
+        </select>
+      </div>
+    </div>
+    <div id="privSpamList"></div>
+  </div>
+
+  <!-- PRIVACY SUBTAB 6: OSINT DIFF -->
+  <div class="subpanel" id="psub-osint">
+    <div class="filters">
+      <input id="privOsintQ" type="text" class="grow" placeholder="Filter breaches, domains, usernames, or tools..." oninput="renderPrivOsint()" />
+      <select id="privOsintStatus" onchange="renderPrivOsint()">
+        <option value="">All Statuses</option>
+        <option value="reappeared">Reappeared Alert</option>
+        <option value="active">Active Exposure</option>
+        <option value="new">Newly Found</option>
+        <option value="resolved">Resolved</option>
+        <option value="removed">Removed</option>
+      </select>
+    </div>
+    <div id="privOsintList"></div>
+  </div>
+
+  <!-- PRIVACY SUBTAB 7: DEBT COLLECTOR CASES -->
+  <div class="subpanel" id="psub-debt">
+    <div class="priv-notice">
+      <strong>⚖️ Statutory Protection Reminder:</strong> Never make a partial payment or written promise to pay on a <em>time-barred</em> debt (can restart the statute of limitations). For credit reporting errors, send disputes via <strong>USPS Certified Mail Return Receipt Requested</strong> to Equifax / Experian / TransUnion to trigger <code>15 U.S.C. &sect; 1681s-2(b)</code> &amp; <code>&sect; 1681n</code>.
+    </div>
+    <div id="privDebtList"></div>
+  </div>
+</div>
+
+<!-- TAB 6: AGENTS -->
 <div class="panel" id="panel-agents">
   <div class="sec-hdr" style="margin-top:2px;">
     <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -1141,8 +1609,11 @@
       <option value="document">Google Docs</option>
       <option value="spreadsheet">Google Sheets</option>
       <option value="pdf">PDFs</option>
+      <option value="markdown">Markdown / Notes</option>
+      <option value="cortex">Cortex Vault Docs</option>
       <option value="starred">Starred</option>
     </select>
+    <label class="ch-chk" title="Hide auto-synced Cortex Vault markdown files so personal Drive docs stand out"><input type="checkbox" id="drvHideCortex" onchange="renderDrive()" /> Hide Cortex Vault</label>
   </div>
   <div id="driveTruncHint"></div>
   <div id="driveList"></div>
@@ -1171,16 +1642,18 @@
       <option value="foia_case">Public Records / FOIA</option>
       <option value="insurance_auto">Auto &amp; Insurance</option>
       <option value="finance">Finance &amp; Cards</option>
+      <option value="account">Accounts &amp; Lines</option>
       <option value="key_document">Key Drive Docs</option>
     </select>
   </div>
-  <div class="grid-2" id="vaultGrid"></div>
+  <div class="vault-grid" id="vaultGrid"></div>
 
   <div class="sec-hdr" style="margin-top:16px;">
     <div>
-      <h3 class="sec-title">Connected Trackers</h3>
-      <div class="meta" style="margin-top:2px;">Live read-only view of your data-removal cases, debt defense records, and standing goals.</div>
+      <h3 class="sec-title">Privacy Command Center &amp; Standing Intents</h3>
+      <div class="meta" style="margin-top:2px;">Live rollup of your Privacy Command Center cases, credential hygiene, debt defense, and Cortex standing intents.</div>
     </div>
+    <button class="btn-ghost btn-xs" onclick="switchTab('privacy')">Open Privacy Command Center →</button>
   </div>
   <div id="vaultBridges"></div>
 </div>
@@ -1188,7 +1661,7 @@
 <!-- UNIVERSAL SEARCH PANEL (Opened via Header Search / Ctrl+K) -->
 <div class="panel" id="panel-search">
   <div class="filters">
-    <input type="text" id="ftsQ" class="grow" placeholder="Search across ALL Gmail, Fastmail, Drive, Texts, Keep, Transactions, Tasks &amp; Vault..." onkeydown="if(event.key==='Enter') runUniversalSearch()" />
+    <input type="text" id="ftsQ" class="grow" placeholder="Search across ALL Gmail, Fastmail, Drive, Texts, Keep, Transactions, Privacy, Tasks &amp; Vault..." onkeydown="if(event.key==='Enter') runUniversalSearch()" />
     <select id="ftsSrc">
       <option value="all">All Sources</option>
       <option value="gmail">Gmail</option>
@@ -1197,6 +1670,7 @@
       <option value="beeper">Beeper Texts</option>
       <option value="keep">Google Keep</option>
       <option value="money">Transactions (Money)</option>
+      <option value="privacy">Privacy (Accounts · Brokers · Cases)</option>
     </select>
     <button class="btn-primary btn-sm" onclick="runUniversalSearch()">Search</button>
   </div>
@@ -1412,6 +1886,70 @@
   </div>
 </div>
 
+<!-- INTERACTIVE TASK / THREAD / DOC / RECORD CHAT MODAL -->
+<div class="modal-bg" id="chatModal" onclick="if(event.target===this) closeChatModal()">
+  <div class="modal chat-modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <div style="min-width:0;flex:1;">
+        <strong style="font-size:14.2px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="chatModalTitle">💬 Chat</strong>
+        <div class="meta" id="chatModalSub" style="margin:0;"></div>
+      </div>
+      <div style="display:flex;gap:5px;align-items:center;flex-shrink:0;">
+        <button class="btn-primary btn-xs" id="btnChatOpenSidebar" onclick="openInAntigravityChat()" title="Start a full Antigravity sidebar conversation seeded with this entire context">✨ Open in Antigravity Chat</button>
+        <button class="btn-ghost btn-xs" onclick="copyChatContext()" title="Copy full dossier to clipboard">📋 Copy</button>
+        <button class="btn-ghost btn-xs" onclick="closeChatModal()">✕</button>
+      </div>
+    </div>
+    <div class="chat-ctx-bar" id="chatCtxBar"></div>
+    <div class="chat-messages" id="chatMessages"></div>
+    <div class="chat-starters" id="chatStarters"></div>
+    <div class="chat-input-bar">
+      <textarea id="chatInput" rows="2" placeholder="Ask anything, request a draft, check latest updates, or tell Antigravity what to do next... (Enter to send, Shift+Enter for newline)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChatMessage();}"></textarea>
+      <button class="btn-agent btn-sm" id="btnChatSend" onclick="sendChatMessage()">Send ▶</button>
+    </div>
+  </div>
+</div>
+
+<!-- DRIVE DOCUMENT BODY PREVIEW MODAL -->
+<div class="modal-bg" id="drivePreviewModal" onclick="if(event.target===this) closeModal('drivePreviewModal')">
+  <div class="modal doc-modal">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <div style="min-width:0;flex:1;">
+        <strong style="font-size:14.5px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="dpTitle">📄 Document Preview</strong>
+        <div class="meta" id="dpMeta" style="margin:0;"></div>
+      </div>
+      <div style="display:flex;gap:5px;flex-shrink:0;flex-wrap:wrap;">
+        <button class="btn-ghost btn-xs" id="dpFetchLiveBtn" onclick="fetchLiveDrivePreview()" title="Pull full fresh text directly from Google Drive">↻ Live Fetch</button>
+        <button class="btn-ghost btn-xs" id="dpRawBtn" onclick="toggleDrivePreviewRaw()">Raw</button>
+        <button class="btn-ghost btn-xs" onclick="copyDrivePreviewBody()">📋 Copy</button>
+        <button class="btn-agent btn-xs" id="dpChatBtn" onclick="chatCurrentDriveDoc()">💬 Chat</button>
+        <button class="btn-primary btn-xs" id="dpOpenExtBtn" onclick="openCurrentDriveUrl()">Open ↗</button>
+        <button class="btn-ghost btn-xs" onclick="closeModal('drivePreviewModal')">✕</button>
+      </div>
+    </div>
+    <div class="doc-fm-bar" id="dpFrontmatter"></div>
+    <div class="doc-preview-body" id="dpBody"></div>
+  </div>
+</div>
+
+<!-- FULL RECORD & ID DETAIL MODAL -->
+<div class="modal-bg" id="vaultDetailModal" onclick="if(event.target===this) closeModal('vaultDetailModal')">
+  <div class="modal doc-modal">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+      <div style="min-width:0;flex:1;">
+        <strong style="font-size:15px;display:block;" id="vdTitle">Record</strong>
+        <div class="pills" id="vdPills" style="margin-top:4px;"></div>
+      </div>
+      <div style="display:flex;gap:5px;flex-shrink:0;">
+        <button class="btn-agent btn-xs" id="vdChatBtn" onclick="chatCurrentVaultRecord()">💬 Chat</button>
+        <button class="btn-ghost btn-xs" id="vdEditBtn" onclick="editCurrentVaultRecord()">✏️ Edit</button>
+        <button class="btn-ghost btn-xs" onclick="closeModal('vaultDetailModal')">✕</button>
+      </div>
+    </div>
+    <div id="vdBody" style="overflow-y:auto;max-height:66vh;margin-top:10px;padding-right:2px;"></div>
+  </div>
+</div>
+
 <!-- IN-APP CONFIRMATION MODAL (Replaces blocked window.confirm!) -->
 <div class="modal-bg" id="confirmModal" onclick="if(event.target===this) resolveConfirm(false)">
   <div class="modal" style="max-width:420px;">
@@ -1512,6 +2050,7 @@ const PLAYBOOK_LABELS = {
   call_prep: "Call Sheet",
   full_sync: "Full AI Sync",
   inbox_clean: "AI Inbox Zero",
+  chat: "Interactive Chat",
   custom: "Custom",
 };
 
@@ -1528,10 +2067,38 @@ const BUCKET_LABELS = {
   non_actionable: "Non-Actionable",
 };
 
+const CATEGORY_DISPLAY = {
+  GAMING: "Gaming",
+  SOFTWARE_AND_AI: "AI, Cloud & Software",
+  DINING_AND_COFFEE: "Dining & Coffee",
+  GROCERIES: "Groceries",
+  FOOD_AND_DRINK: "Food & Drink",
+  STREAMING_AND_MEDIA: "Streaming & Movies",
+  SHOPPING: "Shopping & Amazon",
+  TECH_AND_HARDWARE: "Tech & Hardware",
+  OUTDOORS_AND_APPAREL: "Outdoors & Apparel",
+  GENERAL_MERCHANDISE: "General Shopping",
+  TRANSPORTATION: "Auto, Gas & Transit",
+  TRAVEL: "Travel & Lodging",
+  MEDICAL: "Health & Medical",
+  HOME_IMPROVEMENT: "Home & Hardware",
+  RENT_AND_UTILITIES: "Rent & Utilities",
+  ENTERTAINMENT: "Live Events & Outings",
+  PERSONAL_CARE: "Personal Care",
+  GENERAL_SERVICES: "Services",
+  GOVERNMENT_AND_NON_PROFIT: "Gov & Nonprofit",
+  BANK_FEES: "Bank Fees",
+  INCOME: "Income",
+  TRANSFER_OUT: "Transfer Out",
+  TRANSFER_IN: "Transfer In",
+};
+
 const PRESET_TX_CATS = [
-  "FOOD_AND_DRINK", "GROCERIES", "SOFTWARE_AND_AI", "GENERAL_MERCHANDISE",
-  "TRANSPORTATION", "RENT_AND_UTILITIES", "ENTERTAINMENT", "TRAVEL",
-  "MEDICAL", "GENERAL_SERVICES", "INCOME", "TRANSFER_OUT", "TRANSFER_IN"
+  "GAMING", "SOFTWARE_AND_AI", "DINING_AND_COFFEE", "GROCERIES",
+  "STREAMING_AND_MEDIA", "SHOPPING", "TECH_AND_HARDWARE", "OUTDOORS_AND_APPAREL",
+  "TRANSPORTATION", "TRAVEL", "MEDICAL", "HOME_IMPROVEMENT",
+  "RENT_AND_UTILITIES", "ENTERTAINMENT", "PERSONAL_CARE", "GENERAL_SERVICES",
+  "INCOME", "TRANSFER_OUT", "TRANSFER_IN"
 ];
 
 let state = {};
@@ -1539,9 +2106,25 @@ let hostCaps = {};
 let activeTab = "briefing";
 let activeInboxSub = "feed";
 let activeFinSub = "overview";
+let activePrivSub = "overview";
 let activeAgentFilter = "tasks";
 let activeTaskBucket = "active";
 let activeCalFilter = "all";
+let calViewMode = "month";
+let calViewYear = null;
+let calViewMonth = null; // 0-indexed (0..11)
+let selectedCalDay = "";
+let chatState = { open: false, slug: "", title: "", sub: "", ctxHtml: "", starters: [], turns: [], activeRunId: "", lastRunId: "", copyText: "" };
+let currentDrivePreview = null;
+let drivePreviewRaw = false;
+let currentVaultDetailSlug = "";
+let privBrokerPage = 50;
+let privAccPage = 50;
+let privPwdPage = 50;
+let privSpamPage = 40;
+let privBrokerChipMode = "";
+let privAccChipMode = "all";
+let privPwdChipMode = "all";
 let moneyBlurred = false;
 try { moneyBlurred = localStorage.getItem("life_os_money_blur") === "1"; } catch (e) {}
 const loadedTabs = new Set();
@@ -1869,16 +2452,55 @@ function renderTaskBody(text, refs, expanded) {
   }
   return `<div class="next-step ${expanded ? '' : 'clamp-3'}">${inlineLinkify(raw, refs)}</div>`;
 }
-function elapsedLabel(startedAt, durationMs) {
-  if (durationMs != null) {
-    const sec = Math.round(durationMs / 1000);
-    return sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+function elapsedLabel(startedAt, durationMs, finishedAt, isLive) {
+  let sec = null;
+  if (durationMs != null && !isNaN(Number(durationMs))) {
+    sec = Math.max(0, Math.round(Number(durationMs) / 1000));
+  } else if (finishedAt && startedAt) {
+    const t0 = Date.parse(startedAt);
+    const t1 = Date.parse(finishedAt);
+    if (!isNaN(t0) && !isNaN(t1)) sec = Math.max(0, Math.round((t1 - t0) / 1000));
+  } else if (isLive && startedAt) {
+    const t0 = Date.parse(startedAt);
+    if (!isNaN(t0)) sec = Math.max(0, Math.round((Date.now() - t0) / 1000));
   }
-  if (!startedAt) return "";
-  const t = Date.parse(startedAt);
-  if (isNaN(t)) return "";
-  const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (sec === null) return "";
+  if (sec >= 3600) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `${h}h ${m}m`;
+  }
   return sec >= 60 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${sec}s`;
+}
+
+function updateSearchShortcutBadge() {
+  const el = document.getElementById("searchKbd");
+  if (!el) return;
+  const plat = String(state.platform || "").toLowerCase();
+  const host = String(state.host || "").toLowerCase();
+  let isMac = false;
+  if (plat) isMac = plat === "darwin";
+  else if (host) isMac = host.includes("mac-host") || host.includes("mac");
+  else isMac = /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || "");
+  el.textContent = isMac ? "⌘K" : "Ctrl+K";
+}
+
+function formatDailyDeltaParts(d) {
+  if (!d) return { shortHtml: "", tooltip: "" };
+  const bits = [];
+  if (d.done_delta > 0) bits.push(`<span class="pos">${d.done_delta} done</span>`);
+  else if (d.done_delta < 0) bits.push(`<span>${d.done_delta} done</span>`);
+  if (d.p0_delta) bits.push(`<span class="${d.p0_delta > 0 ? 'neg' : 'pos'}">${d.p0_delta > 0 ? '+' : ''}${d.p0_delta} P0</span>`);
+  if (d.signals_delta < 0) bits.push(`<span class="pos">${Math.abs(d.signals_delta)} signals cleared</span>`);
+  else if (d.signals_delta > 0) bits.push(`<span>+${d.signals_delta} new signals</span>`);
+  const sinceShort = d.since_date ? d.since_date.slice(5) : "";
+  const tipBits = [`Compared to ${d.since_date || "previous snapshot"}:`];
+  if (d.prev_done != null && d.cur_done != null) tipBits.push(`Completed tasks: ${d.prev_done} → ${d.cur_done}`);
+  if (d.prev_signals != null && d.cur_signals != null) tipBits.push(`Untriaged inbox signals: ${d.prev_signals} → ${d.cur_signals}`);
+  return {
+    shortHtml: bits.length ? `Since ${esc(sinceShort)}: ${bits.join(" · ")}` : "",
+    tooltip: tipBits.join(" | "),
+  };
 }
 
 function daysDiff(isoDate) {
@@ -1944,7 +2566,9 @@ function fmtPct(v, signed) {
 }
 
 function prettyCat(c) {
-  return String(c || "UNCATEGORIZED").replace(/_/g, " ").toLowerCase().replace(/\b\w/g, ch => ch.toUpperCase());
+  const key = String(c || "UNCATEGORIZED").toUpperCase();
+  if (CATEGORY_DISPLAY[key]) return CATEGORY_DISPLAY[key];
+  return key.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, ch => ch.toUpperCase());
 }
 
 /* ==================== TAB & LAZY HYDRATION ENGINE ==================== */
@@ -1962,10 +2586,54 @@ async function switchTab(t) {
     document.querySelectorAll("#inboxSubTabs .msub").forEach(b => b.classList.toggle("active", b.dataset.isub === activeInboxSub));
     document.querySelectorAll("#panel-inbox .subpanel").forEach(p => p.classList.toggle("active", p.id === "isub-" + activeInboxSub));
   }
+  if (activeTab === "privacy") {
+    document.querySelectorAll("#privSubTabs .msub").forEach(b => b.classList.toggle("active", b.dataset.psub === activePrivSub));
+    document.querySelectorAll("#panel-privacy .subpanel").forEach(p => p.classList.toggle("active", p.id === "psub-" + activePrivSub));
+  }
   reportSize();
   if (activeTab !== "search" && !loadedTabs.has(activeTab)) {
     await loadTab(activeTab, false);
   }
+}
+
+function switchPrivSub(sub) {
+  activePrivSub = sub || "overview";
+  document.querySelectorAll("#privSubTabs .msub").forEach(b => b.classList.toggle("active", b.dataset.psub === activePrivSub));
+  document.querySelectorAll("#panel-privacy .subpanel").forEach(p => p.classList.toggle("active", p.id === "psub-" + activePrivSub));
+  reportSize();
+}
+
+async function jumpPrivacySub(sub, opts) {
+  activePrivSub = sub || "overview";
+  await switchTab("privacy");
+  switchPrivSub(activePrivSub);
+  if (sub === "brokers" && opts) {
+    privBrokerChipMode = opts.chip || "";
+    const stEl = document.getElementById("privBrokerStatus");
+    if (stEl) stEl.value = opts.status || "";
+    syncPrivBrokerChips();
+    privBrokerPage = 50;
+    renderPrivBrokers();
+  } else if (sub === "accounts" && opts) {
+    privAccChipMode = opts.chip || "all";
+    const decEl = document.getElementById("privAccDec");
+    const delEl = document.getElementById("privAccDel");
+    if (decEl) decEl.value = opts.dec || "";
+    if (delEl) delEl.value = opts.del || "";
+    syncPrivAccChips();
+    privAccPage = 50;
+    renderPrivAccounts();
+  } else if (sub === "passwords" && opts) {
+    privPwdChipMode = opts.chip || "all";
+    const authEl = document.getElementById("privPwdAuth");
+    const rotEl = document.getElementById("privPwdRot");
+    if (authEl) authEl.value = opts.auth || "";
+    if (rotEl) rotEl.value = opts.rot || "";
+    syncPrivPwdChips();
+    privPwdPage = 50;
+    renderPrivPasswords();
+  }
+  reportSize();
 }
 
 function switchInboxSub(sub) {
@@ -2054,7 +2722,8 @@ function managePolling() {
 
 async function pollLiveRunsDelta() {
   if (pollInFlight) return;
-  if (document.querySelector(".modal-bg.open")) return;
+  const openModal = document.querySelector(".modal-bg.open");
+  if (openModal && openModal.id !== "chatModal") return;
   pollInFlight = true;
   try {
     const prevLive = new Map(
@@ -2077,7 +2746,7 @@ async function pollLiveRunsDelta() {
     (d.runs || []).forEach(r => {
       if (prevLive.has(r.run_id) && !["running", "queued"].includes(r.status)) {
         anyFinished = true;
-        if (!r.is_system) {
+        if (!r.is_system && !(chatState.open && chatState.slug === r.action_slug)) {
           expandedRuns.add(r.run_id);
           toast(r.status === "completed" ? `✅ Agent finished: ${(r.action_title || r.action_slug).slice(0, 48)}` :
                 r.status === "needs_input" ? `🟡 Handoff ready: ${(r.action_title || r.action_slug).slice(0, 46)}` :
@@ -2103,10 +2772,21 @@ async function pollLiveRunsDelta() {
           if (stepEl) stepEl.textContent = fresh.status_detail || fresh.current_step || "";
         }
       });
+
+      // Keep active in-app Chat Modal live while streaming!
+      if (chatState.open && chatState.slug) {
+        const matchLive = d.runs.find(r => r.action_slug === chatState.slug);
+        if (matchLive) {
+          await loadChatHistory(chatState.slug, true);
+        }
+      }
     }
 
     if (anyFinished) {
       await refreshActiveTab();
+      if (chatState.open && chatState.slug) {
+        await loadChatHistory(chatState.slug, true);
+      }
     }
     managePolling();
   } catch (e) {
@@ -2127,7 +2807,7 @@ function mergeHydrate(data) {
   snapshotFollowupInputs();
   const lt = data.loaded_tab || "all";
   if (lt === "all") {
-    ["briefing", "actions", "calendar", "money", "agents", "cleaner", "inbox", "drive", "vault"].forEach(t => loadedTabs.add(t));
+    ["briefing", "actions", "calendar", "money", "privacy", "agents", "cleaner", "inbox", "drive", "vault"].forEach(t => loadedTabs.add(t));
   } else if (lt && lt !== "runs_poll") {
     loadedTabs.add(lt);
     if (lt === "briefing") { loadedTabs.add("actions"); loadedTabs.add("calendar"); }
@@ -2138,7 +2818,19 @@ function mergeHydrate(data) {
   const next = { ...state };
   for (const [k, v] of Object.entries(data)) {
     if (k === "finance" && v && v.partial && state.finance && !state.finance.partial) {
-      next.finance = { ...state.finance, kpis: v.kpis, config: v.config, upcoming_bills: v.upcoming_bills };
+      next.finance = {
+        ...state.finance,
+        kpis: v.kpis,
+        config: v.config,
+        upcoming_bills: v.upcoming_bills || state.finance.upcoming_bills,
+        calendar_recurring: (v.calendar_recurring && v.calendar_recurring.length) ? v.calendar_recurring : state.finance.calendar_recurring,
+      };
+    } else if (k === "finance" && v && v.partial && state.finance && state.finance.partial) {
+      next.finance = {
+        ...state.finance,
+        ...v,
+        calendar_recurring: (v.calendar_recurring && v.calendar_recurring.length) ? v.calendar_recurring : (state.finance.calendar_recurring || []),
+      };
     } else if (k === "agent_runs" && lt !== "agents" && lt !== "all" && state.agent_runs && state.agent_runs.length > (v || []).length) {
       const m = new Map(state.agent_runs.map(r => [r.run_id, r]));
       (v || []).forEach(r => m.set(r.run_id, { ...(m.get(r.run_id) || {}), ...r }));
@@ -2151,11 +2843,17 @@ function mergeHydrate(data) {
 
   if (data.initial_tab && !window._didInitTab) {
     window._didInitTab = true;
+    if (data.initial_subtab) {
+      if (data.initial_tab === "privacy") activePrivSub = data.initial_subtab;
+      else if (data.initial_tab === "money") activeFinSub = data.initial_subtab;
+      else if (data.initial_tab === "inbox") activeInboxSub = data.initial_subtab;
+    }
     switchTab(data.initial_tab);
   }
 
   document.getElementById("hostChip").textContent = state.host || "local";
   document.getElementById("syncLocalClock").textContent = state.as_of_local ? state.as_of_local.slice(11, 16) : "";
+  updateSearchShortcutBadge();
   updateHeaderLiveStatus();
   renderSyncPopover();
   applyMoneyBlurState();
@@ -2163,8 +2861,9 @@ function mergeHydrate(data) {
   // Only re-render tabs whose data arrived (fast, zero wasted DOM churn)
   if (data.actions || data.calendar_events || data.new_signals || lt === "briefing" || lt === "all") renderBriefing();
   if (data.actions || lt === "actions" || lt === "all") renderActions();
-  if (data.calendar_events || data.actions || data.finance || lt === "calendar" || lt === "briefing" || lt === "all") renderCalendar();
+  if (data.calendar_events || data.actions || data.finance || data.siblings || lt === "calendar" || lt === "briefing" || lt === "all") renderCalendar();
   if (data.finance && (!data.finance.partial || lt === "money" || lt === "all")) renderMoney();
+  if (data.privacy_hub || lt === "privacy" || lt === "all") renderPrivacy();
   if (data.agent_runs || lt === "agents" || lt === "all") renderAgentRuns();
   if (data.cleaner || lt === "cleaner" || lt === "inbox" || lt === "all") renderCleaner();
   if (data.inbox_feed || lt === "inbox" || lt === "all") renderInbox();
@@ -2201,6 +2900,12 @@ function updateHeaderLiveStatus() {
       tcMoney.textContent = k.plaid_configured ? "Link" : "Setup";
       tcMoney.classList.remove("live-cnt");
     }
+  }
+  const tcPrivacy = document.getElementById("tcPrivacy");
+  if (tcPrivacy) {
+    const pAttn = k.priv_attention_count != null ? k.priv_attention_count : (k.open_ccpa || 0);
+    tcPrivacy.textContent = `${pAttn}`;
+    tcPrivacy.classList.toggle("live-cnt", (k.priv_rotate_p0 || 0) > 0 || (k.priv_osint_reappeared || 0) > 0);
   }
   const tcAgents = document.getElementById("tcAgents");
   tcAgents.textContent = running > 0 ? `${running} live` : (k.needs_input_agents > 0 ? `${k.needs_input_agents} handoff` : "0");
@@ -2241,6 +2946,14 @@ function renderSyncPopover() {
   dot.className = "sdot " + (hasErr ? "warn" : (newestLocal ? "ok" : "off"));
   document.getElementById("syncHdrLbl").textContent = newestLocal ? `Synced ${relTime(newestLocal)}` : "Sync";
 
+  const deltaNoteEl = document.getElementById("syncDeltaNote");
+  if (deltaNoteEl) {
+    const dp = formatDailyDeltaParts(state.daily_delta);
+    deltaNoteEl.innerHTML = dp.shortHtml
+      ? `<div class="delta-pill" style="margin:4px 0 2px;width:100%;justify-content:center;" title="${esc(dp.tooltip)}">${dp.shortHtml}</div>`
+      : "";
+  }
+
   document.getElementById("syncGrid").innerHTML = order.map(src => {
     const s = bySrc[src];
     const st = s ? s.last_status : "never";
@@ -2253,7 +2966,18 @@ function renderSyncPopover() {
         <span style="color:var(--muted);font-size:10.8px;">${esc(cnt ? cnt + ' · ' : '')}${esc(ts)}</span>
       </div>
     `;
-  }).join("");
+  }).join("") + (() => {
+    const k = state.kpis || {};
+    const opTs = k.priv_last_op_sync || "";
+    const opCls = opTs ? "ok" : "off";
+    const opCnt = k.priv_in_1p ? `${k.priv_in_1p} logins` : "";
+    return `
+      <div class="sync-tile" style="grid-column: 1 / -1; cursor:pointer;" onclick="closeAllMenus(); jumpPrivacySub('passwords');" title="Click to open Privacy Command Center → Passwords & 1Password">
+        <span style="display:inline-flex;align-items:center;gap:5px;"><span class="sdot ${opCls}"></span><strong>1Password &amp; Privacy</strong></span>
+        <span style="color:var(--muted);font-size:10.8px;">${esc(opCnt ? opCnt + ' · ' : '')}${esc(opTs ? relTime(opTs) : 'open tab')}</span>
+      </div>
+    `;
+  })();
 }
 
 /* ==================== RUN DRAWER & TASK CARDS ==================== */
@@ -2263,19 +2987,23 @@ function runDrawerHtml(run) {
   const full = fullRunsCache.get(run.run_id) || run;
   const isLive = full.status === "queued" || full.status === "running";
   const isOpen = expandedRuns.has(full.run_id);
-  const elap = elapsedLabel(full.started_at, full.duration_ms);
+  const elap = elapsedLabel(full.started_at, full.duration_ms, full.finished_at, isLive);
+  const isTimeout = !!full.is_timeout || /timed out|paused at/i.test(full.current_step || "");
+  const isMissingSess = !!full.is_missing_session || (/conversation/i.test(full.error || "") && /not found/i.test(full.error || ""));
   const icon = isLive ? `<span class="spin">⚙️</span>` :
                full.status === "completed" ? "✅" :
                full.status === "acknowledged" ? "✓" :
                full.status === "needs_input" ? "🟡" :
-               full.status === "cancelled" ? "⏹" : "❌";
+               full.status === "cancelled" ? "⏹" : (isTimeout ? "⏱️" : "❌");
   const stLbl = full.status === "queued" ? "Queued" :
                 full.status === "running" ? "Running" :
                 full.status === "needs_input" ? "Handoff Ready" :
                 full.status === "completed" ? "Completed" :
                 full.status === "acknowledged" ? "Dismissed" :
-                full.status === "cancelled" ? "Cancelled" : "Failed";
-  const stepSummary = full.status_detail || full.current_step || "";
+                full.status === "cancelled" ? "Cancelled" : (isTimeout ? "Paused (Timeout)" : "Failed");
+  const stepSummary = isMissingSess
+    ? "Session created on another machine (or expired) — click Retry Fresh"
+    : (full.status_detail || full.current_step || "");
   const steps = full.steps || [];
   const stepCnt = full.step_count || steps.length;
   const draftVal = followupDrafts.get(full.run_id) || "";
@@ -2290,10 +3018,15 @@ function runDrawerHtml(run) {
           <span class="pill accent">${esc(PLAYBOOK_LABELS[full.playbook] || full.playbook)}</span>
           <span class="run-step-txt" style="color:var(--muted);">${esc(stepSummary)}</span>
         </div>
-        <div style="display:flex;align-items:center;gap:5px;">
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
           ${elap ? `<span class="pill">${esc(elap)}</span>` : ""}
           ${stepCnt ? `<span class="pill">${stepCnt} steps</span>` : ""}
           ${isLive ? `<button class="btn-danger btn-xs" onclick="event.stopPropagation();cancelAgentRun('${jsArg(full.run_id)}')">⏹ Stop</button>` : ""}
+          ${full.status === "failed" && !full.is_system ? (
+            isTimeout
+              ? `<button class="btn-agent btn-xs" onclick="event.stopPropagation();resumeTimedOutRun('${jsArg(full.run_id)}', '${jsArg(full.action_slug)}')" title="Resume where the agent paused">▶ Resume</button>`
+              : `<button class="btn-agent btn-xs" onclick="event.stopPropagation();launchAgentRun('${jsArg(full.action_slug)}', '${jsArg(full.playbook || 'autopilot')}')" title="Start a clean fresh run on this machine">🔄 Retry Fresh</button>`
+          ) : ""}
           ${(full.status === "needs_input" || full.status === "failed") ? `<button class="btn-ghost btn-xs" onclick="event.stopPropagation();dismissAgentRun('${jsArg(full.run_id)}')" title="Dismiss this handoff/error badge">✓ Dismiss</button>` : ""}
           <span style="color:var(--muted);font-size:11px;">${isOpen ? "▲" : "▼"}</span>
         </div>
@@ -2386,6 +3119,7 @@ function actionCardHtml(a, ctxKey) {
           ` : ""}
         </div>
         <div class="row-actions">
+          <button class="btn-ghost btn-xs" onclick="openTaskChat('${jsArg(a.slug)}')" title="Chat with Antigravity about this task &amp; its entire thread/history">${ico("msg", "ico-sm")} Chat</button>
           ${!isDone ? `
             ${auto.can_grok_call && auto.primary_playbook !== 'grok_call' ? `<button class="btn-ok btn-xs" onclick="dispatchGrokCall('${jsArg(a.slug)}')" title="Dispatch outbound phone call (${esc((auto.phone_numbers || []).join(', ') || 'phone')}) to Grok Bot">${ico("phone", "ico-sm")} Grok Call</button>` : ""}
             <div class="split-wrap">
@@ -2503,6 +3237,7 @@ function signalCardHtml(s, ctx) {
         </div>
         <div class="row-actions">
           ${s.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(s.url)}')">↗</button>` : ""}
+          <button class="btn-ghost btn-xs" onclick="openThreadChat(${s.id}, '${jsArg(s.thread_id || '')}', '${jsArg(s.title_or_subject)}')" title="Chat with Antigravity about this message/thread">${ico("msg", "ico-sm")} Chat</button>
           ${canPin && ctx === 'inb' ? `<button class="btn-ghost btn-xs" onclick="pinToChat('${jsArg(s.title_or_subject)}', '${jsArg(s.sender_or_owner + ': ' + (s.snippet_or_body || ''))}')" title="Pin to Chat">Pin</button>` : ""}
           <button class="btn-agent btn-xs" onclick="promoteSignal(${s.id}, true)" title="Promote to Task &amp; run agent">${ico("bot", "ico-sm")} Act</button>
           <button class="btn-warn btn-xs" onclick="promoteSignal(${s.id}, false)">+ Task</button>
@@ -2544,55 +3279,39 @@ function pinActionToChat(slug) {
 /* ==================== RENDERERS ==================== */
 
 function renderBriefing() {
-  const d = state.daily_delta;
-  const dBar = document.getElementById("dailyDeltaBar");
-  if (d) {
-    const bits = [];
-    if (d.done_delta) bits.push(`<span class="pos">${d.done_delta > 0 ? '+' : ''}${d.done_delta} completed</span>`);
-    if (d.p0_delta) bits.push(`<span class="${d.p0_delta > 0 ? 'neg' : 'pos'}">${d.p0_delta > 0 ? '+' : ''}${d.p0_delta} P0</span>`);
-    if (d.signals_delta) bits.push(`<span>${d.signals_delta > 0 ? '+' : ''}${d.signals_delta} signals</span>`);
-    dBar.innerHTML = bits.length ? `<div class="delta-bar"><span><strong>Since ${esc(d.since_date)}:</strong> ${bits.join(" · ")}</span></div>` : "";
-  } else {
-    dBar.innerHTML = "";
-  }
-
-  // Compact "Next 7 Days" strip ONLY when concrete Calendar events or Bills fall within 7 days (ZERO Net Worth!)
+  // Single ultra-compact top strip combining Next 7d inline pills + human-readable daily progress delta (zero wasted vertical space!)
   const cal7 = state.calendar_events_7d || [];
   const bills7 = state.upcoming_bills_7d || [];
-  const n7El = document.getElementById("briefingNext7d");
-  if (cal7.length || bills7.length) {
-    n7El.innerHTML = `
-      <div class="agenda7-box">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-          <strong style="font-size:12px;display:flex;align-items:center;gap:5px;">${ico("cal")} Next 7 Days</strong>
-          <button class="btn-ghost btn-xs" onclick="switchTab('calendar')">Full Schedule →</button>
+  const dp = formatDailyDeltaParts(state.daily_delta);
+  const topEl = document.getElementById("briefingTopStrip");
+  if (topEl) {
+    if (cal7.length || bills7.length || dp.shortHtml) {
+      const chips = [
+        ...cal7.map(ev => {
+          const dt = (ev.timestamp || "").slice(5, 10);
+          return `<button class="agenda7-chip ev" onclick="${ev.url ? `openExtUrl('${jsArg(ev.url)}')` : `switchTab('calendar')`}" title="${esc(ev.title_or_subject + (ev.sender_or_owner ? ' · ' + ev.sender_or_owner : ''))}">📅 ${esc(dt)} ${esc((ev.title_or_subject || '').slice(0, 28))}</button>`;
+        }),
+        ...bills7.map(b => {
+          const dt = String(b.due_date || "").slice(5, 10);
+          const isIn = b.direction === "inflow" || b.kind === "recurring_inflow";
+          return `<button class="agenda7-chip ${isIn ? 'income' : 'bill'}" onclick="switchTab('calendar')" title="${esc(b.name + ' · ' + b.due_date)}">${isIn ? '💵' : '💳'} ${esc(dt)} ${esc((b.name || '').slice(0, 22))} <span class="num">${isIn ? '+' : ''}${esc(fmtUsd(b.amount))}</span></button>`;
+        }),
+      ];
+      topEl.innerHTML = `
+        <div class="agenda7-strip">
+          <div class="agenda7-chips">
+            <strong style="font-size:11.2px;color:var(--sky-fg);display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${ico("cal", "ico-sm")} Next 7d</strong>
+            ${chips.length ? chips.join("") : `<span class="meta" style="margin:0;">No bills or events in next 7d</span>`}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${dp.shortHtml ? `<span class="delta-pill" title="${esc(dp.tooltip)}">${dp.shortHtml}</span>` : ""}
+            <button class="btn-ghost btn-xs" onclick="switchTab('calendar')">Calendar →</button>
+          </div>
         </div>
-        ${cal7.map(ev => `
-          <div class="agenda7-row">
-            <div>
-              <span class="pill info">${esc((ev.timestamp || "").slice(0, 10))}</span>
-              <strong style="margin-left:5px;">${esc(ev.title_or_subject)}</strong>
-              ${ev.sender_or_owner ? `<span class="meta" style="margin-left:5px;">${esc(ev.sender_or_owner)}</span>` : ""}
-            </div>
-            ${ev.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(ev.url)}')">↗</button>` : ""}
-          </div>
-        `).join("")}
-        ${bills7.map(b => `
-          <div class="agenda7-row">
-            <div>
-              <span class="pill high">Bill · ${esc(b.due_date)}</span>
-              <strong style="margin-left:5px;">${esc(b.name)}</strong>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <span class="num" style="font-weight:700;color:var(--warn-fg);">${esc(fmtUsd(b.amount))}</span>
-              <button class="btn-ghost btn-xs" onclick="switchTab('money')">Money →</button>
-            </div>
-          </div>
-        `).join("")}
-      </div>
-    `;
-  } else {
-    n7El.innerHTML = "";
+      `;
+    } else {
+      topEl.innerHTML = "";
+    }
   }
 
   // Split Today cleanly: Section 1 = Only You Can Do, Section 2 = Agent Queue
@@ -2622,12 +3341,151 @@ function renderBriefing() {
     : `<div class="empty">All caught up — no untriaged high-signal arrivals.</div>`;
 }
 
+function setCalViewMode(mode) {
+  calViewMode = mode === "list" ? "list" : "month";
+  renderCalendar();
+  reportSize();
+}
+
+function calShiftMonth(delta) {
+  const todayIso = state.today || new Date().toISOString().slice(0, 10);
+  if (calViewYear === null || calViewMonth === null) {
+    calViewYear = Number(todayIso.slice(0, 4));
+    calViewMonth = Number(todayIso.slice(5, 7)) - 1;
+  }
+  const d = new Date(calViewYear, calViewMonth + delta, 1);
+  calViewYear = d.getFullYear();
+  calViewMonth = d.getMonth();
+  renderCalendar();
+  reportSize();
+}
+
+function calJumpToday() {
+  const todayIso = state.today || new Date().toISOString().slice(0, 10);
+  calViewYear = Number(todayIso.slice(0, 4));
+  calViewMonth = Number(todayIso.slice(5, 7)) - 1;
+  selectedCalDay = todayIso;
+  renderCalendar();
+  reportSize();
+}
+
+function selectCalDay(iso) {
+  selectedCalDay = iso;
+  renderCalendar();
+  reportSize();
+}
+
+async function syncCalendarNow() {
+  const btn = document.getElementById("btnSyncCal");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Syncing Calendar..."; }
+  toast("↻ Syncing Google Calendar in-place...");
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "life_sync_local",
+      arguments: { include_google_cli: true, sources: "gcalendar" },
+    });
+    const sc = res?.structuredContent || {};
+    const gc = (sc.results && sc.results.gcalendar) || sc;
+    if (gc.status === "ok") {
+      toast(`✅ Google Calendar synced (${gc.scanned || 0} events across ${gc.calendars || 1} calendar${(gc.calendars || 1) === 1 ? '' : 's'})!`);
+      await loadTab("calendar", true);
+    } else if (gc.status === "cli_unavailable") {
+      toast("🤖 Launching background AI Calendar Sync (staying on Calendar)...");
+      await launchAgentRun("__full_sync__", "full_sync", "Sync Google Calendar (--sources gcalendar) and update Life OS.", "medium");
+    } else {
+      toast("⚠️ Calendar sync note: " + String(gc.error || sc.error || "launching AI sync").slice(0, 90));
+      await loadTab("calendar", true);
+    }
+  } catch (e) {
+    toast("⚠️ Calendar sync error: " + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "↻ Sync Calendar"; }
+  }
+}
+
+function renderCalItemRow(it) {
+  if (it.kind === "event") {
+    return `<div class="cal-row kind-event">
+      <div class="row-main">
+        <div class="item-title">${ico("cal")} ${esc(it.title)}</div>
+        <div class="pills"><span class="pill info">Google Calendar</span>${it.meta ? `<span class="pill">${esc(it.meta)}</span>` : ""}</div>
+        ${it.sub ? `<div class="meta">${esc(it.sub.slice(0, 220))}</div>` : ""}
+      </div>
+      <div class="row-actions">
+        ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
+      </div>
+    </div>`;
+  }
+  if (it.kind === "bill" || it.kind === "income") {
+    const isIn = it.kind === "income";
+    return `<div class="cal-row ${isIn ? 'kind-income' : 'kind-bill'}">
+      <div class="row-main">
+        <div class="item-title">${isIn ? '💵' : ico("card")} ${esc(it.title)}</div>
+        <div class="pills">
+          <span class="pill ${isIn ? 'ok' : 'high'}">${isIn ? 'Recurring Income' : (it.isCard ? 'Credit Card Due' : 'Recurring Bill')}</span>
+          ${it.freq ? `<span class="pill accent">${esc(it.freq)}</span>` : ""}
+          ${it.projected ? `<span class="pill">projected</span>` : ""}
+          ${it.sub ? `<span class="pill">${esc(it.sub)}</span>` : ""}
+        </div>
+      </div>
+      <div class="row-actions">
+        <span class="num" style="font-weight:800;color:${isIn ? 'var(--ok-fg)' : 'var(--warn-fg)'};">${isIn ? '+' : ''}${esc(fmtUsd(it.amount))}</span>
+        ${!isIn ? `<button class="btn-ghost btn-xs" onclick="createTodoFromBill('${jsArg(it.title)}', '${jsArg(it.date)}', ${Number(it.amount || 0)})">+ Task</button>` : ""}
+        <button class="btn-ghost btn-xs" onclick="activeFinSub='recurring'; switchTab('money')">Money →</button>
+      </div>
+    </div>`;
+  }
+  if (it.kind === "privacy") {
+    return `<div class="cal-row kind-privacy">
+      <div class="row-main">
+        <div class="item-title">${ico(it.subkind === "debt" ? "scale" : "shield")} ${esc(it.title)}</div>
+        <div class="pills">
+          <span class="pill accent">${it.subkind === "debt" ? "Statutory Debt Clock" : "CCPA / DROP Statutory"}</span>
+          ${it.status ? `<span class="pill high">${esc(privLabelOf(it.status))}</span>` : ""}
+        </div>
+        ${it.sub ? `<div class="meta">${esc(it.sub.slice(0, 180))}</div>` : ""}
+      </div>
+      <div class="row-actions">
+        ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Portal ↗</button>` : ""}
+        <button class="btn-ghost btn-xs" onclick="jumpPrivacySub('${it.subkind === 'debt' ? 'debt' : 'overview'}')">Privacy →</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="cal-row kind-task prio-${esc((it.prio || 'p2').toLowerCase())}">
+    <div class="row-main">
+      <div class="item-title">${esc(it.title)}</div>
+      <div class="pills">
+        <span class="pill ${it.prio === 'P0' ? 'crit' : it.prio === 'P1' ? 'high' : 'info'}">${esc(it.prio)}</span>
+        ${domainPillHtml(it.domain)}
+        <span class="pill ${it.isHuman ? 'high' : 'accent'}">${it.isHuman ? ico("user") : ico("bot")} ${esc(it.meta)}</span>
+        ${fmtMoneyPill(it.amount)}
+      </div>
+      ${it.sub ? `<div class="meta">${esc(it.sub)}</div>` : ""}
+    </div>
+    <div class="row-actions">
+      <button class="btn-ghost btn-xs" onclick="openTaskChat('${jsArg(it.slug)}')" title="Chat about this task">${ico("msg", "ico-sm")} Chat</button>
+      <button class="btn-ghost btn-xs" onclick="focusAction('${jsArg(it.slug)}')">View →</button>
+      <button class="btn-ok btn-xs" onclick="setActionStatus('${jsArg(it.slug)}', 'done')" title="Mark completed">✓</button>
+    </div>
+  </div>`;
+}
+
 function renderCalendar() {
   const el = document.getElementById("calendarTimeline");
   if (!el) return;
-  const items = [];
   const todayIso = state.today || new Date().toISOString().slice(0, 10);
+  if (calViewYear === null || calViewMonth === null) {
+    calViewYear = Number(todayIso.slice(0, 4));
+    calViewMonth = Number(todayIso.slice(5, 7)) - 1;
+  }
+  if (!selectedCalDay) selectedCalDay = todayIso;
 
+  const btnM = document.getElementById("btnCalMonth");
+  const btnL = document.getElementById("btnCalList");
+  if (btnM) { btnM.className = "btn-xs " + (calViewMode === "month" ? "btn-primary" : "btn-ghost"); }
+  if (btnL) { btnL.className = "btn-xs " + (calViewMode === "list" ? "btn-primary" : "btn-ghost"); }
+
+  const items = [];
   if (activeCalFilter === "all" || activeCalFilter === "event") {
     (state.calendar_events || []).forEach(ev => {
       let meta = {};
@@ -2641,6 +3499,7 @@ function renderCalendar() {
         sortKey: day + "A" + timeStr,
         kind: "event",
         title: ev.title_or_subject,
+        shortTitle: (timeStr !== "All day" ? timeStr + " " : "") + ev.title_or_subject,
         sub: ev.snippet_or_body || "",
         meta: [timeStr, meta.location || ev.sender_or_owner, meta.calendar_name].filter(Boolean).join(" · "),
         url: ev.url || "",
@@ -2662,6 +3521,7 @@ function renderCalendar() {
           slug: a.slug,
           isHuman: isHum,
           title: a.title,
+          shortTitle: `[${a.priority}] ${a.title}`,
           sub: (a.next_step || "").slice(0, 150),
           meta: isHum ? ((a.automation || {}).human_reason || "Only You") : "Agent Queue",
           amount: a.amount_usd,
@@ -2670,24 +3530,87 @@ function renderCalendar() {
   }
 
   if (activeCalFilter === "all" || activeCalFilter === "bill") {
-    ((state.finance && state.finance.upcoming_bills) || []).forEach(b => {
-      if (!b.due_date) return;
+    const seenBillKeys = new Set();
+    const fin = state.finance || {};
+    // Full year of projected recurring streams (both outflows AND inflows like Payroll!)
+    (fin.calendar_recurring || []).forEach(rc => {
+      const d = String(rc.due_date || "").slice(0, 10);
+      if (!d) return;
+      const bkey = `${d}|${String(rc.name || "").toLowerCase()}|${rc.direction || "outflow"}`;
+      if (seenBillKeys.has(bkey)) return;
+      seenBillKeys.add(bkey);
+      const isIn = rc.direction === "inflow" || rc.kind === "recurring_inflow";
       items.push({
-        date: String(b.due_date).slice(0, 10),
-        sortKey: String(b.due_date).slice(0, 10) + "C",
-        kind: "bill",
+        date: d,
+        sortKey: d + (isIn ? "C1" : "C2") + String(rc.name || ""),
+        kind: isIn ? "income" : "bill",
+        isCard: false,
+        title: rc.name,
+        shortTitle: `${isIn ? '+' : '-'}${fmtUsdCompact(rc.amount)} ${rc.name}`,
+        sub: rc.category ? prettyCat(rc.category) : (isIn ? "Recurring deposit" : "Recurring charge"),
+        freq: rc.frequency || "",
+        projected: !!rc.projected,
+        amount: rc.amount,
+      });
+    });
+    // Also add credit card payment due dates + any upcoming_bills not already covered
+    (fin.upcoming_bills || []).forEach(b => {
+      const d = String(b.due_date || "").slice(0, 10);
+      if (!d) return;
+      const isIn = b.direction === "inflow" || b.kind === "recurring_inflow";
+      const bkey = `${d}|${String(b.name || "").toLowerCase()}|${isIn ? "inflow" : "outflow"}`;
+      if (seenBillKeys.has(bkey)) return;
+      seenBillKeys.add(bkey);
+      items.push({
+        date: d,
+        sortKey: d + (b.kind === "credit_card" ? "C0" : "C2") + String(b.name || ""),
+        kind: isIn ? "income" : "bill",
+        isCard: b.kind === "credit_card",
         title: b.name,
+        shortTitle: `${isIn ? '+' : '-'}${fmtUsdCompact(b.amount)} ${b.name}`,
         sub: b.kind === "credit_card" ? "Credit card payment due" : "Recurring charge",
+        freq: b.frequency || "",
+        projected: !!b.projected,
         amount: b.amount,
       });
     });
   }
 
-  items.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-  if (!items.length) {
-    el.innerHTML = `<div class="empty">No scheduled events, deadlines, or bills match this filter.</div>`;
-    return;
+  if (activeCalFilter === "all" || activeCalFilter === "privacy") {
+    const sibPriv = (state.siblings && state.siblings.privacy) || {};
+    (sibPriv.urgent_ccpa || []).forEach(c => {
+      if (!c.deadline_45d) return;
+      const d = String(c.deadline_45d).slice(0, 10);
+      items.push({
+        date: d,
+        sortKey: d + "D",
+        kind: "privacy",
+        subkind: "ccpa",
+        title: `CCPA 45-Day Window: ${c.broker}`,
+        shortTitle: `CCPA: ${c.broker}`,
+        status: c.status,
+        sub: c.next_action || "Verify deletion fulfillment or escalate under Cal. Civ. Code § 1798.130.",
+        url: c.optout_url || "",
+      });
+    });
+    (sibPriv.debt_cases || []).forEach(dc => {
+      const cut = dc.cra_dispute_deadline_30d || dc.fdcpa_sol_1yr_cutoff || "";
+      if (!cut) return;
+      const d = String(cut).slice(0, 10);
+      items.push({
+        date: d,
+        sortKey: d + "D",
+        kind: "privacy",
+        subkind: "debt",
+        title: `${dc.cra_dispute_deadline_30d ? 'FCRA 30d CRA Window' : 'FDCPA 1yr SOL Cutoff'}: ${dc.collector_name}`,
+        shortTitle: `Debt: ${dc.collector_name}`,
+        status: dc.status,
+        sub: dc.next_action || `${dc.original_creditor || ''} ${dc.claimed_balance || ''}`.trim(),
+      });
+    });
   }
+
+  items.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
   const byDate = new Map();
   items.forEach(it => {
@@ -2700,7 +3623,7 @@ function renderCalendar() {
     let rel = "";
     if (diff === 0) rel = "Today";
     else if (diff === 1) rel = "Tomorrow";
-    else if (diff !== null && diff < 0) rel = `${Math.abs(diff)}d overdue`;
+    else if (diff !== null && diff < 0) rel = `${Math.abs(diff)}d ago`;
     else if (diff !== null && diff <= 14) rel = `In ${diff}d`;
     let nice = iso;
     try {
@@ -2710,84 +3633,172 @@ function renderCalendar() {
     return { nice, rel, isToday: diff === 0, isOverdue: diff !== null && diff < 0 };
   }
 
+  // ---- VIEW 1: FULL MONTHLY CALENDAR GRID ----
+  if (calViewMode === "month") {
+    const firstOfMonth = new Date(calViewYear, calViewMonth, 1);
+    const monthLabel = firstOfMonth.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    const startDow = firstOfMonth.getDay(); // 0=Sun..6=Sat
+    const gridStart = new Date(calViewYear, calViewMonth, 1 - startDow);
+    const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
+    const totalCells = Math.ceil((startDow + daysInMonth) / 7) * 7;
+
+    const ymPrefix = `${calViewYear}-${String(calViewMonth + 1).padStart(2, "0")}`;
+    let moEvents = 0, moTasks = 0, moBills = 0;
+    items.forEach(it => {
+      if (it.date.startsWith(ymPrefix)) {
+        if (it.kind === "event") moEvents++;
+        else if (it.kind === "task") moTasks++;
+        else if (it.kind === "bill" || it.kind === "income") moBills++;
+      }
+    });
+
+    const cellsHtml = [];
+    for (let i = 0; i < totalCells; i++) {
+      const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const isOther = d.getMonth() !== calViewMonth;
+      const isToday = iso === todayIso;
+      const isSel = iso === selectedCalDay;
+      const dayItems = byDate.get(iso) || [];
+      const pills = dayItems.slice(0, 3).map(it => {
+        const pCls = it.kind === "task"
+          ? `ev-task ${it.prio === 'P0' ? 'p0' : it.prio === 'P1' ? 'p1' : ''}`
+          : `ev-${it.kind}`;
+        return `<div class="cal-ev-pill ${pCls}" title="${esc(it.title)}">${esc(it.shortTitle || it.title)}</div>`;
+      }).join("");
+      const more = dayItems.length > 3 ? `<div class="cal-more">+${dayItems.length - 3} more</div>` : "";
+      cellsHtml.push(`
+        <div class="cal-cell ${isOther ? 'other-mo' : ''} ${isToday ? 'is-today' : ''} ${isSel ? 'is-sel' : ''}" onclick="selectCalDay('${iso}')">
+          <div class="cal-cell-top">
+            <span class="cal-day-num">${d.getDate()}</span>
+            <button class="cal-add-day" onclick="event.stopPropagation(); openActionModal('', '', '${iso}')" title="Add task/deadline on ${iso}">+</button>
+          </div>
+          ${pills}${more}
+        </div>
+      `);
+    }
+
+    const selItems = byDate.get(selectedCalDay) || [];
+    const selHdr = fmtDayHeader(selectedCalDay);
+    const overdueTasks = items.filter(it => it.kind === "task" && it.date < todayIso);
+
+    el.innerHTML = `
+      <div class="cal-toolbar">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="btn-ghost btn-xs" onclick="calShiftMonth(-1)" title="Previous month">◀</button>
+          <span class="cal-month-title">${esc(monthLabel)}</span>
+          <button class="btn-ghost btn-xs" onclick="calShiftMonth(1)" title="Next month">▶</button>
+          <button class="btn-ghost btn-xs" onclick="calJumpToday()">Today</button>
+        </div>
+        <div class="cal-legend">
+          <span><span class="cal-leg-dot" style="background:var(--sky);"></span>GCal (${moEvents})</span>
+          <span><span class="cal-leg-dot" style="background:var(--danger);"></span>Tasks (${moTasks})</span>
+          <span><span class="cal-leg-dot" style="background:var(--warn);"></span>Bills</span>
+          <span><span class="cal-leg-dot" style="background:var(--ok);"></span>Income (${moBills})</span>
+          <span><span class="cal-leg-dot" style="background:#a855f7;"></span>Statutory</span>
+        </div>
+      </div>
+
+      <div class="cal-grid-wrap">
+        <div class="cal-dow-row">
+          <div class="cal-dow">Sun</div><div class="cal-dow">Mon</div><div class="cal-dow">Tue</div>
+          <div class="cal-dow">Wed</div><div class="cal-dow">Thu</div><div class="cal-dow">Fri</div><div class="cal-dow">Sat</div>
+        </div>
+        <div class="cal-grid">${cellsHtml.join("")}</div>
+      </div>
+
+      <div class="cal-day-panel">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+          <div class="cal-day-hdr ${selHdr.isToday ? 'is-today' : ''}" style="margin:0;">
+            <span>${esc(selHdr.nice)}</span>
+            ${selHdr.rel ? `<span class="pill ${selHdr.isToday ? 'crit' : 'info'}">${esc(selHdr.rel)}</span>` : ""}
+            <span class="pill">${selItems.length} item${selItems.length === 1 ? '' : 's'}</span>
+          </div>
+          <button class="btn-ghost btn-xs" onclick="openActionModal('', '', '${esc(selectedCalDay)}')">+ Add on ${esc(selectedCalDay.slice(5))}</button>
+        </div>
+        ${selItems.length
+          ? selItems.map(renderCalItemRow).join("")
+          : `<div class="meta">Nothing scheduled for ${esc(selHdr.nice)}. Click any highlighted date above or <strong>+ Add</strong> to schedule a task.</div>`}
+      </div>
+
+      ${overdueTasks.length ? `
+        <div class="cal-group" style="margin-top:10px;">
+          <div class="cal-day-hdr is-overdue">⚠️ Overdue Tasks (${overdueTasks.length})</div>
+          ${overdueTasks.map(renderCalItemRow).join("")}
+        </div>
+      ` : ""}
+    `;
+    return;
+  }
+
+  // ---- VIEW 2: CHRONOLOGICAL SCHEDULE LIST ----
+  if (!items.length) {
+    el.innerHTML = `<div class="empty">No scheduled events, deadlines, or bills match this filter.</div>`;
+    return;
+  }
+  // In schedule list mode, show from 7 days ago onward (plus all overdue tasks) so past recurring instances don't flood the top
+  const listCutoff = addDaysIso(-7);
+  const schedItems = items.filter(it => it.date >= listCutoff || it.kind === "task");
+  const schedByDate = new Map();
+  schedItems.forEach(it => {
+    if (!schedByDate.has(it.date)) schedByDate.set(it.date, []);
+    schedByDate.get(it.date).push(it);
+  });
+
   let html = "";
-  for (const [day, list] of byDate.entries()) {
+  for (const [day, list] of schedByDate.entries()) {
     const h = fmtDayHeader(day);
     html += `<div class="cal-group">
       <div class="cal-day-hdr ${h.isToday ? 'is-today' : (h.isOverdue ? 'is-overdue' : '')}">
         <span>${esc(h.nice)}</span>
         ${h.rel ? `<span class="pill ${h.isToday || h.isOverdue ? 'crit' : 'info'}">${esc(h.rel)}</span>` : ""}
       </div>
-      ${list.map(it => {
-        if (it.kind === "event") {
-          return `<div class="cal-row kind-event">
-            <div class="row-main">
-              <div class="item-title">${ico("cal")} ${esc(it.title)}</div>
-              <div class="pills"><span class="pill info">Calendar Event</span>${it.meta ? `<span class="pill">${esc(it.meta)}</span>` : ""}</div>
-              ${it.sub ? `<div class="meta">${esc(it.sub.slice(0, 200))}</div>` : ""}
-            </div>
-            <div class="row-actions">
-              ${it.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(it.url)}')">Open ↗</button>` : ""}
-            </div>
-          </div>`;
-        }
-        if (it.kind === "bill") {
-          return `<div class="cal-row kind-bill">
-            <div class="row-main">
-              <div class="item-title">${ico("card")} ${esc(it.title)}</div>
-              <div class="pills"><span class="pill high">Upcoming Bill</span><span class="pill">${esc(it.sub)}</span></div>
-            </div>
-            <div class="row-actions">
-              <span class="num" style="font-weight:800;color:var(--warn-fg);">${esc(fmtUsd(it.amount))}</span>
-              <button class="btn-ghost btn-xs" onclick="createTodoFromBill('${jsArg(it.title)}', '${jsArg(it.date)}', ${Number(it.amount || 0)})">+ Task</button>
-            </div>
-          </div>`;
-        }
-        return `<div class="cal-row kind-task prio-${esc((it.prio || 'p2').toLowerCase())}">
-          <div class="row-main">
-            <div class="item-title">${esc(it.title)}</div>
-            <div class="pills">
-              <span class="pill ${it.prio === 'P0' ? 'crit' : it.prio === 'P1' ? 'high' : 'info'}">${esc(it.prio)}</span>
-              ${domainPillHtml(it.domain)}
-              <span class="pill ${it.isHuman ? 'high' : 'accent'}">${it.isHuman ? ico("user") : ico("bot")} ${esc(it.meta)}</span>
-              ${fmtMoneyPill(it.amount)}
-            </div>
-            ${it.sub ? `<div class="meta">${esc(it.sub)}</div>` : ""}
-          </div>
-          <div class="row-actions">
-            <button class="btn-ghost btn-xs" onclick="focusAction('${jsArg(it.slug)}')">View →</button>
-            <button class="btn-ok btn-xs" onclick="setActionStatus('${jsArg(it.slug)}', 'done')" title="Mark completed">✓</button>
-          </div>
-        </div>`;
-      }).join("")}
+      ${list.map(renderCalItemRow).join("")}
     </div>`;
   }
-  el.innerHTML = html;
+  el.innerHTML = html || `<div class="empty">No upcoming items in schedule.</div>`;
 }
 
 function renderBridgeSummary(targetId, compact) {
   const sib = state.siblings || {};
+  const priv = sib.privacy || {};
   const intents = (sib.cortex && sib.cortex.standing_intents) || [];
-  const debts = (sib.privacy && sib.privacy.debt_cases) || [];
-  const ccpas = (sib.privacy && sib.privacy.urgent_ccpa) || [];
-  let html = "";
-  if (ccpas.length || debts.length) {
-    html += `<div class="grid-2">`;
-    if (ccpas.length) {
-      html += `<div class="card p1">
-        <div class="item-title">${ico("shield")} Privacy &amp; Data Removal Requests (${sib.privacy.open_ccpa || ccpas.length} open)</div>
-        <div class="meta" style="margin-bottom:6px;">Active CCPA / broker opt-out filings tracked in Privacy Counsel.</div>
-        ${ccpas.slice(0, compact ? 5 : 25).map(c => `<div class="meta">• <strong>${esc(c.broker)}</strong> <span class="pill high">${esc(c.status)}</span>${c.deadline_45d ? ` · due ${esc(c.deadline_45d)}` : ''}${!compact && c.next_action ? ` — ${esc(c.next_action.slice(0, 120))}` : ''}</div>`).join("")}
-      </div>`;
-    }
-    if (debts.length) {
-      html += `<div class="card p0">
-        <div class="item-title">${ico("scale")} Debt Defense &amp; Dispute Cases (${debts.length})</div>
-        <div class="meta" style="margin-bottom:6px;">Active collector disputes &amp; FDCPA/Rosenthal filings tracked in Privacy Counsel.</div>
-        ${debts.map(d => `<div class="meta">• <strong>${esc(d.collector_name)}</strong> (${esc(d.original_creditor)}) — ${esc(d.claimed_balance)} · <em>${esc(d.status)}</em></div>`).join("")}
-      </div>`;
-    }
-    html += `</div>`;
+  const debts = priv.debt_cases || [];
+  const ccpas = priv.urgent_ccpa || [];
+  let html = `<div class="grid-2">`;
+  html += `<div class="card ${(priv.rotate_p0 || 0) > 0 ? 'p0' : 'p2'}">
+    <div class="row">
+      <div class="item-title">🔐 1Password &amp; Credential Hygiene (${priv.total_in_1password || 0} logins)</div>
+      <button class="btn-ghost btn-xs" onclick="jumpPrivacySub('passwords', { chip: 'rotate_p0', rot: 'rotate_p0' })">Passwords →</button>
+    </div>
+    <div class="pills">
+      <span class="pill ${(priv.rotate_p0 || 0) > 0 ? 'crit' : 'ok'}">${priv.rotate_p0 || 0} Rotate P0</span>
+      <span class="pill high">${priv.rotate_p1 || 0} Rotate P1</span>
+      <span class="pill ok">${priv.has_passkey || 0} Passkeys</span>
+      <span class="pill purple">${priv.passkey_available || 0} Passkey Ready</span>
+    </div>
+    <div class="meta">Zero plaintext secrets stored · ${priv.accounts_deleted || 0} accounts deleted · ${priv.accounts_unreviewed || 0} unreviewed.</div>
+  </div>`;
+  html += `<div class="card p1">
+    <div class="row">
+      <div class="item-title">${ico("shield")} Data Brokers &amp; CCPA Erasure (${priv.open_ccpa || ccpas.length} open)</div>
+      <button class="btn-ghost btn-xs" onclick="jumpPrivacySub('brokers')">Brokers →</button>
+    </div>
+    <div class="pills">
+      <span class="pill ok">${priv.brokers_cleared || 0} / ${priv.total_brokers || 0} Brokers Cleared</span>
+      <span class="pill ${(priv.active_leaks || 0) > 0 ? 'high' : 'ok'}">${priv.active_leaks || 0} Active Leaks</span>
+    </div>
+    ${ccpas.slice(0, compact ? 4 : 8).map(c => `<div class="meta">• <strong>${esc(c.broker)}</strong> <span class="pill high">${esc(privLabelOf(c.status))}</span>${c.deadline_45d ? ` · due ${esc(c.deadline_45d)}` : ''}</div>`).join("")}
+  </div>`;
+  html += `</div>`;
+  if (debts.length) {
+    html += `<div class="card p0">
+      <div class="row">
+        <div class="item-title">${ico("scale")} Debt Defense &amp; Statutory Cases (${debts.length})</div>
+        <button class="btn-ghost btn-xs" onclick="jumpPrivacySub('debt')">Open Debt Cases →</button>
+      </div>
+      ${debts.map(d => `<div class="meta">• <strong>${esc(d.collector_name)}</strong> (${esc(d.original_creditor)}) — ${esc(d.claimed_balance)} · <em>${esc(privLabelOf(d.status))}</em></div>`).join("")}
+    </div>`;
   }
   if (intents.length) {
     html += `<div class="card">
@@ -2797,7 +3808,7 @@ function renderBridgeSummary(targetId, compact) {
     </div>`;
   }
   const el = document.getElementById(targetId);
-  if (el) el.innerHTML = html || `<div class="empty">No connected Privacy Counsel or Cortex records synced yet.</div>`;
+  if (el) el.innerHTML = html;
 }
 
 function renderActions() {
@@ -2805,6 +3816,17 @@ function renderActions() {
   const dom = document.getElementById("actDom").value;
   const prio = document.getElementById("actPrio").value;
   const st = activeTaskBucket || "active";
+
+  const scBox = document.getElementById("actionsDomainShortcut");
+  if (scBox) {
+    if (dom === "privacy_security") {
+      scBox.innerHTML = `<div class="info-banner"><span>🛡️ Manage 155+ data brokers, 800+ accounts, 1Password rotations &amp; CCPA clocks in the integrated <strong>Privacy Command Center</strong>.</span><button class="btn-agent btn-xs" onclick="switchTab('privacy')">Open Privacy Command Center →</button></div>`;
+    } else if (dom === "legal_debt") {
+      scBox.innerHTML = `<div class="info-banner"><span>⚖️ View statutory FDCPA / Reg F / FCRA debt-collector cases &amp; deadlines in <strong>Privacy → Debt Cases</strong>.</span><button class="btn-agent btn-xs" onclick="jumpPrivacySub('debt')">Open Debt Cases →</button></div>`;
+    } else {
+      scBox.innerHTML = "";
+    }
+  }
 
   const rows = (state.actions || []).filter(a => {
     const bucket = (a.automation || {}).bucket || "agent_queue";
@@ -2892,7 +3914,10 @@ function renderAgentRuns() {
             </div>
           </div>
           <div class="row-actions">
-            ${!r.is_system && r.action_slug !== '__full_sync__' && r.action_slug !== '__inbox_clean__' ? `<button class="btn-ghost btn-xs" onclick="focusAction('${jsArg(r.action_slug)}')">View Task →</button>` : ""}
+            ${!r.is_system && r.action_slug !== '__full_sync__' && r.action_slug !== '__inbox_clean__' ? `
+              <button class="btn-ghost btn-xs" onclick="openTaskChat('${jsArg(r.action_slug)}')" title="Chat about this task &amp; run">${ico("msg", "ico-sm")} Chat</button>
+              <button class="btn-ghost btn-xs" onclick="focusAction('${jsArg(r.action_slug)}')">View Task →</button>
+            ` : ""}
           </div>
         </div>
         ${runDrawerHtml(r)}
@@ -2932,15 +3957,21 @@ function renderInbox() {
 function renderDrive() {
   const q = (document.getElementById("drvQ").value || "").toLowerCase();
   const tag = (document.getElementById("drvTag").value || "").toLowerCase();
+  const hideCortex = !!document.getElementById("drvHideCortex")?.checked;
   const cutoff14 = addDaysIso(-14);
   const docs = state.drive_docs || [];
   let rows = docs.filter(d => {
+    if (hideCortex && d.is_cortex && tag !== "cortex") return false;
     if (tag === "recent_14d") {
-      if (!d.timestamp || d.timestamp.slice(0, 10) < cutoff14) return false;
+      if (!d.timestamp || d.timestamp.slice(0, 10) < cutoff14 || d.timestamp.slice(0, 4) > "2035") return false;
+    } else if (tag === "cortex") {
+      if (!d.is_cortex) return false;
+    } else if (tag === "markdown") {
+      if (!((d.mime_type || "").toLowerCase().includes("markdown") || (d.title_or_subject || "").toLowerCase().endsWith(".md"))) return false;
     } else if (tag && !(d.labels_or_path + " " + d.mime_type).toLowerCase().includes(tag)) {
       return false;
     }
-    if (q && !(d.title_or_subject + " " + d.snippet_or_body + " " + d.labels_or_path).toLowerCase().includes(q)) return false;
+    if (q && !(d.title_or_subject + " " + (d.heading || "") + " " + d.snippet_or_body + " " + d.labels_or_path).toLowerCase().includes(q)) return false;
     return true;
   });
   if (tag === "recent_14d") {
@@ -2949,30 +3980,112 @@ function renderDrive() {
   const totalDrv = state.kpis?.source_counts?.gdrive || docs.length;
   const hint = document.getElementById("driveTruncHint");
   if (hint) {
-    hint.innerHTML = docs.length && totalDrv > docs.length
-      ? `<div class="meta" style="margin-bottom:7px;">Showing ${Math.min(rows.length, 80)} of ${docs.length} most recent Drive files (${totalDrv.toLocaleString()} indexed — <button class="ref-link" onclick="jumpSearchFrom('drvQ', 'gdrive')">Search all Drive ↗</button>).</div>`
+    hint.innerHTML = docs.length
+      ? `<div class="meta" style="margin-bottom:7px;">Showing ${Math.min(rows.length, 80)} of ${rows.length} matching files (${totalDrv.toLocaleString()} indexed — click any file or <strong>Preview</strong> to read body text · <button class="ref-link" onclick="jumpSearchFrom('drvQ', 'gdrive')">Search all Drive ↗</button>).</div>`
       : "";
   }
   document.getElementById("driveList").innerHTML = rows.length
-    ? rows.slice(0, 80).map(d => `
+    ? rows.slice(0, 80).map(d => {
+      const cleanSnip = (d.snippet_or_body || "").replace(/\s+/g, " ").trim();
+      const showHeading = d.heading && d.heading.toLowerCase() !== (d.title_or_subject || "").toLowerCase();
+      return `
       <div class="card">
         <div class="row">
           <div class="row-main">
-            <div class="item-title">📄 ${esc(d.title_or_subject)}</div>
-            <div class="pills">
-              <span class="pill info">${esc(d.category)}</span>
-              <span class="pill">${esc(d.labels_or_path)}</span>
-              <span class="pill">${esc((d.timestamp || "").slice(0, 10))}</span>
+            <div class="item-title" style="cursor:pointer;" onclick="openDrivePreview(${d.id}, '${jsArg(d.external_id || '')}')" title="Click to preview document body">
+              ${d.is_cortex ? '🧠' : '📄'} ${esc(d.title_or_subject)}
+              ${showHeading ? `<span class="meta" style="margin-left:6px;font-weight:500;">— ${esc(d.heading)}</span>` : ""}
             </div>
-            ${d.snippet_or_body ? `<div class="meta">${esc(d.snippet_or_body.slice(0, 200))}</div>` : ""}
+            <div class="pills">
+              ${d.is_cortex ? `<span class="pill accent">Cortex Vault</span>` : ""}
+              <span class="pill info">${esc(prettyCat(d.category))}</span>
+              ${d.labels_or_path ? `<span class="pill">${esc(d.labels_or_path)}</span>` : ""}
+              <span class="pill">${esc((d.timestamp || "").slice(0, 10))}</span>
+              ${d.body_len > 60 ? `<span class="pill ok">${d.body_len >= 1000 ? (d.body_len / 1000).toFixed(1) + 'k chars' : d.body_len + ' chars'}</span>` : ""}
+            </div>
+            ${cleanSnip ? `<div class="meta clamp-3" style="color:var(--fg);opacity:0.82;">${esc(cleanSnip.slice(0, 260))}</div>` : ""}
           </div>
           <div class="row-actions">
+            <button class="btn-ghost btn-xs" onclick="openDrivePreview(${d.id}, '${jsArg(d.external_id || '')}')" title="Preview document body text">${ico("eye", "ico-sm")} Preview</button>
+            <button class="btn-ghost btn-xs" onclick="openDriveChat('${jsArg(d.external_id || String(d.id))}', '${jsArg(d.title_or_subject)}')" title="Chat about this document">${ico("msg", "ico-sm")} Chat</button>
             ${d.url ? `<button class="btn-primary btn-xs" onclick="openExtUrl('${jsArg(d.url)}')">Open ↗</button>` : ""}
           </div>
         </div>
       </div>
-    `).join("")
+    `;
+    }).join("")
     : `<div class="empty">${loadedTabs.has("drive") ? "No matching Google Drive files." : "Loading Google Drive index..."}</div>`;
+}
+
+async function openDrivePreview(docId, extId, fetchLive) {
+  drivePreviewRaw = false;
+  document.getElementById("dpTitle").textContent = "📄 Loading preview...";
+  document.getElementById("dpMeta").textContent = "";
+  document.getElementById("dpFrontmatter").innerHTML = "";
+  document.getElementById("dpBody").innerHTML = `<div class="meta">Reading document body...</div>`;
+  document.getElementById("drivePreviewModal").classList.add("open");
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "life_drive_preview",
+      arguments: { id: docId || 0, external_id: extId || "", fetch_live: !!fetchLive },
+    });
+    const dp = res?.structuredContent;
+    if (!dp || !dp.ok) {
+      document.getElementById("dpBody").innerHTML = `<div class="meta neg">Preview unavailable.</div>`;
+      return;
+    }
+    currentDrivePreview = dp;
+    renderDrivePreviewModal();
+  } catch (e) {
+    document.getElementById("dpBody").innerHTML = `<div class="meta neg">Preview error: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderDrivePreviewModal() {
+  const dp = currentDrivePreview;
+  if (!dp) return;
+  document.getElementById("dpTitle").textContent = `${dp.is_cortex ? '🧠' : '📄'} ${dp.title}${dp.heading && dp.heading !== dp.title ? ' — ' + dp.heading : ''}`;
+  document.getElementById("dpMeta").textContent = `${(dp.timestamp || '').slice(0, 10)} · ${dp.mime_type || 'file'} · ${dp.body_len.toLocaleString()} chars · source: ${dp.source_of_body}`;
+  const fm = dp.frontmatter || {};
+  const fmEntries = Object.entries(fm).filter(([, v]) => v);
+  document.getElementById("dpFrontmatter").innerHTML = fmEntries.length
+    ? fmEntries.slice(0, 8).map(([k, v]) => `<span class="pill">${esc(k)}: <strong>${esc(String(v).slice(0, 40))}</strong></span>`).join("")
+    : "";
+  const rawBtn = document.getElementById("dpRawBtn");
+  if (rawBtn) rawBtn.textContent = drivePreviewRaw ? "Formatted" : "Raw";
+  const bodyEl = document.getElementById("dpBody");
+  if (!dp.body || !dp.body.trim()) {
+    bodyEl.innerHTML = `<div class="meta">No text body cached yet for this file. Click <strong>↻ Live Fetch</strong> above to pull from Google Drive, or <strong>Open ↗</strong> to view in Drive.</div>`;
+  } else if (drivePreviewRaw) {
+    bodyEl.innerHTML = `<pre>${esc(dp.body)}</pre>`;
+  } else {
+    bodyEl.innerHTML = `<div class="md-out" style="background:transparent;border:none;padding:0;max-height:none;">${renderMiniMd(dp.body)}</div>`;
+  }
+}
+
+function toggleDrivePreviewRaw() {
+  drivePreviewRaw = !drivePreviewRaw;
+  renderDrivePreviewModal();
+}
+
+function fetchLiveDrivePreview() {
+  if (!currentDrivePreview) return;
+  openDrivePreview(currentDrivePreview.id, currentDrivePreview.external_id, true);
+}
+
+function copyDrivePreviewBody() {
+  if (!currentDrivePreview || !currentDrivePreview.body) return;
+  copyText(currentDrivePreview.body, "Copied document text!");
+}
+
+function openCurrentDriveUrl() {
+  if (currentDrivePreview && currentDrivePreview.url) openExtUrl(currentDrivePreview.url);
+}
+
+function chatCurrentDriveDoc() {
+  if (!currentDrivePreview) return;
+  closeModal("drivePreviewModal");
+  openDriveChat(currentDrivePreview.external_id || String(currentDrivePreview.id), currentDrivePreview.title);
 }
 
 function renderVault() {
@@ -2983,37 +4096,116 @@ function renderVault() {
     if (q && !(v.name + " " + v.identifier + " " + v.details + " " + v.contact_info).toLowerCase().includes(q)) return false;
     return true;
   });
-  const canPin = !!(hostCaps && hostCaps.updateModelContext);
   document.getElementById("vaultGrid").innerHTML = rows.length
-    ? rows.map(v => `
-      <div class="card ${v.status === 'urgent' ? 'p0' : 'p2'}">
-        <div class="row">
-          <div class="row-main">
-            <div class="item-title">${esc(v.name)}</div>
-            <div class="pills">
-              ${vaultCatPillHtml(v.category)}
-              <span class="pill ${v.status === 'urgent' ? 'crit' : 'ok'}">${esc(v.status)}</span>
-              ${v.identifier ? `<span class="pill info" style="cursor:pointer;" onclick="copyText('${jsArg(v.identifier)}', 'Copied ID!')" title="Click to copy ID">${esc(v.identifier)}</span>` : ""}
-              ${v.key_date ? `<span class="pill high">${esc(v.key_date)}</span>` : ""}
-            </div>
-            ${v.details ? `<div class="item-sub" style="margin-top:5px;">${inlineLinkify(v.details, [])}</div>` : ""}
-            ${v.contact_info ? `<div class="meta"><strong>Contact:</strong> ${esc(v.contact_info)} <button class="ref-link" onclick="copyText('${jsArg(v.contact_info)}', 'Copied contact!')">Copy</button></div>` : ""}
-            <div class="meta">
-              ${v.portal_url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(v.portal_url)}')">Portal ↗</button>` : ""}
-              ${v.drive_file_id ? `<button class="ref-link" onclick="openExtUrl('https://drive.google.com/file/d/${jsArg(v.drive_file_id)}/view')">Drive Doc ↗</button>` : ""}
-            </div>
-          </div>
-          <div class="row-actions">
-            ${canPin ? `<button class="btn-ghost btn-xs" onclick="pinToChat('${jsArg(v.name)}', '${jsArg((v.identifier ? 'ID: ' + v.identifier + '\n' : '') + (v.contact_info ? 'Contact: ' + v.contact_info + '\n' : '') + (v.details || ''))}')" title="Pin to Chat">Pin</button>` : ""}
-            <button class="btn-ghost btn-xs" onclick="openVaultModal('${jsArg(v.slug)}')" title="Edit Record">Edit</button>
+    ? rows.map(v => {
+      const detText = String(v.details || "").trim();
+      const firstId = String(v.identifier || "").split("·")[0].trim();
+      const isLong = detText.length > 170 || (v.contact_info || "").length > 65 || (v.identifier || "").length > 52;
+      const stCls = v.status === "urgent" ? "urgent" : (v.status === "pending" ? "pending" : "");
+      return `
+      <div class="vault-card ${stCls}" onclick="openVaultDetail('${jsArg(v.slug)}')">
+        <div class="vault-card-hdr">
+          <div class="vault-card-title">${esc(v.name)}</div>
+          <div style="display:flex;gap:4px;flex-shrink:0;" onclick="event.stopPropagation()">
+            <button class="btn-ghost btn-xs" onclick="openVaultModal('${jsArg(v.slug)}')" title="Edit Record">✏️</button>
             <button class="btn-ghost btn-xs" onclick="deleteVaultUi('${jsArg(v.slug)}', '${jsArg(v.name)}')" title="Delete Record">✕</button>
           </div>
         </div>
+        <div class="pills" style="margin-top:0;">
+          ${vaultCatPillHtml(v.category)}
+          <span class="pill ${v.status === 'urgent' ? 'crit' : v.status === 'pending' ? 'high' : 'ok'}">${esc(v.status.replace(/_/g, ' '))}</span>
+          ${v.key_date ? `<span class="pill high" title="${esc(v.key_date)}">${esc(v.key_date.slice(0, 28))}${v.key_date.length > 28 ? '…' : ''}</span>` : ""}
+        </div>
+        ${v.identifier ? `
+          <div class="vault-id-chip" onclick="event.stopPropagation(); copyText('${jsArg(v.identifier)}', 'Copied ID!')" title="Click to copy: ${esc(v.identifier)}">
+            📋 ${esc(v.identifier)}
+          </div>
+        ` : ""}
+        ${detText ? `<div class="vault-summary">${esc(detText)}</div>` : ""}
+        <div class="vault-footer" onclick="event.stopPropagation()">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            ${v.portal_url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(v.portal_url)}')">Portal ↗</button>` : ""}
+            ${v.drive_file_id ? `<button class="ref-link" onclick="openExtUrl('https://drive.google.com/file/d/${jsArg(v.drive_file_id)}/view')">Drive ↗</button>` : ""}
+            ${v.contact_info ? `<button class="ref-link" onclick="copyText('${jsArg(v.contact_info)}', 'Copied contact!')" title="${esc(v.contact_info)}">📞 Copy Contact</button>` : ""}
+          </div>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <button class="btn-ghost btn-xs" onclick="openVaultChat('${jsArg(v.slug)}')" title="Chat about this record">${ico("msg", "ico-sm")}</button>
+            <button class="btn-ghost btn-xs" onclick="openVaultDetail('${jsArg(v.slug)}')">${isLong ? 'View All →' : 'Open →'}</button>
+          </div>
+        </div>
       </div>
-    `).join("")
-    : `<div class="empty">${loadedTabs.has("vault") ? "No matching saved records." : "Loading Records & IDs..."}</div>`;
+    `;
+    }).join("")
+    : `<div class="empty" style="grid-column:1/-1;">${loadedTabs.has("vault") ? "No matching saved records." : "Loading Records & IDs..."}</div>`;
 
   renderBridgeSummary("vaultBridges", false);
+}
+
+function openVaultDetail(slug) {
+  const v = (state.vault || []).find(x => x.slug === slug);
+  if (!v) return;
+  currentVaultDetailSlug = slug;
+  document.getElementById("vdTitle").textContent = v.name;
+  document.getElementById("vdPills").innerHTML = `
+    ${vaultCatPillHtml(v.category)}
+    <span class="pill ${v.status === 'urgent' ? 'crit' : v.status === 'pending' ? 'high' : 'ok'}">${esc(v.status.replace(/_/g, ' '))}</span>
+    ${v.key_date ? `<span class="pill high">📅 ${esc(v.key_date)}</span>` : ""}
+    ${v.portal_url ? `<button class="btn-primary btn-xs" onclick="openExtUrl('${jsArg(v.portal_url)}')">Portal ↗</button>` : ""}
+    ${v.drive_file_id ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('https://drive.google.com/file/d/${jsArg(v.drive_file_id)}/view')">Drive Doc ↗</button>` : ""}
+  `;
+
+  let html = "";
+  if (v.identifier) {
+    const idParts = String(v.identifier).split(/\s*[·|]\s*/).map(s => s.trim()).filter(Boolean);
+    html += `<div class="vault-sec-box">
+      <div class="vault-sec-hdr">🔑 Identifiers &amp; Numbers (Click to Copy)</div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        ${idParts.map(p => `<button class="vault-id-chip" onclick="copyText('${jsArg(p)}', 'Copied!')">📋 ${esc(p)}</button>`).join("")}
+      </div>
+    </div>`;
+  }
+
+  if (v.details) {
+    // Parse [1. ...] / [2. ...] sections into clean readable blocks if present
+    const rawDet = String(v.details).trim();
+    const secSplit = rawDet.split(/(?=\[\d+\.\s+[^\]]+\])/).map(s => s.trim()).filter(Boolean);
+    if (secSplit.length >= 2) {
+      html += secSplit.map(sec => {
+        const m = sec.match(/^\[([^\]]+)\]\s*([\s\S]*)$/);
+        if (m) {
+          return `<div class="vault-sec-box"><div class="vault-sec-hdr">${esc(m[1])}</div><div>${inlineLinkify(m[2], [])}</div></div>`;
+        }
+        return `<div class="vault-sec-box">${inlineLinkify(sec, [])}</div>`;
+      }).join("");
+    } else {
+      html += `<div class="vault-sec-box"><div class="vault-sec-hdr">📝 Details</div><div>${inlineLinkify(rawDet, [])}</div></div>`;
+    }
+  }
+
+  if (v.contact_info) {
+    const cParts = String(v.contact_info).split(/\s*[·|]\s*/).map(s => s.trim()).filter(Boolean);
+    html += `<div class="vault-sec-box">
+      <div class="vault-sec-hdr">📞 Contacts &amp; Agencies</div>
+      ${cParts.map(c => `<div class="vault-contact-item"><span>${esc(c)}</span><button class="btn-ghost btn-xs" onclick="copyText('${jsArg(c)}', 'Copied!')">Copy</button></div>`).join("")}
+    </div>`;
+  }
+
+  document.getElementById("vdBody").innerHTML = html || `<div class="meta">No additional details saved.</div>`;
+  document.getElementById("vaultDetailModal").classList.add("open");
+}
+
+function editCurrentVaultRecord() {
+  if (!currentVaultDetailSlug) return;
+  const slug = currentVaultDetailSlug;
+  closeModal("vaultDetailModal");
+  openVaultModal(slug);
+}
+
+function chatCurrentVaultRecord() {
+  if (!currentVaultDetailSlug) return;
+  const slug = currentVaultDetailSlug;
+  closeModal("vaultDetailModal");
+  openVaultChat(slug);
 }
 
 /* ==================== SEARCH ==================== */
@@ -3093,6 +4285,32 @@ async function runUniversalSearch() {
             </div>
           </div>
         `).join("");
+    }
+    if (data.privacy) {
+      const pv = data.privacy;
+      const pAccts = pv.accounts || [];
+      const pBrokers = pv.brokers || [];
+      const pCcpa = pv.ccpa_cases || [];
+      const pDebts = pv.debt_cases || [];
+      const pOsint = pv.osint || [];
+      if (pAccts.length || pBrokers.length || pCcpa.length || pDebts.length || pOsint.length) {
+        html += `<div class="sec-hdr"><h3 class="sec-title">🛡️ Matching Privacy Command Center Items (${pAccts.length + pBrokers.length + pCcpa.length + pDebts.length + pOsint.length})</h3><button class="btn-ghost btn-xs" onclick="switchTab('privacy')">Privacy Tab →</button></div>`;
+        pCcpa.forEach(c => {
+          html += `<div class="card p1"><div class="row"><div class="row-main"><div class="item-title">🏛️ CCPA Case: ${esc(c.broker)}</div><div class="pills"><span class="pill ${privPillClass(c.status)}">${esc(privLabelOf(c.status))}</span>${c.deadline_45d ? `<span class="pill">45d: ${esc(c.deadline_45d)}</span>` : ""}</div>${c.next_action ? `<div class="meta">${esc(c.next_action)}</div>` : ""}</div><div class="row-actions"><button class="btn-ghost btn-xs" onclick="jumpPrivacySub('overview')">Open →</button></div></div></div>`;
+        });
+        pDebts.forEach(d => {
+          html += `<div class="card p0"><div class="row"><div class="row-main"><div class="item-title">⚖️ Debt Case: ${esc(d.collector_name)}</div><div class="pills"><span class="pill ${privPillClass(d.status)}">${esc(privLabelOf(d.status))}</span>${d.claimed_balance ? `<span class="pill">${esc(d.claimed_balance)}</span>` : ""}</div>${d.next_action ? `<div class="meta">${esc(d.next_action)}</div>` : ""}</div><div class="row-actions"><button class="btn-ghost btn-xs" onclick="jumpPrivacySub('debt')">Open →</button></div></div></div>`;
+        });
+        pBrokers.forEach(b => {
+          html += `<div class="card"><div class="row"><div class="row-main"><div class="item-title">🛡️ Broker: ${esc(b.name)} <span class="meta" style="margin-left:5px;">${esc(b.domain || '')}</span></div><div class="pills"><span class="pill ${privPillClass(b.priority)}">${esc(privLabelOf(b.priority))}</span><span class="pill ${privPillClass(b.status)}">${esc(privLabelOf(b.status))}</span><span class="pill">${esc(b.parent_umbrella)}</span></div></div><div class="row-actions">${b.optout_url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(b.optout_url)}')">Opt-Out ↗</button>` : ""}<button class="btn-ghost btn-xs" onclick="jumpPrivacySub('brokers')">Brokers →</button></div></div></div>`;
+        });
+        pAccts.forEach(a => {
+          html += `<div class="card"><div class="row"><div class="row-main"><div class="item-title">👤 Account: ${esc(a.service_name)} <span class="meta" style="margin-left:5px;">${esc(a.domain || a.account_email || '')}</span></div><div class="pills">${a.in_1password ? '<span class="pill ok">🔐 1P</span>' : '<span class="pill high">Not in 1P</span>'}<span class="pill ${privPillClass(a.user_decision)}">${esc(privLabelOf(a.user_decision))}</span><span class="pill ${privPillClass(a.deletion_status)}">${esc(privLabelOf(a.deletion_status))}</span>${a.rotation_status && a.rotation_status !== 'none' ? `<span class="pill ${privPillClass(a.rotation_status)}">${esc(privLabelOf(a.rotation_status))}</span>` : ""}</div></div><div class="row-actions"><button class="btn-ghost btn-xs" onclick="jumpPrivacySub('passwords')">1P →</button><button class="btn-ghost btn-xs" onclick="jumpPrivacySub('accounts')">Accounts →</button></div></div></div>`;
+        });
+        pOsint.forEach(o => {
+          html += `<div class="card"><div class="row"><div class="row-main"><div class="item-title">🔍 OSINT: ${esc(o.finding_key)}</div><div class="pills"><span class="pill ${privPillClass(o.severity)}">${esc(privLabelOf(o.severity))}</span><span class="pill ${privPillClass(o.status)}">${esc(privLabelOf(o.status))}</span><span class="pill">${esc(o.source_tool)}</span></div></div><div class="row-actions"><button class="btn-ghost btn-xs" onclick="jumpPrivacySub('osint')">OSINT →</button></div></div></div>`;
+        });
+      }
     }
     document.getElementById("searchResults").innerHTML = html || `<div class="empty">No matches for "${esc(q)}".</div>`;
     reportSize();
@@ -3325,6 +4543,257 @@ async function batchSnooze(days) {
   selectedSlugs.clear();
   toast(`⏰ Snoozed ${slugs.length} tasks until ${until}`);
   await refreshActiveTab();
+}
+
+async function resumeTimedOutRun(runId, slug) {
+  try {
+    toast("▶ Resuming agent right where it paused...");
+    const res = await rpcSend("tools/call", {
+      name: "life_agent_run",
+      arguments: {
+        slug,
+        continue_run_id: runId,
+        instruction: "Resume right where you paused and finish the remaining steps cleanly.",
+      },
+    });
+    if (res && res.isError) {
+      toast("❌ " + (res.content?.[0]?.text || "Resume failed"));
+      return;
+    }
+    const sc = res && res.structuredContent;
+    if (sc && sc.run_id) expandedRuns.add(sc.run_id);
+    toast("🤖 Resumed agent run!");
+    await refreshActiveTab();
+  } catch (e) {
+    toast("❌ Resume failed: " + e.message);
+  }
+}
+
+/* ==================== INTERACTIVE TASK / THREAD / DOC / RECORD CHAT ==================== */
+
+function closeChatModal() {
+  chatState.open = false;
+  closeModal("chatModal");
+}
+
+function openTaskChat(slug) {
+  const a = (state.actions || []).find(x => x.slug === slug);
+  if (!a) { toast("Task not loaded yet."); return; }
+  const subBits = [a.priority, (DOMAIN_META[a.domain]?.label || a.domain), a.due_date ? `Due ${a.due_date}` : "", a.status].filter(Boolean);
+  openContextChat({
+    slug: a.slug,
+    title: a.title,
+    sub: subBits.join(" · "),
+    ctxHtml: `<strong>Next Step:</strong> ${esc((a.next_step || a.summary || "No summary yet.").slice(0, 320))}`,
+    copyText: `[Life OS Task: ${a.title} (${a.slug})]\nPriority: ${a.priority} | Status: ${a.status} | Due: ${a.due_date || 'none'}\nNext Step: ${a.next_step || ''}\nSummary: ${a.summary || ''}`,
+    starters: [
+      "Summarize current status & my exact next move",
+      "Check Gmail, Fastmail & Texts for any new updates",
+      "Draft the exact reply / message for me to review",
+      "What's blocking this and how can we unblock it fast?",
+    ],
+  });
+}
+
+function openThreadChat(id, threadId, subject) {
+  const ref = threadId ? `thread:${threadId}` : `thread:${id}`;
+  const item = (state.inbox_feed || []).concat(state.new_signals || []).find(x => x.id === id || (threadId && x.thread_id === threadId));
+  const snippet = item ? `${item.sender_or_owner || ""}: ${(item.snippet_or_body || "").slice(0, 260)}` : subject;
+  openContextChat({
+    slug: ref,
+    title: subject || "Message Thread",
+    sub: item ? `${SOURCE_LABELS[item.source] || item.source} · ${relTime(item.timestamp)} · Score ${item.importance_score}` : "Inbox Thread",
+    ctxHtml: esc(snippet),
+    copyText: `[Life OS Thread: ${subject}]\n${snippet}`,
+    starters: [
+      "Summarize this thread and tell me if action is needed",
+      "Draft a crisp reply for me",
+      "Cross-check this against my Life OS tasks & Vault records",
+    ],
+  });
+}
+
+function openDriveChat(extOrId, title) {
+  openContextChat({
+    slug: `drive:${extOrId}`,
+    title: title || "Drive Document",
+    sub: "Google Drive / Cortex Document",
+    ctxHtml: `Chatting with full document context for <strong>${esc(title || extOrId)}</strong>.`,
+    copyText: `[Life OS Drive Doc: ${title} (${extOrId})]`,
+    starters: [
+      "Summarize key takeaways from this document",
+      "Extract any action items, dates, or numbers",
+      "Compare this against my current Life OS tasks",
+    ],
+  });
+}
+
+function openVaultChat(vaultSlug) {
+  const v = (state.vault || []).find(x => x.slug === vaultSlug);
+  const name = v ? v.name : vaultSlug;
+  openContextChat({
+    slug: `vault:${vaultSlug}`,
+    title: name,
+    sub: v ? `${(VAULT_CAT_META[v.category]?.label || v.category)} · ${v.status}${v.key_date ? ' · ' + v.key_date : ''}` : "Life Vault Record",
+    ctxHtml: v ? `<strong>ID:</strong> ${esc((v.identifier || '—').slice(0, 140))}<br>${esc((v.details || '').slice(0, 240))}` : "",
+    copyText: v ? `[Life Vault: ${v.name}]\nID: ${v.identifier}\nDate: ${v.key_date}\nContact: ${v.contact_info}\nDetails: ${v.details}` : vaultSlug,
+    starters: [
+      "What's the current status & next renewal/action for this record?",
+      "Check my inbox for any recent notices about this",
+      "Give me a quick phone/form cheat-sheet from this record",
+    ],
+  });
+}
+
+async function openContextChat(cfg) {
+  chatState = {
+    open: true,
+    slug: cfg.slug,
+    title: cfg.title,
+    sub: cfg.sub || "",
+    ctxHtml: cfg.ctxHtml || "",
+    starters: cfg.starters || [],
+    turns: [],
+    activeRunId: "",
+    lastRunId: "",
+    copyText: cfg.copyText || cfg.title,
+  };
+  document.getElementById("chatModalTitle").textContent = `💬 ${cfg.title}`;
+  document.getElementById("chatModalSub").textContent = cfg.sub || "";
+  document.getElementById("chatCtxBar").innerHTML = cfg.ctxHtml || "";
+  document.getElementById("chatStarters").innerHTML = (cfg.starters || []).map(s =>
+    `<button type="button" class="cat-chip" onclick="sendChatMessage('${jsArg(s)}')">${esc(s)}</button>`
+  ).join("");
+  document.getElementById("chatMessages").innerHTML = `<div class="meta">Loading conversation history...</div>`;
+  document.getElementById("chatInput").value = "";
+  document.getElementById("chatModal").classList.add("open");
+  setTimeout(() => document.getElementById("chatInput")?.focus(), 40);
+  await loadChatHistory(cfg.slug, false);
+}
+
+async function loadChatHistory(slug, silent) {
+  try {
+    const res = await rpcSend("tools/call", { name: "life_chat_history", arguments: { slug, limit: 15 } });
+    if (!chatState.open || chatState.slug !== slug) return;
+    const turns = res?.structuredContent?.turns || [];
+    chatState.turns = turns;
+    const last = turns[turns.length - 1];
+    chatState.lastRunId = last ? last.run_id : "";
+    chatState.activeRunId = (last && (last.status === "running" || last.status === "queued")) ? last.run_id : "";
+    renderChatMessages();
+  } catch (e) {
+    if (!silent) document.getElementById("chatMessages").innerHTML = `<div class="meta">Start a conversation below — Antigravity already has the full context loaded.</div>`;
+  }
+}
+
+function renderChatMessages() {
+  const box = document.getElementById("chatMessages");
+  if (!box) return;
+  const turns = chatState.turns || [];
+  if (!turns.length) {
+    box.innerHTML = `<div class="meta" style="padding:10px 4px;">No chat turns yet on this item. Pick a quick prompt below or type your question — Antigravity will inspect live context and reply right here (or click <strong>✨ Open in Antigravity Chat</strong>).</div>`;
+    return;
+  }
+  box.innerHTML = turns.map(t => {
+    const isLive = t.status === "running" || t.status === "queued";
+    const uHtml = t.user_message
+      ? `<div class="chat-bubble user"><div class="chat-bubble-meta"><strong>You</strong><span>${esc(relTime(t.started_at))}</span></div><div>${esc(t.user_message)}</div></div>`
+      : "";
+    const stepTxt = isLive ? `<div class="meta" style="margin-bottom:5px;color:var(--accent-fg);"><span class="spin">⚙️</span> ${esc(t.status_detail || t.current_step || 'Thinking...')}</div>` : "";
+    const bodyHtml = t.result_md
+      ? `<div class="md-out" style="background:transparent;border:none;padding:0;max-height:none;">${renderMiniMd(t.result_md)}</div>`
+      : (t.error ? `<div class="meta neg">${esc(t.status_detail || t.error)}</div>` : (isLive ? `<div class="meta">Working with live Life OS tools...</div>` : `<div class="meta">${esc(t.current_step || t.status)}</div>`));
+    const aHtml = `<div class="chat-bubble agent">
+      <div class="chat-bubble-meta">
+        <span><strong>Antigravity</strong> · <span class="pill accent" style="font-size:9.8px;padding:0 5px;">${esc(PLAYBOOK_LABELS[t.playbook] || t.playbook)}</span></span>
+        <span>${esc(elapsedLabel(t.started_at, t.duration_ms, t.finished_at, isLive))}</span>
+      </div>
+      ${stepTxt}${bodyHtml}
+    </div>`;
+    return uHtml + aHtml;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+async function sendChatMessage(presetText) {
+  const inp = document.getElementById("chatInput");
+  const msg = (presetText || inp?.value || "").trim();
+  if (!msg || !chatState.slug) return;
+  if (inp && !presetText) inp.value = "";
+  const btn = document.getElementById("btnChatSend");
+  if (btn) btn.disabled = true;
+  try {
+    const args = {
+      slug: chatState.slug,
+      playbook: "chat",
+      instruction: msg,
+      effort: "medium",
+    };
+    if (chatState.lastRunId) args.continue_run_id = chatState.lastRunId;
+    const res = await rpcSend("tools/call", { name: "life_agent_run", arguments: args });
+    if (res && res.isError) {
+      toast("❌ " + (res.content?.[0]?.text || "Could not start chat turn"));
+      return;
+    }
+    const sc = res?.structuredContent;
+    if (sc && sc.run_id) {
+      chatState.activeRunId = sc.run_id;
+      chatState.lastRunId = sc.run_id;
+      if (state.kpis) state.kpis.running_agents = (state.kpis.running_agents || 0) + 1;
+      managePolling();
+    }
+    await loadChatHistory(chatState.slug, true);
+  } catch (e) {
+    toast("❌ Chat error: " + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function openInAntigravityChat() {
+  if (!chatState.slug) return;
+  const draft = (document.getElementById("chatInput")?.value || "").trim();
+  // 1) In Side Pane, Antigravity natively supports ui/message -> target: "new"
+  if (hostCaps && hostCaps.message) {
+    try {
+      const ocRes = await rpcSend("tools/call", {
+        name: "life_open_conversation",
+        arguments: { slug: chatState.slug, instruction: draft, playbook: "chat" },
+      });
+      const prompt = ocRes?.structuredContent?.prompt || chatState.copyText;
+      await rpcSend("ui/message", {
+        role: "user",
+        content: [{ type: "text", text: prompt }],
+        _meta: { "com.google.antigravity/message": { target: "new" } },
+      });
+      toast("✨ Opened new Antigravity conversation!");
+      closeChatModal();
+      return;
+    } catch (e) {
+      toast("Chat handoff note: " + e.message);
+    }
+  }
+  // 2) In Global Sidebar View, try ConversationService/CreateConversation on the MCP server
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "life_open_conversation",
+      arguments: { slug: chatState.slug, instruction: draft, playbook: "chat" },
+    });
+    const sc = res?.structuredContent || {};
+    if (sc.mode === "sidebar_conversation" && sc.conversation_id) {
+      toast(`✨ Created sidebar chat "${sc.title.slice(0, 44)}" — click it in the left sidebar!`);
+      closeChatModal();
+      return;
+    }
+    // 3) Fallback when LS env isn't passed to global MCP server: copy full context + keep in-app chat live!
+    if (sc.prompt) copyText(sc.prompt, "📋 Copied full task dossier — paste into + New Conversation, or chat live right here!");
+  } catch (e) {
+    copyText(chatState.copyText, "📋 Copied context — paste into + New Conversation or chat right here!");
+  }
+}
+
+function copyChatContext() {
+  copyText(chatState.copyText || chatState.title, "📋 Copied full context to clipboard!");
 }
 
 async function sendEnrichedToChat(slug, playbook, newConv, instruction) {
@@ -3874,15 +5343,20 @@ function renderMoneyOverview() {
 
   const cats = fin.spending_by_category_30d || [];
   document.getElementById("finCatBreakdown").innerHTML = cats.length
-    ? cats.map(c => `
-      <div style="margin-bottom:7px;">
+    ? cats.map(c => {
+      const mList = (c.top_merchants || []).map(m => `${m.merchant} ${fmtUsd(m.total)}`).join(" · ");
+      const allT = c.spent_all_time ? `All-time ${fmtUsd(c.spent_all_time)}` : "";
+      return `
+      <div class="cat-row-btn" onclick="jumpMoneyCategory('${jsArg(c.category)}')" title="Click to view all ${esc(prettyCat(c.category))} transactions">
         <div style="display:flex;justify-content:space-between;font-size:11.8px;">
           <strong>${esc(prettyCat(c.category))}</strong>
           <span class="num"><strong>${esc(fmtUsd(c.spent_30d))}</strong> <span style="color:var(--muted);">(${c.pct_of_spend}%)${c.budget_limit ? ` · cap ${fmtUsdCompact(c.budget_limit)}` : ''}</span></span>
         </div>
         <div class="bar-track"><div class="bar-fill ${c.budget_limit && c.spent_mtd > c.budget_limit ? 'danger' : ''}" style="width:${Math.min(100, c.pct_of_spend)}%;"></div></div>
+        ${mList || allT ? `<div class="cat-merch-sub"><span>${esc(mList)}</span><span class="num">${esc(allT)}</span></div>` : ""}
       </div>
-    `).join("")
+    `;
+    }).join("")
     : `<div class="meta">Spending categories appear once transactions sync.</div>`;
 
   const bills = fin.upcoming_bills || [];
@@ -4069,6 +5543,7 @@ function renderMoneyRecurring() {
   document.getElementById("finRecurringList").innerHTML = recs.length
     ? recs.map(r => {
       const sids = JSON.stringify(r.merged_stream_ids || [r.stream_id]);
+      const effNext = r.effective_next_date || r.projected_next_date || r.next_expected_date || "";
       return `
         <div class="card" style="border-left:3px solid ${r.direction === 'inflow' ? 'var(--ok)' : 'var(--warn)'};">
           <div class="row">
@@ -4077,7 +5552,8 @@ function renderMoneyRecurring() {
               <div class="pills">
                 <span class="pill ${r.direction === 'inflow' ? 'ok' : 'high'}">${esc(r.direction)}</span>
                 <span class="pill accent">${esc(r.frequency)}</span>
-                ${r.next_expected_date ? `<span class="pill info">Next ${esc(r.next_expected_date)}</span>` : ""}
+                ${r.category && r.direction !== 'inflow' ? `<span class="pill">${esc(prettyCat(r.category))}</span>` : ""}
+                ${effNext ? `<span class="pill info" title="${r.is_projected_date ? 'Projected from last charge + frequency (shown on Calendar)' : 'Expected date (shown on Calendar)'}">📅 Next ${esc(effNext)}${r.is_projected_date ? ' (est.)' : ''}</span>` : ""}
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:7px;">
@@ -4098,20 +5574,59 @@ function renderMoneyRecurring() {
     ? buds.map(b => {
       const over = b.pct_used > 100;
       const warn = b.pct_used >= 80 && !over;
+      const mSub = (b.top_merchants_mtd || []).map(m => `${m.merchant} ${fmtUsd(m.total)}`).join(" · ");
+      const subRight = [
+        b.spent_30d_usd ? `30d ${fmtUsd(b.spent_30d_usd)}` : "",
+        b.spent_all_time_usd ? `All-time ${fmtUsd(b.spent_all_time_usd)}` : "",
+      ].filter(Boolean).join(" · ");
       return `
-        <div style="margin-bottom:9px;padding-bottom:7px;border-bottom:1px solid rgba(148,163,184,0.12);">
+        <div class="cat-row-btn" style="padding-bottom:7px;border-bottom:1px solid rgba(148,163,184,0.12);" onclick="jumpMoneyCategory('${jsArg(b.category)}')" title="Click to inspect all ${esc(prettyCat(b.category))} transactions">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:7px;">
             <strong>${esc(prettyCat(b.category))}</strong>
             <div style="display:flex;align-items:center;gap:6px;">
               <span class="num ${over ? 'neg' : ''}">${esc(fmtUsd(b.spent_mtd_usd))} / ${esc(fmtUsd(b.monthly_limit_usd))} (${b.pct_used}%)</span>
-              <button class="btn-ghost btn-xs" onclick="deleteBudgetUi('${jsArg(b.category)}')">✕</button>
+              <button class="btn-ghost btn-xs" onclick="event.stopPropagation(); deleteBudgetUi('${jsArg(b.category)}')">✕</button>
             </div>
           </div>
           <div class="bar-track"><div class="bar-fill ${over ? 'danger' : (warn ? 'warn' : '')}" style="width:${Math.min(100, b.pct_used)}%;"></div></div>
+          ${mSub || subRight ? `<div class="cat-merch-sub"><span>${esc(mSub || 'No MTD spend yet')}</span><span class="num">${esc(subRight)}</span></div>` : ""}
         </div>
       `;
     }).join("")
     : `<div class="meta">Set monthly category caps above to track MTD burn.</div>`;
+}
+
+async function jumpMoneyCategory(cat) {
+  switchFinSub("transactions");
+  const qEl = document.getElementById("txQ");
+  if (qEl) qEl.value = "";
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "life_finance_transactions",
+      arguments: { action: "query", category: cat, direction: "outflow", limit: 250 },
+    });
+    serverTxOverride = res?.structuredContent?.transactions || [];
+    const tot = serverTxOverride.reduce((acc, t) => acc + Math.abs(Number(t.amount || 0)), 0);
+    renderMoneyTransactions();
+    const banner = document.getElementById("txQueryBanner");
+    if (banner) {
+      banner.innerHTML = `<div class="info-banner"><span>🏷️ Category: <strong>${esc(prettyCat(cat))}</strong> — ${serverTxOverride.length} transactions · All-time total <strong class="num">${esc(fmtUsd(tot))}</strong></span><button class="btn-ghost btn-xs" onclick="resetServerTransactions()">✕ Reset</button></div>`;
+    }
+  } catch (e) {
+    toast("Category filter failed: " + e.message);
+  }
+}
+
+async function recategorizeTransactionsUi() {
+  try {
+    toast("✨ Applying smart merchant categories...");
+    const res = await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "recategorize" } });
+    const sc = res?.structuredContent || {};
+    toast(`✅ Categorized ${sc.transactions_updated || 0} transactions & ${sc.recurring_updated || 0} recurring streams!`);
+    await loadTab("money", true);
+  } catch (e) {
+    toast("❌ Auto-categorize failed: " + e.message);
+  }
 }
 
 function renderMoneyConnect() {
@@ -4439,14 +5954,14 @@ async function disconnectItemUi(itemId, name) {
 
 /* ==================== TASK, VAULT & SIGNAL CRUD ==================== */
 
-function openActionModal(slug, defaultOwner) {
+function openActionModal(slug, defaultOwner, defaultDue) {
   const existing = slug ? (state.actions || []).find(a => a.slug === slug) : null;
   document.getElementById("amHead").textContent = existing ? "Edit Task" : (defaultOwner === "human" ? "+ Add Real-Life Action" : "+ Add Task");
   document.getElementById("qaSlug").value = existing ? existing.slug : "";
   document.getElementById("qaTitle").value = existing ? existing.title : "";
   document.getElementById("qaDomain").value = existing ? existing.domain : "benefits_id";
   document.getElementById("qaPrio").value = existing ? existing.priority : "P1";
-  document.getElementById("qaDue").value = existing ? (existing.due_date || "") : "";
+  document.getElementById("qaDue").value = existing ? (existing.due_date || "") : (defaultDue || "");
   document.getElementById("qaAmount").value = existing && existing.amount_usd != null ? String(existing.amount_usd) : "";
   document.getElementById("qaStatus").value = existing ? existing.status : "open";
   document.getElementById("qaOwner").value = existing ? existing.owner : (defaultOwner || "mischa");
@@ -4656,16 +6171,882 @@ async function triggerFullAiSync() {
   await switchTab("agents");
 }
 
+/* ==================== PRIVACY COMMAND CENTER ==================== */
+
+const PRIV_NEEDS_ROTATION_SET = new Set(["rotate_p0", "rotate_p1", "weak", "breached"]);
+const PRIV_CLEARED_BROKER_SET = new Set(["suppressed", "verified_removed", "not_listed", "defunct"]);
+const PRIV_DELETED_ACCT_SET = new Set(["deleted", "archived_in_1p"]);
+const PRIV_DEFAULT_UMBRELLAS = new Set([
+  "PeopleConnect", "LTVCO", "CA_DROP", "InfoPay", "PeopleFinders_Enformion",
+  "Whitepages", "Spokeo", "Radaris_Centeda", "Acxiom_LiveRamp", "LexisNexis_RELX",
+]);
+
+const PRIV_LABELS = {
+  not_checked: "Not Checked Yet", listed: "Confirmed Listed", requested: "Opt-Out Sent",
+  sent: "Request Sent", acknowledged: "Acknowledged", portal_required: "Needs Web Form",
+  blocked_captcha: "CAPTCHA Blocked", suppressed: "Suppressed", verified_removed: "Verified Removed",
+  completed: "Completed", relisted: "Relisted Alert", reappeared: "Reappeared Alert",
+  action_required: "Action Needed", escalated: "Escalated", unreviewed: "Needs Decision",
+  delete_selected: "Queued to Delete", keep: "Protected (Keep)", export_first: "Export First",
+  not_started: "Not Started", requested_email: "Deletion Emailed", requested_portal: "Needs Portal Form",
+  awaiting_grace_period: "In Grace Period", deleted: "Confirmed Deleted", archived_in_1p: "Archived in 1P",
+  blocked: "Blocked / Bounced", active: "Active", mitigated: "Mitigated", revoked: "Revoked",
+  resolved: "Resolved", removed: "Removed", crucial: "Crucial", critical: "Critical",
+  high: "High", medium: "Medium", low: "Low", attorney_review: "Attorney Review",
+  evidence_gathering: "Gathering Evidence", people_search: "People Search", b2b_broker: "B2B Scraper",
+  adtech_broker: "Ad-Tech Graph", specialty_cra: "Specialty CRA", credit_bureau: "Credit Bureau",
+  drop_registry: "CA DROP", facial_rec: "Facial Recognition", telecom_cpni: "Carrier CPNI",
+  search_engine: "Search De-Index", financial_aggregator: "Financial Aggregator",
+  connected_car: "Connected Car", direct_marketing: "Direct Mail/Offers", public_records: "Public Records",
+  genealogy: "Genealogy", caller_id: "Caller ID", data_broker: "Data Broker",
+  easy: "Easy Delete", medium_jdm: "Medium Delete", hard: "Hard Delete", impossible: "No Self-Delete",
+  limited: "Limited Delete", rotate_p0: "Rotate P0 (Critical)", rotate_p1: "Rotate P1 (Reused)",
+  weak: "Weak Password", breached: "HIBP Breached", rotated: "Rotated", ok: "Strong / OK",
+  password: "Password", passkey: "Passkey Only", "passkey+password": "Passkey + Password",
+  sso: "SSO Only", missing_password: "Missing Password (1P)", not_in_1p: "Not in 1Password",
+  archived_1p: "Archived / Old 1P", saved: "Passkey Saved", available: "Passkey Ready",
+  mfa_only: "WebAuthn 2FA", sso_inherited: "SSO Passkey",
+  rfc8058_unsubscribed: "RFC 8058 Unsub", reported_spam: "Reported Spam",
+  filter_blocked: "Filter Blocked", alias_burned: "Alias Burned", can_spam_escalated: "CAN-SPAM Escalated",
+};
+
+function privLabelOf(v) {
+  const k = String(v || "").toLowerCase();
+  return PRIV_LABELS[k] || String(v || "").replace(/_/g, " ");
+}
+
+function privJdmLabel(v) {
+  const k = String(v || "").toLowerCase();
+  if (k === "medium") return "Medium Delete";
+  return PRIV_LABELS[k] || (v ? "Delete: " + v : "");
+}
+
+function privPillClass(v) {
+  v = String(v || "").toLowerCase();
+  if (["critical","crucial","relisted","reappeared","blocked","blocked_captcha","bounced","escalated","escalated_cppa","action_required","impossible","rotate_p0","breached","missing_password","can_spam_escalated"].includes(v)) return "crit";
+  if (["high","needs_reply","portal_required","requested_email","requested_portal","awaiting_grace_period","active","listed","delete_selected","hard","attorney_review","rotate_p1","weak","not_in_1p","pending"].includes(v)) return "high";
+  if (["completed","verified_removed","suppressed","deleted","archived_in_1p","mitigated","revoked","resolved","keep","not_listed","defunct","easy","removed","rotated","ok","saved","passkey","passkey+password","rfc8058_unsubscribed","alias_burned","filter_blocked"].includes(v)) return "ok";
+  if (["available","mfa_only","sso","sso_inherited"].includes(v)) return "purple";
+  return "info";
+}
+
+function isSafeHttpUrl(raw) {
+  if (!raw) return false;
+  try {
+    const u = new URL(String(raw).trim());
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch (_) { return false; }
+}
+
+function togglePrivHelp() {
+  const box = document.getElementById("privHelpBox");
+  const btn = document.getElementById("privHelpBtn");
+  if (!box || !btn) return;
+  const open = box.classList.toggle("open");
+  btn.textContent = open ? "Hide Guide ▴" : "Guide ▾";
+  reportSize();
+}
+
+async function triggerPrivacyChat(promptText) {
+  if (!promptText) return;
+  if (hostCaps && hostCaps.message) {
+    try {
+      await rpcSend("ui/message", {
+        role: "user",
+        content: [{ type: "text", text: promptText }],
+      });
+      toast("💬 Sent to Antigravity chat!");
+      return;
+    } catch (e) {}
+  }
+  copyText(promptText, "📋 Copied command to clipboard — paste into chat to run!");
+}
+
+function createTodoFromPrivacy(title, domain, prio, due, nextStep, summary) {
+  openActionModal("");
+  document.getElementById("qaTitle").value = title || "";
+  document.getElementById("qaDomain").value = domain || "privacy_security";
+  document.getElementById("qaPrio").value = prio || "P1";
+  document.getElementById("qaDue").value = due || "";
+  document.getElementById("qaOwner").value = "agent";
+  document.getElementById("qaNext").value = nextStep || "";
+  document.getElementById("qaSummary").value = summary || "";
+}
+
+function privData() {
+  return state.privacy_hub || { summary: {}, urgent_cases: [], brokers: [], accounts: [], sharing: [], spam_senders: [], osint: [], debt_cases: [] };
+}
+
+function isPrivUnifiedUmbrella(umb) {
+  if (!umb || umb === "Independent") return false;
+  const pv = privData();
+  if (Array.isArray(pv.unified_cascade_umbrellas) && pv.unified_cascade_umbrellas.length > 0) {
+    return pv.unified_cascade_umbrellas.includes(umb);
+  }
+  return PRIV_DEFAULT_UMBRELLAS.has(umb);
+}
+
+function privUmbrellaCount(umb) {
+  return (privData().brokers || []).filter(b => b.parent_umbrella === umb).length;
+}
+
+function syncPrivBrokerChips() {
+  document.querySelectorAll("#privBrokerChips .pchip").forEach(c => {
+    c.classList.toggle("active", (c.dataset.chip || "") === privBrokerChipMode);
+  });
+}
+
+function syncPrivAccChips() {
+  document.querySelectorAll("#privAccChips .pchip").forEach(c => {
+    c.classList.toggle("active", (c.dataset.chip || "all") === privAccChipMode);
+  });
+}
+
+function syncPrivPwdChips() {
+  document.querySelectorAll("#privPwdChips .pchip").forEach(c => {
+    c.classList.toggle("active", (c.dataset.chip || "all") === privPwdChipMode);
+  });
+}
+
+function onPrivPwdFilterChange() {
+  const auth = document.getElementById("privPwdAuth").value;
+  const rot = document.getElementById("privPwdRot").value;
+  if (!auth && !rot) privPwdChipMode = "all";
+  else if (!auth && rot === "needs_rotation") privPwdChipMode = "needs_rotation";
+  else if (!auth && rot === "rotate_p0") privPwdChipMode = "rotate_p0";
+  else if (!auth && rot === "rotate_p1") privPwdChipMode = "rotate_p1";
+  else if (auth === "missing_password" && !rot) privPwdChipMode = "in_1p_missing_pw";
+  else privPwdChipMode = "";
+  syncPrivPwdChips();
+  privPwdPage = 50;
+  renderPrivPasswords();
+}
+
+function setPrivPwdChip(mode, btn) {
+  privPwdChipMode = mode;
+  privPwdPage = 50;
+  syncPrivPwdChips();
+  if (btn) btn.classList.add("active");
+  const authEl = document.getElementById("privPwdAuth");
+  const rotEl = document.getElementById("privPwdRot");
+  authEl.value = "";
+  rotEl.value = "";
+  if (mode === "in_1p_missing_pw") authEl.value = "missing_password";
+  else if (mode === "needs_rotation") rotEl.value = "needs_rotation";
+  else if (mode === "rotate_p0") rotEl.value = "rotate_p0";
+  else if (mode === "rotate_p1") rotEl.value = "rotate_p1";
+  renderPrivPasswords();
+}
+
+function onPrivBrokerStatusChange() {
+  const st = document.getElementById("privBrokerStatus").value;
+  privBrokerChipMode = (st === "portal_required" || st === "blocked_captcha" || st === "not_checked") ? st : "";
+  syncPrivBrokerChips();
+  privBrokerPage = 50;
+  renderPrivBrokers();
+}
+
+function setPrivBrokerChip(mode, btn) {
+  privBrokerChipMode = mode;
+  privBrokerPage = 50;
+  syncPrivBrokerChips();
+  if (btn) btn.classList.add("active");
+  document.getElementById("privBrokerStatus").value = (mode && mode !== "crucial" && mode !== "cleared") ? mode : "";
+  renderPrivBrokers();
+}
+
+function onPrivAccFilterChange() {
+  const dec = document.getElementById("privAccDec").value;
+  const del = document.getElementById("privAccDel").value;
+  if (!dec && !del) privAccChipMode = "all";
+  else if (dec === "unreviewed" && !del) privAccChipMode = "unreviewed";
+  else if (dec === "delete_selected" && del === "not_started") privAccChipMode = "queued_ready";
+  else if (!dec && del === "requested_portal") privAccChipMode = "portal";
+  else if (!dec && del === "requested_email") privAccChipMode = "in_flight";
+  else if (dec === "keep" && !del) privAccChipMode = "keep";
+  else privAccChipMode = "";
+  syncPrivAccChips();
+  privAccPage = 50;
+  renderPrivAccounts();
+}
+
+function setPrivAccChip(mode, btn) {
+  privAccChipMode = mode;
+  privAccPage = 50;
+  syncPrivAccChips();
+  if (btn) btn.classList.add("active");
+  const decEl = document.getElementById("privAccDec");
+  const delEl = document.getElementById("privAccDel");
+  decEl.value = "";
+  delEl.value = "";
+  if (mode === "unreviewed") decEl.value = "unreviewed";
+  else if (mode === "queued_ready") { decEl.value = "delete_selected"; delEl.value = "not_started"; }
+  else if (mode === "portal") delEl.value = "requested_portal";
+  else if (mode === "in_flight") delEl.value = "requested_email";
+  else if (mode === "keep") decEl.value = "keep";
+  renderPrivAccounts();
+}
+
+function renderPrivacy() {
+  const pv = privData();
+  const s = pv.summary || {};
+  if (!Object.keys(s).length && !loadedTabs.has("privacy")) {
+    document.getElementById("privKpiGrid").innerHTML = `<div class="empty">Loading Privacy Command Center...</div>`;
+    return;
+  }
+  const p1 = s.pillar_1_internet_erasure || {};
+  const p2 = s.pillar_2_email_spam_hygiene || {};
+  const p3 = s.pillar_3_selective_account_removal || {};
+  const p4 = s.pillar_4_broker_umbrella_coverage || {};
+  const p5 = s.pillar_5_data_sharing_and_osint || {};
+  const p6 = s.pillar_6_debt_collector_enforcement || {};
+  const p7 = s.pillar_7_password_and_1p_hygiene || {};
+
+  const totalBrokers = p4.total_brokers || (pv.brokers || []).length;
+  const delCounts = p3.by_deletion_status || {};
+  const decCounts = p3.by_user_decision || {};
+  const bCounts = p4.by_status || {};
+  const closedCases = ((p1.by_status && ((p1.by_status.completed || 0) + (p1.by_status.verified_removed || 0))) || 0);
+  const deletedAccts = (delCounts.deleted || 0) + (delCounts.archived_in_1p || 0);
+  const missingPwTotal = (p7.in_1p_missing_password || 0) + (p7.not_in_1password_active || 0);
+
+  document.getElementById("privStatusPills").innerHTML = [
+    p7.last_op_sync ? `<span class="pill ok">🔐 1P Synced ${esc(p7.last_op_sync.slice(0, 16))}</span>` : `<span class="pill">🔐 ${p7.total_in_1password || 0} in 1P</span>`,
+    `<span class="pill ${(p7.rotate_p0 || 0) > 0 ? 'crit' : 'ok'}">${p7.rotate_p0 || 0} P0 · ${p7.rotate_p1 || 0} P1 Rotations</span>`,
+    `<span class="pill ok">${p4.suppressed_or_removed || 0}/${totalBrokers} Brokers Cleared</span>`,
+    `<span class="pill accent">${deletedAccts} Accounts Deleted</span>`,
+    `<span class="pill ${(p1.overdue_45d || 0) > 0 ? 'crit' : 'info'}">${(pv.urgent_cases || []).length} Open CCPA</span>`,
+  ].join("");
+
+  document.getElementById("cntPrivPasswords").textContent = p7.total_in_1password || 0;
+  document.getElementById("cntPrivAccounts").textContent = p3.total_discovered || (pv.accounts || []).length;
+  document.getElementById("cntPrivBrokers").textContent = totalBrokers;
+  document.getElementById("cntPrivSharing").textContent = (pv.sharing || []).length + (pv.spam_senders || []).length;
+  document.getElementById("cntPrivOsint").textContent = p5.osint_total_findings || (pv.osint || []).length;
+  document.getElementById("cntPrivDebt").textContent = p6.total_cases || (pv.debt_cases || []).length;
+  const bq = document.getElementById("privBrokerQ");
+  if (bq) bq.placeholder = `Search ${totalBrokers} brokers, domains, or conglomerates...`;
+
+  document.getElementById("privKpiGrid").innerHTML = [
+    ["1Password Logins", `${p7.total_in_1password || 0}`, `${p7.with_password || 0} pw · ${p7.has_passkey || 0} passkeys · ${p7.has_totp || 0} TOTP`, "passwords", { chip: "in_1p" }],
+    ["Passwords to Rotate", `${p7.needs_rotation_total || 0}`, `${p7.rotate_p0 || 0} P0 · ${p7.rotate_p1 || 0} P1 · ${p7.weak_or_breached || 0} weak/breached`, "passwords", { chip: "needs_rotation", rot: "needs_rotation" }],
+    ["No Password Saved", `${missingPwTotal}`, `${p7.in_1p_missing_password || 0} 1P stubs · ${p7.not_in_1password_active || 0} not in 1P`, "passwords", { chip: "no_password" }],
+    ["Passkey Readiness", `${p7.has_passkey || 0} / ${(p7.has_passkey || 0) + (p7.passkey_available || 0)}`, `${p7.passkey_available || 0} ready · ${p7.passwordless_passkey_or_sso || 0} passwordless`, "passwords", { chip: "passkey_ready" }],
+    ["Brokers Cleared", `${p4.suppressed_or_removed || 0} / ${totalBrokers}`, `${bCounts.not_checked || 0} unchecked · ${bCounts.portal_required || 0} web forms`, "brokers", { chip: "cleared" }],
+    ["Accounts Deleted", `${deletedAccts} / ${decCounts.delete_selected || 0}`, `${delCounts.requested_email || 0} emailed · ${delCounts.requested_portal || 0} portals`, "accounts", { chip: "deleted" }],
+    ["Needs Decision", `${decCounts.unreviewed || 0}`, `${decCounts.keep || 0} locked Keep · ${p3.total_discovered || 0} total`, "accounts", { dec: "unreviewed", chip: "unreviewed" }],
+    ["CCPA / DSAR Cases", `${p1.total_cases || 0}`, `${closedCases} closed · ${p1.overdue_45d || 0} overdue`, "overview", null],
+    ["Leaks, Spam & Debt", `${p5.active_sharing_edges || 0} leaks · ${p6.total_cases || 0} debt`, `${p2.total_senders_tracked || 0} spam · ${p5.osint_active_findings || 0} OSINT`, "sharing", {}],
+  ].map(([lbl, val, sub, subtab, opts]) => `
+    <div class="kpi ${(lbl === 'Passwords to Rotate' && (p7.rotate_p0 || 0) > 0) ? 'alert' : ''}" ${subtab === "overview" ? "" : `data-paction="jump-psub" data-psub="${esc(subtab)}" data-opts="${esc(JSON.stringify(opts || {}))}"`}>
+      <div class="kpi-lbl">${esc(lbl)}</div>
+      <div class="kpi-val">${esc(val)}</div>
+      <div class="kpi-sub">${esc(sub)}</div>
+    </div>
+  `).join("");
+
+  const queuedNotStarted = (pv.accounts || []).filter(a => a.user_decision === "delete_selected" && a.deletion_status === "not_started").length;
+  const crucialBrokersLeft = (pv.brokers || []).filter(b => b.priority === "crucial" && !PRIV_CLEARED_BROKER_SET.has(b.status)).length;
+  const portalAccts = delCounts.requested_portal || 0;
+  const activeLeaks = p5.active_sharing_edges || 0;
+
+  document.getElementById("privActionableGrid").innerHTML = `
+    <div class="priv-todo ${(p7.rotate_p0 || 0) > 0 ? 'crit' : ((p7.needs_rotation_total || 0) > 0 ? 'warn' : 'ok')}">
+      <div>
+        <div class="item-title">🔥 ${p7.rotate_p0 || 0} P0 + ${p7.rotate_p1 || 0} P1 Passwords to Rotate (${p7.needs_rotation_total || 0} total)</div>
+        <div class="meta">${p7.reused_passwords || 0} reused across 1P · ${p7.weak_or_breached || 0} weak/breached · ${p7.passkey_available || 0} Passkey-ready.</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn-primary btn-xs" data-paction="jump-psub" data-psub="passwords" data-opts="${esc(JSON.stringify({ chip: 'rotate_p0', rot: 'rotate_p0' }))}">Rotate P0 (${p7.rotate_p0 || 0})</button>
+        <button class="btn-ghost btn-xs" data-paction="jump-psub" data-psub="passwords" data-opts="${esc(JSON.stringify({ chip: 'passkey_ready' }))}">Passkey Ready (${p7.passkey_available || 0})</button>
+      </div>
+    </div>
+    <div class="priv-todo ${missingPwTotal > 0 ? 'warn' : 'ok'}">
+      <div>
+        <div class="item-title">❓ ${p7.in_1p_missing_password || 0} 1P Stubs + ${p7.not_in_1password_active || 0} Sites Without Passwords</div>
+        <div class="meta">Active accounts discovered in Fastmail/Gmail/HIBP not saved in 1Password, plus 1P entries missing passwords.</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn-ghost btn-xs" data-paction="jump-psub" data-psub="passwords" data-opts="${esc(JSON.stringify({ chip: 'no_password' }))}">Missing Passwords</button>
+        <button class="btn-ghost btn-xs" data-paction="jump-psub" data-psub="passwords" data-opts="${esc(JSON.stringify({ chip: 'in_1p_missing_pw', auth: 'missing_password' }))}">1P Stubs (${p7.in_1p_missing_password || 0})</button>
+      </div>
+    </div>
+    <div class="priv-todo warn">
+      <div>
+        <div class="item-title">🛡️ ${crucialBrokersLeft} Crucial Brokers Remaining</div>
+        <div class="meta">Hit parent umbrellas (PeopleConnect = 19 sites, InfoPay = 9, LTVCO = 7, Enformion = 6) + ad-tech &amp; CRA freezes.</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc('Run opt-outs for my next batch of crucial data broker umbrellas (pausing cleanly at CAPTCHAs).')}">Run in Chat</button>
+        <button class="btn-ghost btn-xs" data-paction="jump-psub" data-psub="brokers" data-opts="${esc(JSON.stringify({ chip: 'crucial' }))}">View List</button>
+      </div>
+    </div>
+    <div class="priv-todo ${portalAccts > 0 ? 'warn' : 'ok'}">
+      <div>
+        <div class="item-title">🌐 ${portalAccts} Portal Deletions · ${queuedNotStarted} Queued</div>
+        <div class="meta">${decCounts.unreviewed || 0} accounts unreviewed · ${activeLeaks} active leaks · ${p6.total_cases || 0} debt cases.</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn-ghost btn-xs" data-paction="jump-psub" data-psub="accounts" data-opts="${esc(JSON.stringify({ del: 'requested_portal', chip: 'portal' }))}">Portal Forms</button>
+        <button class="btn-ghost btn-xs" data-paction="jump-psub" data-psub="sharing" data-opts="{}">Leaks (${activeLeaks})</button>
+      </div>
+    </div>
+  `;
+
+  const urg = pv.urgent_cases || [];
+  document.getElementById("privUrgentCount").textContent = `${urg.length} open`;
+  document.getElementById("privUrgentList").innerHTML = urg.slice(0, 30).map(c => `
+    <div class="row" style="padding:7px 0;border-bottom:1px solid var(--border);">
+      <div class="row-main">
+        <span class="item-title">${esc(c.broker)}</span>
+        <span class="pill ${privPillClass(c.status)}" style="margin-left:5px;">${esc(privLabelOf(c.status))}</span>
+        ${c.ticket_ref ? `<span class="pill">${esc(c.ticket_ref)}</span>` : ""}
+        <div class="meta">Sent ${esc(c.sent_date)} · 45-day deadline: <strong>${esc(c.deadline_45d)}</strong>${c.next_action ? " · " + esc(c.next_action) : ""}</div>
+      </div>
+      <div class="row-actions">
+        ${c.optout_url && isSafeHttpUrl(c.optout_url) ? `<button class="btn-ghost btn-xs" data-paction="open-url" data-url="${esc(c.optout_url)}">Portal ↗</button>` : ""}
+        <button class="btn-ghost btn-xs" data-paction="priv-task" data-title="${esc('Follow up CCPA deletion: ' + c.broker)}" data-dom="privacy_security" data-prio="P1" data-due="${esc(c.deadline_45d || '')}" data-next="${esc(c.next_action || ('Verify deletion or send 45-day statutory escalation for ' + c.broker))}">+ Task</button>
+      </div>
+    </div>
+  `).join("") || `<div class="meta">No open statutory cases waiting.</div>`;
+
+  const umbSel = document.getElementById("privBrokerUmbrella");
+  if (umbSel) {
+    const curUmb = umbSel.value;
+    const umbrellas = [...new Set((pv.brokers || []).map(b => b.parent_umbrella).filter(Boolean))].sort();
+    umbSel.innerHTML = `<option value="">All Umbrellas (${umbrellas.length})</option>` +
+      umbrellas.map(u => `<option value="${esc(u)}">${esc(u)} (${privUmbrellaCount(u)})</option>`).join("");
+    umbSel.value = curUmb;
+  }
+
+  renderPrivPasswords();
+  renderPrivBrokers();
+  renderPrivAccounts();
+  renderPrivSharing();
+  renderPrivSpam();
+  renderPrivOsint();
+  renderPrivDebt();
+  reportSize();
+}
+
+function isPrivEmailNoise(a) {
+  if (a.in_1password) return false;
+  const d = String(a.domain || "").trim();
+  return !d || d === "." || !d.includes(".");
+}
+
+function renderPrivPasswords() {
+  const pv = privData();
+  const s = (pv.summary && pv.summary.pillar_7_password_and_1p_hygiene) || {};
+  const q = (document.getElementById("privPwdQ")?.value || "").toLowerCase();
+  const authF = document.getElementById("privPwdAuth")?.value || "";
+  const rotF = document.getElementById("privPwdRot")?.value || "";
+  const hideDeleted = !!document.getElementById("privPwdHideDeleted")?.checked;
+  const hideNoise = !!document.getElementById("privPwdHideNoise")?.checked;
+
+  document.getElementById("privPwdSummaryStrip").innerHTML = [
+    ["In 1Password", `${s.total_in_1password || 0}`, `${s.with_password || 0} password · ${s.passwordless_passkey_or_sso || 0} passkey/SSO`, "in_1p"],
+    ["No Password Saved", `${(s.in_1p_missing_password || 0) + (s.not_in_1password_active || 0)}`, `${s.in_1p_missing_password || 0} 1P stubs · ${s.not_in_1password_active || 0} external`, "no_password"],
+    ["Rotate P0 / P1", `${s.rotate_p0 || 0} P0 · ${s.rotate_p1 || 0} P1`, `${s.weak_or_breached || 0} weak/breached · ${s.rotated_done || 0} rotated`, "needs_rotation"],
+    ["Passkeys & TOTP", `${s.has_passkey || 0} saved · ${s.has_totp || 0} TOTP`, `${s.passkey_available || 0} ready for Passkeys`, "passkey_ready"],
+  ].map(([lbl, val, sub, chip]) => `
+    <div class="kpi" data-paction="pwd-chip" data-chip="${esc(chip)}">
+      <div class="kpi-lbl">${esc(lbl)}</div>
+      <div class="kpi-val">${esc(val)}</div>
+      <div class="kpi-sub">${esc(sub)}</div>
+    </div>
+  `).join("");
+
+  const rows = (pv.accounts || []).filter(a => {
+    const auth = a.auth_method || "unknown";
+    const rot = a.rotation_status || "none";
+    const del = a.deletion_status || "not_started";
+    if (hideDeleted && PRIV_DELETED_ACCT_SET.has(del)) return false;
+    if (hideNoise && isPrivEmailNoise(a)) return false;
+    if (auth === "archived_1p" && authF !== "archived_1p") return false;
+
+    if (privPwdChipMode === "in_1p" && !a.in_1password) return false;
+    if (privPwdChipMode === "no_password" && !(auth === "missing_password" || (!a.in_1password && auth === "not_in_1p"))) return false;
+    if (privPwdChipMode === "in_1p_missing_pw" && !(a.in_1password && auth === "missing_password")) return false;
+    if (privPwdChipMode === "passwordless" && !(a.in_1password && (auth === "passkey" || auth === "sso"))) return false;
+    if (privPwdChipMode === "needs_rotation" && !PRIV_NEEDS_ROTATION_SET.has(rot)) return false;
+    if (privPwdChipMode === "rotate_p0" && rot !== "rotate_p0") return false;
+    if (privPwdChipMode === "rotate_p1" && rot !== "rotate_p1") return false;
+    if (privPwdChipMode === "weak_breached" && !(rot === "weak" || rot === "breached")) return false;
+    if (privPwdChipMode === "passkey_ready" && !(a.in_1password && !a.has_passkey && (a.passkey_supported === "available" || a.passkey_supported === "mfa_only"))) return false;
+    if (privPwdChipMode === "has_passkey" && !a.has_passkey) return false;
+    if (privPwdChipMode === "rotated_ok" && !(rot === "rotated" || rot === "ok")) return false;
+
+    if (authF && auth !== authF) return false;
+    if (rotF === "needs_rotation" && !PRIV_NEEDS_ROTATION_SET.has(rot)) return false;
+    else if (rotF && rotF !== "needs_rotation" && rot !== rotF) return false;
+
+    if (q) {
+      const hay = [a.service_name, a.op_title, a.domain, a.account_email, a.username, a.op_tags, a.rotation_reason, a.discovery_sources, a.notes].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const shown = rows.slice(0, privPwdPage);
+  document.getElementById("privPwdCountBar").innerHTML = `<span>Showing <strong>${shown.length}</strong> of <strong>${rows.length}</strong> matching accounts (ZERO plaintext secrets stored)</span><span>Click <strong>✓ Rotated</strong> or <strong>Flag P0 / P1</strong> to update instantly.</span>`;
+  document.getElementById("privPwdList").innerHTML = shown.map(a => {
+    const auth = a.auth_method || "unknown";
+    const rot = a.rotation_status || "none";
+    const needsRot = PRIV_NEEDS_ROTATION_SET.has(rot);
+    const siteUrl = a.op_url || (a.domain && a.domain.includes(".") ? "https://" + a.domain : "");
+    const askPrompt = needsRot
+      ? `Help me rotate my password (or enroll a passkey) for ${a.service_name} (${a.domain || a.account_email || "1Password"}) — current status: ${rot}${a.rotation_reason ? " (" + a.rotation_reason + ")" : ""}.`
+      : (!a.in_1password || auth === "missing_password")
+        ? `Check my ${a.service_name} (${a.domain || a.account_email || ""}) account — it currently has no saved password in 1Password (${auth}). Should we save/recover a login in 1Password or delete this account?`
+        : `Help me enroll a Passkey or 1Password TOTP for ${a.service_name} (${a.domain || ""}).`;
+    const subParts = [a.domain, a.account_email || a.username].filter(Boolean);
+    const authBadge = auth === "sso" && a.oauth_provider && a.oauth_provider !== "none"
+      ? `SSO: ${a.oauth_provider.charAt(0).toUpperCase() + a.oauth_provider.slice(1)}`
+      : privLabelOf(auth);
+    return `
+    <div class="card ${rot === 'rotate_p0' ? 'p0' : (needsRot ? 'p1' : '')}">
+      <div class="row">
+        <div class="row-main">
+          <div>
+            <span class="item-title">${esc(a.service_name)}</span>
+            ${subParts.length ? `<span class="meta" style="margin-left:6px;">${esc(subParts.join(" · "))}</span>` : ""}
+          </div>
+          <div class="pills">
+            ${a.in_1password ? '<span class="pill ok">🔐 In 1Password</span>' : '<span class="pill high">❌ Not in 1Password</span>'}
+            <span class="pill ${privPillClass(auth)}">${esc(authBadge)}</span>
+            ${rot !== "none" ? `<span class="pill ${privPillClass(rot)}">${esc(privLabelOf(rot))}${rot === "rotated" && a.rotated_at ? " (" + esc(a.rotated_at) + ")" : ""}</span>` : ""}
+            ${a.has_passkey ? '<span class="pill ok">🔑 Passkey Saved</span>' : (a.passkey_supported === "available" ? '<span class="pill purple">🛡 Passkey Ready</span>' : (a.passkey_supported === "mfa_only" ? '<span class="pill purple">🛡 WebAuthn 2FA</span>' : (a.passkey_supported === "sso_inherited" ? '<span class="pill info">SSO Passkey</span>' : "")))}
+            ${a.has_totp ? '<span class="pill ok">TOTP</span>' : ""}
+            ${a.is_reused_password ? '<span class="pill high">Reused PW</span>' : ""}
+            ${a.hibp_breached ? '<span class="pill crit">HIBP Breached</span>' : ""}
+            ${a.password_strength && a.has_password ? `<span class="pill">Strength: ${esc(a.password_strength)}</span>` : ""}
+            ${a.deletion_status && a.deletion_status !== "not_started" ? `<span class="pill ${privPillClass(a.deletion_status)}">${esc(privLabelOf(a.deletion_status))}</span>` : ""}
+          </div>
+          ${a.rotation_reason ? `<div class="meta">${needsRot ? "<strong>Action:</strong> " : ""}${esc(a.rotation_reason)}</div>` : ""}
+          ${(a.op_tags || a.discovery_sources) ? `<div class="meta">${a.op_tags ? `1P Tags: <code>${esc(a.op_tags)}</code>` : ""}${a.op_tags && a.discovery_sources ? " · " : ""}${a.discovery_sources ? `Sources: ${esc(a.discovery_sources)}` : ""}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          ${siteUrl && isSafeHttpUrl(siteUrl) ? `<button class="btn-ghost btn-xs" data-paction="open-url" data-url="${esc(siteUrl)}">Open ↗</button>` : ""}
+          ${(!a.has_passkey && a.passkey_setup_url && isSafeHttpUrl(a.passkey_setup_url)) ? `<button class="btn-ghost btn-xs" data-paction="open-url" data-url="${esc(a.passkey_setup_url)}">Passkey Docs ↗</button>` : ""}
+          ${needsRot ? `<button class="btn-ok btn-xs" data-paction="update-sec" data-service="${esc(a.service_name)}" data-rot="rotated">✓ Rotated</button>` : ""}
+          ${rot !== "rotate_p0" ? `<button class="btn-danger btn-xs" data-paction="update-sec" data-service="${esc(a.service_name)}" data-rot="rotate_p0">Flag P0</button>` : ""}
+          ${(rot !== "rotate_p1" && rot !== "rotate_p0") ? `<button class="btn-warn btn-xs" data-paction="update-sec" data-service="${esc(a.service_name)}" data-rot="rotate_p1">Flag P1</button>` : ""}
+          ${(!a.has_passkey && a.in_1password && (a.passkey_supported === "available" || a.passkey_supported === "mfa_only")) ? `<button class="btn-ok btn-xs" data-paction="mark-passkey" data-service="${esc(a.service_name)}">✓ Passkey</button>` : ""}
+          <button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc(askPrompt)}">Ask Agent</button>
+          <button class="btn-ghost btn-xs" data-paction="priv-task" data-title="${esc('Rotate password / enroll Passkey: ' + a.service_name)}" data-dom="privacy_security" data-prio="${rot === 'rotate_p0' ? 'P0' : 'P1'}" data-due="" data-next="${esc(askPrompt)}">+ Task</button>
+        </div>
+      </div>
+    </div>`;
+  }).join("") + (rows.length > privPwdPage ? `<div class="load-more-wrap"><button class="btn-ghost btn-sm" data-paction="pwd-load-more">Load More Accounts (${rows.length - privPwdPage} remaining)</button></div>` : "") || `<div class="empty">No accounts match this password / 1Password filter.</div>`;
+}
+
+function renderPrivBrokers() {
+  const pv = privData();
+  const q = (document.getElementById("privBrokerQ")?.value || "").toLowerCase();
+  const umb = document.getElementById("privBrokerUmbrella")?.value || "";
+  const st = document.getElementById("privBrokerStatus")?.value || "";
+  const rows = (pv.brokers || []).filter(b => {
+    if (privBrokerChipMode === "crucial" && b.priority !== "crucial") return false;
+    if (privBrokerChipMode === "cleared" && !PRIV_CLEARED_BROKER_SET.has(b.status)) return false;
+    if (umb && b.parent_umbrella !== umb) return false;
+    if (st && b.status !== st) return false;
+    if (q && !(b.name.toLowerCase().includes(q) || (b.domain || "").toLowerCase().includes(q) || (b.parent_umbrella || "").toLowerCase().includes(q) || (b.category || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const shown = rows.slice(0, privBrokerPage);
+  document.getElementById("privBrokerCountBar").innerHTML = `<span>Showing <strong>${shown.length}</strong> of <strong>${rows.length}</strong> matching brokers</span><span>Bookkeeping buttons record opt-outs after submission.</span>`;
+  document.getElementById("privBrokerList").innerHTML = shown.map(b => {
+    const uCnt = privUmbrellaCount(b.parent_umbrella);
+    const cleared = PRIV_CLEARED_BROKER_SET.has(b.status);
+    const canCascade = !cleared && isPrivUnifiedUmbrella(b.parent_umbrella) && uCnt > 1;
+    const agentPrompt = `Please opt me out of data broker ${b.name} (umbrella: ${b.parent_umbrella}, URL: ${b.optout_url || b.domain}, DPO: ${b.dpo_email || "none"}).`;
+    return `
+    <div class="card ${cleared ? 'done' : (b.priority === 'crucial' ? 'p1' : '')}">
+      <div class="row">
+        <div class="row-main">
+          <div>
+            <span class="item-title">${esc(b.name)}</span>
+            ${b.domain ? `<span class="meta" style="margin-left:6px;">${esc(b.domain)}</span>` : ""}
+          </div>
+          <div class="pills">
+            <span class="pill ${privPillClass(b.priority)}">${esc(privLabelOf(b.priority))} Priority</span>
+            <span class="pill ${privPillClass(b.status)}">${esc(privLabelOf(b.status))}</span>
+            <span class="pill">${esc(b.parent_umbrella)}</span>
+            <span class="pill">${esc(privLabelOf(b.category))}</span>
+            ${b.requires_captcha ? '<span class="pill high">CAPTCHA</span>' : ''}
+            ${b.requires_id ? '<span class="pill crit">Requests ID</span>' : ''}
+            ${b.requires_phone ? '<span class="pill high">Phone Verify</span>' : ''}
+            ${b.paid_barrier ? '<span class="pill crit">Paid Barrier</span>' : ''}
+          </div>
+          ${b.dpo_email ? `<div class="meta">Privacy Email: <code>${esc(b.dpo_email)}</code></div>` : ""}
+          ${b.notes ? `<div class="meta">${esc(b.notes)}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          ${b.optout_url && isSafeHttpUrl(b.optout_url) ? `<button class="btn-ghost btn-xs" data-paction="open-url" data-url="${esc(b.optout_url)}">Opt-Out ↗</button>` : ""}
+          ${!cleared ? `<button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc(agentPrompt)}">Ask Agent</button>` : ""}
+          ${!cleared ? `<button class="btn-ok btn-xs" data-paction="mark-broker" data-name="${esc(b.name)}" data-status="suppressed" data-cascade="0">Log Done</button>` : ""}
+          ${canCascade ? `<button class="btn-ghost btn-xs" data-paction="mark-broker" data-name="${esc(b.name)}" data-status="suppressed" data-cascade="1">Log All ${uCnt} (${esc(b.parent_umbrella)})</button>` : ""}
+        </div>
+      </div>
+    </div>`;
+  }).join("") + (rows.length > privBrokerPage ? `<div class="load-more-wrap"><button class="btn-ghost btn-sm" data-paction="broker-load-more">Load More Brokers (${rows.length - privBrokerPage} remaining)</button></div>` : "") || `<div class="empty">No brokers match your current filter.</div>`;
+}
+
+function renderPrivAccounts() {
+  const pv = privData();
+  const q = (document.getElementById("privAccQ")?.value || "").toLowerCase();
+  const dec = document.getElementById("privAccDec")?.value || "";
+  const del = document.getElementById("privAccDel")?.value || "";
+  const rows = (pv.accounts || []).filter(a => {
+    if (privAccChipMode === "deleted" && !del && !PRIV_DELETED_ACCT_SET.has(a.deletion_status)) return false;
+    if (dec && a.user_decision !== dec) return false;
+    if (del && a.deletion_status !== del) return false;
+    if (q && !(a.service_name.toLowerCase().includes(q) || (a.domain || "").toLowerCase().includes(q) || (a.account_email || "").toLowerCase().includes(q) || (a.notes || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const totalDisc = (pv.summary && pv.summary.pillar_3_selective_account_removal && pv.summary.pillar_3_selective_account_removal.total_discovered) || (pv.accounts || []).length;
+  const shown = rows.slice(0, privAccPage);
+  document.getElementById("privAccCountBar").innerHTML = `<span>Showing <strong>${shown.length}</strong> of <strong>${rows.length}</strong> matching (${(pv.accounts || []).length} loaded of ${totalDisc} total)</span><span><strong>Keep</strong> / <strong>Queue Delete</strong> saves your decision without deleting yet.</span>`;
+  document.getElementById("privAccountList").innerHTML = shown.map(a => {
+    const portalPrompt = `Help me finish deleting my ${a.service_name} account (${a.account_email || a.domain}).`;
+    return `
+    <div class="card ${PRIV_DELETED_ACCT_SET.has(a.deletion_status) ? 'done' : ''}">
+      <div class="row">
+        <div class="row-main">
+          <div>
+            <span class="item-title">${esc(a.service_name)}</span>
+            <span class="meta" style="margin-left:6px;">${esc([a.domain, a.account_email].filter(Boolean).join(" · "))}</span>
+          </div>
+          <div class="pills">
+            <span class="pill ${privPillClass(a.user_decision)}">${esc(privLabelOf(a.user_decision))}</span>
+            <span class="pill ${privPillClass(a.deletion_status)}">${esc(privLabelOf(a.deletion_status))}</span>
+            ${a.in_1password ? '<span class="pill ok">🔐 1P Login</span>' : '<span class="pill high">No 1P Login</span>'}
+            ${a.rotation_status && PRIV_NEEDS_ROTATION_SET.has(a.rotation_status) ? `<span class="pill ${privPillClass(a.rotation_status)}">${esc(privLabelOf(a.rotation_status))}</span>` : ""}
+            ${a.has_passkey ? '<span class="pill ok">🔑 Passkey</span>' : ""}
+            ${a.jdm_difficulty ? `<span class="pill ${privPillClass(a.jdm_difficulty)}">${esc(privJdmLabel(a.jdm_difficulty))}</span>` : ""}
+            ${a.tosdr_grade ? `<span class="pill ${['D','E'].includes(a.tosdr_grade) ? 'crit' : 'info'}">ToS;DR ${esc(a.tosdr_grade)}</span>` : ""}
+            ${a.has_financial_or_tax_data ? '<span class="pill crit">⚠ Financial / Tax Data</span>' : ''}
+            ${a.sso_dependents ? '<span class="pill high">⚠ SSO Dependency</span>' : ''}
+          </div>
+          ${a.notes ? `<div class="meta">${esc(a.notes.slice(0, 260))}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          ${a.jdm_delete_url && isSafeHttpUrl(a.jdm_delete_url) ? `<button class="btn-ghost btn-xs" data-paction="open-url" data-url="${esc(a.jdm_delete_url)}">Delete Page ↗</button>` : ""}
+          ${(a.deletion_status === "requested_portal" || a.deletion_status === "blocked") ? `<button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc(portalPrompt)}">Ask Agent</button>` : ""}
+          <button class="btn-ok btn-xs" data-paction="set-acc-decision" data-service="${esc(a.service_name)}" data-decision="keep">Keep</button>
+          <button class="btn-danger btn-xs" data-paction="set-acc-decision" data-service="${esc(a.service_name)}" data-decision="delete_selected">Queue Delete</button>
+          <button class="btn-ghost btn-xs" data-paction="priv-task" data-title="${esc('Delete account: ' + a.service_name)}" data-dom="privacy_security" data-prio="P2" data-due="${esc(a.deadline_45d || '')}" data-next="${esc(portalPrompt)}">+ Task</button>
+        </div>
+      </div>
+    </div>`;
+  }).join("") + (rows.length > privAccPage ? `<div class="load-more-wrap"><button class="btn-ghost btn-sm" data-paction="acc-load-more">Load More Accounts (${rows.length - privAccPage} remaining)</button></div>` : "") || `<div class="empty">No matching accounts in loaded view.</div>`;
+}
+
+function renderPrivSharing() {
+  const pv = privData();
+  const risk = document.getElementById("privShareRisk")?.value || "";
+  const st = document.getElementById("privShareStatus")?.value || "";
+  const rows = (pv.sharing || []).filter(e => (!risk || e.risk_level === risk) && (!st || e.status === st));
+  document.getElementById("privSharingList").innerHTML = rows.map(e => {
+    const fixPrompt = `Help me fix or mitigate the active data-sharing leak: ${e.source_service} -> ${e.target_entity} (${e.edge_type}).`;
+    return `
+    <div class="card ${e.risk_level === 'critical' && e.status === 'active' ? 'p0' : ''}">
+      <div class="row">
+        <div class="row-main">
+          <div class="item-title">${esc(e.source_service)} &rarr; ${esc(e.target_entity)}</div>
+          <div class="pills">
+            <span class="pill ${privPillClass(e.risk_level)}">${esc(privLabelOf(e.risk_level))} Risk</span>
+            <span class="pill">${esc(privLabelOf(e.edge_type))}</span>
+            <span class="pill ${privPillClass(e.status)}">${esc(privLabelOf(e.status))}</span>
+            ${e.tosdr_grade ? `<span class="pill">ToS;DR ${esc(e.tosdr_grade)}</span>` : ""}
+          </div>
+          ${e.notes ? `<div class="meta">${esc(e.notes)}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          ${e.remediation_url && isSafeHttpUrl(e.remediation_url) ? `<button class="btn-ghost btn-xs" data-paction="open-url" data-url="${esc(e.remediation_url)}">Portal ↗</button>` : ""}
+          ${e.status === 'active' ? `<button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc(fixPrompt)}">Ask Agent</button>` : ''}
+          ${e.status === 'active' ? `<button class="btn-ok btn-xs" data-paction="mitigate-edge" data-source="${esc(e.source_service)}" data-target="${esc(e.target_entity)}" data-type="${esc(e.edge_type)}">Log Fixed</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join("") || `<div class="empty">No matching data-sharing leaks recorded.</div>`;
+}
+
+function renderPrivSpam() {
+  const pv = privData();
+  const q = (document.getElementById("privSpamQ")?.value || "").toLowerCase();
+  const act = document.getElementById("privSpamAction")?.value || "";
+  const rows = (pv.spam_senders || []).filter(s => {
+    if (act === "violations" && !(s.post_unsub_violations > 0)) return false;
+    else if (act && act !== "violations" && s.action_taken !== act) return false;
+    if (q && !(String(s.sender_domain || "").toLowerCase().includes(q) || String(s.sender_address || "").toLowerCase().includes(q) || String(s.masked_email_alias || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const shown = rows.slice(0, privSpamPage);
+  document.getElementById("privSpamList").innerHTML = shown.map(s => `
+    <div class="card ${s.post_unsub_violations > 0 ? 'p0' : ''}">
+      <div class="row">
+        <div class="row-main">
+          <div>
+            <span class="item-title">${esc(s.sender_domain)}</span>
+            ${s.sender_address ? `<span class="meta" style="margin-left:6px;">${esc(s.sender_address)}</span>` : ""}
+          </div>
+          <div class="pills">
+            <span class="pill ${privPillClass(s.action_taken)}">${esc(privLabelOf(s.action_taken))}</span>
+            <span class="pill">${esc(privLabelOf(s.classification))}</span>
+            <span class="pill">${esc(s.inbox)} · ${s.message_count || 1} msgs</span>
+            ${s.has_rfc8058 && s.dkim_aligned ? '<span class="pill ok">RFC 8058 Safe</span>' : ''}
+            ${s.post_unsub_violations > 0 ? `<span class="pill crit">CAN-SPAM Violations: ${s.post_unsub_violations}</span>` : ''}
+            ${s.can_spam_deadline_10bd ? `<span class="pill info">10bd Clock: ${esc(s.can_spam_deadline_10bd)}</span>` : ''}
+          </div>
+          ${s.masked_email_alias ? `<div class="meta">Masked Alias: <code>${esc(s.masked_email_alias)}</code></div>` : ""}
+          ${s.notes ? `<div class="meta">${esc(s.notes)}</div>` : ""}
+        </div>
+        <div class="row-actions">
+          ${s.action_taken === 'pending' ? `<button class="btn-ok btn-xs" data-paction="spam-action" data-domain="${esc(s.sender_domain)}" data-sact="filter_blocked">Mark Blocked</button>` : ""}
+          ${s.post_unsub_violations > 0 ? `<button class="btn-danger btn-xs" data-paction="trigger-chat" data-prompt="${esc('Draft a CAN-SPAM 15 U.S.C. § 7704(a)(4) violation notice and FTC report for post-unsubscribe violator: ' + s.sender_domain)}">Enforce CAN-SPAM</button>` : ""}
+        </div>
+      </div>
+    </div>
+  `).join("") + (rows.length > privSpamPage ? `<div class="load-more-wrap"><button class="btn-ghost btn-sm" data-paction="spam-load-more">Load More Senders (${rows.length - privSpamPage} remaining)</button></div>` : "") || `<div class="empty">No spam senders match this filter.</div>`;
+}
+
+function renderPrivOsint() {
+  const pv = privData();
+  const q = (document.getElementById("privOsintQ")?.value || "").toLowerCase();
+  const st = document.getElementById("privOsintStatus")?.value || "";
+  const rows = (pv.osint || []).filter(o => {
+    if (st && o.status !== st) return false;
+    if (q && !(String(o.finding_key || "").toLowerCase().includes(q) || String(o.query_target || "").toLowerCase().includes(q) || String(o.source_tool || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+  document.getElementById("privOsintList").innerHTML = rows.map(o => `
+    <div class="card ${o.status === 'reappeared' || o.severity === 'critical' ? 'p0' : ''}">
+      <div class="row">
+        <div class="row-main">
+          <div class="item-title">${esc(o.finding_key)}</div>
+          <div class="pills">
+            <span class="pill ${privPillClass(o.severity)}">${esc(privLabelOf(o.severity))}</span>
+            <span class="pill ${privPillClass(o.status)}">${esc(privLabelOf(o.status))}</span>
+            <span class="pill">${esc(o.source_tool)}</span>
+            <span class="pill">Target: ${esc(o.query_target)}</span>
+          </div>
+          <div class="meta">First seen: ${esc(o.first_seen)} · Last checked: ${esc(o.last_seen)}</div>
+        </div>
+        <div class="row-actions">
+          ${o.finding_url && isSafeHttpUrl(o.finding_url) ? `<button class="btn-ghost btn-xs" data-paction="open-url" data-url="${esc(o.finding_url)}">Inspect ↗</button>` : ""}
+          <button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc('Investigate and remediate OSINT exposure: ' + o.finding_key + ' (' + o.source_tool + ' on ' + o.query_target + ')')}">Ask Agent</button>
+        </div>
+      </div>
+    </div>
+  `).join("") || `<div class="empty">No matching OSINT findings. Click "▶ Full Sweep" above to refresh.</div>`;
+}
+
+function renderPrivDebt() {
+  const rows = privData().debt_cases || [];
+  document.getElementById("privDebtList").innerHTML = rows.map(d => {
+    const debtPrompt = `Explain my current legal options, deadlines, and staged drafts for debt case: ${d.collector_name}.`;
+    return `
+    <div class="card p0">
+      <div class="row">
+        <div class="row-main">
+          <div>
+            <span class="item-title">${esc(d.collector_name)}</span>
+            ${d.original_creditor ? `<span class="meta" style="margin-left:6px;">Orig. Creditor: ${esc(d.original_creditor)}${d.account_last4 ? " (..." + esc(d.account_last4) + ")" : ""}</span>` : ""}
+          </div>
+          <div class="pills">
+            <span class="pill ${privPillClass(d.status)}">${esc(privLabelOf(d.status))}</span>
+            ${d.is_time_barred ? '<span class="pill crit">TIME-BARRED DEBT</span>' : ''}
+            ${d.claimed_balance ? `<span class="pill">${esc(d.claimed_balance)}</span>` : ''}
+            <span class="pill">Contacts: ${d.contact_count || 1}</span>
+            ${d.fdcpa_sol_1yr_cutoff ? `<span class="pill high">FDCPA 1yr Cutoff: ${esc(d.fdcpa_sol_1yr_cutoff)}</span>` : ''}
+            ${d.cra_dispute_deadline_30d ? `<span class="pill crit">FCRA 30d Window: ${esc(d.cra_dispute_deadline_30d)}</span>` : ''}
+          </div>
+          ${d.suspected_violations ? `<div class="meta"><strong>Key Evidence / Issues:</strong> ${esc(d.suspected_violations)}</div>` : ''}
+          ${d.applicable_statutes ? `<div class="meta"><strong>Statutes:</strong> ${esc(d.applicable_statutes)}</div>` : ''}
+          ${d.next_action ? `<div class="meta"><strong>Next Step:</strong> ${esc(d.next_action)}</div>` : ''}
+        </div>
+        <div class="row-actions">
+          <button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc(debtPrompt)}">Review in Chat</button>
+          <button class="btn-ghost btn-xs" data-paction="priv-task" data-title="${esc('Debt defense step: ' + d.collector_name)}" data-dom="legal_debt" data-prio="P0" data-due="${esc(d.cra_dispute_deadline_30d || d.fdcpa_sol_1yr_cutoff || '')}" data-next="${esc(d.next_action || debtPrompt)}">+ Task</button>
+        </div>
+      </div>
+    </div>`;
+  }).join("") || `<div class="empty">No debt collector cases logged.</div>`;
+}
+
+function extractPrivRpcError(res, fallback) {
+  if (res && res.isError && Array.isArray(res.content) && res.content[0] && res.content[0].text) {
+    return res.content[0].text;
+  }
+  return fallback;
+}
+
+async function markPrivBroker(name, status, cascade) {
+  try {
+    const res = await rpcSend("tools/call", { name: "broker_registry_update", arguments: { name, status, cascade_umbrella: cascade } });
+    if (res && res.isError) { toast(extractPrivRpcError(res, "Failed updating broker.")); return; }
+    toast(cascade ? `✅ Logged unified umbrella as ${privLabelOf(status)}` : `✅ Logged ${name} as ${privLabelOf(status)}`);
+    await loadTab("privacy", true);
+  } catch (e) {
+    toast("❌ Error updating broker: " + e.message);
+  }
+}
+
+async function setPrivAccDecision(service_name, decision) {
+  try {
+    const res = await rpcSend("tools/call", { name: "account_select_for_deletion", arguments: { services: [service_name], decision } });
+    if (res && res.isError) { toast(extractPrivRpcError(res, "Failed updating account decision.")); return; }
+    toast(`✅ ${service_name} → ${privLabelOf(decision)}`);
+    await loadTab("privacy", true);
+  } catch (e) {
+    toast("❌ Error saving decision: " + e.message);
+  }
+}
+
+async function mitigatePrivEdge(source_service, target_entity, edge_type) {
+  try {
+    const res = await rpcSend("tools/call", { name: "data_sharing_upsert", arguments: { source_service, target_entity, edge_type, status: "mitigated" } });
+    if (res && res.isError) { toast(extractPrivRpcError(res, "Failed updating data-sharing edge.")); return; }
+    toast(`✅ Logged ${source_service} → ${target_entity} as Fixed`);
+    await loadTab("privacy", true);
+  } catch (e) {
+    toast("❌ Error updating leak: " + e.message);
+  }
+}
+
+async function updatePrivSpamAction(sender_domain, action_taken) {
+  try {
+    const res = await rpcSend("tools/call", { name: "spam_upsert_sender", arguments: { sender_domain, action_taken } });
+    if (res && res.isError) { toast(extractPrivRpcError(res, "Failed updating spam sender.")); return; }
+    toast(`✅ ${sender_domain} → ${privLabelOf(action_taken)}`);
+    await loadTab("privacy", true);
+  } catch (e) {
+    toast("❌ Error updating sender: " + e.message);
+  }
+}
+
+async function updatePrivAccountSecurity(service_name, payload, labelMsg) {
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "account_update_security",
+      arguments: Object.assign({ service_name }, payload),
+    });
+    if (res && res.isError) { toast(extractPrivRpcError(res, "Failed updating credential security status.")); return; }
+    toast(`✅ ${service_name} → ${labelMsg}`);
+    await loadTab("privacy", true);
+  } catch (e) {
+    toast("❌ Error updating security status: " + e.message);
+  }
+}
+
+async function sync1PasswordNow(ev) {
+  const useDesktop = Boolean(ev && ev.shiftKey);
+  const btn = document.getElementById("privSyncOpBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = useDesktop ? "⏳ Syncing (Desktop)..." : "⏳ Syncing 1P...";
+  }
+  toast(useDesktop ? "Syncing 1Password via Desktop App (zero SA quota)..." : "Running incremental 1Password Bot audit...");
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "sync_1password_audit",
+      arguments: { vault: "Bot", mode: "incremental", auth_mode: useDesktop ? "desktop" : "service_account" },
+    });
+    if (res && res.isError) { toast(extractPrivRpcError(res, "1Password sync failed.")); return; }
+    const sc = res?.structuredContent || {};
+    const sr = sc.sync_result || null;
+    if (sr && sr.rate_limited) {
+      toast("⚠️ 1P Service Account daily limit reached — Shift+Click 🔐 Sync 1Password to use Desktop App.");
+      return;
+    }
+    if (sr && sr.status === "error") {
+      toast("❌ 1Password sync error: " + (sr.error || sr.stderr || "unknown error"));
+      return;
+    }
+    if (sr && sr.status === "ok") {
+      toast(`✅ 1P synced: ${sr.live_1p_logins} logins (${sr.deep_fetched ?? 0} deep, ${sr.cached_unchanged ?? 0} cached)`);
+    } else {
+      toast("✅ 1Password audit synced!");
+    }
+    await loadTab("privacy", true);
+  } catch (e) {
+    toast("❌ 1Password sync error: " + e.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🔐 Sync 1Password";
+    }
+  }
+}
+
+document.getElementById("panel-privacy")?.addEventListener("click", (ev) => {
+  const target = ev.target && ev.target.closest ? ev.target.closest("[data-paction]") : null;
+  if (!target) return;
+  const act = target.dataset.paction;
+  if (act === "open-url") {
+    openExtUrl(target.dataset.url || "");
+  } else if (act === "trigger-chat") {
+    triggerPrivacyChat(target.dataset.prompt || "");
+  } else if (act === "jump-psub") {
+    let opts = {};
+    try { opts = JSON.parse(target.dataset.opts || "{}"); } catch (_) {}
+    jumpPrivacySub(target.dataset.psub || "overview", opts);
+  } else if (act === "pwd-chip") {
+    setPrivPwdChip(target.dataset.chip || "all", null);
+  } else if (act === "update-sec") {
+    const rot = target.dataset.rot || "rotated";
+    updatePrivAccountSecurity(target.dataset.service || "", { rotation_status: rot }, privLabelOf(rot));
+  } else if (act === "mark-passkey") {
+    updatePrivAccountSecurity(target.dataset.service || "", { has_passkey: true, passkey_supported: "saved" }, "Passkey Saved");
+  } else if (act === "mark-broker") {
+    markPrivBroker(target.dataset.name || "", target.dataset.status || "suppressed", target.dataset.cascade === "1");
+  } else if (act === "set-acc-decision") {
+    setPrivAccDecision(target.dataset.service || "", target.dataset.decision || "unreviewed");
+  } else if (act === "mitigate-edge") {
+    mitigatePrivEdge(target.dataset.source || "", target.dataset.target || "", target.dataset.type || "other");
+  } else if (act === "spam-action") {
+    updatePrivSpamAction(target.dataset.domain || "", target.dataset.sact || "filter_blocked");
+  } else if (act === "priv-task") {
+    createTodoFromPrivacy(
+      target.dataset.title || "",
+      target.dataset.dom || "privacy_security",
+      target.dataset.prio || "P1",
+      target.dataset.due || "",
+      target.dataset.next || "",
+      ""
+    );
+  } else if (act === "broker-load-more") {
+    privBrokerPage += 50;
+    renderPrivBrokers();
+    reportSize();
+  } else if (act === "acc-load-more") {
+    privAccPage += 50;
+    renderPrivAccounts();
+    reportSize();
+  } else if (act === "pwd-load-more") {
+    privPwdPage += 50;
+    renderPrivPasswords();
+    reportSize();
+  } else if (act === "spam-load-more") {
+    privSpamPage += 40;
+    renderPrivSpam();
+    reportSize();
+  }
+});
+
 function reportSize() {
   rpcNotify("ui/notifications/size-changed", { height: Math.min(800, document.body.scrollHeight + 24) });
 }
 
 (async () => {
+  updateSearchShortcutBadge();
   applyMoneyBlurState();
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Life OS Command Center", version: "2.4.0" },
+      appInfo: { name: "Life OS Command Center", version: "3.0.0" },
       appCapabilities: {}
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
