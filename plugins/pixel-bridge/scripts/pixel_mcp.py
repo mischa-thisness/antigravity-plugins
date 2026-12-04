@@ -284,6 +284,70 @@ def resolve_adb_serial(cfg: Dict[str, Any], requested: Optional[str] = None) -> 
                     return cand
             except Exception:
                 continue
+    return _try_heal_via_desk_bridge(cfg)
+
+
+def _same_ipv4_prefix24(a: str, b: str) -> bool:
+    pa = a.strip().split(".")
+    pb = b.strip().split(".")
+    return len(pa) == 4 and len(pb) == 4 and pa[:3] == pb[:3]
+
+
+def _try_heal_via_desk_bridge(cfg: Dict[str, Any]) -> Optional[str]:
+    try:
+        st = tasker_request("/status", method="GET", timeout=1.5)
+    except Exception:
+        return None
+    if not isinstance(st, dict):
+        return None
+
+    lan_ip = str(cfg.get("lan_ip") or "").strip()
+    ts_ip = str(cfg.get("tailscale_ip") or "").strip()
+    docked = bool(st.get("wireless_docked"))
+    rep_lan = str(st.get("lan_ip") or "")
+    quick_tls = int(st.get("adb_tls_port") or -1)
+
+    def _connect_port(port_val: int, cur_lan: str) -> Optional[str]:
+        if port_val <= 0 or port_val > 65535:
+            return None
+        cands: List[str] = []
+        if lan_ip and (not cur_lan or _same_ipv4_prefix24(lan_ip, cur_lan)):
+            cands.append(f"{lan_ip}:{port_val}")
+        if ts_ip and f"{ts_ip}:{port_val}" not in cands:
+            cands.append(f"{ts_ip}:{port_val}")
+        for cand in cands:
+            try:
+                res = run_cmd([ADB, "connect", cand], timeout=3.0)
+                low = res.lower()
+                if ("connected to" in low or "already connected" in low) and "cannot connect" not in low and "failed" not in low:
+                    return cand
+            except Exception:
+                continue
+        return None
+
+    wrong_wifi = docked and bool(lan_ip) and bool(rep_lan) and not _same_ipv4_prefix24(lan_ip, rep_lan)
+    if not wrong_wifi and quick_tls > 0:
+        hit = _connect_port(quick_tls, rep_lan)
+        if hit:
+            return hit
+
+    if wrong_wifi:
+        try:
+            termux_ssh("nohup sh -c 'termux-wifi-enable false; sleep 3; termux-wifi-enable true' >/dev/null 2>&1 &", timeout=5.0)
+            time.sleep(6.5)
+            rep_lan = ""
+        except Exception:
+            pass
+
+    try:
+        en = tasker_request("/adb/enable", method="POST", payload={}, timeout=6.5)
+        if isinstance(en, dict):
+            tls_p = int(en.get("tls_port") or -1)
+            new_lan = str(en.get("lan_ip") or rep_lan)
+            if tls_p > 0:
+                return _connect_port(tls_p, new_lan)
+    except Exception:
+        pass
     return None
 
 

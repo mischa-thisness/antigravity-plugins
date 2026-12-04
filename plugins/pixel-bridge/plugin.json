@@ -1,13 +1,13 @@
 {
   "name": "pixel-bridge",
-  "displayName": "Pixel 10 Pro XL Sovereign Bridge",
-  "version": "1.1.0",
-  "description": "Cross-platform (macOS, Windows, Linux) remote control of your Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN: unredacted notifications, SMS, clipboard, fast UI trees (Mobilerun Portal :8080 + android-cli), annotated Set-of-Mark vision & adb screencap fallback, scrcpy v5.0.1 (H.264 flicker-free on macOS, AV1 D3D11/NVDEC on Windows), Tasker HTTP REST, Termux SSH, and AirPods Pro handoff.",
+  "displayName": "Pixel & DeskPresence Sovereign Bridge",
+  "version": "1.2.0",
+  "description": "Unified cross-platform (macOS, Windows, Linux, Android 17) control for Google Pixel / Android and 3-node DeskPresence BLE Continuity: auto-healing Wireless ADB & DeskBeacon Tailscale bridge (:1822), unredacted notifications, SMS, clipboard, UI trees (Mobilerun Portal :8080 + android-cli), Set-of-Mark vision, scrcpy v5.0.1 (H.264 OpenGL on macOS, AV1 D3D11/NVDEC on Windows), AirPods A2DP handoff, signed-HMAC BLE proximity lock/wake/unlock (:18431), and Bedtime Sleep Mode.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check my Pixel 10 Pro XL status, battery, active notifications, and foreground app",
-    "Launch a resizable Flex Display window for WhatsApp on my PG32UCDP monitor",
-    "Read my latest texts/notifications and hand off my AirPods Pro to my Pixel or Mac"
+    "Check my Pixel status, DeskPresence BLE proximity, battery, and active notifications",
+    "Toggle Bedtime Sleep Mode across my desk or pause proximity auto-lock for 60 minutes",
+    "Launch a resizable Flex Display window and hand off my AirPods Pro"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",

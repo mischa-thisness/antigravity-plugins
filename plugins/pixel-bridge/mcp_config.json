@@ -9,6 +9,15 @@
         "PATH": "${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
       }
     },
+    "desk_presence": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/desk_presence_mcp.py"
+      ],
+      "env": {
+        "PATH": "${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      }
+    },
     "mobile_mcp": {
       "command": "npx",
       "args": [
