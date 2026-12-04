@@ -1,0 +1,233 @@
+{
+  "stack": {
+    "name": "My Homelab",
+    "lan_cidr": "192.168.1.0/24",
+    "iot_cidr": "192.168.20.0/24",
+    "iot_vlan_label": "VLAN 20 IoT",
+    "upstream_cidr": "192.168.0.0/24",
+    "upstream_label": "ISP Modem / Upstream",
+    "local_domain": "homelab.home.arpa",
+    "admin_ips": [
+      "192.168.1.10",
+      "192.168.1.11"
+    ],
+    "bench_script_path": ""
+  },
+  "auth": {
+    "op_vault": "Bot",
+    "prefer_1password": false,
+    "ssh_identity_file": ""
+  },
+  "nodes": {
+    "hypervisor": {
+      "enabled": true,
+      "kind": "proxmox",
+      "label": "Proxmox VE Host",
+      "tab_label": "Proxmox",
+      "ssh_host": "pve",
+      "ssh_fallbacks": [],
+      "ip": "192.168.1.2",
+      "web_url": "https://192.168.1.2:8006",
+      "router_vmid": 100,
+      "router_vm_label": "router",
+      "fstrim_mount": "/",
+      "fast_nic_ifaces": [
+        "nic0",
+        "nic1"
+      ],
+      "nic_meta": {
+        "nic0": {
+          "port": "Port 1 (WAN)",
+          "chip": "Intel I226-V",
+          "driver": "igc",
+          "bridge": "vmbr0",
+          "peer": "Upstream WAN"
+        },
+        "nic1": {
+          "port": "Port 2 (LAN)",
+          "chip": "Intel I226-V",
+          "driver": "igc",
+          "bridge": "vmbr1",
+          "peer": "Core Switch / AP"
+        },
+        "vmbr0": {
+          "port": "Bridge WAN",
+          "chip": "Linux Bridge",
+          "driver": "bridge",
+          "bridge": "vmbr0",
+          "peer": "Router VM eth0 (unnumbered)"
+        },
+        "vmbr1": {
+          "port": "Bridge LAN",
+          "chip": "VLAN-Aware Bridge",
+          "driver": "bridge",
+          "bridge": "vmbr1",
+          "peer": "Homelab LAN + IoT VLAN"
+        }
+      },
+      "nic_thermal_sensors": {},
+      "expected_listeners": {
+        "22": "sshd",
+        "85": "pvedaemon-lo",
+        "111": "rpcbind",
+        "323": "chronyd-lo",
+        "3128": "spiceproxy",
+        "8006": "pveproxy"
+      }
+    },
+    "router": {
+      "enabled": true,
+      "kind": "openwrt",
+      "label": "OpenWrt Core Router",
+      "ssh_host": "router",
+      "ssh_fallbacks": [],
+      "ip": "192.168.1.1",
+      "web_url": "https://192.168.1.1",
+      "wan_if": "eth0",
+      "lan_if": "eth1",
+      "iot_if": "eth1.20",
+      "tailscale_if": "tailscale0",
+      "capture_interfaces": [
+        "eth0",
+        "eth1",
+        "eth1.20",
+        "tailscale0",
+        "any"
+      ],
+      "adguard": {
+        "enabled": true,
+        "base_url": "https://192.168.1.1:3000",
+        "username_env": "ADGUARD_USERNAME",
+        "password_env": "ADGUARD_PASSWORD",
+        "creds_file": "~/.config/homelab/adguard_creds.json",
+        "op_item_id": ""
+      },
+      "expected_listeners": {
+        "22": "dropbear",
+        "53": "AdGuardHome",
+        "67": "dnsmasq-dhcp",
+        "123": "ntpd",
+        "443": "uhttpd",
+        "3000": "AdGuardHome-HTTPS",
+        "3080": "AdGuardHome-HTTP",
+        "5353": "dnsmasq",
+        "41641": "tailscaled"
+      }
+    },
+    "ap": {
+      "enabled": false,
+      "kind": "glinet",
+      "label": "GL.iNet Wi-Fi 7 AP",
+      "tab_label": "Wi-Fi AP",
+      "ssh_host": "ap",
+      "ssh_fallbacks": [
+        "192.168.8.1"
+      ],
+      "ip": "192.168.1.3",
+      "travel_ip": "192.168.8.1",
+      "web_url": "http://192.168.1.3",
+      "has_pwm_fan": true,
+      "has_lcd_hud": false,
+      "wifi_ifaces": {
+        "5g": "wlan12",
+        "2g": "wlan02",
+        "iot": "wlan06"
+      },
+      "capture_interfaces": [
+        "br-lan",
+        "br-iot",
+        "mld0",
+        "eth0",
+        "any"
+      ],
+      "expected_listeners": {
+        "22": "dropbear",
+        "53": "dnsmasq",
+        "68": "udhcpc",
+        "80": "nginx",
+        "123": "chronyd",
+        "443": "nginx",
+        "5353": "avahi",
+        "41641": "tailscaled"
+      }
+    },
+    "kvm": {
+      "enabled": false,
+      "kind": "nanokvm-pro",
+      "label": "NanoKVM-Pro OOB",
+      "tab_label": "NanoKVM",
+      "ssh_host": "kvm",
+      "ssh_fallbacks": [],
+      "primary_host": "kvm.your-tailnet.ts.net",
+      "fallback_host": "10.41.30.1",
+      "web_url": "https://kvm.your-tailnet.ts.net",
+      "oob_isolated": true,
+      "oob_network_label": "OOB Wi-Fi + Tailscale",
+      "target_label": "Hypervisor Console",
+      "username_env": "NANOKVM_USERNAME",
+      "password_env": "NANOKVM_PASSWORD",
+      "api_key_env": "NANOKVM_API_KEY",
+      "creds_file": "~/.config/homelab/nano_creds.json",
+      "op_item_id": "",
+      "expected_listeners": {
+        "22": "sshd",
+        "53": "systemd-resolved",
+        "68": "dhclient",
+        "80": "nanokvm-redir",
+        "443": "nanokvm-https",
+        "41641": "tailscaled",
+        "65501": "kvm_ui-ipc",
+        "65502": "kvm_ui-ipc"
+      }
+    }
+  },
+  "mesh": {
+    "enabled": true,
+    "peers_file": "~/.config/antigravity-mesh/peers.json",
+    "token_file": "~/.config/antigravity-mesh/token",
+    "peer_lan_ips": {
+      "mac-host": "192.168.1.10",
+      "win-host": "192.168.1.11",
+      "android-phone": "192.168.1.12"
+    }
+  },
+  "tailscale": {
+    "enabled": true,
+    "tailnet": "-",
+    "tailnet_domain": "your-tailnet.ts.net",
+    "creds_file": "~/.config/homelab/tailscale_oauth.json",
+    "op_item_name": "Tailscale OAuth",
+    "protected_devices": [
+      "mac-host",
+      "win-host",
+      "router"
+    ]
+  },
+  "known_devices": {
+    "192.168.1.1": {
+      "name": "router",
+      "role": "OpenWrt Core Router / AdGuard"
+    },
+    "192.168.1.2": {
+      "name": "pve",
+      "role": "Proxmox VE Hypervisor"
+    },
+    "192.168.1.10": {
+      "name": "mac-host",
+      "role": "macOS Workstation",
+      "medium": "Wired 2.5GbE"
+    },
+    "192.168.1.11": {
+      "name": "win-host",
+      "role": "Windows Workstation",
+      "medium": "Wired 2.5GbE"
+    },
+    "192.168.1.12": {
+      "name": "android-phone",
+      "role": "Mobile Edge Peer"
+    }
+  },
+  "ai": {
+    "snapshot_vm_before_fw_edit": true
+  }
+}

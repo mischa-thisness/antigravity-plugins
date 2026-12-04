@@ -166,11 +166,18 @@ jobs:
         shell: python
         run: |
           import subprocess, sys
-          r = subprocess.run(
-              [sys.executable, "-m", "unittest", "discover", "-s", "plugins/grokbot-bridge/tests", "-p", "test_*.py", "-v"],
-              check=False,
-          )
-          sys.exit(r.returncode)
+          from pathlib import Path
+
+          test_dirs = sorted(p for p in Path("plugins").glob("*/tests") if p.is_dir())
+          assert test_dirs, "Expected at least one plugin tests/ directory"
+          for tdir in test_dirs:
+              print(f"=== Running unit tests: {tdir} ===")
+              r = subprocess.run(
+                  [sys.executable, "-m", "unittest", "discover", "-s", str(tdir), "-p", "test_*.py", "-v"],
+                  check=False,
+              )
+              if r.returncode != 0:
+                  sys.exit(r.returncode)
 
       - name: Run MCP Server Self-Test
         shell: python

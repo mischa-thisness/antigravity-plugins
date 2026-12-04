@@ -1,0 +1,17 @@
+{
+  "name": "homelab-hub",
+  "displayName": "Homelab Stack, Peer Mesh & Tailscale",
+  "version": "2.2.0",
+  "license": "MIT",
+  "description": "Config-driven sovereign Homelab Stack, Peer Mesh Live Monitor & Tailscale Control Plane MCP App plugin: live telemetry, RAM-only packet capture & L7 dissection, Antigravity AI threat hunting & Snapshot-Guarded tuning across Proxmox VE, OpenWrt + AdGuard Home, GL.iNet Wi-Fi APs, Sipeed NanoKVM-Pro OOB KVM, and multi-host Tailscale Peer Mesh.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Homelab Stack to inspect my homelab topology, AdGuard DNS, and live Peer Mesh activity",
+    "Scaffold ~/.config/homelab/config.json and validate my Homelab Stack configuration",
+    "Run a live DFIR network threat hunt and Peer Mesh SSH audit across flows, DNS, and packets"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  }
+}

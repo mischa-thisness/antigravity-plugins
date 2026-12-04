@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to **Homelab Stack (`homelab-hub`)** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [2.2.0] - 2026-12-04
+
+### Added
+- **Config-Driven Public Architecture (`scripts/homelab_config.py`):** Pure Python 3.10+ stdlib configuration loader reading `~/.config/homelab/config.json` (with `HOMELAB_CONFIG_PATH` override, mtime auto-reload, environment variable overrides, secret redaction, and CLI `init|validate|status`).
+- **Ready-to-Edit Templates:** Added `config.example.json` and `peers.example.json` with zero hardcoded personal data, IPs, hostnames, or credentials.
+- **New `homelab_config` MCP Tool:** Inspect (secrets redacted), validate, or scaffold `~/.config/homelab/config.json` directly from Antigravity or any MCP client (bringing total tools to 46).
+- **Dynamic First-Time Setup UI & Partial-Stack Adaptation:** Added an inline setup banner with 1-click starter config scaffolding in `scripts/dashboard_ui.html`, dynamic topology SVG generation driven by configured nodes and live mesh peers, dynamic dropdowns, and partial-stack posture scoring so enabling any subset of tiers produces accurate Security, Performance, and Reliability scores.
+- **Auto-Discovering Proxmox Collector:** `PVE_COLLECT_PY` now dynamically discovers physical NICs, `vmbr*` bridges, root + `/mnt/pve/*` storage mounts, SMART SSD models, and node hostname on any Proxmox VE host.
+- **3-Tier Bring-Your-Own-Secrets Credential Loader:** Supports environment variables → local owner-only `0600` JSON files (`adguard_creds.json`, `nano_creds.json`, `tailscale_oauth.json`) → optional headless 1Password CLI (`op`) only when `op_item_id` is explicitly configured.
+- **Offline Unit Test Suite (`tests/test_homelab_hub.py`):** 6 deterministic stdlib tests validating config defaults, scaffolding/validation, env overrides & redaction, partial-stack posture scoring, CIDR classification, and live stdio JSON-RPC MCP framing.
+- **Documentation & Sovereign Studio Visuals:** Added full [README.md](README.md), [docs/CONFIGURATION.md](docs/CONFIGURATION.md), Sovereign Studio hero banner, social preview, engineering architecture schematic, squircle icon, and 2x Retina synthetic-data MCP App screenshots.
+
+### Changed
+- **Zero-PII Public Hardening:** Removed all hardcoded private LAN/IoT/upstream CIDRs, SSH aliases, hostnames, Tailscale tailnet identifiers, and 1Password item IDs across all Python modules, UI templates, `rules/AGENTS.md`, and all 6 `skills/*/SKILL.md` guides.
+- **Portable `mcp_config.json`:** Standardized on portable `python3`, `${PLUGIN_ROOT}`, and `${HOME}` placeholders for cross-OS `install.py` normalization across macOS, Windows 11, and Linux.
+- **Updated Skills Reference:** Fixed legacy `tailscale-admin_control` tool namespace references in `skills/tailscale/SKILL.md` to `homelab-hub_netops`.
+
+## [2.1.0] - 2026-11-30
+
+### Added
+- **Unified Tailscale Control Plane API v2 & Local CLI (`scripts/tailscale_core.py`):** Absorbed the former standalone `tailscale-admin` plugin directly into `homelab-hub_netops` with 13 tools (`ts_devices_list`, `ts_device_get`, `ts_device_update`, `ts_device_delete`, `ts_dns_get`, `ts_dns_update`, `ts_acl_get`, `ts_acl_validate_or_set`, `ts_keys_manage`, `ts_tailnet_settings`, `ts_api_raw`, `ts_local_status`, `ts_local_control`) and the `tailscale` skill.
+
+## [2.0.0] - 2026-11-26
+
+### Added
+- **Unified Peer Mesh Live Monitor (`scripts/peer_mesh_core.py`, `scripts/mesh_watch.py`):** Consolidated the former standalone `peer-mesh` plugin into Homelab Stack with live in-flight remote job streaming, OpenSSH session visibility, cross-machine `peer_ask`/`peer_exec`, file I/O, async handoffs, cross-OS plugin syncing, display awake controls, mobile edge telemetry, and the dedicated **Peer Mesh** dashboard tab (`open_mesh_monitor`).
+
+## [1.2.0] - 2026-11-18
+
+### Added
+- **Push-Button AI Playbooks & Snapshot-Guarded Executor:** Added 5 1-click AI playbooks (*Heal Safe Warnings*, *Fix Blocked App*, *Why Is It Slow?*, *AI Inspect KVM Screen*, *Audit Mesh & SSH*), Read-Only Analyst vs. Snapshot-Guarded Executor toggle (auto-snapshotting the router VM prior to firewall edits), and inline clickable action chips.
+
+## [1.1.0] - 2026-11-10
+
+### Added
+- **Inline Antigravity AI Network Analyst (`scripts/netops_ai.py`):** Added streaming inline AI investigation drawer inside the SEP-1865 MCP App with live telemetry context, throughput history charts, and 1-click threat investigation buttons.
+
+## [1.0.0] - 2026-11-01
+
+### Added
+- **Initial Homelab Network Command MCP App:** 4-node parallel telemetry collector (`scripts/netops_core.py`), zero-flash-wear stdout `tcpdump` packet dissector & 8-detector DFIR threat hunter (`scripts/netops_inspect.py`), AdGuard Home & safe reversible tuning tools, and interactive SEP-1865 dashboard UI.

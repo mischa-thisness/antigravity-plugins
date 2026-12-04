@@ -33,6 +33,7 @@ PORTABLE_PLUGINS = [
     "cortex-memory",
     "fastmail-bridge",
     "grokbot-bridge",
+    "homelab-hub",
     "life-os",
     "pixel-bridge",
     "sonos-bridge",

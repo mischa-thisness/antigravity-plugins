@@ -1,0 +1,34 @@
+{
+  "mcpServers": {
+    "netops": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/homelab_hub_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PATH": "${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+      },
+      "tools": {
+        "open_homelab_hub": {
+          "eager": true
+        },
+        "open_mesh_monitor": {
+          "eager": true
+        },
+        "homelab_status": {
+          "eager": true
+        },
+        "netops_threat_hunt": {
+          "eager": true
+        },
+        "peer_activity": {
+          "eager": true
+        },
+        "peer_status": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

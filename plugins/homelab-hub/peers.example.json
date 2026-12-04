@@ -1,0 +1,30 @@
+{
+  "self": "win-host",
+  "port": 18789,
+  "peers": {
+    "mac-host": {
+      "os": "darwin",
+      "user": "youruser",
+      "url": "https://mac-host.your-tailnet.ts.net:8443",
+      "ssh": "mac-host",
+      "lan_ip": "192.168.1.10",
+      "projects_dir": "/Users/youruser/Projects"
+    },
+    "win-host": {
+      "os": "windows",
+      "user": "youruser",
+      "url": "https://win-host.your-tailnet.ts.net:8443",
+      "ssh": "win-host",
+      "lan_ip": "192.168.1.11",
+      "projects_dir": "C:\\Users\\youruser\\Projects"
+    },
+    "android-phone": {
+      "os": "android",
+      "kind": "mobile",
+      "tailscale_ip": "100.64.0.12",
+      "lan_ip": "192.168.1.12",
+      "http_port": 1822,
+      "ssh_port": 8022
+    }
+  }
+}

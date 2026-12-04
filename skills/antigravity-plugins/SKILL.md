@@ -1,11 +1,11 @@
 ---
 name: antigravity-plugins
-description: Discover, search, inspect, validate, install, uninstall, and safely configure the 17 local-first, cross-platform Google Antigravity plugins via MCP (stdio or Streamable HTTP :18437/mcp), REST/SSE, or install.py.
+description: Discover, search, inspect, validate, install, uninstall, and safely configure the 12 consolidated local-first, cross-platform Google Antigravity plugins via MCP (stdio or Streamable HTTP :18437/mcp), REST/SSE, or install.py.
 ---
 
 # Antigravity Plugins — Portable AI Agent Skill
 
-Use this skill whenever the user wants to browse, search, audit, install, update, uninstall, or configure any of the 17 Google Antigravity plugins in `antigravity-plugins`.
+Use this skill whenever the user wants to browse, search, audit, install, update, uninstall, or configure any of the 12 Google Antigravity plugins in `antigravity-plugins`.
 
 ## Preferred Control Ladder
 

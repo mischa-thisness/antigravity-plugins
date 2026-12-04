@@ -1,6 +1,6 @@
 <!-- sovereign-studio:hero:start -->
 <p align="center">
-  <img src="docs/assets/hero-banner.png" alt="Antigravity Plugins — 16 LOCAL-FIRST AI PLUGINS" width="100%" />
+  <img src="docs/assets/hero-banner.png" alt="Antigravity Plugins — 12 LOCAL-FIRST AI PLUGINS" width="100%" />
 </p>
 <!-- sovereign-studio:hero:end -->
 
@@ -12,11 +12,11 @@
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%26%20Stdio-6E56CF?style=flat-square)](#ai-agent--mcp-plugin-manager)
 [![Local First](https://img.shields.io/badge/Architecture-Local--First%20Zero%20Secrets-16A34A?style=flat-square)](#security-model)
-[![Plugins](https://img.shields.io/badge/Plugins-16%20Cross--Platform-0EA5E9?style=flat-square)](#plugin-catalog)
+[![Plugins](https://img.shields.io/badge/Plugins-12%20Consolidated-0EA5E9?style=flat-square)](#plugin-catalog)
 
-A collection of **16 local-first, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**14 MCP servers**, **170+ MCP tools**, **28 skills**, **3 subagents**, and **7 deterministic safety/boot hooks**) — spanning persistent memory, real-life/money/privacy operations, multi-agent orchestration, cloud GPU/Colab mission control, OS bridges with zero-hijack guardrails, messaging, hardware control, and multi-machine Tailscale peer coordination — plus a **zero-dependency AI-native MCP / REST / OpenAPI / SSE Plugin Manager**.
+A collection of **12 consolidated, local-first, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**14 MCP servers**, **210+ MCP tools**, **31 skills**, **3 specialist subagents**, **6 interactive SEP-1865 MCP Apps**, and **7 deterministic safety/boot hooks**) — spanning persistent memory & deliberation, real-life/money/privacy operations, config-driven Homelab NOC + Peer Mesh + Tailscale administration, cloud GPU/Colab mission control, zero-hijack OS suites, messaging, and local hardware bridges — plus a **zero-dependency AI-native MCP / REST / OpenAPI / SSE Plugin Manager**.
 
-[Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Documentation](#documentation)
+[Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Changelog](CHANGELOG.md)
 
 Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. Licensed under the [MIT License](LICENSE).
 
@@ -25,14 +25,14 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 <!-- sovereign-studio:showcase:start -->
 ## Interactive MCP App Dashboards
 
-> Rendered live from each plugin's native Antigravity MCP App UI with sanitized synthetic demo data.
+> Rendered live from all **6** native Antigravity SEP-1865 MCP App UIs with sanitized synthetic demo data.
 
 <p align="center">
   <img src="docs/assets/showcase-mcp-apps-1.png" alt="Command Deck, Life OS, Cortex Memory & Colab Cloud Hub MCP Apps" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Peer Mesh, Grok Bot Bridge & Privacy Counsel MCP Apps" width="100%" />
+  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Homelab Stack & Grok Bot Bridge Interactive MCP Apps" width="100%" />
 </p>
 <!-- sovereign-studio:showcase:end -->
 
@@ -42,19 +42,19 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 
 - **AI-Native / Full MCP Plugin Manager (Zero Dependencies):**
   - **Universal Python 3.9+ Stdlib MCP Server (`mcp/antigravity_plugins_mcp.py`):** Zero pip packages required — runs as a **Stdio MCP** server (default) or **Streamable HTTP MCP** server (`--http --port 18437`, `http://127.0.0.1:18437/mcp`).
-  - **8 Intent-Shaped Read & Write Tools + 3 Live Resources + 3 Prompts:** Let Claude Code, Cursor, Antigravity, Codex, VS Code, Windsurf, or OpenAI Agents search all 11 consolidated plugins & 170+ tool schemas, inspect manifests/env vars/configs, run SHA-256 sync checks, audit syntax & zero-PII hygiene, install/uninstall plugins with `dry_run` previews, and scaffold non-secret configs.
+  - **8 Intent-Shaped Read & Write Tools + 3 Live Resources + 3 Prompts:** Let Claude Code, Cursor, Antigravity, Codex, VS Code, Windsurf, or OpenAI Agents search all 12 plugins & 210+ tool schemas, inspect manifests/env vars/configs, run SHA-256 sync checks, audit syntax & zero-PII hygiene, install/uninstall plugins with `dry_run` previews, and scaffold non-secret configs.
   - **Local REST API v1 + OpenAPI 3.1 + Live SSE Events:** `/api/v1/*`, `/openapi.json`, `/.well-known/agent.json`, and `/api/v1/events` real-time SSE stream, plus repo-root [llms.txt](llms.txt), [AGENTS.md](AGENTS.md), and portable [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md).
   - **Built-In Safety Guardrails:** Loopback-only default (`127.0.0.1`), browser `Origin:` CSRF blocking (`403`), `Cache-Control: no-store`, optional constant-time Bearer token (`AGY_PLUGINS_TOKEN`), master kill switch (`AGY_PLUGINS_MCP_ENABLED`), automatic secret redaction on read, raw-secret rejection in `plugins_configure` unless explicitly overridden, and an isolated `--self-test` that never mutates live `~/.gemini/config/`.
-- **16 Local-First Sovereign Plugins Across 3 OSes:**
-  - **12 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory (`cortex-memory`), Life OS Real-Life, Money & Privacy Command Center (`life-os`), Routines & `/council` (`agency-engine`), Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge (`grokbot-bridge`), Tailscale Peer Mesh (`peer-mesh`), Sonos UPnP (`sonos-bridge`), Android/Pixel control (`pixel-bridge`), Beeper (`beeper-bridge`), Fastmail JMAP (`fastmail-bridge`), Tailscale Admin (`tailscale-admin`), and Command Deck (`command-deck`).
-  - **4 Native OS & Security Plugins:** `macos-bridge` + `macos-control` (macOS) and `windows-bridge` + `windows-control` (Windows 11) with deterministic `PreToolUse` catastrophic circuit breakers and zero-hijack computer-use rules.
+- **12 Consolidated Sovereign Plugins Across 3 OSes:**
+  - **10 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory & agency (`cortex-memory`), Life OS Real-Life, Money & 7-Pillar Privacy Command Center (`life-os`), config-driven Homelab Stack NOC + Peer Mesh + Tailscale (`homelab-hub`), Command Deck Capability Atlas (`command-deck`), Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge (`grokbot-bridge`), Sonos local UPnP (`sonos-bridge`), Android/Pixel control & DeskPresence BLE (`pixel-bridge`), Beeper (`beeper-bridge`), and Fastmail JMAP (`fastmail-bridge`).
+  - **2 Native OS & Safety Suites:** `macos-bridge` (macOS) and `windows-bridge` (Windows 11), each uniting native desktop telemetry, window management, AudioGuard, zero-hijack computer-use runbooks, and deterministic `PreToolUse` catastrophic circuit breakers.
 - **1-Command Cross-Platform Installer (`install.py`):** Automatically resolves host `python3`/`node`/`npx` binaries and `$HOME` paths into `mcp_config.json` and `hooks.json` while keeping canonical portable placeholders in Git.
 
 ---
 
 ## AI Agent & MCP Plugin Manager
 
-Manage, search, validate, install, uninstall, and configure the entire 16-plugin suite directly from any MCP client, REST agent, or CI runner.
+Manage, search, validate, install, uninstall, and configure the entire 12-plugin suite directly from any MCP client, REST agent, or CI runner.
 
 ### 1-Step MCP Connection
 
@@ -97,7 +97,7 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 | Tool | Read-Only | Controls |
 | :--- | :---: | :--- |
-| `plugins_list` | Yes | List all 11 consolidated plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync state |
+| `plugins_list` | Yes | List all 12 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync state |
 | `plugins_search` | Yes | Ranked full-text search across manifests, READMEs, skills, rules, subagents, MCP configs, and tool definitions |
 | `plugins_inspect` | Yes | Full manifest, install state, MCP servers & tool names, skills, agents, rules, hooks, env vars, and redacted configs |
 | `plugins_status` | Yes | SHA-256 sync check comparing repo plugins against `~/.gemini/config/plugins` and `~/.gemini/config/config.json` |
@@ -111,10 +111,10 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 ### What Your AI Agent Can Do (Example Prompts)
 
-- **Discover capabilities across 11 consolidated plugins & 170+ tools (Read):** *"Which plugins handle Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
+- **Discover capabilities across 12 plugins & 210+ tools (Read):** *"Which plugins handle Proxmox/OpenWrt telemetry, Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
 - **Audit workstation drift & zero-PII hygiene (Read):** *"Compare my installed `~/.gemini/config/plugins/` against this repo using SHA-256 hashes and verify every Python/Node script passes syntax and zero-PII checks."* → calls `plugins_status` and `plugins_validate`.
-- **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `agency-engine`, `cortex-memory`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
-- **Scaffold & update non-secret configs safely (Write + Guardrail):** *"Scaffold `~/.config/peer-mesh/config.json` from its example template and set my peer port, without writing any raw tokens to disk."* → calls `plugins_configure(action="scaffold")` and `plugins_configure(action="set")` (raw secrets are rejected by default unless explicitly opted in, and all reads redact sensitive keys).
+- **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `homelab-hub`, `cortex-memory`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
+- **Scaffold & update non-secret configs safely (Write + Guardrail):** *"Scaffold `~/.config/homelab/config.json` from its example template and set my stack name, without writing any raw tokens to disk."* → calls `plugins_configure(plugin="homelab-hub", action="scaffold")` and `plugins_configure(plugin="homelab-hub", action="update")` (raw secrets are rejected by default unless explicitly opted in, and all reads redact sensitive keys).
 - **Cleanly remove an unused plugin (Write):** *"Uninstall `sonos-bridge` and disable it in `~/.gemini/config/config.json`."* → calls `plugins_uninstall(plugins=["sonos-bridge"])`.
 
 ### Local REST API v1, OpenAPI 3.1 & Real-Time SSE
@@ -127,13 +127,13 @@ When running with `--http` on `http://127.0.0.1:18437`:
 # Inspect installed vs repo sync status
 curl -s http://127.0.0.1:18437/api/v1/status
 
-# Search across all 11 consolidated plugins, skills, and 170+ MCP tools
+# Search across all 12 plugins, skills, and 210+ MCP tools
 curl -s "http://127.0.0.1:18437/api/v1/search?q=tailscale"
 
 # Dry-run install selected plugins
 curl -s -X POST http://127.0.0.1:18437/api/v1/install \
   -H "Content-Type: application/json" \
-  -d '{"plugins":["agency-engine","cortex-memory"],"dry_run":true}'
+  -d '{"plugins":["homelab-hub","cortex-memory"],"dry_run":true}'
 
 # Subscribe to real-time lifecycle events (SSE)
 curl -N http://127.0.0.1:18437/api/v1/events
@@ -145,37 +145,33 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 
 ## Plugin Catalog
 
-### Core Agency & Memory
+### Core Cognition, Agency & Discovery
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| <img src="plugins/agency-engine/assets/icon.png" width="28" height="28" align="absmiddle" alt="agency-engine" /> &nbsp;[`agency-engine`](plugins/agency-engine/) | Portable | Reusable Routines engine (`/routine`), `/council` multi-agent deliberation, `/evolve` self-improvement, `/bootstrap-stack`, Chief-of-Staff & Red-Team Verifier agents, and `PreToolUse` safety guard. |
-| <img src="plugins/cortex-memory/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex-memory" /> &nbsp;[`cortex-memory`](plugins/cortex-memory/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), temporal knowledge graph, Markdown report/audit index, transcript search, Standing Intents, and CRDT peer sync. |
-| <img src="plugins/command-deck/assets/icon.png" width="28" height="28" align="absmiddle" alt="command-deck" /> &nbsp;[`command-deck`](plugins/command-deck/) | Portable | Interactive Command Deck & Capability Atlas MCP App to search and launch every installed plugin, skill, MCP tool, subagent, and workflow. |
+| <img src="plugins/cortex-memory/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex-memory" /> &nbsp;[`cortex-memory`](plugins/cortex-memory/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), temporal knowledge graph, Markdown report/audit index, transcript search, Routines (`/routine`), `/council`, `/evolve`, Chief-of-Staff & Red-Team Verifier agents, `PreToolUse` safety guard, and CRDT peer sync. *(Includes former `agency-engine`.)* |
+| <img src="plugins/command-deck/assets/icon.png" width="28" height="28" align="absmiddle" alt="command-deck" /> &nbsp;[`command-deck`](plugins/command-deck/) | Portable | Interactive Command Deck & Capability Atlas MCP App with live usage analytics, natural-language auto-routing, and search across every installed plugin, skill, MCP tool, subagent, and workflow. |
 
-### Productivity, Life Ops, Privacy & Communications
+### Life Ops, Money, Privacy & Communications
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| <img src="plugins/life-os/assets/icon.png" width="28" height="28" align="absmiddle" alt="life-os" /> &nbsp;[`life-os`](plugins/life-os/) | Portable | Real-life, Money & Privacy Command Center: SQLite FTS5 archive across Gmail/Fastmail/Drive/SMS/Calendar, Plaid Money Manager, 7-pillar Privacy Command Center (155+ broker umbrellas, CCPA/DROP, 1Password & Passkeys, OSINT, debt defense), autonomous action runner, inbox cleaner, and CRDT peer sync. |
-| <img src="plugins/beeper-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="beeper-bridge" /> &nbsp;[`beeper-bridge`](plugins/beeper-bridge/) | Portable | Unified Beeper Desktop MCP bridge (Matrix, RCS/SMS, WhatsApp, Signal, Telegram, iMessage) with offline FTS5 search, silent draft staging, and optional Tailscale Peer Mesh proxying. |
+| <img src="plugins/life-os/assets/icon.png" width="28" height="28" align="absmiddle" alt="life-os" /> &nbsp;[`life-os`](plugins/life-os/) | Portable | Real-life, Money & Privacy Command Center: SQLite FTS5 archive across Gmail/Fastmail/Drive/SMS/Calendar, Plaid Money Manager, 7-pillar Sovereign Privacy Command Center (155+ broker umbrellas, CCPA/DROP, 1Password & Passkeys, OSINT, debt defense + `statutory-counsel` agent), autonomous action runner, inbox cleaner, and CRDT peer sync. *(Includes former `privacy-counsel`.)* |
+| <img src="plugins/beeper-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="beeper-bridge" /> &nbsp;[`beeper-bridge`](plugins/beeper-bridge/) | Portable | Unified Beeper Desktop MCP bridge (Matrix, RCS/SMS, WhatsApp, Signal, Telegram, iMessage) with offline FTS5 search, silent draft staging, `PreToolUse` safety guard, and optional Tailscale Peer Mesh proxying. |
 | <img src="plugins/fastmail-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="fastmail-bridge" /> &nbsp;[`fastmail-bridge`](plugins/fastmail-bridge/) | Portable | RFC 8620/8621 Fastmail JMAP MCP server for instant mailbox search, thread reading, triage, and safe draft creation. |
 
-### Cloud Compute, Bridges, Hardware & Mesh
+### Homelab NOC, Mesh, Cloud & Hardware Bridges
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
+| <img src="plugins/homelab-hub/assets/icon.png" width="28" height="28" align="absmiddle" alt="homelab-hub" /> &nbsp;[`homelab-hub`](plugins/homelab-hub/) | Portable | **46-tool, 8-tab config-driven Sovereign NOC MCP App** (`~/.config/homelab/config.json`): Proxmox VE auto-discovery, OpenWrt + AdGuard Home, GL.iNet Wi-Fi 7 AP, Sipeed NanoKVM-Pro OOB, RAM-only stdout `tcpdump` & 8-detector AI Threat Hunt, live Tailscale Peer Mesh Monitor (`:8443` + SSH + mobile edge), and full Tailscale Control Plane API v2 + local CLI. *(Consolidates former `peer-mesh` and `tailscale-admin`.)* |
 | <img src="plugins/colab-cloud-hub/assets/icon.png" width="28" height="28" align="absmiddle" alt="colab-cloud-hub" /> &nbsp;[`colab-cloud-hub`](plugins/colab-cloud-hub/) | Portable | Live Google Colab & Google Cloud (`gcloud`) Mission Control dashboard: active GPU/CPU runtime tracking, combined Colab Compute Units + GCP credit treasury, remote log tailing, and zero-waste session teardown. |
 | <img src="plugins/grokbot-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="grokbot-bridge" /> &nbsp;[`grokbot-bridge`](plugins/grokbot-bridge/) | Portable | Bidirectional Grok Bot <-> Antigravity bridge with authenticated local MCP HTTP daemon (`:18791`), optional Cloudflare Worker failover proxy, webhook triggers, `grokbot://` chat handoff, and interactive Bridge Monitor UI. |
-| <img src="plugins/peer-mesh/assets/icon.png" width="28" height="28" align="absmiddle" alt="peer-mesh" /> &nbsp;[`peer-mesh`](plugins/peer-mesh/) | Portable | Authenticated Tailscale HTTPS (`:8443`) + SSH peer bridge and interactive Mesh Monitor UI for coordinating Antigravity sessions across multiple workstations. |
-| <img src="plugins/pixel-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="pixel-bridge" /> &nbsp;[`pixel-bridge`](plugins/pixel-bridge/) | Portable | Android / Pixel remote control & DeskPresence BLE proximity over USB, Wi-Fi, and Tailscale via DeskBeacon HTTP (`:1822`), Wireless ADB self-heal, Termux, `scrcpy`, and `@mobilenext/mobile-mcp`. |
+| <img src="plugins/pixel-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="pixel-bridge" /> &nbsp;[`pixel-bridge`](plugins/pixel-bridge/) | Portable | Android / Pixel remote control & DeskPresence signed-HMAC BLE proximity over USB, Wi-Fi, and Tailscale via HTTP (`:1822`), Wireless ADB self-heal, `scrcpy`, and `@mobilenext/mobile-mcp`. |
 | <img src="plugins/sonos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="sonos-bridge" /> &nbsp;[`sonos-bridge`](plugins/sonos-bridge/) | Portable | Zero-cloud local Sonos control over UPnP/SOAP port `1400` (volume, EQ, Night Sound, Speech Enhancement, SPDIF optical routing, Favorites, grouping, and optional CLI enhancers). |
-| <img src="plugins/tailscale-admin/assets/icon.png" width="28" height="28" align="absmiddle" alt="tailscale-admin" /> &nbsp;[`tailscale-admin`](plugins/tailscale-admin/) | Portable | Tailscale Control Plane API v2 + local CLI management (devices, MagicDNS, ACLs, auth keys, exit nodes). |
 
-### Native OS Bridges & Safety Guardrails
+### Native OS Bridges & Safety Suites
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| <img src="plugins/macos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-bridge" /> &nbsp;[`macos-bridge`](plugins/macos-bridge/) | macOS | Native macOS telemetry, window snapping/moving, notifications, clipboard, Spotlight/file search, screenshots, and Bluetooth A2DP `AudioGuard`. |
-| <img src="plugins/macos-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-control" /> &nbsp;[`macos-control`](plugins/macos-control/) | macOS | Zero-hijack macOS computer-use doctrine, runbook (`/macos-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
-| <img src="plugins/windows-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-bridge" /> &nbsp;[`windows-bridge`](plugins/windows-bridge/) | Windows 11 | Native Win32 desktop telemetry, multi-monitor window snapping, Toast & non-activating HUD banners, UTF-8 clipboard, file search, screenshots, and CoreAudio `AudioGuard`. |
-| <img src="plugins/windows-control/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-control" /> &nbsp;[`windows-control`](plugins/windows-control/) | Windows 11 | Zero-hijack Windows 11 computer-use doctrine, runbook (`/windows-control`), and deterministic `PreToolUse` catastrophic circuit breaker. |
+| <img src="plugins/macos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="macos-bridge" /> &nbsp;[`macos-bridge`](plugins/macos-bridge/) | macOS | Native macOS telemetry, window snapping, notifications, clipboard, Spotlight search, screenshots, Bluetooth A2DP `AudioGuard`, zero-hijack computer-use runbook (`/macos-control`), and deterministic `PreToolUse` catastrophic circuit breaker. *(Consolidates former `macos-control`.)* |
+| <img src="plugins/windows-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="windows-bridge" /> &nbsp;[`windows-bridge`](plugins/windows-bridge/) | Windows 11 | Native Win32 desktop telemetry, multi-monitor window snapping, Toast & non-activating HUD banners, UTF-8 clipboard, file search, screenshots, CoreAudio `AudioGuard`, zero-hijack computer-use runbook (`/windows-control`), and deterministic `PreToolUse` catastrophic circuit breaker. *(Consolidates former `windows-control`.)* |
 
 ---
 
@@ -199,9 +195,11 @@ antigravity-plugins/
 │   └── README.md                        # MCP client setup, 8 tools, 3 resources, 3 prompts & guardrails
 ├── skills/
 │   └── antigravity-plugins/SKILL.md     # Portable cross-agent skill definition
-├── plugins/                             # 11 consolidated cross-platform Antigravity plugins (plugin.json, MCP servers, skills, hooks)
+├── plugins/                             # 12 consolidated Antigravity plugins (plugin.json, MCP servers, skills, hooks)
+│   └── homelab-hub/                     # Config-driven Homelab Stack NOC + Peer Mesh + Tailscale (v2.2.0)
 ├── .github/workflows/ci.yml             # Multi-OS CI (Ubuntu, macOS, Windows): syntax, tests, PII hygiene, MCP self-test
 ├── .githooks/pre-commit                 # Local secret/PII/DB pre-commit guard
+├── CHANGELOG.md                         # Release history & plugin consolidation changelog
 ├── llms.txt                             # Machine-readable AI discovery index
 ├── AGENTS.md                            # Developer / coding-agent workspace context
 ├── SECURITY.md                          # Security policy & guarantees
@@ -232,13 +230,13 @@ python3 install.py install --dry-run
 # Install all plugins supported on your current OS (auto-detects macOS, Windows, or Linux)
 python3 install.py install
 
-# Or install a specific subset
-python3 install.py install --plugins agency-engine,cortex-memory,life-os
+# Or install a specific subset (e.g. Homelab Stack + Cortex Memory + Life OS)
+python3 install.py install --plugins homelab-hub,cortex-memory,life-os
 ```
 
 On Windows PowerShell:
 ```powershell
-python install.py install --plugins agency-engine,cortex-memory,windows-bridge,windows-control
+python install.py install --plugins homelab-hub,cortex-memory,life-os,windows-bridge
 ```
 
 `install.py` automatically resolves your host's `python3` / `node` / `npx` binaries and `$HOME` paths in `mcp_config.json` and `hooks.json`, copies each plugin into `~/.gemini/config/plugins/<name>`, and enables it in `~/.gemini/config/config.json` (pass `--no-enable` to skip editing `config.json`).
@@ -261,9 +259,9 @@ python3 mcp/antigravity_plugins_mcp.py --http --port 18437
 
 Every plugin works **local-first** with zero hardcoded accounts, IPs, device serials, or secrets:
 
-1. **Environment variables (recommended default):** Standard env vars (e.g. `FASTMAIL_API_TOKEN`, `BEEPER_ACCESS_TOKEN`, `TAILSCALE_OAUTH_CLIENT_ID`, `GEMINI_API_KEY`, `SONOS_IP`, `PIXEL_ADB_SERIAL`) take highest priority.
-2. **Per-plugin config files:** Hardware, mesh, and triage plugins read `~/.config/<plugin>/config.json` (or `config.env` / `rules.json`). Scaffold them safely via `plugins_configure(action="scaffold")` or copy each plugin's `*.example.*` template.
-3. **Optional 1Password CLI (`op`) integration:** Plugins that support secret rotation or zero-disk credentials also accept an optional 1Password service account (`OP_SERVICE_ACCOUNT_TOKEN` or `~/.config/op/bot-service-token`) with a configurable vault name (`OP_VAULT`, default `Bot`).
+1. **Environment variables (recommended default):** Standard env vars (e.g. `AGH_USER`/`AGH_PASS`, `NANO_USER`/`NANO_PASS`, `FASTMAIL_API_TOKEN`, `BEEPER_ACCESS_TOKEN`, `TAILSCALE_OAUTH_CLIENT_ID`, `GEMINI_API_KEY`, `SONOS_IP`, `PIXEL_ADB_SERIAL`) take highest priority.
+2. **Per-plugin config files:** Hardware, homelab, mesh, and triage plugins read owner-only `~/.config/<plugin>/config.json` (e.g. `~/.config/homelab/config.json`, `~/.config/antigravity-mesh/peers.json`, `~/.config/life-os/rules.json`). Scaffold them safely via `plugins_configure(action="scaffold")` or copy each plugin's `*.example.*` template.
+3. **Optional 1Password CLI (`op`) integration:** Plugins that support secret rotation or zero-disk credentials also accept an optional headless 1Password service account (`OP_SERVICE_ACCOUNT_TOKEN` or `~/.config/op/bot-service-token`) with a configurable vault name (`OP_VAULT`, default `Bot`) — only invoked when an explicit item ID is configured.
 
 ---
 
@@ -274,8 +272,8 @@ Every plugin works **local-first** with zero hardcoded accounts, IPs, device ser
   git config core.hooksPath .githooks
   ```
 - **Hardened MCP / REST / SSE Guardrails:** `mcp/antigravity_plugins_mcp.py` binds strictly to `127.0.0.1` by default, blocks browser `Origin:` headers (`403`) against CSRF/DNS-rebinding, enforces `Cache-Control: no-store`, supports constant-time Bearer token auth (`AGY_PLUGINS_TOKEN`) and a master kill switch (`AGY_PLUGINS_MCP_ENABLED`), blocks raw secrets in `plugins_configure` by default, and redacts sensitive fields on read.
-- **Deterministic `PreToolUse` Circuit Breakers:** `agency-engine`, `beeper-bridge`, `macos-control`, and `windows-control` enforce deterministic `PreToolUse` hooks blocking catastrophic filesystem/disk commands and unsafe mutations.
-- **Multi-OS CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) validates Python, Node.js, JSON, Shell, and PowerShell syntax, runs unit tests and `mcp/antigravity_plugins_mcp.py --self-test`, checks PII/secret hygiene, and smoke-tests `install.py` across `ubuntu-latest`, `macos-latest`, and `windows-latest`.
+- **Deterministic `PreToolUse` Circuit Breakers:** `cortex-memory`, `beeper-bridge`, `macos-bridge`, and `windows-bridge` enforce deterministic `PreToolUse` hooks blocking catastrophic filesystem/disk commands and unsafe mutations.
+- **Multi-OS CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) validates Python, Node.js, JSON, Shell, and PowerShell syntax, runs all `plugins/*/tests` unit test suites and `mcp/antigravity_plugins_mcp.py --self-test`, checks PII/secret hygiene, and smoke-tests `install.py` across `ubuntu-latest`, `macos-latest`, and `windows-latest`.
 
 ---
 
@@ -287,11 +285,12 @@ This project — including its native platform implementations, embedded & stdio
 
 ## Documentation
 
+- [plugins/homelab-hub/README.md](plugins/homelab-hub/README.md) — Config-driven Homelab Stack NOC, Peer Mesh & Tailscale plugin guide & [docs/CONFIGURATION.md](plugins/homelab-hub/docs/CONFIGURATION.md).
 - [mcp/README.md](mcp/README.md) — MCP stdio & Streamable HTTP setup, 8 tools, 3 resources, 3 prompts, REST/SSE API, and guardrails.
+- [CHANGELOG.md](CHANGELOG.md) — Release history and notable changes.
 - [llms.txt](llms.txt) — Concise machine-readable discovery index for LLMs and autonomous coding agents.
 - [AGENTS.md](AGENTS.md) — Coding-agent orientation and workspace invariants.
 - [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md) — Drop-in portable AI agent skill.
-- [CHANGELOG.md](CHANGELOG.md) — Release history and notable changes.
 - [SECURITY.md](SECURITY.md) — Security architecture and private vulnerability reporting.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Plugin conventions and PR checklist.
 - [LICENSE](LICENSE) — MIT License.

@@ -1,13 +1,13 @@
 # Antigravity Plugins — Workspace Context
 
-Read `README.md`, `mcp/README.md`, and `CONTRIBUTING.md` for architecture, plugin standards, and setup details.
+Read `README.md`, `CHANGELOG.md`, `mcp/README.md`, and `CONTRIBUTING.md` for architecture, plugin standards, and setup details.
 
 ## Quick Orientation
 - **Public Repo (MIT):** `https://github.com/mischa-thisness/antigravity-plugins`
-- **Plugin Catalog (`plugins/`, 16 plugins total):**
-  - **Portable (12 — macOS / Windows 11 / Linux):** `agency-engine`, `beeper-bridge`, `colab-cloud-hub`, `command-deck`, `cortex-memory`, `fastmail-bridge`, `grokbot-bridge`, `life-os`, `peer-mesh`, `pixel-bridge`, `sonos-bridge`, `tailscale-admin`.
-  - **macOS Native (2):** `macos-bridge`, `macos-control`.
-  - **Windows 11 Native (2):** `windows-bridge`, `windows-control`.
+- **Plugin Catalog (`plugins/`, 12 consolidated plugins total):**
+  - **Portable (10 — macOS / Windows 11 / Linux):** `beeper-bridge`, `colab-cloud-hub`, `command-deck`, `cortex-memory`, `fastmail-bridge`, `grokbot-bridge`, `homelab-hub`, `life-os`, `pixel-bridge`, `sonos-bridge`.
+  - **macOS Native (1):** `macos-bridge` *(includes macOS computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
+  - **Windows 11 Native (1):** `windows-bridge` *(includes Windows 11 computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
 - **Cross-Platform Installer (`install.py`):** Lists, installs, checks SHA-256 sync status, and uninstalls plugins into `~/.gemini/config/plugins`, rewriting `mcp_config.json` and `hooks.json` with host-resolved `python3`/`node`/`npx` and `$HOME` paths while preserving canonical placeholders in Git.
 - **AI-Native Plugin Manager (`mcp/antigravity_plugins_mcp.py`, `mcp/README.md`, `skills/antigravity-plugins/SKILL.md`, `llms.txt`):**
   - Zero-dependency Python 3.9+ stdlib MCP server supporting stdio (default) and Streamable HTTP (`--http --port 18437`) + REST API v1 (`/api/v1/*`) + OpenAPI 3.1 (`/openapi.json`) + Agent Discovery (`/.well-known/agent.json`) + Live SSE (`/api/v1/events`).
@@ -20,4 +20,5 @@ Read `README.md`, `mcp/README.md`, and `CONTRIBUTING.md` for architecture, plugi
   - `python3 install.py list`
   - `python3 mcp/antigravity_plugins_mcp.py --self-test` *(isolated temp home; never mutates live `~/.gemini/config/`)*
   - `python3 -m unittest discover -s plugins/grokbot-bridge/tests -p "test_*.py" -v`
+  - `python3 -m unittest discover -s plugins/homelab-hub/tests -p "test_*.py" -v`
   - Multi-OS GitHub Actions workflow: `.github/workflows/ci.yml` (`ubuntu-latest`, `macos-latest`, `windows-latest`) and local `.githooks/pre-commit`.

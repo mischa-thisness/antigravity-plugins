@@ -1,6 +1,6 @@
-# Antigravity Plugins (16 Cross-Platform Plugins + AI-Native MCP Manager)
+# Antigravity Plugins (12 Consolidated Local-First Plugins + AI-Native MCP Manager)
 
-> 16 local-first, cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 2 macOS-native, 2 Windows 11-native) totaling 15 MCP servers, 175+ MCP tools, 27 skills, 3 subagents, and 6 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
+> 12 local-first, cross-platform Google Antigravity plugins (10 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 14 MCP servers (13 plugin servers + Manager :18437), 210+ MCP tools, 31 skills, 3 specialist subagents, 6 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
 
 ## Quick AI Agent Connection
 
@@ -12,7 +12,7 @@
 - **Isolated Self-Test:** `python3 mcp/antigravity_plugins_mcp.py --self-test`
 
 ## Plugin Manager MCP Tools (8)
-- `plugins_list` (read-only): List all 16 plugins with OS compatibility, tool/skill/agent/hook counts, and live install/sync state
+- `plugins_list` (read-only): List all 12 plugins with OS compatibility, tool/skill/agent/hook counts, and live install/sync state
 - `plugins_search` (read-only): Ranked full-text search across manifests, READMEs, skills, rules, subagents, MCP configs, and tool schemas
 - `plugins_inspect` (read-only): Full plugin manifest, MCP servers & tool names, skills, agents, rules, hooks, env vars, and redacted config previews
 - `plugins_status` (read-only): SHA-256 sync status vs `~/.gemini/config/plugins` and enabled state in `~/.gemini/config/config.json`
@@ -25,14 +25,15 @@
 - Resources: `agy-plugins://catalog`, `agy-plugins://status`, `agy-plugins://health`
 - Prompts: `recommend-plugins`, `install-workstation-suite`, `audit-plugin-hygiene`
 
-## 16-Plugin Suite Summary
-- **Core Agency & Memory (3):** `agency-engine`, `cortex-memory`, `command-deck`
-- **Productivity, Life Ops, Money, Privacy & Comms (3):** `life-os` (includes Money Manager & Privacy Command Center), `beeper-bridge`, `fastmail-bridge`
-- **Cloud, Bridges, Hardware & Mesh (6):** `colab-cloud-hub`, `grokbot-bridge`, `peer-mesh`, `pixel-bridge`, `sonos-bridge`, `tailscale-admin`
-- **Native OS Bridges & Safety (4):** `macos-bridge`, `macos-control` (macOS); `windows-bridge`, `windows-control` (Windows 11)
+## 12-Plugin Suite Summary
+- **Core Cognition, Agency & Discovery (2):** `cortex-memory` (FTS5 + KG + `/council` + `/routine` + `/evolve` + Chief-of-Staff & Red-Team Verifier), `command-deck` (Capability Atlas & usage analytics)
+- **Life Ops, Money, Privacy & Comms (3):** `life-os` (Real-Life + Plaid Money Manager + 7-pillar Privacy Command Center + `statutory-counsel`), `beeper-bridge`, `fastmail-bridge`
+- **Homelab, Mesh, Cloud & Hardware (5):** `homelab-hub` (Config-driven Proxmox/OpenWrt/AdGuard/AP/NanoKVM NOC + RAM-only `tcpdump` + Peer Mesh `:8443` + Tailscale Control Plane API v2), `colab-cloud-hub`, `grokbot-bridge`, `pixel-bridge` (ADB/scrcpy + DeskPresence BLE), `sonos-bridge`
+- **Native OS Bridges & Safety Suites (2):** `macos-bridge` (macOS telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker), `windows-bridge` (Windows 11 Win32 telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker)
 
 ## Key Documentation
-- [README.md](README.md): Overview, MCP quickstart, full 16-plugin catalog, CLI installer, and security model
+- [README.md](README.md): Overview, MCP quickstart, full 12-plugin catalog, CLI installer, and security model
+- [CHANGELOG.md](CHANGELOG.md): Release history and consolidation changelog
 - [mcp/README.md](mcp/README.md): MCP client configs, 8 tools, 3 resources, 3 prompts, REST/SSE API, and guardrails
 - [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md): Portable cross-agent skill instructions
 - [AGENTS.md](AGENTS.md): Workspace architecture, conventions, and verification commands

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v2.2.0] — 2026-12-04
+
+### Added
+- **Public Config-Driven Homelab Stack Plugin (`plugins/homelab-hub/` v2.2.0):**
+  - 46-tool, 8-tab SEP-1865 MCP App uniting Proxmox VE hypervisor auto-discovery, OpenWrt + AdGuard Home, GL.iNet Wi-Fi 7 AP, Sipeed NanoKVM-Pro OOB, RAM-only stdout `tcpdump` dissection & 8-detector AI Threat Hunting, Antigravity Peer Mesh Live Monitor (`:8443` + SSH + mobile edge), and Tailscale Control Plane API v2 + local CLI.
+  - Pure Python 3.10+ stdlib configuration engine (`scripts/homelab_config.py`), `config.example.json`, `peers.example.json`, `homelab_config` MCP tool (`get|validate|scaffold`), 3-tier bring-your-own-secrets credential loader, partial-stack posture scoring, 6 skills, offline unit tests (`tests/test_homelab_hub.py`), full [README](plugins/homelab-hub/README.md), [CHANGELOG](plugins/homelab-hub/CHANGELOG.md), and [Configuration Guide](plugins/homelab-hub/docs/CONFIGURATION.md).
+- **Dynamic Multi-Plugin Unit Test Discovery in CI:** `.github/workflows/ci.yml` now automatically runs all `plugins/*/tests/test_*.py` suites (`grokbot-bridge` + `homelab-hub`) across Ubuntu, macOS, and Windows.
+- **Refreshed 12-Plugin Sovereign Studio Visual Suite:** Updated hero banner, GitHub social preview, 12-plugin engineering architecture schematic, and 2-panel Homelab Stack + Grok Bot Bridge interactive MCP App showcase (`docs/assets/showcase-mcp-apps-2.png`).
+
+### Changed
+- **12-Plugin Suite Alignment (`install.py`, `mcp/antigravity_plugins_mcp.py` v1.1.0, `README.md`, `llms.txt`, `AGENTS.md`, `mcp/README.md`, `SKILL.md`):** Added `homelab-hub` to `PORTABLE_PLUGINS`, mapped `homelab-hub` in `PLUGIN_CONFIG_MAP` (`config.example.json` → `~/.config/homelab/config.json`), and aligned all catalog tables, badges, and machine-readable manifests to the 12 consolidated plugins (14 MCP servers, 210+ tools, 31 skills, 3 specialist subagents, 6 interactive MCP Apps, and 7 deterministic hooks).
+
 ## [v2.1.0] — 2026-12-04
 
 ### Changed
