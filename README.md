@@ -291,6 +291,7 @@ This project — including its native platform implementations, embedded & stdio
 - [llms.txt](llms.txt) — Concise machine-readable discovery index for LLMs and autonomous coding agents.
 - [AGENTS.md](AGENTS.md) — Coding-agent orientation and workspace invariants.
 - [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md) — Drop-in portable AI agent skill.
+- [CHANGELOG.md](CHANGELOG.md) — Release history and notable changes.
 - [SECURITY.md](SECURITY.md) — Security architecture and private vulnerability reporting.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Plugin conventions and PR checklist.
 - [LICENSE](LICENSE) — MIT License.
