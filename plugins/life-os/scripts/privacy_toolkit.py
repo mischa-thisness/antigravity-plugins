@@ -526,7 +526,9 @@ def cmd_audit_1password(args: argparse.Namespace) -> int:
 
 
 def cmd_check_deadlines(args: argparse.Namespace) -> int:
-    db_path = Path(args.data_dir) / "privacy_cases.db"
+    db_path = Path(args.data_dir) / "life_os.db"
+    if not db_path.exists():
+        db_path = Path(args.data_dir) / "privacy_cases.db"
     if not db_path.exists():
         print(json.dumps({"error": f"Database not found at {db_path}"}))
         return 1

@@ -402,62 +402,73 @@ def _read_sibling_ledgers(data_dir: Path) -> Dict[str, Any]:
         },
         "cortex": {"available": False, "standing_intents": []},
     }
-    priv_db = data_dir / "privacy_cases.db"
+    priv_db = data_dir / "life_os.db"
+    if not priv_db.exists():
+        priv_db = data_dir / "privacy_cases.db"
     if priv_db.exists():
         try:
             pc = sqlite3.connect(f"file:{priv_db}?mode=ro", uri=True, timeout=5.0)
             pc.row_factory = sqlite3.Row
-            out["privacy"]["available"] = True
-            out["privacy"]["open_ccpa"] = pc.execute(
-                "SELECT COUNT(*) FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed')"
-            ).fetchone()[0]
-            out["privacy"]["urgent_ccpa"] = [
-                dict(r)
-                for r in pc.execute(
-                    "SELECT broker, status, sent_date, deadline_45d, ticket_ref, optout_url, next_action FROM ccpa_cases "
-                    "WHERE status NOT IN ('completed','verified_removed') "
-                    "ORDER BY CASE status WHEN 'action_required' THEN 1 WHEN 'needs_reply' THEN 2 "
-                    "WHEN 'escalated' THEN 3 WHEN 'blocked_captcha' THEN 4 WHEN 'portal_required' THEN 5 ELSE 6 END, "
-                    "deadline_45d ASC LIMIT 25"
-                ).fetchall()
-            ]
-            out["privacy"]["debt_cases"] = [
-                dict(r)
-                for r in pc.execute(
-                    "SELECT collector_name, original_creditor, claimed_balance, status, is_time_barred, "
-                    "cra_dispute_deadline_30d, fdcpa_sol_1yr_cutoff, next_action FROM debt_collector_cases ORDER BY is_time_barred ASC, id ASC"
-                ).fetchall()
-            ]
-            try:
-                psum = pm.build_summary(pc, local_today().strftime("%Y-%m-%d"))
-                p2 = psum.get("pillar_2_email_spam_hygiene") or {}
-                p3 = psum.get("pillar_3_selective_account_removal") or {}
-                p4 = psum.get("pillar_4_broker_umbrella_coverage") or {}
-                p5 = psum.get("pillar_5_data_sharing_and_osint") or {}
-                p7 = psum.get("pillar_7_password_and_1p_hygiene") or {}
-                del_by = p3.get("by_deletion_status") or {}
-                dec_by = p3.get("by_user_decision") or {}
-                out["privacy"].update(
-                    {
-                        "rotate_p0": int(p7.get("rotate_p0") or 0),
-                        "rotate_p1": int(p7.get("rotate_p1") or 0),
-                        "needs_rotation_total": int(p7.get("needs_rotation_total") or 0),
-                        "total_in_1password": int(p7.get("total_in_1password") or 0),
-                        "has_passkey": int(p7.get("has_passkey") or 0),
-                        "passkey_available": int(p7.get("passkey_available") or 0),
-                        "brokers_cleared": int(p4.get("suppressed_or_removed") or 0),
-                        "total_brokers": int(p4.get("total_brokers") or 0),
-                        "accounts_deleted": int(del_by.get("deleted") or 0) + int(del_by.get("archived_in_1p") or 0),
-                        "accounts_unreviewed": int(dec_by.get("unreviewed") or 0),
-                        "active_leaks": int(p5.get("active_sharing_edges") or 0),
-                        "osint_reappeared": int(p5.get("osint_reappeared_alerts") or 0),
-                        "spam_violations": int(p2.get("can_spam_violation_senders") or 0),
-                        "last_op_sync": str(p7.get("last_op_sync") or ""),
-                    }
-                )
-            except Exception:
-                pass
-            pc.close()
+            has_ccpa = pc.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ccpa_cases'").fetchone()
+            if not has_ccpa and (data_dir / "privacy_cases.db").exists():
+                pc.close()
+                pc = sqlite3.connect(f"file:{data_dir / 'privacy_cases.db'}?mode=ro", uri=True, timeout=5.0)
+                pc.row_factory = sqlite3.Row
+                has_ccpa = pc.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ccpa_cases'").fetchone()
+            if not has_ccpa:
+                pc.close()
+            else:
+                out["privacy"]["available"] = True
+                out["privacy"]["open_ccpa"] = pc.execute(
+                    "SELECT COUNT(*) FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed')"
+                ).fetchone()[0]
+                out["privacy"]["urgent_ccpa"] = [
+                    dict(r)
+                    for r in pc.execute(
+                        "SELECT broker, status, sent_date, deadline_45d, ticket_ref, optout_url, next_action FROM ccpa_cases "
+                        "WHERE status NOT IN ('completed','verified_removed') "
+                        "ORDER BY CASE status WHEN 'action_required' THEN 1 WHEN 'needs_reply' THEN 2 "
+                        "WHEN 'escalated' THEN 3 WHEN 'blocked_captcha' THEN 4 WHEN 'portal_required' THEN 5 ELSE 6 END, "
+                        "deadline_45d ASC LIMIT 25"
+                    ).fetchall()
+                ]
+                out["privacy"]["debt_cases"] = [
+                    dict(r)
+                    for r in pc.execute(
+                        "SELECT collector_name, original_creditor, claimed_balance, status, is_time_barred, "
+                        "cra_dispute_deadline_30d, fdcpa_sol_1yr_cutoff, next_action FROM debt_collector_cases ORDER BY is_time_barred ASC, id ASC"
+                    ).fetchall()
+                ]
+                try:
+                    psum = pm.build_summary(pc, local_today().strftime("%Y-%m-%d"))
+                    p2 = psum.get("pillar_2_email_spam_hygiene") or {}
+                    p3 = psum.get("pillar_3_selective_account_removal") or {}
+                    p4 = psum.get("pillar_4_broker_umbrella_coverage") or {}
+                    p5 = psum.get("pillar_5_data_sharing_and_osint") or {}
+                    p7 = psum.get("pillar_7_password_and_1p_hygiene") or {}
+                    del_by = p3.get("by_deletion_status") or {}
+                    dec_by = p3.get("by_user_decision") or {}
+                    out["privacy"].update(
+                        {
+                            "rotate_p0": int(p7.get("rotate_p0") or 0),
+                            "rotate_p1": int(p7.get("rotate_p1") or 0),
+                            "needs_rotation_total": int(p7.get("needs_rotation_total") or 0),
+                            "total_in_1password": int(p7.get("total_in_1password") or 0),
+                            "has_passkey": int(p7.get("has_passkey") or 0),
+                            "passkey_available": int(p7.get("passkey_available") or 0),
+                            "brokers_cleared": int(p4.get("suppressed_or_removed") or 0),
+                            "total_brokers": int(p4.get("total_brokers") or 0),
+                            "accounts_deleted": int(del_by.get("deleted") or 0) + int(del_by.get("archived_in_1p") or 0),
+                            "accounts_unreviewed": int(dec_by.get("unreviewed") or 0),
+                            "active_leaks": int(p5.get("active_sharing_edges") or 0),
+                            "osint_reappeared": int(p5.get("osint_reappeared_alerts") or 0),
+                            "spam_violations": int(p2.get("can_spam_violation_senders") or 0),
+                            "last_op_sync": str(p7.get("last_op_sync") or ""),
+                        }
+                    )
+                except Exception:
+                    pass
+                pc.close()
         except Exception as exc:
             out["privacy"]["error"] = str(exc)
 

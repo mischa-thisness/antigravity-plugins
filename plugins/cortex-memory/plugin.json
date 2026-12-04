@@ -1,7 +1,7 @@
 {
   "name": "cortex-memory",
-  "displayName": "Cortex Memory & Intents",
-  "version": "2.0.0",
+  "displayName": "Cortex 2.0 Memory, Routines & Agency",
+  "version": "2.1.0",
   "description": "Cortex 2.0 sovereign memory engine: workspace-aware SessionStart + PreInvocation Active Recall, bi-temporal hybrid RRF + HippoRAG PPR Knowledge Graph, unlimited Cortex Hub 2.0 Studio UI with 60fps Canvas Graph & Markdown Reader, FTS5 transcripts, Dots, Nightly Dreaming consolidation, and Obsidian Git Markdown Vault.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

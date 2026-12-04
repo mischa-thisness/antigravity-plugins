@@ -27,7 +27,6 @@ DEFAULT_LOCAL_PLUGINS = Path.home() / ".gemini" / "config" / "plugins"
 DEFAULT_GEMINI_CONFIG = Path.home() / ".gemini" / "config" / "config.json"
 
 PORTABLE_PLUGINS = [
-    "agency-engine",
     "beeper-bridge",
     "colab-cloud-hub",
     "command-deck",
@@ -35,20 +34,16 @@ PORTABLE_PLUGINS = [
     "fastmail-bridge",
     "grokbot-bridge",
     "life-os",
-    "peer-mesh",
     "pixel-bridge",
     "sonos-bridge",
-    "tailscale-admin",
 ]
 
 MACOS_ONLY_PLUGINS = [
     "macos-bridge",
-    "macos-control",
 ]
 
 WINDOWS_ONLY_PLUGINS = [
     "windows-bridge",
-    "windows-control",
 ]
 
 ALL_PLUGINS = sorted(PORTABLE_PLUGINS + MACOS_ONLY_PLUGINS + WINDOWS_ONLY_PLUGINS)

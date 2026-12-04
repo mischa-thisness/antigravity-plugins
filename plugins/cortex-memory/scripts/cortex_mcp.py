@@ -24,6 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import cortex_artifacts
 import cortex_dream
 import cortex_engine
+import agency_mcp
 
 APP_URI = "ui://cortex/hub.html"
 UI_HTML_PATH = Path(os.environ.get("CORTEX_HUB_UI_HTML", str(SCRIPT_DIR / "cortex_hub_ui.html")))
@@ -481,7 +482,9 @@ TOOLS = [
         },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
-]
+] + agency_mcp.TOOLS
+
+AGENCY_TOOL_NAMES = {t["name"] for t in agency_mcp.TOOLS}
 
 
 def _json_result(payload: Any, structured: bool = False) -> Dict[str, Any]:
@@ -1146,6 +1149,12 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
         ] if q else []
         rec["intents"] = intents
         return _json_result(rec, structured=True)
+
+    if name in AGENCY_TOOL_NAMES:
+        res = agency_mcp.handle_tool(name, args, conn)
+        if name == "routine_save":
+            trigger_background_sync(cortex_dir)
+        return res
 
     raise ValueError(f"Unknown tool: {name}")
 

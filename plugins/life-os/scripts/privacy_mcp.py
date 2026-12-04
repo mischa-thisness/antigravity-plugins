@@ -117,9 +117,67 @@ def _seed_broker_registry(conn: sqlite3.Connection) -> int:
     return inserted
 
 
+_PRIVACY_TABLES = (
+    "ccpa_cases",
+    "case_events",
+    "spam_senders",
+    "account_inventory",
+    "broker_registry",
+    "data_sharing_edges",
+    "osint_snapshots",
+    "debt_collector_cases",
+)
+
+
+def _migrate_legacy_privacy_db(conn: sqlite3.Connection, data_dir: Path) -> int:
+    """One-time lossless migration from legacy privacy_cases.db into unified life_os.db."""
+    legacy_db = data_dir / "privacy_cases.db"
+    if not legacy_db.exists():
+        return 0
+    migrated = 0
+    try:
+        src = sqlite3.connect(f"file:{legacy_db}?mode=ro", uri=True, timeout=10.0)
+        src.row_factory = sqlite3.Row
+        try:
+            src_tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            for tbl in _PRIVACY_TABLES:
+                if tbl not in src_tables:
+                    continue
+                dst_cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall() if r["name"] != "id"]
+                src_cols = {r["name"] for r in src.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                common = [c for c in dst_cols if c in src_cols]
+                if not common:
+                    continue
+                col_list = ", ".join(common)
+                ph = ", ".join("?" for _ in common)
+                rows = src.execute(f"SELECT {col_list} FROM {tbl}").fetchall()
+                for row in rows:
+                    cur = conn.execute(f"INSERT OR IGNORE INTO {tbl}({col_list}) VALUES({ph})", tuple(row[c] for c in common))
+                    if cur.rowcount > 0:
+                        migrated += 1
+            conn.commit()
+        finally:
+            src.close()
+        # Rename legacy DB (and any stale WAL/SHM) out of active path once safely unified
+        done_path = data_dir / "privacy_cases.db.migrated"
+        try:
+            if done_path.exists():
+                done_path.unlink()
+            legacy_db.rename(done_path)
+            for suf in ("-wal", "-shm"):
+                aux = data_dir / f"privacy_cases.db{suf}"
+                if aux.exists():
+                    aux.unlink()
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return migrated
+
+
 def init_db(data_dir: Path) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(data_dir / "privacy_cases.db"), timeout=15.0)
+    conn = sqlite3.connect(str(data_dir / "life_os.db"), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 15000")
@@ -321,6 +379,8 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_account_op_item_id ON account_inventory(op_item_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_account_hygiene ON account_inventory(in_1password, rotation_status, auth_method)")
+
+    _migrate_legacy_privacy_db(conn, data_dir)
 
     legacy_rows = conn.execute(
         "SELECT id, sent_date FROM ccpa_cases WHERE ack_deadline_10bd = '' AND sent_date != ''"

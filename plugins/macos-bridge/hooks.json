@@ -1,5 +1,5 @@
 {
-  "sovereign-safety-guard": {
+  "macos-catastrophic-circuit-breaker": {
     "enabled": true,
     "PreToolUse": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ./scripts/safety_guard.py",
+            "command": "python3 ./scripts/circuit_breaker.py",
             "timeout": 5
           }
         ]

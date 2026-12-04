@@ -1,7 +1,7 @@
 {
   "name": "windows-bridge",
-  "displayName": "Windows Native Bridge & Messaging Gateway",
-  "version": "2.0.0",
+  "displayName": "Windows Native Bridge & Maximal Control",
+  "version": "2.1.0",
   "description": "Sovereign native Windows 11 OS MCP bridge on win-host (full parity with macos-bridge): desktop/battery/RAM/disk telemetry, Win32 multi-monitor window management, native Toast & floating Agent HUD banners, UTF-8 clipboard, instant Everything/fd/rg search, PrintWindow & monitor screenshots, Bluetooth A2DP AudioGuard, automation script discovery, Heartbeat playbooks, and Telegram-to-Antigravity gateway.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

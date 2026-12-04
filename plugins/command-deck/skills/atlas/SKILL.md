@@ -22,3 +22,6 @@ Eliminate command memorization, track real usage frequency, and rescue skills ev
 4. **Goal-to-Tool Recommendation (`atlas_find` + `atlas_inspect`)**:
    - When the user asks *"How do I do X?"* or *"What tools do we have for Y?"*, call `atlas_find(query="...")` to search across all 200+ skills, built-in slash commands, 650+ MCP tools, and custom subagents.
    - If a matching skill's full `SKILL.md` wasn't in your context budget, call `atlas_inspect(kind="skill", target="<skill-name>")` (or `read_file` on its returned `path`) and follow it seamlessly.
+5. **Hex Dictation & Prompt Audit (`atlas_dictation_audit` & `open_command_deck(tab="analytics", subtab="dictation")`)**:
+   - Inspect live Hex health, cross-machine parity (`win-host` ↔ `mac-host`), newly discovered domain vocabulary (`--sounds-like`) and replacement candidates, spoken skill-activation coverage, and prompt-cogency coaching.
+   - Supports 1-click mutators (`action="add_vocab"`, `action="add_replacement"`, `action="sync_parity"`) that apply locally and mirror 1:1 across reachable Peer Mesh machines via Hex's live CLI.

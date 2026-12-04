@@ -106,11 +106,13 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "patterns": [
             r"\b(?:open|show|launch)\s+(?:the\s+)?command\s+deck\b",
             r"\bcommand\s+deck\s+analytics\b",
+            r"\b(?:hex\s+)?dictation\s+(?:audit|parity)\b",
+            r"\baudit\s+(?:my|all\s+of\s+my)\s+prompts\b",
             r"\bwhat\s+(?:skills|commands|plugins|tools)\s+do\s+(?:i|we)\s+have\b",
             r"\bhow\s+(?:often|many\s+times)\s+(?:do\s+i|have\s+i)\s+use\b",
         ],
-        "examples": ["open the command deck", "what skills do I have"],
-        "notes": "Opens Command Deck or searches across all installed capabilities including evicted skills.",
+        "examples": ["open the command deck", "run a dictation audit", "what skills do I have"],
+        "notes": "Opens Command Deck (including Dictation & Prompt Audit) or searches across all installed capabilities.",
     },
     {
         "id": "sync-repos",

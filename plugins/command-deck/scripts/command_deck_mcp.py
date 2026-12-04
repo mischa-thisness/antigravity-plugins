@@ -21,6 +21,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import command_deck_analytics as analytics_mod  # noqa: E402
 import command_deck_icons as icons_mod  # noqa: E402
+import dictation_audit as dictation_mod  # noqa: E402
 
 APP_URI = "ui://command-deck/atlas.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -86,6 +87,9 @@ SYNONYMS = {
     "math": ["physproof-lean", "lean", "lean4", "proof", "theorem", "physics"],
     "shortcut": ["keysight", "hotkey", "keybinding", "productivity"],
     "analytics": ["usage", "frequency", "stats", "command-deck", "atlas", "autoroute", "metrics"],
+    "dictation": ["hex", "voice", "vocabulary", "replacements", "prompts", "parity", "audit", "cogency"],
+    "hex": ["dictation", "voice", "vocabulary", "replacements", "hex-annotate", "parakeet"],
+    "prompts": ["dictation", "hex", "cogency", "audit", "skills", "slash"],
 }
 
 CORE_MODES = [
@@ -793,6 +797,10 @@ def build_atlas(include_analytics: bool = True, days: int = 0, host_filter: str 
         except Exception as exc:
             atlas["analytics"] = {"error": str(exc), "summary": {}}
             atlas["autoRoutes"] = {"enabled": True, "rules": []}
+        try:
+            atlas["dictationAudit"] = dictation_mod.load_cached_audit(auto_run_if_missing=True)
+        except Exception as exc:
+            atlas["dictationAudit"] = {"error": str(exc), "summary": {}}
 
     return atlas
 
@@ -1220,6 +1228,7 @@ const pending = new Map();
 let ATLAS = null;
 let canSendMessage = false;
 let currentTab = "starter";
+let anaSubtab = "usage";
 let anaDays = 0;
 let anaHost = "all";
 let skillCat = "All";
@@ -1231,6 +1240,8 @@ let pluginCat = "All";
 let pluginWeight = "All";
 let pluginSort = "most_used";
 let syncBusy = false;
+let dictBusy = false;
+let showAddVocabForm = false;
 let testRouteResult = null;
 let testRouteQuery = "wrap this up";
 let showAddRouteForm = false;
@@ -1412,6 +1423,18 @@ document.addEventListener("click", (ev) => {
   if (toggleBtn) { toggleAutoRule(toggleBtn.getAttribute("data-toggle-rule"), toggleBtn.getAttribute("data-next") === "1"); return; }
   const delBtn = ev.target.closest("[data-del-rule]");
   if (delBtn) { deleteAutoRule(delBtn.getAttribute("data-del-rule")); return; }
+  const subBtn = ev.target.closest("[data-ana-sub]");
+  if (subBtn) { anaSubtab = subBtn.getAttribute("data-ana-sub") || "usage"; render(); return; }
+  const addVocBtn = ev.target.closest("[data-add-vocab]");
+  if (addVocBtn) {
+    quickAddHexVocab(addVocBtn.getAttribute("data-add-vocab"), addVocBtn.getAttribute("data-sounds-like") || "", addVocBtn);
+    return;
+  }
+  const addReplBtn = ev.target.closest("[data-add-repl]");
+  if (addReplBtn) {
+    quickAddHexRepl(addReplBtn.getAttribute("data-add-repl"), addReplBtn.getAttribute("data-repl-out") || "", addReplBtn);
+    return;
+  }
 });
 
 function updateTopBadges() {
@@ -1450,13 +1473,20 @@ function hydrate(data) {
     if (qEl) qEl.value = data.initialFilterQuery.trim();
   }
   if (typeof data.initialTab === "string" && data.initialTab.trim()) {
-    const t = data.initialTab.trim();
+    let t = data.initialTab.trim();
+    if (t === "dictation") {
+      t = "analytics";
+      anaSubtab = "dictation";
+    }
     const btn = document.querySelector(`.tab[data-tab="${t}"]`);
     if (btn) {
       currentTab = t;
       document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
     }
+  }
+  if (typeof data.initialSubtab === "string" && data.initialSubtab.trim()) {
+    anaSubtab = data.initialSubtab.trim();
   }
   render();
 }
@@ -1571,6 +1601,101 @@ async function submitNewRoute(ev) {
   } catch (e) { showToast("Failed to save rule: " + String(e)); }
 }
 
+async function runDictationAudit(syncPeers) {
+  if (dictBusy) return;
+  dictBusy = true;
+  showToast(syncPeers ? "Running cross-peer Hex Dictation & Prompt Audit..." : "Running local Hex Dictation & Prompt Audit...", 20000);
+  render();
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "atlas_dictation_audit",
+      arguments: { action: "run", sync_peers: !!syncPeers, days: 14 }
+    });
+    if (res && res.structuredContent && res.structuredContent.audit) {
+      ATLAS.dictationAudit = res.structuredContent.audit;
+      const s = ATLAS.dictationAudit.summary || {};
+      showToast(`Audit complete: Health ${s.healthScore || 0}/100 · Parity ${s.parityPct || 100}% · ${s.newVocabCount || 0} vocab candidates.`);
+    }
+  } catch (e) {
+    showToast("Dictation audit failed: " + String(e));
+  } finally {
+    dictBusy = false;
+    render();
+  }
+}
+
+async function syncHexParityNow() {
+  if (dictBusy) return;
+  dictBusy = true;
+  showToast("Syncing Hex vocabulary, settings, modes & hex.config.ts across Peer Mesh...", 25000);
+  render();
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "atlas_dictation_audit",
+      arguments: { action: "sync_parity" }
+    });
+    if (res && res.structuredContent && res.structuredContent.audit) {
+      ATLAS.dictationAudit = res.structuredContent.audit;
+      const peers = res.structuredContent.peers || [];
+      const okN = peers.filter(p => p.ok).length;
+      showToast(`Hex parity synced to ${okN}/${peers.length} peer(s). Parity: ${(ATLAS.dictationAudit.summary || {}).parityPct || 100}%.`);
+    }
+  } catch (e) {
+    showToast("Parity sync failed: " + String(e));
+  } finally {
+    dictBusy = false;
+    render();
+  }
+}
+
+async function quickAddHexVocab(term, soundsLike, btn) {
+  if (!term) return;
+  if (btn) { btn.disabled = true; btn.textContent = "Adding..."; }
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "atlas_dictation_audit",
+      arguments: { action: "add_vocab", term, sounds_like: soundsLike || "", sync_peers: true }
+    });
+    if (res && res.structuredContent && res.structuredContent.audit) {
+      ATLAS.dictationAudit = res.structuredContent.audit;
+      showToast(`Added "${term}" to Hex vocabulary across mesh.`);
+      render();
+    }
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "+ Add Vocab"; }
+    showToast("Failed adding vocab: " + String(e));
+  }
+}
+
+async function quickAddHexRepl(matchedPhrase, output, btn) {
+  if (!matchedPhrase || !output) return;
+  if (btn) { btn.disabled = true; btn.textContent = "Adding..."; }
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "atlas_dictation_audit",
+      arguments: { action: "add_replacement", matched_phrase: matchedPhrase, output, sync_peers: true }
+    });
+    if (res && res.structuredContent && res.structuredContent.audit) {
+      ATLAS.dictationAudit = res.structuredContent.audit;
+      showToast(`Added replacement "${matchedPhrase}" -> "${output}" across mesh.`);
+      render();
+    }
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "+ Add Replacement"; }
+    showToast("Failed adding replacement: " + String(e));
+  }
+}
+
+async function submitCustomVocab(ev) {
+  ev.preventDefault();
+  const term = (document.getElementById("nvTerm").value || "").trim();
+  const sounds = (document.getElementById("nvSounds").value || "").trim();
+  if (!term) { showToast("Enter a canonical term."); return; }
+  await quickAddHexVocab(term, sounds, null);
+  showAddVocabForm = false;
+  render();
+}
+
 function tokenizeQuery(q) {
   const raw = q.toLowerCase().split(/[^a-z0-9_-]+/).filter(t => t.length >= 2);
   const meaningful = raw.filter(t => !STOPWORDS.has(t));
@@ -1671,7 +1796,238 @@ function renderTimelineSvg(days) {
   return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">${bars}</svg>`;
 }
 
+function renderAnalyticsSubnav() {
+  const da = ATLAS.dictationAudit || {};
+  const ds = da.summary || {};
+  const nCand = Number(ds.newVocabCount || 0) + Number(ds.newReplCount || 0);
+  const aligned = ds.parityAligned !== false;
+  return `
+    <div class="toolbar" style="margin-bottom:10px;background:var(--surface2);">
+      <div class="chips">
+        <button class="chip ${anaSubtab === 'usage' ? 'active' : ''}" data-ana-sub="usage">Usage Analytics</button>
+        <button class="chip ${anaSubtab === 'dictation' ? 'active' : ''}" data-ana-sub="dictation">
+          Dictation &amp; Prompt Audit
+          <span class="pill ${aligned && (ds.healthScore || 0) >= 85 ? 'pill-lean' : 'pill-heavy'}" style="margin-left:4px;">${ds.healthScore || 0}/100${nCand ? ` · ${nCand} new` : ""}</span>
+        </button>
+      </div>
+      <div class="muted" style="font-size:11px;">
+        ${anaSubtab === "dictation"
+          ? `Weekly routine: Sundays 9:00 AM · Last audit ${relTime(da.generatedAt)}`
+          : `Subcategory: Command, Skill &amp; Prompt Telemetry`}
+      </div>
+    </div>
+  `;
+}
+
+function renderDictationAuditSubtab(root) {
+  const da = ATLAS.dictationAudit || {};
+  const s = da.summary || {};
+  const parity = da.parity || { hosts: [], diffs: [], parityPct: 100, aligned: true };
+  const checks = da.hygieneChecks || [];
+  const vocabSugg = da.vocabSuggestions || [];
+  const replSugg = da.replacementSuggestions || [];
+  const skills = da.skillOpportunities || [];
+  const tips = da.coachingTips || [];
+  const runOns = da.runOnExamples || [];
+  const hist = da.weeklyHistory || [];
+  const deepAuditPrompt = "Run a deep Hex Dictation & Prompt Audit across win-host and mac-host using atlas_dictation_audit(action='run', sync_peers=True), review any newly misheard terms or skill triggers, and apply approved upgrades.";
+
+  root.innerHTML = `
+    ${renderAnalyticsSubnav()}
+
+    <div class="toolbar">
+      <div class="chips">
+        <button class="btn" onclick="runDictationAudit(true)" ${dictBusy ? "disabled" : ""}>${dictBusy ? "Auditing Mesh..." : "Run Cross-Peer Audit"}</button>
+        <button class="btn-sec" onclick="syncHexParityNow()" ${dictBusy ? "disabled" : ""}>Sync Hex Parity Across Mesh</button>
+        <button class="btn-sec" onclick="showAddVocabForm = !showAddVocabForm; render();">${showAddVocabForm ? "Cancel" : "+ Add Vocab Term"}</button>
+        ${canSendMessage ? `<button class="btn-sec" data-prompt="${esc(deepAuditPrompt)}">Deep Audit in Chat</button>` : ""}
+      </div>
+      <div class="muted" style="font-size:11px;">
+        Host: <strong>${esc(da.localHost || "")}</strong> · Window: ${da.days || 14}d
+      </div>
+    </div>
+
+    ${showAddVocabForm ? `
+      <form class="card" style="margin-bottom:12px;border-color:var(--accent);" onsubmit="submitCustomVocab(event)">
+        <div class="card-title"><span>Add Shared Hex Vocabulary Term (Pushes to Both Hosts)</span></div>
+        <div class="form-grid">
+          <div>
+            <div class="muted" style="font-size:11px;margin-bottom:3px;">Canonical Term</div>
+            <input id="nvTerm" class="field mono" placeholder="e.g. Antigravity, PhysProof, mac-host" required />
+          </div>
+          <div>
+            <div class="muted" style="font-size:11px;margin-bottom:3px;">Sounds-Like Mishearings (comma-separated, optional)</div>
+            <input id="nvSounds" class="field" placeholder="e.g. anti-gravity, anti gravity, any gravity" />
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn" type="submit">Add to Hex (Both Hosts)</button>
+          <button class="btn-sec" type="button" onclick="showAddVocabForm=false;render();">Cancel</button>
+        </div>
+      </form>
+    ` : ""}
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">Dictation Health</div>
+        <div class="kpi-val" style="color:${(s.healthScore || 0) >= 85 ? '#34d399' : '#fbbf24'};">${s.healthScore || 0}<span style="font-size:13px;color:var(--muted);">/100</span></div>
+        <div class="kpi-sub">${checks.filter(c => c.ok).length}/${checks.length} hygiene gates passing</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Cross-Host Parity</div>
+        <div class="kpi-val" style="color:${parity.aligned ? '#34d399' : '#fb7185'};">${parity.parityPct ?? 100}%</div>
+        <div class="kpi-sub">${parity.peersChecked ? (parity.aligned ? "win-host ↔ mac-host 1:1" : `${(parity.diffs || []).length} drift item(s)`) : "Click Cross-Peer Audit"}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Dictation Speed</div>
+        <div class="kpi-val" style="color:#22d3ee;">${s.p50Ms || 0}<span style="font-size:13px;color:var(--muted);">ms</span></div>
+        <div class="kpi-sub">p90 ${s.p90Ms || 0}ms · ${fmtNum(s.dictationsScanned || 0)} dictations (${s.aiAgentSharePct || 0}% AI)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Deterministic Stack</div>
+        <div class="kpi-val" style="color:#a5b4fc;">${s.vocabCount || 0}</div>
+        <div class="kpi-sub">vocab · ${s.replacementsCount || 0} repl · ${s.modesCount || 0} modes · ${s.transformsCount || 0} ts</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Skill Activations</div>
+        <div class="kpi-val" style="color:#34d399;">${s.skillsWiredCount || 0}<span style="font-size:13px;color:var(--muted);">/${s.skillsTotalCatalog || 0}</span></div>
+        <div class="kpi-sub">Run-ons: ${s.runOnCount || 0} · Stutters: ${s.stutterCount || 0} · Missing ?: ${s.missingQCount || 0}</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">
+          <span>Cross-Machine Hex Parity Matrix</span>
+          <span class="pill ${parity.aligned ? 'pill-lean' : 'pill-prune'}">${parity.aligned ? "Aligned" : `${(parity.diffs || []).length} drift`}</span>
+        </div>
+        ${(parity.hosts || []).map(h => `
+          <div style="padding:7px 0;border-top:1px solid var(--border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong>${esc(h.host)}</strong>
+              <span style="display:flex;gap:4px;flex-wrap:wrap;">
+                <span class="cmd">hex ${esc(h.version || '?')}</span>
+                <span class="pill">${esc(h.channel || '?')}</span>
+                <span class="pill pill-lean">${esc(h.model || '?')}</span>
+              </span>
+            </div>
+            <div class="muted" style="font-size:11.5px;margin-top:3px;">
+              Sound: <strong>${esc(h.sound)}</strong> · Boost: <strong>${esc(h.vocabBoost)}</strong> · Vocab: <strong>${h.vocabCount}</strong> · Repl: <strong>${h.replacementsCount}</strong> · Modes: <strong>${h.modesCount}</strong> · TS: <code>${esc(h.transformsHash || 'none')}</code> (${h.transformsCount})
+            </div>
+          </div>
+        `).join("") || `<div class="muted">No Hex host telemetry collected yet.</div>`}
+        ${(parity.diffs || []).length ? `
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(244,63,94,0.35);">
+            <div style="font-weight:700;color:#fb7185;margin-bottom:4px;">Detected Drift:</div>
+            ${parity.diffs.map(d => `
+              <div style="font-size:11.5px;margin-bottom:4px;">
+                <span class="pill pill-prune">${esc(d.label)}</span>
+                local=<code>${esc(d.local)}</code> vs ${esc(d.peer)}=<code>${esc(d.remote)}</code>
+                ${d.detail ? `<div class="muted" style="font-size:11px;">${esc(d.detail)}</div>` : ""}
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Hex Hygiene Gates &amp; Coaching</span></div>
+        ${checks.map(c => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--border);">
+            <span style="font-size:12px;">${c.ok ? "✅" : "⚠️"} ${esc(c.label)}</span>
+            <span class="pill ${c.ok ? 'pill-lean' : 'pill-prune'}">${esc(c.value)}</span>
+          </div>
+        `).join("")}
+        ${tips.length ? `
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+            <div style="font-weight:700;margin-bottom:4px;font-size:12px;">Prompt Cogency Insights</div>
+            ${tips.map(tp => `
+              <div style="margin-bottom:6px;font-size:11.5px;">
+                <strong>${esc(tp.title)}</strong>
+                <div class="muted" style="font-size:11px;">${esc(tp.detail)}</div>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title">
+          <span>New Vocabulary Candidates (${vocabSugg.length})</span>
+          <span class="muted" style="font-size:11px;">1-click push to both hosts</span>
+        </div>
+        ${vocabSugg.slice(0, 12).map(v => `
+          <div style="padding:7px 0;border-top:1px solid var(--border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <div>
+                <span class="cmd">${esc(v.term)}</span>
+                ${v.soundsLike ? `<span class="muted" style="font-size:11px;"> ← ${esc(v.soundsLike)}</span>` : ""}
+                <span class="pill">${v.hits}×</span>
+                <span class="pill">${esc(v.source)}</span>
+              </div>
+              <button class="btn" data-add-vocab="${esc(v.term)}" data-sounds-like="${esc(v.soundsLike || '')}">+ Add Vocab</button>
+            </div>
+            ${v.sample ? `<div class="muted" style="font-size:11px;margin-top:3px;">"${esc(v.sample)}"</div>` : ""}
+          </div>
+        `).join("") || `<div class="muted">No uncaptured high-frequency domain vocabulary terms found in the current window.</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Replacement Candidates (${replSugg.length}) &amp; Spoken Skill Activations</span>
+        </div>
+        ${replSugg.map(r => `
+          <div style="padding:6px 0;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <div>
+              <span class="cmd">${esc(r.matchedPhrase)}</span> → <span class="cmd">${esc(r.output)}</span>
+              <span class="pill">${r.hits}×</span>
+            </div>
+            <button class="btn" data-add-repl="${esc(r.matchedPhrase)}" data-repl-out="${esc(r.output)}">+ Add</button>
+          </div>
+        `).join("") || `<div class="muted" style="margin-bottom:8px;">All known compound &amp; phonetic replacements are already active.</div>`}
+
+        <div style="font-weight:700;font-size:12px;margin:10px 0 4px 0;">Spoken Skill Activation Coverage</div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;">
+          ${skills.map(sk => `
+            <span class="pill ${sk.hexWired ? 'pill-use' : 'pill-zero'}" title="${esc(sk.description)} (${sk.spokenHits} spoken hits)">
+              ${esc(sk.slash)} ${sk.hexWired ? "✓Hex" : ""}${sk.autoRouted ? " ✓Route" : ""}${sk.spokenHits ? ` · ${sk.spokenHits}×` : ""}
+            </span>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+
+    ${runOns.length ? `
+      <div class="card" style="margin-bottom:12px;">
+        <div class="card-title"><span>Longest Unpunctuated Run-On Prompts (Top ${runOns.length})</span><span class="muted" style="font-size:11px;">Tip: say "new line" or open with "Make a plan..." / "Grill me..."</span></div>
+        ${runOns.map(r => `
+          <div style="padding:5px 0;border-top:1px solid var(--border);font-size:11.5px;">
+            <span class="pill pill-heavy">${r.words}w</span> <span class="muted">"${esc(r.snippet)}"</span>
+          </div>
+        `).join("")}
+      </div>
+    ` : ""}
+
+    ${hist.length > 1 ? `
+      <div class="card">
+        <div class="card-title"><span>Weekly Audit History (${hist.length} snapshots)</span></div>
+        <div class="chips">
+          ${hist.slice(-6).reverse().map(pt => `
+            <span class="pill">${esc((pt.ts || "").slice(0, 10))} · Health ${pt.healthScore}/100 · Parity ${pt.parityPct}% · ${pt.vocabCount} vocab · ${pt.p50Ms}ms</span>
+          `).join("")}
+        </div>
+      </div>
+    ` : ""}
+  `;
+}
+
 function renderAnalyticsTab(root) {
+  if (anaSubtab === "dictation") {
+    renderDictationAuditSubtab(root);
+    return;
+  }
   const ana = ATLAS.analytics || {};
   const sum = ana.summary || {};
   const hosts = ana.hosts || [];
@@ -1688,6 +2044,7 @@ function renderAnalyticsTab(root) {
   const covPct = sum.totalInstalledSkills ? Math.round(((sum.usedInstalledSkills || 0) / sum.totalInstalledSkills) * 100) : 0;
 
   root.innerHTML = `
+    ${renderAnalyticsSubnav()}
     <div class="toolbar">
       <div class="chips">
         <button class="chip ${anaDays === 0 ? 'active' : ''}" data-days="0">All Time</button>
@@ -2017,8 +2374,9 @@ function render() {
       <div class="card" style="margin-bottom:12px;border-color:rgba(99,102,241,0.42);">
         <div class="card-title">
           <span class="title-lead">${iconHtml("command-deck", "kind:plugin", false)} <span>Exhaustive Sovereign Playbook (${starterCount} Workflows across ${starterGroups.length} Domains)</span></span>
-          <div style="display:flex;gap:6px;">
-            <button class="btn-sec" onclick="setTab('analytics', document.querySelector('.tab[data-tab=analytics]'))">Usage Analytics (${fmtNum(sum.totalSkillUses || 0)} runs)</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn-sec" onclick="anaSubtab='usage';setTab('analytics', document.querySelector('.tab[data-tab=analytics]'))">Usage Analytics (${fmtNum(sum.totalSkillUses || 0)} runs)</button>
+            <button class="btn-sec" onclick="anaSubtab='dictation';setTab('analytics', document.querySelector('.tab[data-tab=analytics]'))">Dictation &amp; Prompt Audit</button>
             <button class="btn-sec" onclick="setTab('autoroute', document.querySelector('.tab[data-tab=autoroute]'))">Auto-Routing Rules</button>
           </div>
         </div>
@@ -2393,8 +2751,13 @@ def get_tools(os_key: str = None) -> list:
                     "filter_query": {"type": "string", "description": "Optional initial search query."},
                     "tab": {
                         "type": "string",
-                        "enum": ["starter", "analytics", "skills", "mcp", "plugins", "autoroute", "agents"],
-                        "description": "Optional initial tab to open directly (e.g. 'analytics' or 'autoroute').",
+                        "enum": ["starter", "analytics", "dictation", "skills", "mcp", "plugins", "autoroute", "agents"],
+                        "description": "Optional initial tab to open directly (e.g. 'analytics', 'dictation', or 'autoroute').",
+                    },
+                    "subtab": {
+                        "type": "string",
+                        "enum": ["usage", "dictation"],
+                        "description": "Optional Analytics subcategory ('usage' or 'dictation' for Hex Dictation & Prompt Audit).",
                     },
                     "days": {"type": "integer", "description": "Optional analytics time window in days (0 = all time, 7, 30)."},
                     "host": {"type": "string", "description": "Optional analytics host filter ('all', 'win-host', 'mac-host')."},
@@ -2482,6 +2845,27 @@ def get_tools(os_key: str = None) -> list:
             },
             "_meta": {"ui": {"visibility": ["model", "app"]}},
         },
+        {
+            "name": "atlas_dictation_audit",
+            "description": "Run or manage Command Deck's Hex Dictation & Prompt Audit: scan Hex history + prompts across win-host and mac-host, check 1:1 cross-machine Hex parity, surface new vocabulary/replacement/skill-activation candidates, add terms/replacements to both hosts, or push 1:1 Hex config parity across the Peer Mesh.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["status", "run", "add_vocab", "add_replacement", "sync_parity"],
+                        "default": "status",
+                    },
+                    "sync_peers": {"type": "boolean", "default": False, "description": "Pull remote Peer Mesh Hex snapshots/history during run."},
+                    "days": {"type": "integer", "default": 14, "description": "Prompt lookback window in days."},
+                    "term": {"type": "string", "description": "Canonical vocabulary term for action='add_vocab'."},
+                    "sounds_like": {"type": "string", "description": "Comma-separated misheard spellings for action='add_vocab'."},
+                    "matched_phrase": {"type": "string", "description": "Source phrase for action='add_replacement'."},
+                    "output": {"type": "string", "description": "Replacement output text for action='add_replacement'."},
+                },
+            },
+            "_meta": {"ui": {"visibility": ["model", "app"]}},
+        },
     ]
 
 
@@ -2489,6 +2873,49 @@ TOOLS = get_tools()
 
 
 def handle_tool(name: str, args: dict) -> dict:
+    if name == "atlas_dictation_audit":
+        action = str(args.get("action") or "status").strip().lower()
+        days = int(args.get("days", 14) or 14)
+        sync_peers = bool(args.get("sync_peers", False))
+        if action == "status":
+            audit = dictation_mod.load_cached_audit(auto_run_if_missing=True)
+            res = {"ok": True, "audit": audit}
+        elif action == "run":
+            audit = dictation_mod.run_full_audit(sync_peers=sync_peers, days=days)
+            res = {"ok": True, "audit": audit}
+        elif action == "add_vocab":
+            res = dictation_mod.add_vocab_everywhere(
+                term=str(args.get("term") or ""),
+                sounds_like=str(args.get("sounds_like") or ""),
+                sync_peers=bool(args.get("sync_peers", True)),
+            )
+        elif action == "add_replacement":
+            res = dictation_mod.add_replacement_everywhere(
+                matched_phrase=str(args.get("matched_phrase") or ""),
+                output=str(args.get("output") or ""),
+                sync_peers=bool(args.get("sync_peers", True)),
+            )
+        elif action == "sync_parity":
+            res = dictation_mod.sync_hex_parity_to_peers()
+        else:
+            raise ValueError(f"Unsupported dictation audit action: {action}")
+        compact_text = {
+            "ok": res.get("ok", True),
+            "summary": (res.get("audit") or {}).get("summary"),
+            "parity": {
+                "aligned": ((res.get("audit") or {}).get("parity") or {}).get("aligned"),
+                "parityPct": ((res.get("audit") or {}).get("parity") or {}).get("parityPct"),
+                "diffs": ((res.get("audit") or {}).get("parity") or {}).get("diffs"),
+            },
+            "topVocabSuggestions": ((res.get("audit") or {}).get("vocabSuggestions") or [])[:10],
+            "replacementSuggestions": ((res.get("audit") or {}).get("replacementSuggestions") or [])[:10],
+            "peers": res.get("peers"),
+        }
+        return {
+            "content": [{"type": "text", "text": json.dumps(compact_text, indent=2, ensure_ascii=False)}],
+            "structuredContent": res,
+        }
+
     if name == "atlas_autoroute_manage":
         res = handle_autoroute_manage(args)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "structuredContent": res}
@@ -2521,15 +2948,20 @@ def handle_tool(name: str, args: dict) -> dict:
         tab = (args.get("tab") or "").strip()
         if tab:
             atlas["initialTab"] = tab
+        subtab = (args.get("subtab") or "").strip()
+        if subtab:
+            atlas["initialSubtab"] = subtab
         st = atlas["stats"]
         asum = (atlas.get("analytics") or {}).get("summary") or {}
+        dsum = (atlas.get("dictationAudit") or {}).get("summary") or {}
         summary = (
-            f"Command Deck v2.1 ready: {st['pluginCount']} plugins, "
+            f"Command Deck v2.2 ready: {st['pluginCount']} plugins, "
             f"{st['skillCount'] + st['coreModeCount']} slash commands/skills, "
             f"{st['mcpServerCount']} MCP servers ({st['mcpToolCount']} tools), "
             f"{st['agentCount']} specialist agents, {st['ruleCount']} rules (~{st['ruleEstTokens']} tok/turn), {st['hookCount']} hooks. "
             f"Live analytics: {asum.get('totalSkillUses', 0)} skill runs ({asum.get('autoTriggerPct', 0)}% automatic), "
-            f"{asum.get('totalModeUses', 0)} core mode runs, {asum.get('totalMcpCalls', 0)} MCP tool calls across {asum.get('activeSessions', 0)} active sessions."
+            f"{asum.get('totalModeUses', 0)} core mode runs, {asum.get('totalMcpCalls', 0)} MCP tool calls across {asum.get('activeSessions', 0)} active sessions. "
+            f"Hex Dictation Audit: Health {dsum.get('healthScore', 0)}/100, Parity {dsum.get('parityPct', 100)}%, {dsum.get('vocabCount', 0)} vocab terms."
         )
         if fq:
             summary += f" Initial filter: '{fq}'."

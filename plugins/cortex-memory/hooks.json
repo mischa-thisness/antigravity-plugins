@@ -4,15 +4,30 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "python3 ./scripts/session_boot.py",
+        "command": "python3 -X utf8 ./scripts/session_boot.py",
         "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python3 ./scripts/active_recall_hook.py",
+        "command": "python3 -X utf8 ./scripts/active_recall_hook.py",
         "timeout": 5
+      }
+    ]
+  },
+  "sovereign-safety-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|call_mcp_tool|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -X utf8 ./scripts/safety_guard.py",
+            "timeout": 5
+          }
+        ]
       }
     ]
   }

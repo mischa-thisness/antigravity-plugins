@@ -45,11 +45,11 @@ DATA_DIR = Path(os.environ.get("COMMAND_DECK_DATA_DIR", os.path.expanduser("~/.c
 LEASES_FILE = DATA_DIR / "jit_leases.json"
 DEFAULT_TTL_SEC = 1800  # 30-minute safety TTL for orphaned leases
 _PROTECTED_SECURITY_PLUGINS = frozenset({
-    "agency-engine",
     "beeper-bridge",
+    "cortex-memory",
     "homelab-hub",
-    "macos-control",
-    "peer-mesh",
+    "macos-bridge",
+    "windows-bridge",
 })
 
 # High-precision JIT catalog for disabled-by-default heavyweight / reference plugins.
@@ -257,6 +257,52 @@ JIT_CATALOG: List[Dict[str, Any]] = [
         ],
         "skill_hints": {},
         "default_skill": "dak-setup",
+    },
+    {
+        "plugin": "google-photos-bridge",
+        "label": "Google Photos Sovereign Bridge (Semantic Search, EXIF Vault, Immich)",
+        "has_mcp": True,
+        "patterns": [
+            r"\bgoogle\s+photos?\b",
+            r"\bphotos?\s+(?:vault|exif|album|library|search|backup|takeout)\b",
+            r"\bimmich\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "google-photos",
+    },
+    {
+        "plugin": "keep-bridge",
+        "label": "Google Keep Notes & Checklists",
+        "has_mcp": True,
+        "patterns": [
+            r"\bgoogle\s+keep\b",
+            r"\bkeep\s+(?:note|notes|checklist|list|label)\b",
+            r"\b(?:my|in|to|from)\s+keep\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "keep",
+    },
+    {
+        "plugin": "chrome-devtools-plugin",
+        "label": "Chrome DevTools & Personal Chrome CDP",
+        "has_mcp": True,
+        "patterns": [
+            r"\bchrome\s+devtools\b",
+            r"\bpersonal\s+chrome\b",
+            r"\bchrome\s+(?:cdp|158|9222)\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "",
+    },
+    {
+        "plugin": "tavily",
+        "label": "Tavily Web Search, Extract & Crawl API",
+        "has_mcp": True,
+        "patterns": [
+            r"\btavily\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "tavily-search",
     },
 ]
 

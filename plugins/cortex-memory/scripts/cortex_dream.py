@@ -55,7 +55,10 @@ _WIN_RESERVED_NAMES = {
 
 
 def safe_filename(name: str, max_len: int = 84) -> str:
-    s = _UNSAFE_FS_RE.sub("-", (name or "").strip())
+    raw = (name or "").strip()
+    if raw.lower().endswith(".md"):
+        raw = raw[:-3].strip()
+    s = _UNSAFE_FS_RE.sub("-", raw)
     s = re.sub(r"\s+", " ", s).strip(" .-_")
     if not s:
         s = "untitled"
@@ -390,6 +393,51 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
         except Exception:
             local_merges = {}
 
+    # Helper to cleanly merge src entity into dst entity (rewiring relations, merging aliases/summary, recording CRDT merge)
+    def _merge_entity(src_name: str, dst_name: str, reason: str) -> bool:
+        if not src_name or not dst_name or src_name == dst_name:
+            return False
+        srow = conn.execute("SELECT * FROM entities WHERE name = ?", (src_name,)).fetchone()
+        if not srow:
+            return False
+        drow = conn.execute("SELECT * FROM entities WHERE name = ?", (dst_name,)).fetchone()
+        if not drow:
+            conn.execute(
+                "INSERT INTO entities(name, entity_type, summary, aliases, updated_at) VALUES(?, ?, ?, ?, datetime('now'))",
+                (dst_name, cortex_engine.canonical_entity_type(srow["entity_type"]), srow["summary"] or "", srow["aliases"] or ""),
+            )
+            drow = conn.execute("SELECT * FROM entities WHERE name = ?", (dst_name,)).fetchone()
+        # Preserve richer summary and accumulate aliases
+        best_sum = drow["summary"] or ""
+        if len((srow["summary"] or "").strip()) > len(best_sum.strip()):
+            best_sum = srow["summary"] or ""
+        existing_aliases = {a.strip() for a in (drow["aliases"] or "").split(",") if a.strip()}
+        for a in (srow["aliases"] or "").split(","):
+            if a.strip():
+                existing_aliases.add(a.strip())
+        if not src_name.startswith("http") and "mhg43" not in src_name.lower() and "\\" not in src_name:
+            existing_aliases.add(src_name)
+        existing_aliases.discard(dst_name)
+        conn.execute(
+            "UPDATE entities SET summary = ?, aliases = ?, updated_at = datetime('now') WHERE name = ?",
+            (best_sum, ", ".join(sorted(existing_aliases)), dst_name),
+        )
+        for rr in conn.execute("SELECT * FROM relations WHERE subject = ? OR object = ?", (src_name, src_name)).fetchall():
+            ns = dst_name if rr["subject"] == src_name else rr["subject"]
+            no = dst_name if rr["object"] == src_name else rr["object"]
+            if ns != no:
+                conn.execute(
+                    """INSERT INTO relations(subject, predicate, object, notes, valid_from, valid_until, weight, created_at)
+                       VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(subject, predicate, object) DO NOTHING""",
+                    (ns, rr["predicate"], no, rr["notes"], rr["valid_from"], rr["valid_until"], rr["weight"], rr["created_at"]),
+                )
+            conn.execute("DELETE FROM relations WHERE id = ?", (rr["id"],))
+        conn.execute("DELETE FROM entities WHERE name = ?", (src_name,))
+        local_merges[src_name] = dst_name
+        merges_performed.append({"src": src_name, "merged_into": dst_name, "reason": reason})
+        return True
+
     if conn.execute("SELECT 1 FROM entities WHERE name = 'Mischa'").fetchone():
         split_rows = conn.execute(
             "SELECT name, entity_type, summary FROM entities WHERE name LIKE 'Mischa %'"
@@ -400,20 +448,62 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
             et = cortex_engine.canonical_entity_type(sr["entity_type"])
             # Strict guard: ONLY auto-merge 2-word entities explicitly typed as 'person' (never generic entities like "Mischa Homelab")
             if len(parts) == 2 and parts[0] == "Mischa" and parts[1].isalpha() and et == "person":
-                for rr in conn.execute("SELECT * FROM relations WHERE subject = ? OR object = ?", (nm, nm)).fetchall():
-                    ns = "Mischa" if rr["subject"] == nm else rr["subject"]
-                    no = "Mischa" if rr["object"] == nm else rr["object"]
-                    if ns != no:
-                        conn.execute(
-                            """INSERT INTO relations(subject, predicate, object, notes, valid_from, valid_until, weight, created_at)
-                               VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-                               ON CONFLICT(subject, predicate, object) DO NOTHING""",
-                            (ns, rr["predicate"], no, rr["notes"], rr["valid_from"], rr["valid_until"], rr["weight"], rr["created_at"]),
-                        )
-                    conn.execute("DELETE FROM relations WHERE id = ?", (rr["id"],))
-                conn.execute("DELETE FROM entities WHERE name = ?", (nm,))
-                local_merges[nm] = "Mischa"
-                merges_performed.append({"merged_into": "Mischa", "reason": "principal_dedup"})
+                _merge_entity(nm, "Mischa", "principal_dedup")
+
+    # Canonicalize known alias/URL/legacy-handle/path duplicates (propagated via CRDT entity_merges)
+    explicit_merges = {
+        "1Password (Bot Vault)": "1Password",
+        "1Password Bot Vault": "1Password",
+        "BeamWin (win-host)": "BeamWin",
+        "GL-BE3600 Slate 7": "GL.iNet Slate 7",
+        "GitHub:mhg43": "GitHub:mischa-thisness",
+        "MediaHub v4": "MediaHub",
+        "C:\\Users\\<user>\\Projects\\sonos-beam": "sonos-beam",
+        "mhg43/antigravity-sovereign-plugins": "antigravity-sovereign-plugins",
+        "mhg43/everything-port-townsend": "Everything Port Townsend",
+        "mischa-thisness/antigravity-sovereign-plugins": "antigravity-sovereign-plugins",
+        "mischa-thisness/everything-port-townsend": "Everything Port Townsend",
+        "https://github.com/mhg43/desk-presence": "DeskPresence",
+        "https://github.com/mhg43/sonos-beam": "sonos-beam",
+        "https://github.com/mischa-thisness/desk-presence": "DeskPresence",
+        "https://github.com/mischa-thisness/desklux": "DeskLux",
+        "https://github.com/mischa-thisness/game-mode-extreme": "Game Mode Extreme",
+        "https://github.com/mischa-thisness/keysight": "KeySight",
+        "https://github.com/mischa-thisness/Lean-QuantumInfo": "lean-quantum-info",
+        "https://github.com/mischa-thisness/MediaHub": "MediaHub",
+        "https://github.com/mischa-thisness/media-hub": "MediaHub",
+        "https://github.com/mischa-thisness/native-dark-selector": "native-dark-selector",
+        "https://github.com/mischa-thisness/PhysProof": "PhysProof",
+        "https://github.com/mischa-thisness/pixel": "Pixel",
+        "https://github.com/mischa-thisness/sonos-beam": "sonos-beam",
+        "https://github.com/mischa-thisness/spacewin": "SpaceWin",
+        "https://github.com/mischa-thisness/warpkm": "WarpKM",
+    }
+    for src_e, dst_e in explicit_merges.items():
+        _merge_entity(src_e, dst_e, "canonical_alias_dedup")
+
+    # Auto-collapse exact alphanumeric-normalized collisions (e.g., "Cortex Memory" vs "cortex-memory")
+    all_ents = conn.execute("SELECT name, entity_type FROM entities").fetchall()
+    deg_map: Counter[str] = Counter()
+    for rr in conn.execute("SELECT subject, object FROM relations").fetchall():
+        deg_map[rr["subject"]] += 1
+        deg_map[rr["object"]] += 1
+    norm_groups: Dict[str, List[str]] = defaultdict(list)
+    for er in all_ents:
+        nm = (er["name"] or "").strip()
+        if not nm:
+            continue
+        nk = re.sub(r"[^a-z0-9]+", "", nm.lower())
+        if len(nk) >= 4:
+            norm_groups[nk].append(nm)
+    for nk, names in norm_groups.items():
+        if len(names) < 2:
+            continue
+        # Prefer Title/MixedCase or higher-degree canonical entity
+        names_sorted = sorted(names, key=lambda x: (deg_map.get(x, 0), any(c.isupper() for c in x), -len(x)), reverse=True)
+        winner = names_sorted[0]
+        for loser in names_sorted[1:]:
+            _merge_entity(loser, winner, "normalized_collision_dedup")
 
     if merges_performed:
         conn.execute(
@@ -423,6 +513,10 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
         )
 
     conn.commit()
+    try:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except Exception:
+        pass
     return {
         "entity_types_normalized": types_normalized,
         "entities_merged": len(merges_performed),

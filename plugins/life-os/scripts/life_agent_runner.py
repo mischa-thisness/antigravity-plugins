@@ -848,7 +848,9 @@ def _collect_context_for_action(
     # 4. Life OS Privacy Command Center context if relevant
     sibling_note = ""
     if action.get("domain") in ("privacy_security", "legal_debt"):
-        priv_db = data_dir / "privacy_cases.db"
+        priv_db = data_dir / "life_os.db"
+        if not priv_db.exists():
+            priv_db = data_dir / "privacy_cases.db"
         if priv_db.exists():
             try:
                 pc = sqlite3.connect(f"file:{priv_db}?mode=ro", uri=True, timeout=5.0)

@@ -2,12 +2,12 @@
   "name": "pixel-bridge",
   "displayName": "Pixel & DeskPresence Sovereign Bridge",
   "version": "1.2.0",
-  "description": "Unified cross-platform (macOS, Windows, Linux, Android 17) control for Google Pixel / Android and 3-node DeskPresence BLE Continuity: auto-healing Wireless ADB & DeskBeacon Tailscale bridge (:1822), unredacted notifications, SMS, clipboard, UI trees (Mobilerun Portal :8080 + android-cli), Set-of-Mark vision, scrcpy v5.0.1 (H.264 OpenGL on macOS, AV1 D3D11/NVDEC on Windows), AirPods A2DP handoff, signed-HMAC BLE proximity lock/wake/unlock (:18431), and Bedtime Sleep Mode.",
+  "description": "Unified cross-platform (macOS, Windows, Linux, Android 17) control for your Google Pixel 10 Pro XL and 3-node DeskPresence BLE Continuity: auto-healing Wireless ADB & DeskBeacon Tailscale bridge (:1822), unredacted notifications, SMS, clipboard, UI trees (Mobilerun Portal :8080 + android-cli), Set-of-Mark vision, scrcpy v5.0.1 (H.264 OpenGL on macOS, AV1 D3D11/NVDEC on Windows), AirPods A2DP handoff, signed-HMAC BLE proximity lock/wake/unlock (:18431), and Bedtime Sleep Mode.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check my Pixel status, DeskPresence BLE proximity, battery, and active notifications",
+    "Check my Pixel 10 Pro XL status, DeskPresence BLE proximity, battery, and active notifications",
     "Toggle Bedtime Sleep Mode across my desk or pause proximity auto-lock for 60 minutes",
-    "Launch a resizable Flex Display window and hand off my AirPods Pro"
+    "Launch a resizable Flex Display window on PG32UCDP and hand off my AirPods Pro"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",
