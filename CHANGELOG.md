@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v2.1.0] — 2026-12-04
+
 ### Changed
 - **Consolidated 11-Plugin Sovereign Suite (`cc87d61`):** Consolidated the public plugin roster to 11 focused plugins by merging `agency-engine` into `cortex-memory` (`v2.1`), merging OS-control skills/hooks into `macos-bridge` and `windows-bridge` (`v2.1`), unifying `life-os` storage into `life_os.db`, and retiring redundant standalone wrappers (`peer-mesh` and `tailscale-admin` absorbed into `homelab-hub`).
 - **Life OS v3.0, Pixel Bridge v1.2 & Visual Refresh (`9e5cb05`, `a2814f6`):** Synced Life OS v3.0 (unified Money Manager, Privacy Command Center, and monthly Calendar), bundled `desk-presence` MCP & skill with Wireless ADB self-heal into `pixel-bridge` (`v1.2.0`), hardened Cortex and Grok Bot bridges, and refreshed README visuals.
