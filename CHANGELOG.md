@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Auto-Updater `pre-push` Hook (`.githooks/pre-push`):** Added non-blocking `pre-push` hook alongside `pre-commit` so local `.githooks` no longer masks the global `sovereign-updater` fan-out hook.
+
 ## [v2.2.0] — 2026-12-04
 
 ### Added
