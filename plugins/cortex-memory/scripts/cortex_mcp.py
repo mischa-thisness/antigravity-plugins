@@ -24,6 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import cortex_artifacts
 import cortex_dream
 import cortex_engine
+import cortex_runtime
 import agency_mcp
 
 APP_URI = "ui://cortex/hub.html"
@@ -108,7 +109,7 @@ def build_bootstrap_snapshot(cortex_dir: Path, conn: sqlite3.Connection) -> Dict
         for r in conn.execute("SELECT * FROM dream_runs ORDER BY id DESC LIMIT 12").fetchall()
     ]
     docs = {}
-    for d in ("SOUL.md", "USER.md", "HEARTBEAT.md"):
+    for d in ("SOUL.md", "USER.md"):
         p = cortex_dir / d
         docs[d] = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
 
@@ -137,7 +138,7 @@ TOOLS = [
             },
             "required": ["query"],
         },
-        "_meta": {"ui": {"visibility": ["model", "app"]}},
+        "_meta": {"antigravity/alwaysLoad": True, "ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "memory_store",
@@ -182,7 +183,7 @@ TOOLS = [
                 "limit": {"type": "integer", "default": 10},
             },
         },
-        "_meta": {"ui": {"visibility": ["model", "app"]}},
+        "_meta": {"antigravity/alwaysLoad": True, "ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "artifact_search",
@@ -299,12 +300,12 @@ TOOLS = [
     },
     {
         "name": "profile_doc",
-        "description": "Read or update constitutional Markdown files in ~/.gemini/cortex/ (SOUL.md, USER.md, HEARTBEAT.md).",
+        "description": "Read or update constitutional Markdown files in ~/.gemini/cortex/ (SOUL.md, USER.md).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["read", "write", "append"]},
-                "doc_name": {"type": "string", "enum": ["SOUL.md", "USER.md", "HEARTBEAT.md"]},
+                "doc_name": {"type": "string", "enum": ["SOUL.md", "USER.md"]},
                 "content": {"type": "string"},
             },
             "required": ["action", "doc_name"],
@@ -496,8 +497,15 @@ def _json_result(payload: Any, structured: bool = False) -> Dict[str, Any]:
     return out
 
 
-def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]:
+def handle_tool(
+    name: str,
+    args: Dict[str, Any],
+    cortex_dir: Path,
+    conn: sqlite3.Connection,
+    default_workspace: str = "",
+) -> Dict[str, Any]:
     if name == "cortex_recall":
+        ws = str(args.get("workspace") or "").strip() or default_workspace
         res = cortex_engine.unified_recall(
             conn,
             str(args.get("query") or ""),
@@ -505,20 +513,20 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
             limit_artifacts=int(args.get("limit_artifacts", 5)),
             limit_edges=int(args.get("limit_edges", 8)),
             limit_transcripts=int(args.get("limit_transcripts", 4)),
-            workspace_hint=str(args.get("workspace") or ""),
+            workspace_hint=ws,
             record_recall=True,
         )
         return _json_result(res, structured=True)
 
     if name == "memory_store":
-        title = str(args["title"]).strip()
-        content = str(args["content"]).strip()
+        title = cortex_engine.redact_secrets(str(args["title"]).strip())
+        content = cortex_engine.redact_secrets(str(args["content"]).strip())
         if not title or not content:
             raise ValueError("title and content must be non-empty")
         cat = str(args.get("category", "fact")).strip().lower()
         if cat not in cortex_engine.VALID_CATEGORIES:
             raise ValueError(f"Invalid category: {cat}")
-        tags = str(args.get("tags", "")).strip()
+        tags = cortex_engine.redact_secrets(str(args.get("tags", "")).strip())
         imp = max(1, min(5, int(args.get("importance", 3))))
         pinned = 1 if args.get("pinned") else 0
         tier = str(args.get("memory_tier") or "").strip().lower()
@@ -528,7 +536,11 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
             tier = cortex_engine.infer_memory_tier(cat, title, content, pinned, imp)
         sup_raw = args.get("supersedes_id")
         sup = int(sup_raw) if sup_raw is not None else None
-        ws = str(args.get("workspace_hint") or "").strip() or cortex_engine.infer_workspace_hint(title, content, tags)
+        ws = (
+            str(args.get("workspace_hint") or "").strip()
+            or default_workspace
+            or cortex_engine.infer_workspace_hint(title, content, tags)
+        )
         now_s = cortex_engine.utc_now_str()
         u = cortex_engine.stable_memory_uuid(title, now_s)
 
@@ -554,14 +566,17 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
         return _json_result({"stored_id": new_id, "uuid": u, "memory_tier": tier, "superseded": sup})
 
     if name == "memory_search":
+        q_str = str(args.get("query") or "")
+        ws_hint = str(args.get("workspace") or "").strip() or (default_workspace if q_str.strip() else "")
         rows = cortex_engine.hybrid_memory_search(
             conn,
-            query=str(args.get("query") or ""),
+            query=q_str,
             category=str(args.get("category") or ""),
             tier=str(args.get("tier") or ""),
             limit=int(args.get("limit", 10)),
             include_superseded=bool(args.get("include_superseded", False)),
-            record_recall=bool((args.get("query") or "").strip()),
+            record_recall=bool(q_str.strip()),
+            workspace_hint=ws_hint,
         )
         return _json_result(rows)
 
@@ -725,7 +740,15 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
                    valid_from=COALESCE(excluded.valid_from, relations.valid_from),
                    valid_until=excluded.valid_until,
                    weight=excluded.weight""",
-            (s, p, o, str(args.get("notes", "")), args.get("valid_from"), args.get("valid_until"), weight),
+            (
+                s,
+                p,
+                o,
+                cortex_engine.redact_secrets(str(args.get("notes", ""))),
+                args.get("valid_from"),
+                args.get("valid_until"),
+                weight,
+            ),
         )
         conn.commit()
         trigger_background_sync(cortex_dir)
@@ -755,11 +778,13 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
         act = str(args["action"])
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
         if act == "create":
+            it_title = cortex_engine.redact_secrets(str(args.get("title", "Untitled Intent")))
+            it_dir = cortex_engine.redact_secrets(str(args.get("directive", "")))
             cur = conn.execute(
                 "INSERT INTO standing_intents(title, directive, cadence_hint, priority, status, updated_at) VALUES(?, ?, ?, ?, 'active', ?)",
                 (
-                    str(args.get("title", "Untitled Intent")),
-                    str(args.get("directive", "")),
+                    it_title,
+                    it_dir,
                     str(args.get("cadence_hint", "continuous")),
                     int(args.get("priority", 3)),
                     now,
@@ -768,7 +793,7 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
             nid = int(cur.lastrowid)
             conn.execute(
                 "INSERT INTO intent_events(intent_id, event_type, summary, status) VALUES(?, 'created', ?, 'active')",
-                (nid, f"Created Standing Intent: {args.get('title', 'Untitled Intent')}"),
+                (nid, f"Created Standing Intent: {it_title}"),
             )
             conn.commit()
             trigger_background_sync(cortex_dir)
@@ -796,7 +821,7 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
             trigger_background_sync(cortex_dir)
         elif act == "log_event":
             iid = int(args["intent_id"])
-            summ = str(args.get("summary") or "").strip()
+            summ = cortex_engine.redact_secrets(str(args.get("summary") or "").strip())
             if summ:
                 conn.execute(
                     "INSERT INTO intent_events(intent_id, event_type, summary, status) VALUES(?, ?, ?, ?)",
@@ -816,7 +841,7 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
 
     if name == "profile_doc":
         doc_name = str(args["doc_name"])
-        if doc_name not in {"SOUL.md", "USER.md", "HEARTBEAT.md"}:
+        if doc_name not in {"SOUL.md", "USER.md"}:
             raise ValueError("Invalid doc_name")
         target = cortex_dir / doc_name
         act = str(args["action"])
@@ -824,10 +849,10 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
             txt = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
             return {"content": [{"type": "text", "text": txt}]}
         if act == "write":
-            cortex_artifacts.write_utf8_lf(target, str(args.get("content", "")))
+            cortex_artifacts.write_utf8_lf(target, cortex_engine.redact_secrets(str(args.get("content", ""))))
         elif act == "append":
             existing = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
-            addition = cortex_artifacts.canonical_lf_text(str(args.get("content", ""))).lstrip("\n")
+            addition = cortex_artifacts.canonical_lf_text(cortex_engine.redact_secrets(str(args.get("content", "")))).lstrip("\n")
             new_txt = (cortex_artifacts.canonical_lf_text(existing).rstrip("\n") + "\n" + addition) if existing.strip() else addition
             if new_txt and not new_txt.endswith("\n"):
                 new_txt += "\n"
@@ -964,15 +989,15 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
                 return _json_result({"ok": False, "error": "Cannot restore sync tombstone placeholder"}, structured=True)
             conn.execute("UPDATE memories SET superseded_by = NULL, updated_at = ? WHERE id = ?", (now_s, mid))
         elif act == "update":
-            ntitle = str(args.get("title") or row["title"]).strip()
-            ncont = str(args.get("content") if args.get("content") is not None else row["content"]).strip()
+            ntitle = cortex_engine.redact_secrets(str(args.get("title") or row["title"]).strip())
+            ncont = cortex_engine.redact_secrets(str(args.get("content") if args.get("content") is not None else row["content"]).strip())
             ncat = str(args.get("category") or row["category"]).strip().lower()
             ntier = str(args.get("memory_tier") or row["memory_tier"] or "project").strip().lower()
             if ncat not in cortex_engine.VALID_CATEGORIES:
                 raise ValueError(f"Invalid category: {ncat}")
             if ntier not in cortex_engine.VALID_TIERS:
                 raise ValueError(f"Invalid memory_tier: {ntier}")
-            ntags = str(args.get("tags") if args.get("tags") is not None else row["tags"]).strip()
+            ntags = cortex_engine.redact_secrets(str(args.get("tags") if args.get("tags") is not None else row["tags"]).strip())
             nimp = max(1, min(5, int(args.get("importance") or row["importance"] or 3)))
             npin = int(bool(args["pinned"])) if "pinned" in args else int(row["pinned"] or 0)
             nvu = args.get("valid_until") if "valid_until" in args else row["valid_until"]
@@ -986,8 +1011,8 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
             )
             cortex_engine.upsert_memory_sketch(conn, mid, ntitle, ncont, ntags)
         elif act == "supersede":
-            ntitle = str(args.get("title") or row["title"]).strip()
-            ncont = str(args.get("content") or "").strip()
+            ntitle = cortex_engine.redact_secrets(str(args.get("title") or row["title"]).strip())
+            ncont = cortex_engine.redact_secrets(str(args.get("content") or "").strip())
             if not ncont:
                 return _json_result({"ok": False, "error": "Replacement content required"}, structured=True)
             ncat = str(args.get("category") or row["category"]).strip().lower()
@@ -996,7 +1021,7 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
                 raise ValueError(f"Invalid category: {ncat}")
             if ntier not in cortex_engine.VALID_TIERS:
                 raise ValueError(f"Invalid memory_tier: {ntier}")
-            ntags = str(args.get("tags") if args.get("tags") is not None else row["tags"]).strip()
+            ntags = cortex_engine.redact_secrets(str(args.get("tags") if args.get("tags") is not None else row["tags"]).strip())
             nimp = max(1, min(5, int(args.get("importance") or row["importance"] or 3)))
             npin = int(bool(args["pinned"])) if "pinned" in args else int(row["pinned"] or 0)
             u = cortex_engine.stable_memory_uuid(ntitle, now_s)
@@ -1036,8 +1061,8 @@ def handle_tool(name: str, args: Dict[str, Any], cortex_dir: Path, conn: sqlite3
             raise ValueError("entity name must be non-empty")
         if act == "update_entity":
             et = cortex_engine.canonical_entity_type(str(args.get("entity_type") or "entity"))
-            sm = str(args.get("summary") or "").strip()
-            al = str(args.get("aliases") or "").strip()
+            sm = cortex_engine.redact_secrets(str(args.get("summary") or "").strip())
+            al = cortex_engine.redact_secrets(str(args.get("aliases") or "").strip())
             conn.execute(
                 """INSERT INTO entities(name, entity_type, summary, aliases, updated_at)
                    VALUES(?, ?, ?, ?, datetime('now'))
@@ -1177,6 +1202,26 @@ def serve_stdio(cortex_dir: Path) -> None:
     except Exception:
         pass
 
+    plugin_dir = SCRIPT_DIR.parent
+    client_supports_roots = False
+    roots_req_seq = 0
+    session_ctx: Dict[str, Any] = {"workspace": "", "repo_id": "", "roots": []}
+
+    def _request_roots(use_cl_flag: bool) -> None:
+        nonlocal roots_req_seq
+        roots_req_seq += 1
+        _write_msg({"jsonrpc": "2.0", "id": f"cortex-roots-{roots_req_seq}", "method": "roots/list"}, use_cl_flag)
+
+    def _apply_roots(roots_list: Any) -> None:
+        if not isinstance(roots_list, list):
+            return
+        uris = [str(r.get("uri") or "") for r in roots_list if isinstance(r, dict) and r.get("uri")]
+        session_ctx["roots"] = uris
+        ws_info = cortex_runtime.resolve_workspace({"workspacePaths": uris}, plugin_dir=plugin_dir)
+        if ws_info.name:
+            session_ctx["workspace"] = ws_info.name
+            session_ctx["repo_id"] = ws_info.repo_id
+
     while True:
         line = sys.stdin.buffer.readline()
         if not line:
@@ -1208,7 +1253,7 @@ def serve_stdio(cortex_dir: Path) -> None:
             else:
                 msg = json.loads(raw.decode("utf-8"))
         except Exception as exc:
-            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}, use_cl)
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {cortex_engine.redact_secrets(str(exc))}"}}, use_cl)
             continue
 
         if not isinstance(msg, dict):
@@ -1217,12 +1262,27 @@ def serve_stdio(cortex_dir: Path) -> None:
 
         method = msg.get("method")
         req_id = msg.get("id")
+
+        # Handle responses to server-initiated requests (e.g. roots/list)
+        if method is None and ("result" in msg or "error" in msg):
+            if str(req_id or "").startswith("cortex-roots-") and isinstance(msg.get("result"), dict):
+                _apply_roots(msg["result"].get("roots"))
+            continue
+
+        # Handle client notifications
         if req_id is None:
+            if method == "notifications/initialized" and client_supports_roots:
+                _request_roots(use_cl)
+            elif method == "notifications/roots/list_changed":
+                _request_roots(use_cl)
             continue
 
         try:
             if method == "initialize":
-                client_proto = (msg.get("params") or {}).get("protocolVersion", "2025-03-26")
+                init_params = msg.get("params") or {}
+                client_proto = init_params.get("protocolVersion", "2025-03-26")
+                client_caps = init_params.get("capabilities") or {}
+                client_supports_roots = isinstance(client_caps.get("roots"), dict)
                 proto = client_proto if client_proto in SUPPORTED_PROTOCOLS else "2025-03-26"
                 result = {
                     "protocolVersion": proto,
@@ -1230,7 +1290,7 @@ def serve_stdio(cortex_dir: Path) -> None:
                         "tools": {"listChanged": False},
                         "resources": {"listChanged": False, "subscribe": False},
                     },
-                    "serverInfo": {"name": "cortex-memory-vault", "version": "2.0.0"},
+                    "serverInfo": {"name": "cortex-memory-vault", "version": "2.2.0"},
                     "instructions": (
                         "Cortex 2.0: Persistent bi-temporal memory, Hybrid RRF + HippoRAG PPR Knowledge Graph, "
                         "Reports Registry, FTS5 Transcripts, Standing Intents ('Dots'), Routines, and Obsidian Git Vault."
@@ -1243,13 +1303,20 @@ def serve_stdio(cortex_dir: Path) -> None:
             elif method == "tools/call":
                 params = msg.get("params") or {}
                 try:
-                    result = handle_tool(params.get("name", ""), params.get("arguments") or {}, cortex_dir, conn)
+                    result = handle_tool(
+                        params.get("name", ""),
+                        params.get("arguments") or {},
+                        cortex_dir,
+                        conn,
+                        default_workspace=str(session_ctx.get("workspace") or ""),
+                    )
                 except Exception as exc:
                     try:
                         conn.rollback()
                     except Exception:
                         pass
-                    result = {"content": [{"type": "text", "text": f"Error: {exc}"}], "isError": True}
+                    safe_err = cortex_engine.redact_secrets(str(exc))
+                    result = {"content": [{"type": "text", "text": f"Error: {safe_err}"}], "isError": True}
             elif method == "resources/list":
                 result = {
                     "resources": [
@@ -1286,7 +1353,7 @@ def serve_stdio(cortex_dir: Path) -> None:
 
             _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
         except Exception as exc:
-            _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": cortex_engine.redact_secrets(str(exc))}}, use_cl)
 
 
 def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
@@ -1300,6 +1367,6 @@ def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--cortex-dir", default=os.path.expanduser("~/.gemini/cortex"))
+    parser.add_argument("--cortex-dir", default=os.environ.get("CORTEX_DIR") or os.path.expanduser("~/.gemini/cortex"))
     ns = parser.parse_args()
     serve_stdio(Path(ns.cortex_dir))

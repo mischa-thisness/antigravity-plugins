@@ -3,9 +3,7 @@
     "vault": {
       "command": "python3",
       "args": [
-        "${PLUGIN_ROOT}/scripts/cortex_mcp.py",
-        "--cortex-dir",
-        "${HOME}/.gemini/cortex"
+        "${PLUGIN_ROOT}/scripts/cortex_mcp.py"
       ],
       "tools": {
         "memory_search": {

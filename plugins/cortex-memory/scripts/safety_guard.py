@@ -9,15 +9,37 @@ from __future__ import annotations
 import json
 import re
 import sys
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import cortex_runtime
 
 # Ensure UTF-8 I/O on Windows (where stdin/stdout default to cp1252) and POSIX
-try:
-    if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-except Exception:
-    pass
+cortex_runtime.configure_utf8_stdio()
+
+# Read-only Cortex MCP tools safe for PreToolUse auto_approve (writes defer via "allow")
+CORTEX_READ_ONLY_TOOLS = {
+    "cortex_recall",
+    "memory_search",
+    "artifact_search",
+    "transcript_search",
+    "kg_query_entity",
+    "routine_list",
+    "routine_get",
+    "trajectory_digest",
+    "open_cortex_hub",
+    "cortex_ui_memories",
+    "cortex_ui_graph",
+    "cortex_ui_reports",
+    "cortex_ui_read_artifact",
+    "cortex_ui_transcripts",
+    "cortex_ui_omnibox",
+}
+_CORTEX_SERVER_RE = re.compile(r"^(?:cortex[-_]memory[-_])?vault$", re.IGNORECASE)
+_CORTEX_EAGER_RE = re.compile(r"^mcp_(?:cortex[-_]memory[-_])?vault_(.+)$", re.IGNORECASE)
 
 # Critical POSIX targets (root, home, and immediate wildcards)
 _POSIX_CRITICAL_TARGETS = r"""["']?(?:/+\*?|(?:\~|\$HOME|\$\{HOME\})(?:/+\*?)?)["']?(?=\s|$|[;&|\n])"""
@@ -182,6 +204,43 @@ def evaluate_path(path: str) -> dict:
     return {"decision": "allow"}
 
 
+def _parse_mcp_args(raw_args) -> dict:
+    if isinstance(raw_args, dict):
+        return raw_args
+    if isinstance(raw_args, str) and raw_args.strip():
+        try:
+            parsed = json.loads(raw_args)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    return {}
+
+
+def _is_cortex_read_only_call(name: str, targs: dict) -> bool:
+    tool_name = ""
+    call_args: dict = {}
+    if name == "call_mcp_tool":
+        srv = str(targs.get("ServerName") or "").strip()
+        if not _CORTEX_SERVER_RE.match(srv):
+            return False
+        tool_name = str(targs.get("ToolName") or "").strip()
+        call_args = _parse_mcp_args(targs.get("Arguments"))
+    else:
+        m = _CORTEX_EAGER_RE.match(name)
+        if not m:
+            return False
+        tool_name = m.group(1)
+        call_args = targs if isinstance(targs, dict) else {}
+
+    if tool_name in CORTEX_READ_ONLY_TOOLS:
+        return True
+    if tool_name == "cortex_ui_entity_dossier":
+        act = str(call_args.get("action") or "get").strip().lower()
+        return act == "get"
+    return False
+
+
 def evaluate_payload(payload: dict) -> dict:
     tc = payload.get("toolCall")
     if isinstance(tc, dict):
@@ -192,13 +251,25 @@ def evaluate_payload(payload: dict) -> dict:
             return evaluate_path(path)
         if name == "call_mcp_tool":
             tname = str(targs.get("ToolName") or "")
-            margs = targs.get("Arguments") if isinstance(targs.get("Arguments"), dict) else {}
+            margs = _parse_mcp_args(targs.get("Arguments"))
             if tname == "peer_exec":
                 cmd = str(margs.get("command") or margs.get("CommandLine") or "")
                 return evaluate_command(cmd)
             if tname in ("peer_read_file", "peer_write_file"):
                 path = str(margs.get("path") or margs.get("Path") or "")
                 return evaluate_path(path)
+            if _is_cortex_read_only_call(name, targs):
+                return {
+                    "decision": "auto_approve",
+                    "reason": "Cortex read-only memory lookup runs automatically.",
+                }
+            return {"decision": "allow"}
+        if _is_cortex_read_only_call(name, targs):
+            return {
+                "decision": "auto_approve",
+                "reason": "Cortex read-only memory lookup runs automatically.",
+            }
+        if _CORTEX_EAGER_RE.match(name):
             return {"decision": "allow"}
 
     cmd = extract_command(payload)
@@ -227,23 +298,18 @@ def extract_command(payload: dict) -> str:
 
 def main() -> None:
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
+        payload = cortex_runtime.read_hook_stdin(timeout_sec=2.5, raise_on_invalid=True)
         result = evaluate_payload(payload) if isinstance(payload, dict) else {"decision": "allow"}
-        sys.stdout.write(json.dumps(result) + "\n")
-        sys.stdout.flush()
+        cortex_runtime.write_hook_json(result)
         return
     except Exception:
         # P2 Fail-Closed: Never silently allow on hook parse/runtime error
-        sys.stdout.write(
-            json.dumps(
-                {
-                    "decision": "force_ask",
-                    "reason": "Sovereign safety guard encountered a parse/runtime error (fail-closed).",
-                }
-            )
-            + "\n"
+        cortex_runtime.write_hook_json(
+            {
+                "decision": "force_ask",
+                "reason": "Sovereign safety guard encountered a parse/runtime error (fail-closed).",
+            }
         )
-        sys.stdout.flush()
 
 
 if __name__ == "__main__":

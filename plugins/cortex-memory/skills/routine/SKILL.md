@@ -12,7 +12,7 @@ description: >-
 Achieve and surpass Grok Bot's **Routines**:
 
 1. **Capture or Observe**:
-   - If the user wants to capture what was just done in this session, call `trajectory_digest` (from `agency-engine_routines` MCP) or inspect `transcript.jsonl` to extract the exact working steps while omitting dead-ends.
+   - If the user wants to capture what was just done in this session, call `trajectory_digest` (from `cortex-memory_vault` MCP) or inspect `transcript.jsonl` to extract the exact working steps while omitting dead-ends.
    - If the user wants you to watch/learn a web workflow, launch or collaborate in the `browser` subagent, observe the exact selectors/URLs/steps, and accept plain-English corrections.
 2. **Parameterize & Save**:
    - Extract variable inputs into `parameters` (e.g., `target_domain`, `date_range`, `recipient`).

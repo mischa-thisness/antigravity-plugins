@@ -545,9 +545,9 @@ def audit_memory_health(conn: sqlite3.Connection, demote_stale_pins: bool = Fals
         ws = r["workspace_hint"] or cortex_engine.infer_workspace_hint(r["title"], r["content"], r["tags"] or "")
         cur_tier = r["memory_tier"] or "project"
 
-        # Upgrade obviously core preferences if still marked project
+        # Only backfill missing memory_tier — never silently re-promote explicit 'project' memories back to 'core'
         new_tier = cur_tier
-        if cur_tier == "project" and inferred_tier in ("core", "episodic"):
+        if not r["memory_tier"]:
             new_tier = inferred_tier
         if new_tier != cur_tier or not r["uuid"] or (ws and not r["workspace_hint"]):
             conn.execute(
@@ -667,13 +667,14 @@ def export_obsidian_vault(
     ]
     entity_to_memories: Dict[str, List[Tuple[int, str, str]]] = defaultdict(list)
 
-    # 1. Export Profile Docs + DIRECTIVES.md
-    for doc_name in ("SOUL.md", "USER.md", "HEARTBEAT.md"):
+    # 1. Export Profile Docs + DIRECTIVES.md (always redact secrets before writing to Git vault)
+    for doc_name in ("SOUL.md", "USER.md"):
         src = cortex_dir / doc_name
         if src.exists():
             dst = vault_dir / "Profile" / doc_name
             expected_generated.add(dst)
-            if write_if_changed(dst, src.read_text(encoding="utf-8", errors="replace")):
+            redacted_doc = cortex_engine.redact_secrets(src.read_text(encoding="utf-8", errors="replace"))
+            if write_if_changed(dst, redacted_doc):
                 written_files += 1
 
     core_mems = [m for m in memories if m.get("memory_tier") == "core" or (m.get("pinned") and m.get("category") == "preference")]
@@ -691,7 +692,9 @@ def export_obsidian_vault(
     ]
     for m in core_mems:
         m_stem = f"{slugify(m['title'], 56)}--M{m['id']}"
-        dir_lines.append(f"- **[[{m_stem}|{m['title']}]]** (`{m['category']}`, imp {m['importance']}/5): {' '.join(m['content'].split())[:180]}")
+        safe_title = cortex_engine.redact_secrets(m["title"])
+        safe_snip = cortex_engine.redact_secrets(" ".join(m["content"].split())[:180])
+        dir_lines.append(f"- **[[{m_stem}|{safe_title}]]** (`{m['category']}`, imp {m['importance']}/5): {safe_snip}")
     p_dir = vault_dir / "Profile" / "DIRECTIVES.md"
     expected_generated.add(p_dir)
     if write_if_changed(p_dir, "\n".join(dir_lines)):
@@ -736,9 +739,9 @@ def export_obsidian_vault(
             f"tags: [{yaml_tags}]",
             "---",
             "",
-            f"# {m['title']}",
+            f"# {cortex_engine.redact_secrets(m['title'])}",
             "",
-            m["content"].strip(),
+            cortex_engine.redact_secrets(m["content"]).strip(),
         ]
         if linked_ents:
             lines.extend(["", "## Connected Entities", ""])
@@ -768,7 +771,10 @@ def export_obsidian_vault(
     for a in artifacts:
         dt = (a.get("updated_at") or "")[:10]
         rstem = f"{slugify(a['title'], 56)}--R{a['id']}"
-        rep_idx.append(f"| `{dt}` | `{a['host']}` | `{a['doc_type']}` | [[{rstem}\\|{a['title'].replace('|', ' ')}]] | {(a.get('summary') or '').replace('|', ' ')[:140]} |")
+        rep_idx.append(
+            f"| `{dt}` | `{a['host']}` | `{a['doc_type']}` | [[{rstem}\\|{cortex_engine.redact_secrets(a['title']).replace('|', ' ')}]] | "
+            f"{cortex_engine.redact_secrets(a.get('summary') or '').replace('|', ' ')[:140]} |"
+        )
         r_tags = ", ".join(yaml_quote(t.strip()) for t in (a.get("tags") or "").split(",") if t.strip())
         rlines = [
             "---",
@@ -782,9 +788,9 @@ def export_obsidian_vault(
             f"tags: [{r_tags}]",
             "---",
             "",
-            f"# {a['title']}",
+            f"# {cortex_engine.redact_secrets(a['title'])}",
             "",
-            a.get("summary") or "_No extracted summary._",
+            cortex_engine.redact_secrets(a.get("summary") or "") or "_No extracted summary._",
             "",
         ]
         if a.get("headings"):
@@ -827,7 +833,7 @@ def export_obsidian_vault(
             "",
         ]
         if ent.get("summary"):
-            lines.extend([ent["summary"].strip(), ""])
+            lines.extend([cortex_engine.redact_secrets(ent["summary"]).strip(), ""])
         if ename in art_by_title:
             a = art_by_title[ename]
             lines.append(f"> Linked Report Card: [[{slugify(a['title'], 56)}--R{a['id']}|{a['title']}]] (`{a['host']}` · `{a['doc_type']}`)")
@@ -839,7 +845,7 @@ def export_obsidian_vault(
                 obj = r["object"]
                 ostem = ent_stem.get(obj, safe_filename(obj, 72))
                 hist = f" *(valid until {r['valid_until']})*" if r.get("valid_until") else ""
-                note = f" — {r['notes']}" if r.get("notes") else ""
+                note = f" — {cortex_engine.redact_secrets(r['notes'])}" if r.get("notes") else ""
                 lines.append(f"- {r['predicate']}:: [[{ostem}|{obj}]]{hist}{note}")
             lines.append("")
 
@@ -882,16 +888,19 @@ def export_obsidian_vault(
             "tags: [dot, standing-intent]",
             "---",
             "",
-            f"# {it['title']}",
+            f"# {cortex_engine.redact_secrets(it['title'])}",
             "",
-            it["directive"].strip(),
+            cortex_engine.redact_secrets(it["directive"]).strip(),
             "",
         ]
         evs = events_by_intent.get(int(it["id"]), [])
         if evs:
             lines.extend(["## Check-In Timeline", ""])
             for ev in evs[:30]:
-                lines.append(f"- `{str(ev['created_at'])[:16]}` [{ev['event_type']}/{ev['status']}]: {ev['summary']}")
+                lines.append(
+                    f"- `{str(ev['created_at'])[:16]}` [{ev['event_type']}/{ev['status']}]: "
+                    f"{cortex_engine.redact_secrets(ev['summary'])}"
+                )
             lines.append("")
         dst = vault_dir / "Dots" / f"{stem}.md"
         expected_generated.add(dst)
@@ -909,19 +918,19 @@ def export_obsidian_vault(
             f"schedule: {yaml_quote(rt.get('schedule_hint') or '')}",
             f"run_count: {int(rt.get('run_count') or 0)}",
             f"updated: {yaml_quote(rt.get('updated_at') or '')}",
-            "tags: [routine, agency-engine]",
+            "tags: [routine, cortex-memory]",
             "---",
             "",
-            f"# {rt['title']}",
+            f"# {cortex_engine.redact_secrets(rt['title'])}",
             "",
-            rt.get("description") or "",
+            cortex_engine.redact_secrets(rt.get("description") or ""),
             "",
             "## Steps",
             "",
-            rt.get("steps_markdown") or "",
+            cortex_engine.redact_secrets(rt.get("steps_markdown") or ""),
         ]
         if rt.get("verification"):
-            lines.extend(["", "## Verification", "", rt["verification"]])
+            lines.extend(["", "## Verification", "", cortex_engine.redact_secrets(rt["verification"])])
         dst = vault_dir / "Routines" / f"{stem}.md"
         expected_generated.add(dst)
         if write_if_changed(dst, "\n".join(lines)):
@@ -942,7 +951,7 @@ def export_obsidian_vault(
         f"**{len(intents)}** Dots · **{len(routines)}** routines.",
         "",
         "## Constitutional Profile",
-        "- [[SOUL]] · [[USER]] · [[HEARTBEAT]] · [[DIRECTIVES|Tier-0 Core Guardrails]]",
+        "- [[SOUL]] · [[USER]] · [[DIRECTIVES|Tier-0 Core Guardrails]]",
         "",
         "## Top Knowledge Graph Hubs",
     ]
@@ -1134,7 +1143,20 @@ def run_dream(
             import cortex_sync
             summary["peer_sync"] = cortex_sync.sync_with_peers(cortex_dir=cortex_dir, timeout=15.0)
         except Exception as exc:
-            summary["peer_sync"] = {"ok": False, "error": str(exc)}
+            summary["peer_sync"] = {"ok": False, "error": cortex_engine.redact_secrets(str(exc))}
+
+    try:
+        import cortex_runtime
+        if summary.get("peer_sync", {}).get("ok") is False:
+            cortex_runtime.write_worker_notice(
+                cortex_dir,
+                f"peer sync failed: {summary['peer_sync'].get('error', 'unknown')}",
+                source="dream",
+            )
+        else:
+            cortex_runtime.clear_worker_notice(cortex_dir)
+    except Exception:
+        pass
 
     return summary
 

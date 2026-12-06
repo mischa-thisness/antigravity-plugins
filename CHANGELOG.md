@@ -6,8 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Cortex 2.0 `v2.2.0` Antigravity Platform Hardening, Non-Blocking `Stop` Indexer, MCP `roots/list`, Flash Gatherer & Real-`agy` E2E CI (`plugins/cortex-memory/`, `.github/workflows/ci.yml`):**
+  - Added shared pure-stdlib `scripts/cortex_runtime.py` (Windows-safe non-blocking JSON stdin parsing, atomic writes with Windows `PermissionError` retry, cross-process `O_EXCL` file lock with dead-PID + stale recovery, pure-Python `.git` root/worktree/origin-remote scoping, `file://` URI decoding, subagent detection, and 3-tier layered settings `defaults < ~/.gemini/cortex/settings.json < <repo>/.agents/cortex.json < env`).
+  - Added non-blocking `Stop` hook (`scripts/capture_hook.py`) → detached local `scripts/capture_worker.py` (`step_index` cursor, `created_at` compaction fallback, `USER_EXPLICIT` filter, trailing user-turn holdback, signal-keyword tagging, and per-workspace Last-Session Continuity).
+  - Added read-only Flash subagent `agents/cortex-gatherer.md` (`model: flash`, `commandExecutionPolicy: "off"`, `inheritMcp: true`), strictly opt-in Antigravity CLI status line (`scripts/statusline.py install|uninstall|status`), `cortex_engine.py status` diagnostic CLI, 15-test unit/MCP/hook suite (`tests/test_cortex_memory.py`), zero-credential mock-Gemini real-`agy` E2E harness (`tests/e2e_agy_mock.py`), and an Ubuntu `agy-e2e` CI job + hook shell-metacharacter checks in `.github/workflows/ci.yml`.
+
 ### Changed
+- **Cortex Hooks, MCP & Rules (`plugins/cortex-memory/`):** Upgraded `session_boot.py` and `active_recall_hook.py` (subagent suppression, `invocationNum === 0` short-circuit, `turn_key` dedup, transcript fallback, Last-Session Continuity, zero-token `renderInfo` notices), added MCP `roots/list` auto-scoping + `_meta["antigravity/alwaysLoad"]: true` in `cortex_mcp.py`, enabled `PreToolUse` `auto_approve` for read-only Cortex tools in `safety_guard.py`, and added an explicit reference-data boundary rule in `rules/AGENTS.md`.
 - **`/wrap` Automatic Changelog Maintenance (`plugins/cortex-memory/skills/wrap/SKILL.md`, `rules/AGENTS.md`, `plugins/command-deck/`):** Extended Step 1 of `/wrap` to inspect touched repositories (including changes already committed earlier in the session) and update any applicable root or nested/component `CHANGELOG.md` files (Keep a Changelog 1.1.0 + SemVer, zero PII) — scaffolding a root `CHANGELOG.md` linked from `README.md` for owned repos missing one — before staging/committing/pushing, and to report changelog updates in the Step 5 closeout summary. Also updated Step 1 peer plugin sync guidance to pass `--no-enable`.
+
+### Security
+- **Comprehensive Cortex Secret & `<private>` Redaction (`plugins/cortex-memory/`):** Added URL-credential, `KEY=value` (with placeholder guard and idempotency), fail-closed `<private>...</private>`, and leading word-boundary token redaction to `cortex_engine.redact_secrets()`, and enforced redaction across all MCP write paths, `cortex_artifacts.scan_local_brain` mirror copies, and `cortex_dream.export_obsidian_vault` Git exports.
+
+### Fixed
+- **Strict `agy` Manifest Validation & Stale Skill Refs (`plugins/cortex-memory/`):** Capped `suggestedPrompts` at 3 in `plugin.json`, removed undeclared `${HOME}` arg from `mcp_config.json` (passing `agy plugin validate --strict` cleanly), and updated retired `agency-engine_routines` references to `cortex-memory_vault`.
 
 ## [v2.3.1] — 2026-12-05
 

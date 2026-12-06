@@ -2,7 +2,7 @@
 """
 Bidirectional, lossless CRDT-style Cortex sync across Antigravity peers (win-host <-> mac-host).
 Merges SQLite tables (memories, entities, relations, artifacts, standing_intents) and profile docs
-(SOUL.md, USER.md, HEARTBEAT.md) over the authenticated Tailscale Peer Mesh HTTPS daemon.
+(SOUL.md, USER.md) over the authenticated Tailscale Peer Mesh HTTPS daemon.
 100% Python 3 stdlib; safe to run repeatedly (fully idempotent, never drops unique rows).
 """
 from __future__ import annotations
@@ -39,7 +39,7 @@ CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cor
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
-PROFILE_DOCS = ("SOUL.md", "USER.md", "HEARTBEAT.md")
+PROFILE_DOCS = ("SOUL.md", "USER.md")
 
 ROUTINES_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS routines (

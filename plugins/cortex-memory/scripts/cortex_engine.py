@@ -134,21 +134,42 @@ for _grp in SYNONYM_GROUPS:
         _SYNONYM_MAP.setdefault(_w, set()).update(_gset - {_w})
 
 PEM_BLOCK_RE = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\"|'|<\|end\|>|$)",
+    re.IGNORECASE,
+)
+
+PRIVATE_TAG_CLOSED_RE = re.compile(r"<private\b[^>]*>[\s\S]*?</private>", re.IGNORECASE)
+PRIVATE_TAG_UNCLOSED_RE = re.compile(r"<private\b[^>]*>[\s\S]*$", re.IGNORECASE)
+
+URL_CREDS_RE = re.compile(
+    r"\b([a-z][a-z0-9+.\-]*://)([^\s:/@\"'<>]+):([^\s/@\"'<>]+)@",
+    re.IGNORECASE,
+)
+
+CREDENTIAL_ASSIGN_RE = re.compile(
+    r"\b((?:[A-Z][A-Z0-9_]*_)?(?:API_KEY|ACCESS_KEY_ID|SECRET_ACCESS_KEY|ACCESS_TOKEN|AUTH_TOKEN|"
+    r"TOKEN|PASSWORD|PASSWD|SECRET|CLIENT_SECRET|PRIVATE_KEY))\s*([:=])\s*([\"']?)([^\s\"'`,;}{)\]]{8,})\3",
+    re.IGNORECASE,
+)
+
+_PLACEHOLDER_VALUE_RE = re.compile(
+    r"^(?:\[REDACTED[^\]]*\]|<[^>]+>|\$\{[^}]+\}|\{\{[^}]+\}\}|\$[A-Z_][A-Z0-9_]*|"
+    r"\*{3,}|\.{3,}|x{4,}|(?:your|example|placeholder|changeme|dummy|sample|test|fake|redacted)[a-z0-9_.\-]*)$",
     re.IGNORECASE,
 )
 
 SECRET_RE = re.compile(
+    r"(?<![A-Za-z0-9_\-])"
     r"(?:ops_eyJ[A-Za-z0-9_\-.+/=]{20,}|ops_[A-Za-z0-9_\-.+/=]{16,}|"
-    r"sk-proj-[A-Za-z0-9_\-]{20,}|sk-ant-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9_\-]{16,}|"
+    r"sk-proj-[A-Za-z0-9_\-]{20,}|sk-ant-[A-Za-z0-9_\-]{20,}|sk-[A-Za-z0-9_\-]{20,}|sm_[A-Za-z0-9_\-]{16,}|"
     r"gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|"
     r"(?:AKIA|ASIA)[0-9A-Z]{16}|"
-    r"xox[baprs]-[A-Za-z0-9\-]{10,}|"
+    r"xox[baprs]-[A-Za-z0-9\-]{10,}|xapp-[A-Za-z0-9\-]{10,}|"
     r"4/0[A-Za-z0-9_\-]{20,}|ya29\.[A-Za-z0-9._\-]{20,}|AIza[0-9A-Za-z_\-]{20,}|"
     r"(?i:Bearer|Basic)\s+[A-Za-z0-9._\-+/=]{16,}|fmu1-[A-Za-z0-9_\-]{10,}|"
     r"tskey-[A-Za-z0-9_\-]{10,}|tvly-[A-Za-z0-9_\-]{15,}|aas_et/[A-Za-z0-9_\-]{10,}|"
     r"access-(?:production|sandbox|development)-[0-9a-fA-F\-]{20,}|"
-    r"eyJ[A-Za-z0-9_\-]{12,}\.eyJ[A-Za-z0-9_\-]{12,}\.[A-Za-z0-9_\-]{12,}|"
+    r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}|"
     r"crsr_[0-9a-fA-F]{24,}|whsec_[A-Za-z0-9+/=_\-]{16,}|agy_mcp_[A-Za-z0-9_\-]{20,})"
 )
 
@@ -206,14 +227,17 @@ CORE_DIRECTIVE_RE = re.compile(
 )
 
 WORKSPACE_ENTITY_HINTS: Dict[str, List[str]] = {
-    "antigravity-sovereign-plugins": ["cortex-memory", "peer-mesh", "life-os", "command-deck", "antigravity"],
+    "antigravity-sovereign-plugins": ["cortex-memory", "life-os", "command-deck", "antigravity"],
+    "phys-proof": ["PhysProof", "physproof-site", "Lean", "Mathlib"],
     "physproof": ["PhysProof", "physproof-site", "Lean", "Mathlib"],
     "everything-port-townsend": ["Everything Port Townsend", "port-townsend", "TrailScan", "UE5"],
-    "homelab": ["homelab-host", "zima", "Proxmox", "NanoKVM", "Slate 7", "Roomlab"],
+    "homelab": ["zima", "Proxmox", "NanoKVM", "Slate 7", "Roomlab"],
     "media-hub": ["MediaHub", "Transmission", "Prowlarr", "Mullvad"],
     "sonos-beam": ["sonos-beam-suite", "Sonos Beam", "BeamWin", "Beam.app"],
     "warpkm": ["WarpKM", "android-phone", "Pixel 10 Pro XL"],
+    "desk-presence": ["DeskPresence"],
     "deskpresence": ["DeskPresence"],
+    "pixel": ["SovereignDeck", "android-phone", "PixelWin", "Pixel.app"],
     "sovereigndeck": ["SovereignDeck", "android-phone"],
 }
 
@@ -222,8 +246,45 @@ def utc_now_str() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _is_placeholder_secret(value: str) -> bool:
+    v = (value or "").strip()
+    if not v:
+        return True
+    if v.startswith("[REDACTED"):
+        return True
+    if _PLACEHOLDER_VALUE_RE.match(v):
+        return True
+    low = v.lower()
+    if low in ("true", "false", "null", "none", "undefined", "localhost", "127.0.0.1"):
+        return True
+    return False
+
+
+def strip_private_tags(text: str) -> str:
+    """Strip <private>...</private> and fail-closed unclosed <private>...$ blocks."""
+    cleaned = PRIVATE_TAG_CLOSED_RE.sub("[REDACTED]", text or "")
+    return PRIVATE_TAG_UNCLOSED_RE.sub("[REDACTED]", cleaned)
+
+
 def redact_secrets(text: str) -> str:
+    """Multi-pass secret & <private> redactor (PEM, <private>, URL creds, KEY=value, provider tokens, JWTs)."""
     cleaned = PEM_BLOCK_RE.sub("[REDACTED_PRIVATE_KEY]", text or "")
+    cleaned = strip_private_tags(cleaned)
+
+    def _sub_url(m: re.Match) -> str:
+        if _is_placeholder_secret(m.group(3)):
+            return m.group(0)
+        return f"{m.group(1)}[REDACTED_URL_CREDENTIALS]@"
+
+    cleaned = URL_CREDS_RE.sub(_sub_url, cleaned)
+
+    def _sub_kv(m: re.Match) -> str:
+        val = m.group(4)
+        if _is_placeholder_secret(val):
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2)}{m.group(3)}[REDACTED_CREDENTIAL]{m.group(3)}"
+
+    cleaned = CREDENTIAL_ASSIGN_RE.sub(_sub_kv, cleaned)
     return SECRET_RE.sub("[REDACTED_SECRET]", cleaned)
 
 
@@ -1070,6 +1131,28 @@ def unified_recall(
 # Incremental Transcript FTS5 Indexer (Replaces 40-file Brute-Force Scan)
 # ---------------------------------------------------------------------------
 
+_HOOK_TAG_RE = re.compile(
+    r"<(?:cortex_memory_snapshot|cortex_active_recall|supermemory-context|supermemory-recall|system-reminder)>"
+    r"[\s\S]*?</(?:cortex_memory_snapshot|cortex_active_recall|supermemory-context|supermemory-recall|system-reminder)>",
+    re.IGNORECASE,
+)
+_USER_META_TAIL_RE = re.compile(r"<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>[\s\S]*$", re.IGNORECASE)
+
+
+def clean_transcript_user_text(raw: str) -> str:
+    s = (raw or "").strip()
+    if "<USER_REQUEST>" in s and "</USER_REQUEST>" in s:
+        s = s.split("<USER_REQUEST>", 1)[1].split("</USER_REQUEST>", 1)[0]
+    s = _USER_META_TAIL_RE.sub("", s)
+    s = _HOOK_TAG_RE.sub("", s)
+    return redact_secrets(s).strip()
+
+
+def clean_transcript_assistant_text(raw: str) -> str:
+    s = _HOOK_TAG_RE.sub("", raw or "")
+    return redact_secrets(s).strip()
+
+
 def index_local_transcripts(
     conn: sqlite3.Connection,
     brain_dir: Path = BRAIN_DIR,
@@ -1085,9 +1168,16 @@ def index_local_transcripts(
         for r in conn.execute("SELECT conversation_id, mtime, size_bytes FROM transcripts_index").fetchall()
     }
 
+    # Prefer transcript_full.jsonl when present alongside transcript.jsonl
+    by_conv: Dict[str, Path] = {}
+    for pattern in ("*/.system_generated/logs/transcript.jsonl", "*/.system_generated/logs/transcript_full.jsonl"):
+        for tp in brain_dir.glob(pattern):
+            cid = tp.parent.parent.parent.name
+            by_conv[cid] = tp
+
     paths = sorted(
-        brain_dir.glob("*/.system_generated/logs/transcript.jsonl"),
-        key=lambda p: p.stat().st_mtime,
+        by_conv.values(),
+        key=lambda p: p.stat().st_mtime if p.exists() else 0.0,
         reverse=True,
     )[:max_files]
 
@@ -1120,29 +1210,32 @@ def index_local_transcripts(
                         continue
                     if not created_at and obj.get("created_at"):
                         created_at = str(obj["created_at"])[:19].replace("T", " ")
-                    t = obj.get("type", "")
+                    t = str(obj.get("type") or "").replace("CORTEX_STEP_TYPE_", "")
+                    src = str(obj.get("source") or "").replace("CORTEX_STEP_SOURCE_", "")
+                    status = str(obj.get("status") or "")
+                    if re.search(r"PENDING|RUNNING|ACTIVE|GENERATING|CANCEL", status, re.IGNORECASE):
+                        continue
                     content = str(obj.get("content") or "").strip()
                     if not content:
                         continue
                     if t == "USER_INPUT":
-                        clean = (
-                            content.replace("<USER_REQUEST>", "")
-                            .replace("</USER_REQUEST>", "")
-                            .split("<ADDITIONAL_METADATA>")[0]
-                            .strip()
-                        )
+                        if src and src != "USER_EXPLICIT":
+                            continue
+                        clean = clean_transcript_user_text(content)
                         if clean:
-                            user_parts.append(redact_secrets(clean)[:500])
+                            user_parts.append(clean[:600])
                     elif t == "PLANNER_RESPONSE" and not obj.get("tool_calls"):
-                        reply_parts.append(redact_secrets(content)[:600])
+                        clean = clean_transcript_assistant_text(content)
+                        if clean:
+                            reply_parts.append(clean[:700])
         except Exception:
             continue
 
         conv_dir = tp.parent.parent.parent
         md_names = [f.name for f in sorted(conv_dir.glob("*.md")) if f.is_file()]
         title = (user_parts[0].splitlines()[0][:120] if user_parts else (md_names[0] if md_names else cid[:12]))
-        user_blob = "\n---\n".join(user_parts[:20])[:12000]
-        reply_blob = "\n---\n".join(reply_parts[-10:])[:10000]
+        user_blob = "\n---\n".join(user_parts[-40:])[:24000]
+        reply_blob = "\n---\n".join(reply_parts[-20:])[:16000]
         upd_str = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         if not created_at:
             created_at = upd_str
@@ -1234,7 +1327,7 @@ def get_true_stats(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]
     vec_cnt = conn.execute("SELECT COUNT(*) FROM memory_vectors").fetchone()[0]
 
     docs_chars = {}
-    for d in ("SOUL.md", "USER.md", "HEARTBEAT.md"):
+    for d in ("SOUL.md", "USER.md"):
         p = cortex_dir / d
         docs_chars[d] = len(p.read_text(encoding="utf-8", errors="replace")) if p.exists() else 0
 
@@ -1293,7 +1386,7 @@ def get_true_stats(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]
         "tier_counts": tier_counts,
         "category_counts": cat_counts,
         "docs_chars": docs_chars,
-        "boot_caps": {"SOUL.md": 2200, "USER.md": 5000, "HEARTBEAT.md": 1200},
+        "boot_caps": {"SOUL.md": 1800, "USER.md": 2500},
         "top_hubs": top_hubs,
         "sync_state": sync_state,
         "last_dream": dict(last_dream) if last_dream else None,
@@ -1490,6 +1583,54 @@ def read_artifact_content(
     }
 
 
+def get_cortex_status(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]:
+    """Self-contained health & hygiene diagnostic (--status --json)."""
+    stats = get_true_stats(cortex_dir, conn)
+    try:
+        qc = conn.execute("PRAGMA quick_check").fetchone()
+        integrity = str(qc[0]) if qc else "unknown"
+    except Exception as exc:
+        integrity = f"error: {exc}"
+
+    unredacted_ids: List[int] = []
+    for row in conn.execute("SELECT id, title, content FROM memories WHERE superseded_by IS NULL").fetchall():
+        blob = f"{row['title']}\n{row['content']}"
+        if redact_secrets(blob) != blob:
+            unredacted_ids.append(int(row["id"]))
+
+    pending_dir = cortex_dir / ".capture_pending"
+    pending_jobs = len(list(pending_dir.glob("*.json"))) if pending_dir.is_dir() else 0
+    trackers_dir = cortex_dir / ".capture_trackers"
+    tracked_convs = len(list(trackers_dir.glob("*.json"))) if trackers_dir.is_dir() else 0
+
+    worker_notice = None
+    statusline_state = "unknown"
+    try:
+        import cortex_runtime
+        worker_notice = cortex_runtime.read_worker_notice(cortex_dir, consume=False)
+    except Exception:
+        pass
+    try:
+        import statusline as _sl
+        statusline_state = _sl.statusline_state(cortex_dir)
+    except Exception:
+        pass
+
+    return {
+        "ok": integrity == "ok" and not worker_notice,
+        "cortex_dir": str(cortex_dir),
+        "db_integrity": integrity,
+        "counts": stats.get("counts", {}),
+        "last_dream": stats.get("last_dream"),
+        "pending_capture_jobs": pending_jobs,
+        "tracked_conversations": tracked_convs,
+        "unredacted_active_memories": len(unredacted_ids),
+        "unredacted_memory_ids": unredacted_ids[:20],
+        "worker_notice": worker_notice,
+        "statusline": statusline_state,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Portable JSON CLI (Used by Peer Mesh & Future Native Android App Client)
 # ---------------------------------------------------------------------------
@@ -1499,6 +1640,7 @@ def main() -> int:
     parser.add_argument("--cortex-dir", default=str(CORTEX_DIR))
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("stats")
+    sub.add_parser("status")
     p_rec = sub.add_parser("recall")
     p_rec.add_argument("query")
     p_rec.add_argument("--limit", type=int, default=8)
@@ -1515,6 +1657,8 @@ def main() -> int:
     try:
         if args.cmd == "stats":
             out = get_true_stats(cdir, conn)
+        elif args.cmd == "status":
+            out = get_cortex_status(cdir, conn)
         elif args.cmd == "recall":
             ensure_all_memory_sketches(conn)
             out = unified_recall(conn, args.query, limit_memories=args.limit, workspace_hint=args.workspace)

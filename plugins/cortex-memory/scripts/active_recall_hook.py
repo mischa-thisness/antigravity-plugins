@@ -1,42 +1,31 @@
 #!/usr/bin/env python3
 """
-Cortex 2.0 PreInvocation Active Recall Hook (Meta Muse Active Memory + Instinct Grep + HippoRAG PPR).
+Cortex 2.0 PreInvocation Active Recall Hook (High-Precision Hybrid RRF + HippoRAG PPR).
 
-- Opens cortex.db READ-ONLY via WAL snapshot (?mode=ro, short timeout) so it NEVER blocks on concurrent writers!
-- Uses per-conversation atomic state files (~/.gemini/cortex/.recall_state/<hash>.json) so parallel
-  subagents/swarms NEVER race or corrupt each other's dedup state.
-- Runs ONCE per unique user prompt (SHA-256 dedup), stays whisper-quiet on trivial/unrelated prompts,
-  and injects a compact <cortex_active_recall> block ONLY when relevance clears calibrated precision gates.
+- Short-circuits immediately on subagents, recall_mode == "off", or mid-turn tool loops (invocationNum > 0).
+- Non-blocking Windows-safe JSON stdin reader + transcript fallback when lastUserInput is omitted.
+- Opens cortex.db READ-ONLY via WAL snapshot (?mode=ro, short timeout) so it NEVER blocks on writers.
+- Uses per-conversation atomic state files (~/.gemini/cortex/.recall_state/<hash>.json) with turnKey +
+  prompt-hash dedup so parallel subagents/swarms NEVER race or repeat injected items.
+- Emits a zero-token user-only notice on recall hits and tracks settled counts for opt-in CLI statusline.
 """
 from __future__ import annotations
 
 import hashlib
-import json
-import os
 import re
 import sqlite3
 import sys
-import time
-import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Set
-
-try:
-    if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_engine
+import cortex_runtime
 
-CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
-RECALL_STATE_DIR = CORTEX_DIR / ".recall_state"
+cortex_runtime.configure_utf8_stdio()
 
 _TRIVIAL_RE = re.compile(
     r"^\s*(?:(?:ok|okay|k|yes|yep|yup|yeah|no|nope|nah|sure|thanks|thank\s+you|thx|ty|cool|nice|great|awesome|"
@@ -46,6 +35,43 @@ _TRIVIAL_RE = re.compile(
 )
 _SYS_BLOCK_RE = re.compile(r"<SYSTEM_MESSAGE>[\s\S]*?</SYSTEM_MESSAGE>", re.IGNORECASE)
 _META_BLOCK_RE = re.compile(r"<ADDITIONAL_METADATA>[\s\S]*?</ADDITIONAL_METADATA>", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)")
+
+# Generic engineering/conversation words that frequently cause false-positive BM25/artifact hits
+_GENERIC_PROMPT_WORDS: Set[str] = {
+    "add", "agent", "app", "audit", "auto", "better", "bug", "build", "call", "change", "changes",
+    "check", "clean", "cleanup", "code", "command", "commands", "comprehensive", "config", "configure",
+    "context", "create", "current", "data", "debug", "default", "delete", "deploy", "design", "detail",
+    "detailed", "diff", "dir", "doc", "docs", "edit", "enable", "disable", "error", "errors", "everything",
+    "execute", "file", "files", "find", "fits", "fix", "folder", "full", "goal", "goals", "grill", "help",
+    "improve", "info", "inspect", "install", "issue", "issues", "item", "items", "job", "jobs", "keep",
+    "latest", "line", "lines", "list", "load", "local", "log", "logs", "manage", "mode", "modify", "move",
+    "new", "note", "notes", "old", "open", "option", "options", "output", "page", "path", "plan", "post",
+    "pre", "print", "problem", "project", "projects", "prompt", "pull", "push", "query", "quick", "read",
+    "recent", "refactor", "refresh", "remove", "rename", "replace", "repo", "repos", "report", "reports",
+    "reset", "restart", "review", "rule", "rules", "run", "running", "save", "scan", "script", "scripts",
+    "search", "send", "server", "service", "session", "sessions", "set", "setting", "settings", "setup",
+    "show", "simple", "start", "startup", "state", "status", "step", "steps", "stop", "stuff", "summary",
+    "switch", "sync", "system", "task", "tasks", "test", "tests", "text", "time", "today", "tool", "tools",
+    "trim", "turn", "update", "updated", "upgrade", "useful", "user", "verify", "version", "view", "watch",
+    "workflow", "workspace", "write",
+}
+
+
+def clean_snippet(text: str, max_chars: int) -> str:
+    s = " ".join((text or "").split()).strip()
+    if len(s) <= max_chars:
+        return s
+    window = s[: max_chars + 1]
+    min_sent = int(max_chars * 0.45)
+    best_end = -1
+    for m in _SENTENCE_END_RE.finditer(window):
+        if min_sent <= m.end() <= max_chars:
+            best_end = m.end()
+    if best_end != -1:
+        return s[:best_end].strip()
+    cut = s[:max_chars].rsplit(" ", 1)[0] if " " in s[:max_chars] else s[:max_chars]
+    return cut.rstrip(" ,;:-–—(/") + "…"
 
 
 def extract_clean_user_prompt(raw: str) -> str:
@@ -72,104 +98,102 @@ def _safe_int_set(vals: Any) -> Set[int]:
     return out
 
 
-def _state_path(conv_id: str) -> Path:
-    h = hashlib.sha256(conv_id.encode("utf-8", errors="ignore")).hexdigest()[:20]
-    return RECALL_STATE_DIR / f"{h}.json"
-
-
-def load_conv_state(conv_id: str) -> Dict[str, Any]:
-    if not conv_id:
-        return {}
-    try:
-        p = _state_path(conv_id)
-        if p.is_file():
-            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
-    return {}
-
-
-def save_conv_state(conv_id: str, entry: Dict[str, Any]) -> None:
-    if not conv_id:
-        return
-    try:
-        RECALL_STATE_DIR.mkdir(parents=True, exist_ok=True)
-        p = _state_path(conv_id)
-        entry["updated_at"] = time.time()
-        tmp = RECALL_STATE_DIR / f".{p.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
-        tmp.write_text(json.dumps(entry, separators=(",", ":")), encoding="utf-8")
-        tmp.replace(p)
-    except Exception:
-        pass
-
-
-def detect_workspace_name(payload: Dict[str, Any]) -> str:
-    cands: List[str] = []
-    ws_paths = payload.get("workspacePaths") or payload.get("workspace_paths") or []
-    if isinstance(ws_paths, list):
-        cands.extend(str(p) for p in ws_paths if p)
-    cwd = str(payload.get("cwd") or "").strip()
-    if cwd:
-        cands.append(cwd)
-    for raw in cands:
-        name = Path(raw.replace("\\", "/")).name.strip()
-        if name and name.lower() not in {"mischa", "users", "projects", "home", "desktop", "documents"}:
-            return name
-    return ""
+def _count_term_hits(terms: List[str], haystack: str) -> int:
+    low = haystack.lower()
+    hits = 0
+    for t in terms:
+        if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", low):
+            hits += 1
+    return hits
 
 
 def main() -> int:
     try:
-        raw = sys.stdin.read()
-        if not raw.strip():
-            sys.stdout.write("{}\n")
-            return 0
-        payload = json.loads(raw)
-        if not isinstance(payload, dict):
-            sys.stdout.write("{}\n")
+        payload = cortex_runtime.read_hook_stdin(timeout_sec=2.5)
+        if not payload:
+            cortex_runtime.write_hook_json({})
             return 0
 
+        # Skip subagents and mid-turn tool-loop calls (invocationNum > 0)
+        if cortex_runtime.is_subagent(payload):
+            cortex_runtime.write_hook_json({})
+            return 0
+
+        inv_num = payload.get("invocationNum")
+        if inv_num is None:
+            inv_num = payload.get("invocation_num")
+        if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 0:
+            cortex_runtime.write_hook_json({})
+            return 0
+
+        cortex_dir = cortex_runtime.get_cortex_dir()
+        ws_info = cortex_runtime.resolve_workspace(payload, plugin_dir=SCRIPT_DIR.parent)
+        anchor = ws_info.git_root or ws_info.path
+        settings = cortex_runtime.load_settings(cortex_dir, anchor)
+        if str(settings.get("recall_mode") or "direct").lower() == "off":
+            cortex_runtime.write_hook_json({})
+            return 0
+
+        ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
         conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
+
         raw_input = str(payload.get("lastUserInput") or payload.get("last_user_input") or "")
+        if not raw_input.strip():
+            tpath = str(payload.get("transcriptPath") or payload.get("transcript_path") or "")
+            raw_input = cortex_runtime.extract_latest_user_prompt_from_transcript(tpath)
+
         clean = extract_clean_user_prompt(raw_input)
-        if not clean or len(clean) < 10 or _TRIVIAL_RE.match(clean):
-            sys.stdout.write("{}\n")
+        if not clean or len(clean) < 12 or _TRIVIAL_RE.match(clean):
+            cortex_runtime.write_hook_json({})
             return 0
 
         terms = cortex_engine.extract_terms(clean)
         if not terms:
-            sys.stdout.write("{}\n")
+            cortex_runtime.write_hook_json({})
             return 0
 
+        spec_terms = [t for t in terms if len(t) >= 3 and t.lower() not in _GENERIC_PROMPT_WORDS]
+        if not spec_terms:
+            cortex_runtime.write_hook_json({})
+            return 0
+
+        init_steps = payload.get("initialNumSteps")
+        if init_steps is None:
+            init_steps = payload.get("initial_num_steps")
         prompt_hash = hashlib.sha256(clean.encode("utf-8", errors="ignore")).hexdigest()[:16]
-        entry = load_conv_state(conv_id)
-        if conv_id and entry.get("last_prompt_hash") == prompt_hash:
-            # Already evaluated this user message (step 2..N of same turn)
-            sys.stdout.write("{}\n")
+        turn_key = hashlib.sha256(f"{conv_id}:{init_steps}:{clean}".encode("utf-8", errors="ignore")).hexdigest()[:20]
+
+        entry = cortex_runtime.load_conv_state(cortex_dir, conv_id)
+        if conv_id and (entry.get("last_prompt_hash") == prompt_hash or entry.get("last_turn_key") == turn_key):
+            cortex_runtime.write_hook_json({})
             return 0
         entry["last_prompt_hash"] = prompt_hash
+        entry["last_turn_key"] = turn_key
 
         already_mems = _safe_int_set(entry.get("injected_mem_ids"))
         already_arts = _safe_int_set(entry.get("injected_art_ids"))
         already_edges = _safe_int_set(entry.get("injected_edge_ids"))
 
-        ws_name = detect_workspace_name(payload)
-        db_path = CORTEX_DIR / "cortex.db"
+        db_path = cortex_dir / "cortex.db"
         if not db_path.exists():
-            sys.stdout.write("{}\n")
+            cortex_runtime.write_hook_json({})
             return 0
 
-        # Strictly READ-ONLY WAL snapshot — zero write locks, <2s timeout, never stalls the 5s hook budget!
-        conn = cortex_engine.init_cortex_db(CORTEX_DIR, readonly=True, timeout=1.5)
+        mem_cap = max(0, int(settings.get("recall_memories_cap", 3)))
+        art_cap = max(0, int(settings.get("recall_artifacts_cap", 1)))
+        edge_cap = max(0, int(settings.get("recall_edges_cap", 3)))
+
+        query_str = " ".join(spec_terms[:16])[:350]
+        skipped_already = 0
+
+        conn = cortex_engine.init_cortex_db(cortex_dir, readonly=True, timeout=1.5)
         try:
             res = cortex_engine.unified_recall(
                 conn,
-                clean[:450],
-                limit_memories=10,
-                limit_artifacts=4,
-                limit_edges=8,
+                query_str,
+                limit_memories=8,
+                limit_artifacts=3,
+                limit_edges=6,
                 limit_transcripts=0,
                 workspace_hint=ws_name,
                 record_recall=False,
@@ -178,60 +202,66 @@ def main() -> int:
             picked_mems: List[Dict[str, Any]] = []
             for m in res.get("memories") or []:
                 mid = int(m["id"])
-                score = float(m.get("hybrid_score") or 0.0)
                 if mid in already_mems:
+                    skipped_already += 1
                     continue
+                if len(picked_mems) >= mem_cap:
+                    break
+                score = float(m.get("hybrid_score") or 0.0)
                 sigs = m.get("match_signals") or {}
                 bm_raw = sigs.get("bm25_raw")
                 sem_cos = sigs.get("semantic_cos") or 0.0
                 g_boost = sigs.get("graph_boost") or 0.0
-                m_terms = int(sigs.get("matched_terms") or 0)
-                # Require genuine multi-term / semantic / KG overlap (also guard vague 1-2 term prompts)
-                if len(terms) >= 3 and m_terms < 2 and sem_cos < 0.28 and g_boost < 0.025:
+                m_hay = f"{m.get('title', '')} {m.get('tags', '')} {m.get('content', '')}"
+                spec_hits = _count_term_hits(spec_terms, m_hay)
+                title_hits = _count_term_hits(spec_terms, f"{m.get('title', '')} {m.get('tags', '')}")
+
+                if spec_hits == 0 and sem_cos < 0.38 and g_boost < 0.045:
                     continue
-                if len(terms) <= 2 and (bm_raw is None or bm_raw > -6.0) and sem_cos < 0.30 and g_boost < 0.03:
+                if len(spec_terms) >= 3 and spec_hits < 2 and title_hits == 0 and sem_cos < 0.36 and g_boost < 0.045:
                     continue
+                if len(spec_terms) <= 2 and title_hits == 0 and (bm_raw is None or bm_raw > -7.0) and sem_cos < 0.36:
+                    continue
+
                 has_strong_signal = (
-                    (bm_raw is not None and bm_raw <= -5.0 and score >= 0.048)
-                    or (sem_cos >= 0.26 and score >= 0.045)
-                    or (g_boost >= 0.025 and score >= 0.045)
-                    or (score >= 0.070 and m_terms >= 2)
+                    (bm_raw is not None and bm_raw <= -6.2 and score >= 0.055 and spec_hits >= 1)
+                    or (sem_cos >= 0.34 and score >= 0.052 and (spec_hits >= 1 or sem_cos >= 0.42))
+                    or (g_boost >= 0.04 and score >= 0.052 and spec_hits >= 1)
+                    or (score >= 0.085 and spec_hits >= 2)
                 )
                 if has_strong_signal:
                     picked_mems.append(m)
-                    if len(picked_mems) >= 4:
-                        break
 
             picked_arts: List[Dict[str, Any]] = []
             for a in res.get("artifacts") or []:
                 aid = int(a["id"])
                 if aid in already_arts:
                     continue
+                if len(picked_arts) >= art_cap:
+                    break
                 rank = float(a.get("rank") or 0.0)
-                ahay = f"{a.get('title','')} {a.get('summary','')} {a.get('headings','')} {a.get('tags','')}".lower()
-                a_matches = sum(1 for t in terms if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", ahay))
-                if len(terms) >= 3 and a_matches < 2:
+                ahay = f"{a.get('title', '')} {a.get('headings', '')} {a.get('tags', '')}"
+                a_spec_hits = _count_term_hits(spec_terms, ahay)
+                req_hits = 2 if len(spec_terms) >= 2 else 1
+                if a_spec_hits < req_hits:
                     continue
-                if len(terms) <= 2 and a_matches < len(terms):
-                    continue
-                if rank <= -5.2:
+                if rank <= -6.5:
                     picked_arts.append(a)
-                    if len(picked_arts) >= 2:
-                        break
 
             picked_edges: List[Dict[str, Any]] = []
             for e in res.get("relations") or []:
                 eid = int(e["id"])
                 if eid in already_edges:
                     continue
-                if float(e.get("ppr_score") or 0.0) >= 0.22:
-                    picked_edges.append(e)
-                    if len(picked_edges) >= 4:
-                        break
+                if len(picked_edges) >= edge_cap:
+                    break
+                if float(e.get("ppr_score") or 0.0) >= 0.30:
+                    ehay = f"{e.get('subject', '')} {e.get('object', '')} {e.get('notes', '')}"
+                    if _count_term_hits(spec_terms, ehay) >= 1:
+                        picked_edges.append(e)
         finally:
             conn.close()
 
-        # Best-effort short-timeout recall counter increment (never delays hook if DB is busy)
         if picked_mems:
             try:
                 wconn = sqlite3.connect(str(db_path), timeout=0.4)
@@ -250,43 +280,74 @@ def main() -> int:
             entry["injected_mem_ids"] = sorted(already_mems | {int(m["id"]) for m in picked_mems})
             entry["injected_art_ids"] = sorted(already_arts | {int(a["id"]) for a in picked_arts})
             entry["injected_edge_ids"] = sorted(already_edges | {int(e["id"]) for e in picked_edges})
-            save_conv_state(conv_id, entry)
+            entry["recalled_memories"] = int(entry.get("recalled_memories") or 0) + len(picked_mems)
+            entry["recalled_reports"] = int(entry.get("recalled_reports") or 0) + len(picked_arts)
+            entry["recalled_edges"] = int(entry.get("recalled_edges") or 0) + len(picked_edges)
+            cortex_runtime.save_conv_state(cortex_dir, conv_id, entry)
 
         if not picked_mems and not picked_arts and not picked_edges:
-            sys.stdout.write("{}\n")
+            cortex_runtime.write_hook_json({})
             return 0
 
         lines: List[str] = ["<cortex_active_recall>"]
         if picked_mems:
-            lines.append("Auto-recalled Cortex memories relevant to this prompt (use `cortex_recall` for deeper search):")
+            lines.append("Auto-recalled Cortex memories relevant to this prompt (`cortex_recall` for deeper search):")
             for m in picked_mems:
-                snip = " ".join(m["content"].split())[:230]
-                lines.append(f"- [M#{m['id']} {m['category']}/{m.get('memory_tier','project')}] **{m['title']}**: {snip}")
+                lines.append(
+                    f"- [M#{m['id']} {m['category']}/{m.get('memory_tier', 'project')}] **{m['title']}**: "
+                    f"{clean_snippet(m['content'], 240)}"
+                )
         if picked_arts:
-            lines.append("Relevant indexed Markdown reports:")
+            lines.append("Relevant indexed report:")
             for a in picked_arts:
                 loc = a.get("mirror_path") or a.get("file_path")
                 lines.append(f"- [{a['doc_type']} @ {a['host']}] **{a['title']}** (`{loc}`)")
         if picked_edges:
             lines.append("Relevant Knowledge Graph links:")
             for e in picked_edges:
-                note = f" — {e['notes'][:90]}" if e.get("notes") else ""
+                note = f" — {clean_snippet(e['notes'], 90)}" if e.get("notes") else ""
                 lines.append(f"- `{e['subject']}` —[{e['predicate']}]→ `{e['object']}`{note}")
         lines.append("</cortex_active_recall>")
 
-        out = {
-            "injectSteps": [
-                {
-                    "systemMessage": {
-                        "systemMessage": "\n".join(lines),
-                    }
+        recall_text = "\n".join(lines)
+        steps: List[Dict[str, Any]] = [
+            {
+                "systemMessage": {
+                    "systemMessage": recall_text,
                 }
-            ]
-        }
-        sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+            }
+        ]
+
+        if settings.get("emit_notices", True):
+            est_tok = max(1, len(recall_text) // 4)
+            counts: List[str] = []
+            if picked_mems:
+                counts.append(f"{len(picked_mems)} {'memory' if len(picked_mems) == 1 else 'memories'}")
+            if picked_arts:
+                counts.append(f"{len(picked_arts)} {'report' if len(picked_arts) == 1 else 'reports'}")
+            if picked_edges:
+                counts.append(f"{len(picked_edges)} KG {'link' if len(picked_edges) == 1 else 'links'}")
+            notice_msg = f"recalled {', '.join(counts)} (~{est_tok} tok)"
+            if skipped_already > 0:
+                notice_msg += f" · {skipped_already} already in context"
+            nstep = cortex_runtime.notice_step(
+                notice_msg,
+                title="◈ cortex",
+                fmt=str(settings.get("notice_format") or "both"),
+            )
+            if nstep:
+                steps.append(nstep)
+
+        cortex_runtime.debug_log(
+            settings,
+            cortex_dir,
+            "PreInvocationRecall",
+            {"mems": len(picked_mems), "arts": len(picked_arts), "edges": len(picked_edges)},
+        )
+        cortex_runtime.write_hook_json({"injectSteps": steps})
         return 0
     except Exception:
-        sys.stdout.write("{}\n")
+        cortex_runtime.write_hook_json({})
         return 0
 
 

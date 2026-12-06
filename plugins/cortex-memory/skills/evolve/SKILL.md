@@ -12,7 +12,7 @@ description: >-
 Compound Antigravity's intelligence across sessions:
 
 1. **Audit Recent Trajectories**:
-   - Call `trajectory_digest` (from `agency-engine_routines` MCP) and inspect any flagged error/recovery turns in `transcript.jsonl`.
+   - Call `trajectory_digest` (from `cortex-memory_vault` MCP) and inspect any flagged error/recovery turns in `transcript.jsonl`.
 2. **Extract Three Classes of Compounding Capital**:
    - **Preferences & Constraints** -> Store in `cortex-memory_vault` (`memory_store` with `category="preference"` or `"decision"`), superseding outdated entries.
    - **Entity Dependencies** -> Link in the Knowledge Graph (`kg_upsert_relation`).

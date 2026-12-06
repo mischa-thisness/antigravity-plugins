@@ -1,42 +1,37 @@
 #!/usr/bin/env python3
 """
-Cortex 2.0 SessionStart Hook:
-1. Injects full SOUL.md (<=2,200 chars) and full USER.md (<=5,000 chars — fixes 73% silent truncation!).
-2. Injects Tier-0 Core Guardrails & Hard Directives (all core/pinned preferences in compact 1-line format
-   so recent situational memories can NEVER crowd out permanent hard stops!).
-3. Injects Active Standing Intents ('Dots').
-4. Reads workspacePaths / cwd from stdin to inject Workspace-Aware Project Context (memories + reports).
-5. Injects Recent Situational Context (non-core active, non-expired memories).
-6. Seeds per-conversation atomic dedup state under ~/.gemini/cortex/.recall_state/ so concurrent sessions
-   never race or repeat boot items during PreInvocation active recall.
+Cortex 2.0 Consolidated Context-Adaptive SessionStart Hook:
+1. Skips subagent conversations cleanly (parentConversationId or empty lastUserInput + non-user transcript).
+2. Always injects sharp SOUL.md, slim USER.md, and Tier-0 Core Guardrails (configurable via layered
+   ~/.gemini/cortex/settings.json + <repo>/.agents/cortex.json).
+3. Adapts dynamically by git-root / worktree / remote-normalized workspace:
+   - Project repo workspace: injects repo-matched memories, reports, and compact Last-Session Continuity.
+   - General / non-repo workspace: injects compact read-only Life OS P0/due-48h pulse + Active Standing Intents.
+4. Emits a zero-token user-only notice (boot summary, welcome-back >=6h, or prior capture/sync error) and
+   seeds per-conversation atomic dedup & settled statusline state under ~/.gemini/cortex/.recall_state/.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
+import re
+import sqlite3
 import sys
 import time
-import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Set
-
-try:
-    if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:
-    pass
+from typing import Any, Dict, List, Set, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_engine
+import cortex_runtime
 
-CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
-RECALL_STATE_DIR = CORTEX_DIR / ".recall_state"
+cortex_runtime.configure_utf8_stdio()
+
+_SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)")
 
 
 def read_capped(path: Path, max_chars: int) -> str:
@@ -48,20 +43,22 @@ def read_capped(path: Path, max_chars: int) -> str:
     return text[:max_chars].rsplit("\n", 1)[0] + "\n...[truncated; read full file if needed]"
 
 
-def detect_workspace_name(payload: Dict[str, Any]) -> str:
-    cands: List[str] = []
-    ws_paths = payload.get("workspacePaths") or payload.get("workspace_paths") or []
-    if isinstance(ws_paths, list):
-        cands.extend(str(p) for p in ws_paths if p)
-    cwd = str(payload.get("cwd") or "").strip()
-    if cwd:
-        cands.append(cwd)
-    for raw in cands:
-        p = Path(raw.replace("\\", "/"))
-        name = p.name.strip()
-        if name and name.lower() not in {"mischa", "users", "projects", "home", "desktop", "documents"}:
-            return name
-    return ""
+def clean_snippet(text: str, max_chars: int) -> str:
+    """Collapse whitespace and trim cleanly on a sentence or word boundary (never mid-word)."""
+    s = " ".join((text or "").split()).strip()
+    if len(s) <= max_chars:
+        return s
+    window = s[: max_chars + 1]
+    min_sent = int(max_chars * 0.45)
+    best_end = -1
+    for m in _SENTENCE_END_RE.finditer(window):
+        if min_sent <= m.end() <= max_chars:
+            best_end = m.end()
+    if best_end != -1:
+        return s[:best_end].strip()
+    cut = s[:max_chars].rsplit(" ", 1)[0] if " " in s[:max_chars] else s[:max_chars]
+    cut = cut.rstrip(" ,;:-–—(/")
+    return cut + "…"
 
 
 def _safe_int_set(vals: Any) -> Set[int]:
@@ -77,119 +74,154 @@ def _safe_int_set(vals: Any) -> Set[int]:
     return out
 
 
-def record_boot_injected(conv_id: str, mem_ids: Set[int], art_ids: Set[int]) -> None:
-    if not conv_id:
-        return
+def fetch_life_os_pulse(cortex_dir: Path) -> Tuple[str, List[str]]:
+    """Fast (<5ms) strictly read-only Life OS P0 / due-48h pulse for general sessions."""
+    db_path = cortex_dir / "life_os.db"
+    if not db_path.is_file():
+        return "", []
+    conn = None
     try:
-        RECALL_STATE_DIR.mkdir(parents=True, exist_ok=True)
-        fname = hashlib.sha256(conv_id.encode("utf-8", errors="ignore")).hexdigest()[:20] + ".json"
-        target = RECALL_STATE_DIR / fname
-        entry: Dict[str, Any] = {}
-        if target.is_file():
+        uri = f"file:{db_path.as_posix()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=0.6)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=500")
+        now_local = datetime.now().astimezone()
+        today_iso = now_local.strftime("%Y-%m-%d")
+        in_2d = (now_local + timedelta(days=2)).strftime("%Y-%m-%d")
+        p0_rows = conn.execute(
+            """
+            SELECT title, due_date, priority, status FROM action_items
+            WHERE status IN ('open', 'in_progress', 'blocked')
+              AND (priority = 'P0' OR (due_date != '' AND due_date <= ?))
+            ORDER BY
+              CASE WHEN due_date != '' AND due_date < ? THEN 0
+                   WHEN due_date != '' AND due_date <= ? THEN 1
+                   ELSE 2 END ASC,
+              CASE WHEN due_date = '' THEN '9999-99-99' ELSE due_date END ASC,
+              priority ASC
+            LIMIT 4
+            """,
+            (in_2d, today_iso, in_2d),
+        ).fetchall()
+        open_tot = conn.execute(
+            "SELECT COUNT(*) FROM action_items WHERE status IN ('open', 'in_progress', 'blocked', 'waiting')"
+        ).fetchone()[0]
+        new_sig = conn.execute(
+            "SELECT COUNT(*) FROM correspondence_index WHERE triage_status = 'new' AND category != 'noise' AND importance_score >= 55"
+        ).fetchone()[0]
+        if not p0_rows and not new_sig:
+            return "", []
+        header = (
+            f"## Life OS Pulse ({today_iso} · {open_tot} open actions · "
+            f"{new_sig} untriaged high-signal · call `life_briefing` for full view)"
+        )
+        items: List[str] = []
+        for r in p0_rows:
+            due = (r["due_date"] or "").strip()
+            if due and due < today_iso:
+                tag = f" [OVERDUE {due}]"
+            elif due == today_iso:
+                tag = " [DUE TODAY]"
+            elif due:
+                tag = f" (due {due})"
+            else:
+                tag = f" [{r['priority']}]" if r["priority"] else ""
+            items.append(f"- {clean_snippet(r['title'], 135)}{tag}")
+        return header, items
+    except Exception:
+        return "", []
+    finally:
+        if conn is not None:
             try:
-                data = json.loads(target.read_text(encoding="utf-8", errors="replace"))
-                if isinstance(data, dict):
-                    entry = data
-            except Exception:
-                entry = {}
-        entry["injected_mem_ids"] = sorted(_safe_int_set(entry.get("injected_mem_ids")) | mem_ids)
-        entry["injected_art_ids"] = sorted(_safe_int_set(entry.get("injected_art_ids")) | art_ids)
-        entry["updated_at"] = time.time()
-        tmp = RECALL_STATE_DIR / f".{fname}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
-        tmp.write_text(json.dumps(entry, separators=(",", ":")), encoding="utf-8")
-        tmp.replace(target)
-        # Lightweight opportunistic pruning of dedup files older than 7 days
-        cutoff = time.time() - 7 * 86400
-        for old in list(RECALL_STATE_DIR.glob("*.json"))[:60]:
-            try:
-                if old != target and old.stat().st_mtime < cutoff:
-                    old.unlink(missing_ok=True)
+                conn.close()
             except Exception:
                 pass
-    except Exception:
-        pass
 
 
 def main() -> None:
     try:
-        raw_in = sys.stdin.read()
-        payload: Dict[str, Any] = {}
-        if raw_in.strip():
-            try:
-                parsed = json.loads(raw_in)
-                if isinstance(parsed, dict):
-                    payload = parsed
-            except Exception:
-                pass
+        payload = cortex_runtime.read_hook_stdin(timeout_sec=2.5)
+        if cortex_runtime.is_subagent(payload):
+            cortex_runtime.write_hook_json({})
+            return
 
+        cortex_dir = cortex_runtime.get_cortex_dir()
         conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
-        ws_name = detect_workspace_name(payload)
+        ws_info = cortex_runtime.resolve_workspace(payload, plugin_dir=SCRIPT_DIR.parent)
+        anchor = ws_info.git_root or ws_info.path
+        settings = cortex_runtime.load_settings(cortex_dir, anchor)
 
-        db_path = CORTEX_DIR / "cortex.db"
-        conn = cortex_engine.init_cortex_db(CORTEX_DIR, readonly=db_path.exists(), timeout=2.5)
+        if settings.get("isolate_worktrees"):
+            ws_info = cortex_runtime.resolve_workspace(payload, isolate_worktrees=True, plugin_dir=SCRIPT_DIR.parent)
+        ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
+
+        soul_cap = max(200, int(settings.get("inject_soul_chars", 1800)))
+        user_cap = max(200, int(settings.get("inject_user_chars", 2500)))
+        tier0_cap = max(0, int(settings.get("tier0_cap", 8)))
+        ws_mems_cap = max(0, int(settings.get("ws_memories_cap", 4)))
+        ws_arts_cap = max(0, int(settings.get("ws_artifacts_cap", 2)))
+
+        db_path = cortex_dir / "cortex.db"
+        conn = cortex_engine.init_cortex_db(cortex_dir, readonly=db_path.exists(), timeout=2.5)
         try:
-            soul = read_capped(CORTEX_DIR / "SOUL.md", 2200)
-            user = read_capped(CORTEX_DIR / "USER.md", 5000)
-
-            intents = conn.execute(
-                "SELECT id, title, directive, priority FROM standing_intents WHERE status = 'active' "
-                "ORDER BY priority DESC, id ASC LIMIT 8"
-            ).fetchall()
+            soul = read_capped(cortex_dir / "SOUL.md", soul_cap)
+            user = read_capped(cortex_dir / "USER.md", user_cap)
 
             expiry_sql = "AND (valid_until IS NULL OR valid_until = '' OR date(valid_until) >= date('now'))"
 
-            # 1. Tier-0 Core Guardrails & Hard Directives (NEVER evicted by recent episodes!)
-            core_rows = conn.execute(
-                f"""SELECT id, category, title, content, importance
-                   FROM memories
-                   WHERE superseded_by IS NULL {expiry_sql}
-                     AND (memory_tier = 'core' OR (pinned = 1 AND category = 'preference'))
-                   ORDER BY importance DESC, pinned DESC, updated_at DESC
-                   LIMIT 18"""
-            ).fetchall()
+            core_rows = []
+            if tier0_cap > 0:
+                core_rows = conn.execute(
+                    f"""SELECT id, category, title, content, importance
+                       FROM memories
+                       WHERE superseded_by IS NULL {expiry_sql}
+                         AND (memory_tier = 'core' OR (pinned = 1 AND category = 'preference'))
+                       ORDER BY importance DESC, pinned DESC, updated_at DESC
+                       LIMIT ?""",
+                    (tier0_cap,),
+                ).fetchall()
 
             injected_mem_ids: Set[int] = {int(r["id"]) for r in core_rows}
             injected_art_ids: Set[int] = set()
 
-            # 2. Workspace-Aware Project Context
             ws_mems: List[Dict[str, Any]] = []
             ws_arts: List[Dict[str, Any]] = []
+            intents = []
+            life_header, life_items = "", []
+
             if ws_name:
                 ws_query = ws_name.replace("-", " ").replace("_", " ")
-                ws_hints = cortex_engine.WORKSPACE_ENTITY_HINTS.get(ws_name.lower(), [])
+                merged_hints = dict(cortex_engine.WORKSPACE_ENTITY_HINTS)
+                merged_hints.update(settings.get("workspace_entity_hints") or {})
+                ws_hints = merged_hints.get(ws_name.lower(), [])
                 if ws_hints:
                     ws_query = f"{ws_query} {' '.join(ws_hints[:3])}"
                 ws_rec = cortex_engine.unified_recall(
-                    conn, ws_query, limit_memories=6, limit_artifacts=3, limit_edges=4, limit_transcripts=0, workspace_hint=ws_name
+                    conn,
+                    ws_query,
+                    limit_memories=max(6, ws_mems_cap + 2),
+                    limit_artifacts=max(3, ws_arts_cap + 1),
+                    limit_edges=4,
+                    limit_transcripts=0,
+                    workspace_hint=ws_name,
                 )
                 for m in ws_rec.get("memories") or []:
                     mid = int(m["id"])
-                    if mid not in injected_mem_ids and float(m.get("hybrid_score") or 0) >= 0.035:
+                    if mid not in injected_mem_ids and float(m.get("hybrid_score") or 0) >= 0.045:
                         ws_mems.append(m)
                         injected_mem_ids.add(mid)
-                        if len(ws_mems) >= 4:
+                        if len(ws_mems) >= ws_mems_cap:
                             break
-                for a in (ws_rec.get("artifacts") or [])[:2]:
-                    ws_arts.append(a)
-                    injected_art_ids.add(int(a["id"]))
-
-            # 3. Recent Active Situational Context (non-core, non-expired, excluding already injected)
-            recent_rows = conn.execute(
-                f"""SELECT id, category, title, content, importance
-                   FROM memories
-                   WHERE superseded_by IS NULL {expiry_sql}
-                     AND memory_tier != 'core'
-                   ORDER BY updated_at DESC, importance DESC
-                   LIMIT 14"""
-            ).fetchall()
-            recent_mems = []
-            for r in recent_rows:
-                mid = int(r["id"])
-                if mid not in injected_mem_ids:
-                    recent_mems.append(r)
-                    injected_mem_ids.add(mid)
-                    if len(recent_mems) >= 5:
-                        break
+                for a in (ws_rec.get("artifacts") or [])[:ws_arts_cap]:
+                    if float(a.get("rank") or 0.0) <= -5.5:
+                        ws_arts.append(a)
+                        injected_art_ids.add(int(a["id"]))
+            else:
+                intents = conn.execute(
+                    "SELECT id, title, directive, priority FROM standing_intents WHERE status = 'active' "
+                    "ORDER BY priority DESC, id ASC LIMIT 5"
+                ).fetchall()
+                life_header, life_items = fetch_life_os_pulse(cortex_dir)
 
             active_mem_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE superseded_by IS NULL").fetchone()[0]
             art_cnt = conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
@@ -202,7 +234,27 @@ def main() -> None:
         finally:
             conn.close()
 
-        record_boot_injected(conv_id, injected_mem_ids, injected_art_ids)
+        # Last-Session Continuity for this workspace (if from a previous conversation)
+        last_sess: Dict[str, Any] = {}
+        welcome_back_msg = ""
+        if ws_info.repo_id and settings.get("inject_last_session", True):
+            cand = cortex_runtime.read_last_session(cortex_dir, ws_info.repo_id)
+            if cand and cand.get("conversation_id") and cand.get("conversation_id") != conv_id and cand.get("ended_at"):
+                last_sess = cand
+                wb_hours = float(settings.get("welcome_back_hours", 6.0))
+                if time.time() - float(cand["ended_at"]) >= wb_hours * 3600.0:
+                    welcome_back_msg = f"welcome back — last session here {cortex_runtime.format_relative_age(float(cand['ended_at']))}"
+
+        # Persist per-conversation atomic state (dedup + settled statusline counts)
+        if conv_id:
+            entry = cortex_runtime.load_conv_state(cortex_dir, conv_id)
+            entry["injected_mem_ids"] = sorted(_safe_int_set(entry.get("injected_mem_ids")) | injected_mem_ids)
+            entry["injected_art_ids"] = sorted(_safe_int_set(entry.get("injected_art_ids")) | injected_art_ids)
+            entry["boot_loaded"] = len(core_rows) + len(ws_mems)
+            entry["vault_memories"] = int(active_mem_cnt)
+            entry["workspace"] = ws_name
+            entry["status"] = "ready"
+            cortex_runtime.save_conv_state(cortex_dir, conv_id, entry, prune=True)
 
         sections: List[str] = ["<cortex_memory_snapshot>"]
         if soul:
@@ -210,54 +262,89 @@ def main() -> None:
         if user:
             sections.append(user)
 
-        if intents:
-            lines = ["## Active Standing Intents (Always-On 'Dots')"]
-            for r in intents:
-                lines.append(f"- [#{r['id']} P{r['priority']}] **{r['title']}**: {r['directive']}")
-            sections.append("\n".join(lines))
-
         if core_rows:
-            lines = ["## Tier-0 Core Guardrails & Standing Preferences (Always Active)"]
+            lines = ["## Tier-0 Cross-Cutting Mandates"]
             for m in core_rows:
-                snippet = " ".join(m["content"].split())[:140]
-                lines.append(f"- [M#{m['id']} {m['category']}] **{m['title']}**: {snippet}")
+                lines.append(f"- [M#{m['id']}] **{m['title']}**: {clean_snippet(m['content'], 340)}")
             sections.append("\n".join(lines))
 
-        if ws_mems or ws_arts:
+        if ws_name and (ws_mems or ws_arts or last_sess):
             lines = [f"## Workspace Context (`{ws_name}`)"]
+            if last_sess:
+                age = cortex_runtime.format_relative_age(float(last_sess["ended_at"]))
+                goal = clean_snippet(str(last_sess.get("last_goal") or ""), 150)
+                arts = last_sess.get("artifacts_touched") or []
+                art_tail = f" · Artifacts: {', '.join(arts[:3])}" if arts else ""
+                lines.append(f"- **Last Session ({age})**: {goal}{art_tail}")
             for m in ws_mems:
-                snippet = " ".join(m["content"].split())[:170]
-                lines.append(f"- [M#{m['id']} {m['category']}] **{m['title']}**: {snippet}")
+                lines.append(f"- [M#{m['id']} {m['category']}] **{m['title']}**: {clean_snippet(m['content'], 230)}")
             for a in ws_arts:
-                lines.append(f"- [Report `{a['doc_type']}` @ `{a['host']}`] **{a['title']}** (`{a.get('mirror_path') or a['file_path']}`)")
+                lines.append(
+                    f"- [Report `{a['doc_type']}` @ `{a['host']}`] **{a['title']}** (`{a.get('mirror_path') or a['file_path']}`)"
+                )
             sections.append("\n".join(lines))
 
-        if recent_mems:
-            lines = [
-                f"## Recent Active Context (Vault totals: {active_mem_cnt} memories · {rel_cnt} KG links · "
-                f"{art_cnt} reports · {tx_cnt} indexed chats · Active Recall auto-searches per prompt, or call `cortex_recall`)"
-            ]
-            for m in recent_mems:
-                snippet = " ".join(m["content"].split())[:175]
-                lines.append(f"- [M#{m['id']} {m['category']}] **{m['title']}**: {snippet}")
-            sections.append("\n".join(lines))
+        if not ws_name:
+            if life_header:
+                sections.append("\n".join([life_header] + life_items))
+            if intents:
+                lines = ["## Active Standing Intents ('Dots')"]
+                for r in intents:
+                    lines.append(f"- [#{r['id']} P{r['priority']}] **{r['title']}**: {clean_snippet(r['directive'], 280)}")
+                sections.append("\n".join(lines))
 
+        sections.append(
+            f"_Cortex Vault: {active_mem_cnt} memories · {rel_cnt} KG links · {art_cnt} reports · {tx_cnt} indexed chats "
+            f"(call `cortex_recall` for deeper search)._"
+        )
         sections.append("</cortex_memory_snapshot>")
 
-        out = {
-            "injectSteps": [
-                {
-                    "systemMessage": {
-                        "systemMessage": "\n\n".join(sections),
-                    }
+        snapshot_text = "\n\n".join(sections)
+        steps: List[Dict[str, Any]] = [
+            {
+                "systemMessage": {
+                    "systemMessage": snapshot_text,
                 }
-            ]
-        }
-        sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+            }
+        ]
+
+        if settings.get("emit_notices", True):
+            est_tok = max(1, len(snapshot_text) // 4)
+            parts: List[str] = []
+            if ws_name:
+                parts.append(
+                    f"{len(core_rows)} mandates + {len(ws_mems)} repo memories for **{ws_name}** (~{est_tok} tok)"
+                )
+            else:
+                parts.append(f"{len(core_rows)} mandates loaded (~{est_tok} tok)")
+            if welcome_back_msg:
+                parts.append(welcome_back_msg)
+            worker_err = cortex_runtime.read_worker_notice(cortex_dir, consume=True)
+            if worker_err:
+                parts.append(f"⚠ {worker_err}")
+            nstep = cortex_runtime.notice_step(
+                " · ".join(parts),
+                title="◈ cortex",
+                fmt=str(settings.get("notice_format") or "both"),
+            )
+            if nstep:
+                steps.append(nstep)
+
+        cortex_runtime.debug_log(
+            settings,
+            cortex_dir,
+            "SessionStart",
+            {
+                "ws": ws_name,
+                "repo_id": ws_info.repo_id,
+                "core": len(core_rows),
+                "ws_mems": len(ws_mems),
+                "est_tok": len(snapshot_text) // 4,
+            },
+        )
+        cortex_runtime.write_hook_json({"injectSteps": steps})
     except Exception:
-        sys.stdout.write("{}\n")
-        sys.stdout.flush()
+        cortex_runtime.write_hook_json({})
 
 
 if __name__ == "__main__":

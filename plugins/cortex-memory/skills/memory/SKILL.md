@@ -1,7 +1,7 @@
 ---
 name: memory
 description: >-
-  Manage persistent Cortex 2.0 bicameral memory (SOUL.md, USER.md, HEARTBEAT.md, SQLite FTS5 + hybrid
+  Manage persistent Cortex 2.0 bicameral memory (SOUL.md, USER.md, SQLite FTS5 + hybrid
   semantic vault), bi-temporal Knowledge Graph with HippoRAG PPR, cross-peer Markdown Reports & Audits
   registry, FTS5 transcript time-travel, Standing Intents ('Dots'), Nightly Dreaming consolidation, and
   the Obsidian-compatible Git-tracked Markdown Vault (~/Documents/Cortex-Vault/).
@@ -25,6 +25,12 @@ Use the `cortex-memory_vault` MCP tools for permanent, self-maintaining memory a
 5. **Standing Intents ("Dots") (`intent_manage`)**:
    - Actions: `list`, `create`, `update_status`, `touch_checked`, and `log_event` (records proactive check-in timeline entries).
 6. **Cortex Dreaming & Obsidian Git Vault (`cortex_dream`)**:
-   - Runs incremental transcript FTS5 indexing, local brain report scanning, semantic sketch refresh, KG entity-type canonicalization & duplicate merging, memory overlap/pin auditing, bidirectional Obsidian `Inbox/` note ingestion, and deterministic export + Git commit to `~/Documents/Cortex-Vault/`.
-7. **Interactive Studio (`open_cortex_hub`)**:
-   - Opens **Cortex Hub 2.0**: Overview & Context Budget Meter, 60fps Interactive Canvas Knowledge Graph Network, unlimited server-side paginated Semantic Vault w/ Markdown reader & inline CRUD, built-in Reports reader (`Open in Side Pane` + `Attach to Chat`), Transcripts FTS5, Dots & Routines, Profile & Dream Log, and `Ctrl+K` Global Omnibox.
+   - Runs incremental transcript FTS5 indexing (complemented by the non-blocking `Stop` hook `capture_hook.py` → `capture_worker.py` with `step_index` cursors and compaction fallback), local brain report scanning, semantic sketch refresh, KG entity-type canonicalization & duplicate merging, memory overlap/pin auditing, bidirectional Obsidian `Inbox/` note ingestion, and deterministic redacted export + Git commit to `~/Documents/Cortex-Vault/`.
+7. **Interactive Studio (`open_cortex_hub`), Flash Gatherer & Repo Onboarding**:
+   - Opens **Cortex Hub 2.0**: Overview & Context Budget Meter, 60fps Interactive Canvas Knowledge Graph Network, unlimited server-side paginated Semantic Vault w/ Markdown reader & inline CRUD, built-in Reports reader, Transcripts FTS5, Dots & Routines, Profile & Dream Log, and `Ctrl+K` Global Omnibox.
+   - Delegate broad pre-task memory sweeps to the read-only Flash subagent `cortex-gatherer` (`<300`-word cited brief).
+   - **Repo Onboarding ("index this codebase")**: inspect manifest/config/entry-points/conventions/key files and call `memory_store` to save 3–5 focused `project` memories (architecture, conventions, build/test commands, gotchas) rather than one giant dump.
+8. **Layered Config, Diagnostics & Opt-In CLI Status Line**:
+   - Optional overrides live in `~/.gemini/cortex/settings.json` and per-repo `<gitRoot>/.agents/cortex.json` (caps, `recall_mode`, `stop_capture`, `emit_notices`, `workspace_entity_hints`, `debug`).
+   - Run `python3 scripts/cortex_engine.py status` for DB integrity, secret-redaction audit, and queue health.
+   - Opt-in Antigravity CLI status bar (never auto-mutated): `python3 scripts/statusline.py install|uninstall|status`.

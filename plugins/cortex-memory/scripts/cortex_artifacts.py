@@ -149,7 +149,11 @@ DOMAIN_KEYWORDS: Dict[str, List[str]] = {
 
 
 def redact_secrets(text: str) -> str:
-    return SECRET_RE.sub("[REDACTED_SECRET]", PEM_BLOCK_RE.sub("[REDACTED_PRIVATE_KEY]", text or ""))
+    try:
+        import cortex_engine
+        return cortex_engine.redact_secrets(text)
+    except Exception:
+        return SECRET_RE.sub("[REDACTED_SECRET]", PEM_BLOCK_RE.sub("[REDACTED_PRIVATE_KEY]", text or ""))
 
 
 def detect_host() -> str:
@@ -497,14 +501,17 @@ def scan_local_brain(
                                         old_dest.unlink()
                                     except Exception:
                                         pass
+                            redacted_md = redact_secrets(md_file.read_text(encoding="utf-8", errors="replace"))
+                            redacted_bytes = canonical_lf_bytes(redacted_md.encode("utf-8"))
+                            redacted_sha = hashlib.sha256(redacted_bytes).hexdigest()
                             need_copy = True
                             if dest.exists():
                                 cur_sha = canonical_sha256_file(dest)
-                                if cur_sha == meta["sha256"]:
+                                if cur_sha == redacted_sha:
                                     need_copy = False
                             if need_copy:
                                 st = md_file.stat()
-                                dest.write_bytes(canonical_lf_bytes(md_file.read_bytes()))
+                                dest.write_bytes(redacted_bytes)
                                 try:
                                     os.utime(dest, (st.st_atime, st.st_mtime))
                                 except Exception:

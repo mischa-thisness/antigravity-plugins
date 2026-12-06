@@ -84,6 +84,15 @@ jobs:
                   plugin_manifests += 1
                   if data.get("license") != "MIT":
                       errors.append(f"LICENSE {f}: expected MIT, got {data.get('license')!r}")
+                  prompts = data.get("suggestedPrompts") or []
+                  if isinstance(prompts, list) and len(prompts) > 3:
+                      if f.parent.name == "cortex-memory":
+                          errors.append(f"SUGGESTED_PROMPTS {f}: {len(prompts)} prompts (max 3)")
+                      else:
+                          print(f"WARN SUGGESTED_PROMPTS {f}: {len(prompts)} prompts (agy displays first 3)")
+                  logo = data.get("logo")
+                  if isinstance(logo, str) and logo and not (f.parent / logo).is_file():
+                      errors.append(f"MISSING_LOGO {f}: {logo}")
               if f.name in ("mcp_config.json", "hooks.json"):
                   raw = f.read_text(encoding="utf-8")
                   non_portable = re.search(
@@ -95,6 +104,25 @@ jobs:
                   )
                   if non_portable:
                       errors.append(f"NON_PORTABLE_CFG {f}: contains {non_portable.group(0)}")
+                  if f.name == "hooks.json" and isinstance(data, dict):
+                      for gbody in data.values():
+                          if not isinstance(gbody, dict):
+                              continue
+                          for ev_list in gbody.values():
+                              if not isinstance(ev_list, list):
+                                  continue
+                              for ent in ev_list:
+                                  if not isinstance(ent, dict):
+                                      continue
+                                  cmds = []
+                                  if isinstance(ent.get("command"), str):
+                                      cmds.append(ent["command"])
+                                  for sub in ent.get("hooks") or []:
+                                      if isinstance(sub, dict) and isinstance(sub.get("command"), str):
+                                          cmds.append(sub["command"])
+                                  for c in cmds:
+                                      if re.search(r"[|&;$`]", c):
+                                          errors.append(f"HOOK_SHELL_META {f}: {c}")
           print(f"JSON validation OK: {len(json_files)} files ({plugin_manifests} plugins)")
 
           # 4. Secret & PII scan (mirrors .githooks/pre-commit)
@@ -232,3 +260,33 @@ jobs:
               )
               assert not (tdir / "sonos-bridge").exists()
           print("install.py smoke test OK")
+
+  agy-e2e:
+    name: Antigravity Strict Validate & Mock-Gemini E2E (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install Antigravity CLI (agy)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/agy" --version
+
+      - name: Validate cortex-memory strictly and run Mock-Gemini E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          agy plugin validate --strict plugins/cortex-memory
+          python3 plugins/cortex-memory/tests/e2e_agy_mock.py

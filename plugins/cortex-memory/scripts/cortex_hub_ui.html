@@ -472,9 +472,8 @@
       <div class="card">
         <div class="sec-title">
           <select id="docSelect" style="width:auto;">
-            <option value="SOUL.md">SOUL.md (Agent Identity)</option>
+            <option value="SOUL.md">SOUL.md (Operating Charter)</option>
             <option value="USER.md">USER.md (Principal Profile)</option>
-            <option value="HEARTBEAT.md">HEARTBEAT.md (Proactive Checklist)</option>
           </select>
           <div class="row-flex">
             <span id="docBudgetChip" class="chip">0 chars</span>
@@ -874,7 +873,7 @@ function renderOverview(s) {
     <div class="kpi" data-action="switch-tab" data-tab="memories"><div class="kpi-label">Semantic Vectors</div><div class="kpi-val">${c.memory_vectors || 0}</div><div class="kpi-sub">Hybrid RRF + PPR (${s.numpy_accel ? "numpy" : "stdlib"})</div></div>
   `;
 
-  const caps = s.boot_caps || { "SOUL.md": 2200, "USER.md": 5000, "HEARTBEAT.md": 1200 };
+  const caps = s.boot_caps || { "SOUL.md": 1800, "USER.md": 2500 };
   const dch = s.docs_chars || {};
   document.getElementById("budgetBars").innerHTML = Object.entries(caps).map(([doc, cap]) => {
     const val = dch[doc] || 0;
@@ -887,8 +886,8 @@ function renderOverview(s) {
       </div>`;
   }).join("") + `
     <div class="bar-row" style="margin-top:8px;">
-      <div class="bar-lbl"><strong>Tier-0 Core Guardrails</strong><span>${c.memories_core || 0} guaranteed in SessionStart (zero eviction)</span></div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(((c.memories_core || 0) / 18) * 100))}%"></div></div>
+      <div class="bar-lbl"><strong>Tier-0 Core Guardrails</strong><span>${c.memories_core || 0} / 8 max in SessionStart (zero truncation)</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(((c.memories_core || 0) / 8) * 100))}%"></div></div>
     </div>`;
 
   document.getElementById("topHubsChips").innerHTML = (s.top_hubs || []).map(h => `
