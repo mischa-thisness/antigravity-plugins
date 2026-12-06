@@ -1,6 +1,6 @@
 <!-- sovereign-studio:hero:start -->
 <p align="center">
-  <img src="docs/assets/hero-banner.png" alt="Antigravity Plugins — 12 LOCAL-FIRST AI PLUGINS" width="100%" />
+  <img src="docs/assets/hero-banner.png" alt="Antigravity Plugins — 14 LOCAL-FIRST AI PLUGINS" width="100%" />
 </p>
 <!-- sovereign-studio:hero:end -->
 
@@ -14,7 +14,7 @@
 [![Local First](https://img.shields.io/badge/Architecture-Local--First%20Zero%20Secrets-16A34A?style=flat-square)](#security-model)
 [![Plugins](https://img.shields.io/badge/Plugins-14%20Consolidated-0EA5E9?style=flat-square)](#plugin-catalog)
 
-A collection of **14 consolidated, local-first, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**16 MCP servers**, **230+ MCP tools**, **32 skills**, **13 specialist subagents**, **8 interactive SEP-1865 MCP Apps**, and **7 deterministic safety/boot hooks**) — spanning persistent memory, adversarial multi-agent executive council & decision ledger, subscription-only deep research & evidence ledger, real-life/money/privacy operations, config-driven Homelab NOC + Peer Mesh + Tailscale administration, cloud GPU/Colab mission control, zero-hijack OS suites, messaging, and local hardware bridges — plus a **zero-dependency AI-native MCP / REST / OpenAPI / SSE Plugin Manager**.
+A collection of **14 consolidated, local-first, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**16 MCP servers**, **230+ MCP tools**, **32 skills**, **14 specialist subagents**, **8 interactive SEP-1865 MCP Apps**, and **7 deterministic safety/boot hooks**) — spanning persistent memory, adversarial multi-agent executive council & decision ledger, subscription-only deep research & evidence ledger, real-life/money/privacy operations, config-driven Homelab NOC + Peer Mesh + Tailscale administration, cloud GPU/Colab mission control, zero-hijack OS suites, messaging, and local hardware bridges — plus a **zero-dependency AI-native MCP / REST / OpenAPI / SSE Plugin Manager**.
 
 [Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Changelog](CHANGELOG.md)
 
@@ -25,14 +25,14 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 <!-- sovereign-studio:showcase:start -->
 ## Interactive MCP App Dashboards
 
-> Rendered live from all **6** native Antigravity SEP-1865 MCP App UIs with sanitized synthetic demo data.
+> Rendered live from native Antigravity SEP-1865 MCP App UIs with sanitized synthetic demo data (**8** interactive apps across the 14-plugin suite).
 
 <p align="center">
   <img src="docs/assets/showcase-mcp-apps-1.png" alt="Life OS v3.0, Command Deck v2.2 & Cortex Memory 2.0 Interactive MCP Apps" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Homelab Stack & Grok Bot Bridge Interactive MCP Apps" width="100%" />
+  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Council Ledger, Homelab Stack, Colab & GCloud & Grok Bot Bridge Interactive MCP Apps" width="100%" />
 </p>
 <!-- sovereign-studio:showcase:end -->
 
@@ -42,7 +42,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 
 - **AI-Native / Full MCP Plugin Manager (Zero Dependencies):**
   - **Universal Python 3.9+ Stdlib MCP Server (`mcp/antigravity_plugins_mcp.py`):** Zero pip packages required — runs as a **Stdio MCP** server (default) or **Streamable HTTP MCP** server (`--http --port 18437`, `http://127.0.0.1:18437/mcp`).
-  - **8 Intent-Shaped Read & Write Tools + 3 Live Resources + 3 Prompts:** Let Claude Code, Cursor, Antigravity, Codex, VS Code, Windsurf, or OpenAI Agents search all 12 plugins & 210+ tool schemas, inspect manifests/env vars/configs, run SHA-256 sync checks, audit syntax & zero-PII hygiene, install/uninstall plugins with `dry_run` previews, and scaffold non-secret configs.
+  - **8 Intent-Shaped Read & Write Tools + 3 Live Resources + 3 Prompts:** Let Claude Code, Cursor, Antigravity, Codex, VS Code, Windsurf, or OpenAI Agents search all 14 plugins & 230+ tool schemas, inspect manifests/env vars/configs, run SHA-256 sync checks, audit syntax & zero-PII hygiene, install/uninstall plugins with `dry_run` previews, and scaffold non-secret configs.
   - **Local REST API v1 + OpenAPI 3.1 + Live SSE Events:** `/api/v1/*`, `/openapi.json`, `/.well-known/agent.json`, and `/api/v1/events` real-time SSE stream, plus repo-root [llms.txt](llms.txt), [AGENTS.md](AGENTS.md), and portable [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md).
   - **Built-In Safety Guardrails:** Loopback-only default (`127.0.0.1`), browser `Origin:` CSRF blocking (`403`), `Cache-Control: no-store`, optional constant-time Bearer token (`AGY_PLUGINS_TOKEN`), master kill switch (`AGY_PLUGINS_MCP_ENABLED`), automatic secret redaction on read, raw-secret rejection in `plugins_configure` unless explicitly overridden, and an isolated `--self-test` that never mutates live `~/.gemini/config/`.
 - **14 Consolidated Sovereign Plugins Across 3 OSes:**
@@ -54,7 +54,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 
 ## AI Agent & MCP Plugin Manager
 
-Manage, search, validate, install, uninstall, and configure the entire 12-plugin suite directly from any MCP client, REST agent, or CI runner.
+Manage, search, validate, install, uninstall, and configure the entire 14-plugin suite directly from any MCP client, REST agent, or CI runner.
 
 ### 1-Step MCP Connection
 
@@ -97,7 +97,7 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 | Tool | Read-Only | Controls |
 | :--- | :---: | :--- |
-| `plugins_list` | Yes | List all 12 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync state |
+| `plugins_list` | Yes | List all 14 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync state |
 | `plugins_search` | Yes | Ranked full-text search across manifests, READMEs, skills, rules, subagents, MCP configs, and tool definitions |
 | `plugins_inspect` | Yes | Full manifest, install state, MCP servers & tool names, skills, agents, rules, hooks, env vars, and redacted configs |
 | `plugins_status` | Yes | SHA-256 sync check comparing repo plugins against `~/.gemini/config/plugins` and `~/.gemini/config/config.json` |
@@ -111,7 +111,7 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 ### What Your AI Agent Can Do (Example Prompts)
 
-- **Discover capabilities across 12 plugins & 210+ tools (Read):** *"Which plugins handle Proxmox/OpenWrt telemetry, Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
+- **Discover capabilities across 14 plugins & 230+ tools (Read):** *"Which plugins handle Executive Council deliberations, Deep Research, Proxmox/OpenWrt telemetry, Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
 - **Audit workstation drift & zero-PII hygiene (Read):** *"Compare my installed `~/.gemini/config/plugins/` against this repo using SHA-256 hashes and verify every Python/Node script passes syntax and zero-PII checks."* → calls `plugins_status` and `plugins_validate`.
 - **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `homelab-hub`, `cortex-memory`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
 - **Scaffold & update non-secret configs safely (Write + Guardrail):** *"Scaffold `~/.config/homelab/config.json` from its example template and set my stack name, without writing any raw tokens to disk."* → calls `plugins_configure(plugin="homelab-hub", action="scaffold")` and `plugins_configure(plugin="homelab-hub", action="update")` (raw secrets are rejected by default unless explicitly opted in, and all reads redact sensitive keys).
@@ -127,7 +127,7 @@ When running with `--http` on `http://127.0.0.1:18437`:
 # Inspect installed vs repo sync status
 curl -s http://127.0.0.1:18437/api/v1/status
 
-# Search across all 12 plugins, skills, and 210+ MCP tools
+# Search across all 14 plugins, skills, and 230+ MCP tools
 curl -s "http://127.0.0.1:18437/api/v1/search?q=tailscale"
 
 # Dry-run install selected plugins
@@ -149,7 +149,7 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
 | <img src="plugins/cortex-memory/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex-memory" /> &nbsp;[`cortex-memory`](plugins/cortex-memory/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), temporal knowledge graph, Markdown report/audit index, transcript search, Routines (`/routine`), `/evolve`, Chief-of-Staff, Cortex Gatherer & Red-Team Verifier agents, `PreToolUse` safety guard, and CRDT peer sync. *(Includes former `agency-engine`.)* |
-| <img src="plugins/council/assets/logo.svg" width="28" height="28" align="absmiddle" alt="council" /> &nbsp;[`council`](plugins/council/) | Portable | Adversarial Executive Council (`/council`) & tactical Decision Ledger MCP App (`open_council_hub`): 5 core seats + 5 dynamic domain specialists, Phase 0 Deep Research grounding, Blind R1 -> Empirical Tie-Breaker -> Stateful Anonymized Cross-Exam R2 -> Lead Arbiter, Tier 3 Swarm War Room mode, SVG belief-delta HUD, SQLite WAL + FTS5 ledger, Markdown Decision Artifacts, and opt-in Cortex commit. |
+| <img src="plugins/council/assets/icon.png" width="28" height="28" align="absmiddle" alt="council" /> &nbsp;[`council`](plugins/council/) | Portable | Adversarial Executive Council (`/council`) & tactical Decision Ledger MCP App (`open_council_hub`): 5 core seats + 5 dynamic domain specialists, Phase 0 Deep Research grounding, Blind R1 → Empirical Tie-Breaker → Stateful Anonymized Cross-Exam R2 → Lead Arbiter, Tier 3 Swarm War Room mode, SVG belief-delta HUD, SQLite WAL + FTS5 ledger, Markdown Decision Artifacts, and opt-in Cortex commit. |
 | <img src="plugins/deep-research/assets/logo.svg" width="28" height="28" align="absmiddle" alt="deep-research" /> &nbsp;[`deep-research`](plugins/deep-research/) | Portable | Subscription-only multi-agent Deep Research (`/deep-research`) & tactical Evidence Ledger MCP App (`open_research_hub`): 3 adaptive tiers (`quick`/`deep`/`swarm`), 4 primary-source modes (`web`/`repo`/`academic`/`hybrid`), 4 custom `model: inherit` subagents, mandatory Disconfirmation Skeptic + anti-laundering claim audit, SVG track topology HUD, SQLite WAL + FTS5 archive, Markdown Research Artifacts, and 1-click Cortex / `/council` handoffs. |
 | <img src="plugins/command-deck/assets/icon.png" width="28" height="28" align="absmiddle" alt="command-deck" /> &nbsp;[`command-deck`](plugins/command-deck/) | Portable | Interactive Command Deck & Capability Atlas MCP App with live usage analytics, natural-language auto-routing, and search across every installed plugin, skill, MCP tool, subagent, and workflow. |
 
@@ -197,8 +197,10 @@ antigravity-plugins/
 │   └── README.md                        # MCP client setup, 8 tools, 3 resources, 3 prompts & guardrails
 ├── skills/
 │   └── antigravity-plugins/SKILL.md     # Portable cross-agent skill definition
-├── plugins/                             # 12 consolidated Antigravity plugins (plugin.json, MCP servers, skills, hooks)
-│   └── homelab-hub/                     # Config-driven Homelab Stack NOC + Peer Mesh + Tailscale (v2.2.0)
+├── plugins/                             # 14 consolidated Antigravity plugins (plugin.json, MCP servers, skills, agents, hooks)
+│   ├── council/                         # Executive Council & Decision Ledger MCP App (v1.0.0)
+│   ├── deep-research/                   # Deep Research & Evidence Ledger MCP App (v2.0.0)
+│   └── homelab-hub/                     # Config-driven Homelab Stack NOC, Smart Home, Peer Mesh & Tailscale (v2.3.0)
 ├── .github/workflows/ci.yml             # Multi-OS CI (Ubuntu, macOS, Windows): syntax, tests, PII hygiene, MCP self-test
 ├── .githooks/
 │   ├── pre-commit                       # Local secret/PII/DB pre-commit guard
@@ -289,6 +291,8 @@ This project — including its native platform implementations, embedded & stdio
 
 ## Documentation
 
+- [plugins/council/README.md](plugins/council/README.md) — Executive Council (`/council`) & tactical Decision Ledger MCP App guide, roster, tiers, and verification.
+- [plugins/deep-research/README.md](plugins/deep-research/README.md) — Subscription-only multi-agent Deep Research (`/deep-research`) & Evidence Ledger MCP App guide.
 - [plugins/homelab-hub/README.md](plugins/homelab-hub/README.md) — Config-driven Homelab Stack NOC, Peer Mesh & Tailscale plugin guide & [docs/CONFIGURATION.md](plugins/homelab-hub/docs/CONFIGURATION.md).
 - [mcp/README.md](mcp/README.md) — MCP stdio & Streamable HTTP setup, 8 tools, 3 resources, 3 prompts, REST/SSE API, and guardrails.
 - [CHANGELOG.md](CHANGELOG.md) — Release history and notable changes.

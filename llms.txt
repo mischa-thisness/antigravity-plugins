@@ -1,6 +1,6 @@
 # Antigravity Plugins (14 Consolidated Local-First Plugins + AI-Native MCP Manager)
 
-> 14 local-first, cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 230+ MCP tools, 32 skills, 13 specialist subagents, 8 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
+> 14 local-first, cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 230+ MCP tools, 32 skills, 14 specialist subagents, 8 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
 
 ## Quick AI Agent Connection
 
@@ -12,7 +12,7 @@
 - **Isolated Self-Test:** `python3 mcp/antigravity_plugins_mcp.py --self-test`
 
 ## Plugin Manager MCP Tools (8)
-- `plugins_list` (read-only): List all 12 plugins with OS compatibility, tool/skill/agent/hook counts, and live install/sync state
+- `plugins_list` (read-only): List all 14 plugins with OS compatibility, tool/skill/agent/hook counts, and live install/sync state
 - `plugins_search` (read-only): Ranked full-text search across manifests, READMEs, skills, rules, subagents, MCP configs, and tool schemas
 - `plugins_inspect` (read-only): Full plugin manifest, MCP servers & tool names, skills, agents, rules, hooks, env vars, and redacted config previews
 - `plugins_status` (read-only): SHA-256 sync status vs `~/.gemini/config/plugins` and enabled state in `~/.gemini/config/config.json`
@@ -32,7 +32,8 @@
 - **Native OS Bridges & Safety Suites (2):** `macos-bridge` (macOS telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker), `windows-bridge` (Windows 11 Win32 telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker)
 
 ## Key Documentation
-- [README.md](README.md): Overview, MCP quickstart, full 12-plugin catalog, CLI installer, and security model
+- [README.md](README.md): Overview, MCP quickstart, full 14-plugin catalog, CLI installer, and security model
+- [plugins/council/README.md](plugins/council/README.md): Executive Council & Decision Ledger plugin guide, roster, tiers, and MCP tools
 - [CHANGELOG.md](CHANGELOG.md): Release history and consolidation changelog
 - [mcp/README.md](mcp/README.md): MCP client configs, 8 tools, 3 resources, 3 prompts, REST/SSE API, and guardrails
 - [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md): Portable cross-agent skill instructions

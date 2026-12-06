@@ -448,13 +448,25 @@
     <div class="brand">
       <div class="brand-emblem" aria-hidden="true">
         <svg viewBox="0 0 64 64" width="24" height="24" fill="none">
-          <polygon points="20,6 44,6 58,20 58,44 44,58 20,58 6,44 6,20" fill="#0f172a" stroke="#22d3ee" stroke-width="3"/>
-          <circle cx="32" cy="15" r="4" fill="#22d3ee"/>
-          <circle cx="48" cy="27" r="4" fill="#10b981"/>
-          <circle cx="42" cy="46" r="4" fill="#f43f5e"/>
-          <circle cx="22" cy="46" r="4" fill="#f59e0b"/>
-          <circle cx="16" cy="27" r="4" fill="#a855f7"/>
-          <polygon points="32,23 40,32 32,41 24,32" fill="#6366f1" stroke="#f8fafc" stroke-width="2"/>
+          <defs>
+            <linearGradient id="tb-ind" x1="12" y1="8" x2="52" y2="58" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#6366F1"/>
+              <stop offset="100%" stop-color="#4338CA"/>
+            </linearGradient>
+            <linearGradient id="tb-gld" x1="8" y1="24" x2="56" y2="48" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#FBBF24"/>
+              <stop offset="100%" stop-color="#D97706"/>
+            </linearGradient>
+          </defs>
+          <path d="M32 16.5V54" stroke="url(#tb-ind)" stroke-width="6.8" stroke-linecap="round"/>
+          <path d="M17.5 55.5H46.5" stroke="url(#tb-ind)" stroke-width="6.8" stroke-linecap="round"/>
+          <path d="M12.5 20.5H51.5" stroke="url(#tb-ind)" stroke-width="5.8" stroke-linecap="round"/>
+          <path d="M14 21.5L8 34.5H20L14 21.5Z" stroke="#6366F1" stroke-width="3.6" stroke-linejoin="round"/>
+          <path d="M50 21.5L44 34.5H56L50 21.5Z" stroke="#6366F1" stroke-width="3.6" stroke-linejoin="round"/>
+          <path d="M5 34.5H23C23 41.2 19 45.2 14 45.2C9 45.2 5 41.2 5 34.5Z" fill="url(#tb-gld)"/>
+          <path d="M41 34.5H59C59 41.2 55 45.2 50 45.2C45 45.2 41 41.2 41 34.5Z" fill="url(#tb-gld)"/>
+          <polygon points="32,5.5 41,14.5 32,23.5 23,14.5" fill="url(#tb-gld)"/>
+          <polygon points="32,10.2 36.3,14.5 32,18.8 27.7,14.5" fill="#FFFFFF"/>
         </svg>
       </div>
       <div class="brand-title">

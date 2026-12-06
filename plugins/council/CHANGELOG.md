@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to **Executive Council & Decision Ledger (`council`)** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] — 2026-12-06
+
+### Added
+- **Dedicated Portable Executive Council Plugin (`plugins/council/`):** Promoted `/council` out of `cortex-memory` into a standalone, zero-dependency MIT plugin for macOS, Windows 11, and Linux.
+- **6 Specialist Subagents (`agents/council-*.md`, Hard `model: inherit`):** `council-architect`, `council-operator`, `council-contrarian`, `council-auditor`, `council-advocate`, and `council-arbiter`, plus 5 dynamic domain specialists (`capital`, `statutory`, `security`, `scientific`, `strategist`) documented in `skills/council/references/roster.md`, `rubrics.md`, and `swarm-war-room.md`.
+- **Unit-Testable Multi-Round Deliberation Engine (`skills/council/scripts/council_lib.py`):** Enforces Phase 0 Evidence/Deep Research grounding, Blind Round 1, Conditional Empirical Tie-Breaker, Stateful Anonymized Cross-Examination Round 2, and Lead Arbiter synthesis with mandatory Markdown Decision Artifact output and opt-in Cortex Memory commit.
+- **Pure-Stdlib Decision Ledger MCP Server (`scripts/council_db.py`, `scripts/council_mcp.py`, `council_ledger`):** SQLite WAL + FTS5 persistence at `~/.config/council/ledger.db` (`COUNCIL_DB_PATH` override), mandatory regex + `<private>` secret redaction on every write boundary, 5 model/app tools (`open_council_hub`, `council_session_upsert`, `council_record_verdict`, `council_ledger_query`, `council_decision_update`), and 5 app-only UI endpoints including a path-restricted Markdown artifact reader.
+- **Tactical SEP-1865 MCP App UI (`scripts/council_ui.html`, `ui://council/ledger.html`):** Auto-opens in Antigravity's side pane (`aux_pane`) and full-page sidebar (`global`) as **"Council Ledger"** with a live 5-stage pipeline stepper, interactive SVG seat topology & R1→R2 belief-delta trajectory map, radial confidence gauge, fault-line arbitration matrix, clickable pre-mortem & kill-criteria gates, FTS5 ledger archive, calibration analytics, and 1-click opt-in Cortex Memory commit.
+- **Dual-Theme Vector Icon & Sovereign Studio Visual Suite (`assets/`):** Silhouette-first Scales of Deliberation dual-theme vector SVG (`logo.svg`), 256×256 alpha-transparent `icon.png`, matched inline dashboard emblem, Sovereign Studio `hero-banner.png`, `architecture.png`, and 2x Retina synthetic-data MCP App showcases (`screenshot.png`, `showcase-tabs.png`).
+- **Isolated Verification Suite (`tests/test_council.py`):** 8 isolated unit, FTS5, redaction, workflow-engine, CSP/JS syntax, and live stdio JSON-RPC handshake tests.
