@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for Homelab Stack, Peer Mesh & Tailscale (`homelab-hub` v2.2.0)."""
+"""Unit tests for Homelab Stack, Smart Home, Peer Mesh & Tailscale (`homelab-hub` v2.3.0)."""
 from __future__ import annotations
 
 import json
@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 import homelab_config as hcfg  # noqa: E402
 import netops_core as core  # noqa: E402
 import netops_inspect as inspect_mod  # noqa: E402
+import smart_home_core as sh_mod  # noqa: E402
 
 
 class TestHomelabConfig(unittest.TestCase):
@@ -34,6 +35,10 @@ class TestHomelabConfig(unittest.TestCase):
             "HOMELAB_AP_HOST",
             "NANO_HOST",
             "AGH_BASE_URL",
+            "HA_URL",
+            "HOMELAB_HA_URL",
+            "HA_TOKEN",
+            "HOMELAB_HA_TOKEN",
         ):
             os.environ.pop(k, None)
         hcfg.invalidate_cache()
@@ -141,6 +146,65 @@ class TestHomelabConfig(unittest.TestCase):
         self.assertEqual(inspect_mod.classify_ip_scope("100.64.1.2"), "tailscale")
         self.assertEqual(inspect_mod.classify_ip_scope("1.1.1.1"), "public")
 
+    def test_smart_home_disabled_default_and_prefs_and_network_enrichment(self) -> None:
+        self.assertFalse(sh_mod.is_enabled())
+        snap = sh_mod.collect_smart_home(force=True, include_history=False)
+        self.assertFalse(snap["enabled"])
+        self.assertFalse(snap["online"])
+
+        # Enable smart_home with custom temp prefs file
+        prefs_path = self.tmp_dir / "lights_prefs.json"
+        self.cfg_path.write_text(
+            json.dumps(
+                {
+                    "stack": {"lan_cidr": "10.50.0.0/24", "iot_cidr": "10.50.1.0/24", "iot_vlan_label": "VLAN 20 IoT"},
+                    "smart_home": {
+                        "enabled": True,
+                        "base_url": "http://10.50.0.6",
+                        "prefs_file": str(prefs_path),
+                        "utility_rate_per_kwh": 0.14,
+                        "circuit_limit_watts": 1800.0,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        hcfg.invalidate_cache()
+        self.assertTrue(sh_mod.is_enabled())
+        saved = sh_mod.save_prefs({"LockedPlugs": ["switch.plug_a"], "UtilityRatePerKwh": 0.15})
+        self.assertEqual(saved["LockedPlugs"], ["switch.plug_a"])
+        self.assertEqual(saved["UtilityRatePerKwh"], 0.15)
+        reloaded = sh_mod.load_prefs()
+        self.assertEqual(reloaded["LockedPlugs"], ["switch.plug_a"])
+
+        # Test Wi-Fi RSSI + OpenWrt local-only enrichment
+        fake_sh = {
+            "online": True,
+            "summary": {},
+            "bulbs": [{"ip": "10.50.1.50", "mac": "aa:bb:cc:dd:ee:01"}],
+            "plugs": [{"ip": "10.50.1.54", "mac": "aa:bb:cc:dd:ee:02"}],
+        }
+        fake_slate = {
+            "stations": [
+                {"link_mac": "aa:bb:cc:dd:ee:01", "rssi_dbm": -42, "snr": 50, "mode": "11NG_HT20", "band": "2.4 GHz IoT"},
+                {"link_mac": "aa:bb:cc:dd:ee:02", "rssi_dbm": -25, "snr": 67, "mode": "11NG_HT20", "band": "2.4 GHz IoT"},
+            ]
+        }
+        fake_flows = [
+            {"src_ip": "10.50.0.6", "dst_ip": "10.50.1.50", "dst_scope": "iot-vlan"},
+            {"src_ip": "10.50.0.6", "dst_ip": "10.50.1.54", "dst_scope": "iot-vlan"},
+        ]
+        enriched = sh_mod.enrich_snapshot_network(fake_sh, slate=fake_slate, zima={}, flows=fake_flows)
+        self.assertEqual(enriched["bulbs"][0]["wifi"]["rssi_dbm"], -42)
+        self.assertEqual(enriched["plugs"][0]["wifi"]["rssi_dbm"], -25)
+        self.assertEqual(enriched["bulbs"][0]["network"]["vlan"], "VLAN 20 IoT")
+        self.assertTrue(enriched["summary"]["all_local_only"])
+
+        # Confirm firmware restart button requires confirm=true
+        res_guard = sh_mod.configure_entity("press_button", entity_id="button.plug_a_restart_firmware", confirm=False)
+        self.assertFalse(res_guard["ok"])
+        self.assertIn("confirm=true", res_guard["error"])
+
 
 class TestMcpStdioProtocol(unittest.TestCase):
     def test_mcp_initialize_tools_and_config_tool(self) -> None:
@@ -171,13 +235,18 @@ class TestMcpStdioProtocol(unittest.TestCase):
             tools = {t["name"] for t in resps[1]["result"]["tools"]}
             self.assertIn("open_homelab_hub", tools)
             self.assertIn("homelab_config", tools)
+            self.assertIn("smarthome_status", tools)
+            self.assertIn("smarthome_light_control", tools)
+            self.assertIn("smarthome_plug_control", tools)
+            self.assertIn("smarthome_entity_config", tools)
             self.assertIn("peer_activity", tools)
             self.assertIn("ts_devices_list", tools)
-            self.assertGreaterEqual(len(tools), 40)
+            self.assertGreaterEqual(len(tools), 50)
             cfg_sc = resps[2]["result"]["structuredContent"]
             self.assertIn("enabled_nodes", cfg_sc)
             html = resps[3]["result"]["contents"][0]["text"]
             self.assertIn("<!doctype html>", html.lower())
+            self.assertIn("pane-home", html)
 
 
 if __name__ == "__main__":

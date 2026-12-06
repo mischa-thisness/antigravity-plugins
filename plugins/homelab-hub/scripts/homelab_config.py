@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Homelab Stack Configuration Engine (`homelab_config.py` — v2.2.0).
+Homelab Stack Configuration Engine (`homelab_config.py` — v2.3.0).
 
 Pure Python 3.10+ stdlib. Loads user-specific homelab topology, node SSH aliases,
 IPs, NIC maps, known devices, expected listening ports, Peer Mesh LAN hints, and
@@ -188,6 +188,23 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "op_item_name": "Tailscale OAuth",
         "protected_devices": [],
     },
+    "smart_home": {
+        "enabled": False,
+        "provider": "home_assistant",
+        "label": "Home Assistant · Smart Home",
+        "tab_label": "Smart Home",
+        "base_url": "",
+        "web_url": "",
+        "url_env": "HA_URL",
+        "token_env": "HA_TOKEN",
+        "creds_file": "~/.config/homelab/ha_creds.json",
+        "prefs_file": "~/.config/homelab/lights_prefs.json",
+        "op_item_id": "",
+        "utility_rate_per_kwh": 0.115,
+        "circuit_limit_watts": 1800.0,
+        "verify_tls": True,
+        "pending_devices": [],
+    },
     "known_devices": {},
     "ai": {
         "snapshot_vm_before_fw_edit": True,
@@ -283,6 +300,19 @@ def _apply_env_overrides(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if env.get("TAILSCALE_TAILNET_DOMAIN"):
         ts["tailnet_domain"] = env["TAILSCALE_TAILNET_DOMAIN"].strip()
 
+    sh = cfg["smart_home"]
+    ha_url_env = env.get("HOMELAB_HA_URL") or env.get("HA_URL")
+    if ha_url_env:
+        sh["base_url"] = ha_url_env.strip().rstrip("/")
+        if not sh.get("web_url"):
+            sh["web_url"] = sh["base_url"]
+        sh["enabled"] = True
+    if env.get("HOMELAB_HA_TOKEN") or env.get("HA_TOKEN"):
+        if sh.get("base_url") or sh.get("web_url"):
+            sh["enabled"] = True
+    if env.get("HA_OP_ITEM_ID"):
+        sh["op_item_id"] = env["HA_OP_ITEM_ID"].strip()
+
     return cfg
 
 
@@ -374,6 +404,11 @@ def get_peer_lan_ips() -> Dict[str, str]:
     return dict((cfg.get("mesh") or {}).get("peer_lan_ips") or {})
 
 
+def get_smart_home_cfg() -> Dict[str, Any]:
+    cfg = load_config()
+    return dict(cfg.get("smart_home") or {})
+
+
 def get_ssh_identity_file() -> Optional[Path]:
     cfg = load_config()
     raw = str((cfg.get("auth") or {}).get("ssh_identity_file") or "").strip()
@@ -434,6 +469,7 @@ def get_public_ui_meta() -> Dict[str, Any]:
     kvm = get_node_cfg("kvm")
     agh = rt.get("adguard") or {}
     ts = cfg.get("tailscale") or {}
+    sh = cfg.get("smart_home") or {}
     meta = cfg.get("_meta") or {}
 
     hv_ip = str(hv.get("ip") or "")
@@ -521,7 +557,16 @@ def get_public_ui_meta() -> Dict[str, Any]:
         },
         "mesh_enabled": bool((cfg.get("mesh") or {}).get("enabled", True)),
         "tailscale_enabled": bool(ts.get("enabled", True)),
-        "any_hardware_enabled": any(bool(x.get("enabled")) for x in (hv, rt, ap, kvm)),
+        "smart_home": {
+            "enabled": bool(sh.get("enabled", False)),
+            "provider": str(sh.get("provider") or "home_assistant"),
+            "label": str(sh.get("label") or "Home Assistant · Smart Home"),
+            "tab_label": str(sh.get("tab_label") or "Smart Home"),
+            "web_url": str(sh.get("web_url") or sh.get("base_url") or ""),
+            "utility_rate_per_kwh": float(sh.get("utility_rate_per_kwh") or 0.115),
+            "circuit_limit_watts": float(sh.get("circuit_limit_watts") or 1800.0),
+        },
+        "any_hardware_enabled": any(bool(x.get("enabled")) for x in (hv, rt, ap, kvm)) or bool(sh.get("enabled")),
     }
 
 
@@ -673,6 +718,20 @@ def validate_config(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             "tailscale_ready",
             has_ts_env or has_ts_file or has_ts_bin,
             "oauth/cli ready" if (has_ts_env or has_ts_file or has_ts_bin) else "Install Tailscale CLI or set TAILSCALE_OAUTH_CLIENT_ID/SECRET",
+            level="warn",
+        )
+
+    sh = c.get("smart_home") or {}
+    if sh.get("enabled"):
+        has_url = bool(sh.get("base_url") or sh.get("web_url") or os.environ.get(sh.get("url_env", "HA_URL")))
+        has_env = bool(os.environ.get(sh.get("token_env", "HA_TOKEN")) or os.environ.get("HOMELAB_HA_TOKEN"))
+        has_file = expand_path(sh.get("creds_file", "")).is_file()
+        has_op = bool(sh.get("op_item_id"))
+        rec("smart_home_url", has_url or has_file, sh.get("base_url") or sh.get("web_url") or ("from creds_file" if has_file else "Missing smart_home.base_url"), level="error")
+        rec(
+            "smart_home_auth",
+            has_env or has_file or has_op,
+            "env" if has_env else ("creds_file" if has_file else ("1password" if has_op else "Set HA_TOKEN, creds_file, or smart_home.op_item_id")),
             level="warn",
         )
 

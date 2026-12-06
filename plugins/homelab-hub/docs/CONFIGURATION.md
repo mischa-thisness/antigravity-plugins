@@ -71,6 +71,12 @@ Used for CIDR scope classification (`homelab-lan`, `iot-vlan`, `upstream-lan`, `
 - Supply NanoKVM-Pro web login credentials via any of the 3 supported tiers in [Section 3](#3-credential-priority-3-tier-bring-your-own-secrets).
 - Automatically checks OOB network isolation (confirming the KVM cannot directly reach your main `lan_cidr` when placed on an upstream/guest OOB Wi-Fi + Tailscale network).
 
+#### E. Home Assistant Smart Home (`smart_home`)
+- Set `"enabled": true`, `"base_url"` (e.g. `"http://192.168.1.6:8123"` or `"http://homeassistant.local:8123"`), `"web_url"`, and optional `"utility_rate_per_kwh"` / `"circuit_limit_watts"`.
+- Connects over both Home Assistant REST (`/api/states`, `/api/services`, `/api/history`, `/api/logbook`) and Home Assistant WebSocket (`/api/websocket`) to auto-discover smart bulbs, light groups, power-monitoring smart plugs, areas, and every active or hidden ESPHome hardware configuration & diagnostic entity.
+- Supply your Home Assistant Long-Lived Access Token via `HA_URL` + `HA_TOKEN`, owner-only `~/.config/homelab/ha_creds.json` (`{"url": "http://...", "long_lived_token": "..."}`), or optional `smart_home.op_item_id`.
+- Safety Locks, utility rate, circuit headroom limit, and Night LED blackout preferences sync via `~/.config/homelab/lights_prefs.json`.
+
 ### Known Devices & Expected Listeners (`known_devices`, `expected_listeners`)
 - `known_devices`: Map LAN/IoT IP addresses to friendly names, roles, and connection media (`{"name": "workstation", "role": "Linux Desktop", "medium": "Wired 2.5GbE"}`). Any unlisted DHCP/ARP client still appears cleanly via its DHCP lease hostname or IP.
 - `expected_listeners`: Per-node baseline of expected open listening ports (`pve`, `zima`, `slate`, `nano`) so `netops_security_audit` and `netops_threat_hunt` flag any unexpected socket immediately.
@@ -154,3 +160,6 @@ Set `nodes.zima.enabled: true` with `nodes.pve.enabled: false`, `nodes.slate.ena
 | `TAILSCALE_TAILNET` / `TAILSCALE_TAILNET_DOMAIN` | Tailscale API tailnet ID & MagicDNS domain |
 | `TAILSCALE_OAUTH_CLIENT_ID` / `TAILSCALE_OAUTH_CLIENT_SECRET` | Tailscale Control Plane OAuth v2 credentials |
 | `TAILSCALE_API_KEY` | Optional static Tailscale API token |
+| `HA_URL` / `HOMELAB_HA_URL` | `smart_home.base_url` (auto-enables `smart_home`) |
+| `HA_TOKEN` / `HOMELAB_HA_TOKEN` | Home Assistant Long-Lived Access Token |
+| `HA_OP_ITEM_ID` | Optional 1Password item ID for Home Assistant credentials |

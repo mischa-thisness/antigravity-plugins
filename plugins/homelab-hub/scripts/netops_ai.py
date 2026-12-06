@@ -65,6 +65,17 @@ ALLOWED_CHIP_TOOLS: Dict[str, Optional[set]] = {
     "netops_packet_capture": None,  # validated separately
     "peer_cancel_job": None,        # validated separately (always confirm_required)
     "peer_mobile_probe": None,
+    "smarthome_light_control": {
+        "turn_on", "turn_off", "toggle", "all_on", "all_off", "preset", "swatch", "set_color", "set_effect",
+    },
+    "smarthome_plug_control": {
+        "turn_on", "turn_off", "toggle", "all_on", "all_off", "power_cycle",
+        "vampire_off", "set_lock", "set_timer", "cancel_timer", "set_leds",
+    },
+    "smarthome_entity_config": {
+        "set_number", "select_option", "set_switch", "press_button",
+        "update_device", "update_entity", "bulk_apply_config",
+    },
 }
 
 ACTION_BLOCK_RE = re.compile(r"```homelab-actions\s*([\s\S]*?)```", re.I)
@@ -222,7 +233,7 @@ def parse_and_validate_actions(raw_md: str) -> Tuple[str, List[Dict[str, Any]]]:
             for k, v in args.items():
                 if k == "confirm":
                     continue
-                if isinstance(v, (str, int, float, bool)) or (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+                if isinstance(v, (str, int, float, bool)) or (isinstance(v, list) and all(isinstance(x, (str, int)) for x in v)):
                     clean_args[k] = v
 
             # Validate packet capture bounds strictly
@@ -247,6 +258,10 @@ def parse_and_validate_actions(raw_md: str) -> Tuple[str, List[Dict[str, Any]]]:
             elif tool == "netops_adguard_control" and act_name in ("set_protection", "set_filtering") and clean_args.get("enabled") is False:
                 confirm_req = True
             elif tool == "netops_nano_control" and act_name in ("usb_ncm", "iso_mount", "iso_unmount", "bios_spam"):
+                confirm_req = True
+            elif tool == "smarthome_plug_control" and act_name in ("power_cycle", "all_off"):
+                confirm_req = True
+            elif tool == "smarthome_entity_config" and act_name in ("press_button",):
                 confirm_req = True
 
             style = str(item.get("style") or "").lower().strip()

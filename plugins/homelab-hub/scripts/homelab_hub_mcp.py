@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Homelab Stack — Unified Network Command, Peer Mesh Monitor & Tailscale MCP App Server (`homelab-hub_netops` v2.2.0 — SEP-1865).
+Homelab Stack — Unified Network Command, Smart Home, Peer Mesh Monitor & Tailscale MCP App Server (`homelab-hub_netops` v2.3.0 — SEP-1865).
 
 Pure Python 3.10+ stdlib stdio MCP server supporting both newline-delimited JSON-RPC
 and Content-Length framed transport. Exposes an interactive side-pane + global sidebar
@@ -37,10 +37,11 @@ import netops_ai as ai_mod  # noqa: E402
 import netops_core as core  # noqa: E402
 import netops_inspect as inspect_mod  # noqa: E402
 import peer_mesh_core as mesh_mod  # noqa: E402
+import smart_home_core as sh_mod  # noqa: E402
 import tailscale_core as ts_mod  # noqa: E402
 
 SERVER_NAME = "homelab-hub_netops"
-SERVER_VERSION = "2.2.0"
+SERVER_VERSION = "2.3.0"
 APP_URI = "ui://homelab-hub/dashboard.html"
 UI_HTML_PATH = Path(os.environ.get("HOMELAB_HUB_UI_HTML") or (SCRIPT_DIR / "dashboard_ui.html"))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -61,9 +62,10 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "open_homelab_hub",
         "description": (
-            "Open the unified Homelab Stack, Peer Mesh & Tailscale NOC dashboard in the side pane or sidebar: "
-            "live topology, security/performance/reliability scoring, Peer Mesh live remote jobs/SSH/mobile edge "
-            "controls, Proxmox VE + OpenWrt + AdGuard Home telemetry, GL.iNet Wi-Fi AP & thermal/fan controls, "
+            "Open the unified Homelab Stack, Smart Home, Peer Mesh & Tailscale NOC dashboard in the side pane or sidebar: "
+            "live topology, security/performance/reliability scoring, Home Assistant-level smart bulb & smart plug "
+            "control/configuration/24h power analytics, Peer Mesh live remote jobs/SSH/mobile edge controls, "
+            "Proxmox VE + OpenWrt + AdGuard Home telemetry, GL.iNet Wi-Fi AP & thermal/fan controls, "
             "NanoKVM-Pro OOB live screenshot & ISO/HID cockpit, live flow/DNS correlation, RAM-only packet "
             "capture dissector, and inline Antigravity AI."
         ),
@@ -72,8 +74,8 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "tab": {
                     "type": "string",
-                    "enum": ["overview", "mesh", "zima", "slate", "nano", "inspect", "tune", "services"],
-                    "description": "Optional initial tab (default: overview; use 'mesh' for Peer Mesh Live Monitor).",
+                    "enum": ["overview", "home", "mesh", "zima", "slate", "nano", "inspect", "tune", "services"],
+                    "description": "Optional initial tab (default: overview; use 'home' for Smart Home bulbs/plugs, 'mesh' for Peer Mesh Live Monitor).",
                 },
                 "mesh_peer": {
                     "type": "string",
@@ -396,8 +398,9 @@ TOOLS: List[Dict[str, Any]] = [
         },
         "_meta": APP_ONLY,
     },
-] + mesh_mod.TOOLS + ts_mod.TOOLS
+] + sh_mod.TOOLS + mesh_mod.TOOLS + ts_mod.TOOLS
 
+SH_TOOL_NAMES = set(sh_mod.TOOL_NAMES)
 MESH_TOOL_NAMES = {t["name"] for t in mesh_mod.TOOLS}
 TS_TOOL_NAMES = set(ts_mod.TOOL_NAMES)
 
@@ -409,7 +412,7 @@ def _collect_unified_snapshot(
     mesh_limit: int = 60,
     force_mobile: bool = False,
 ) -> Dict[str, Any]:
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         f_hl = pool.submit(core.build_full_snapshot, force, include_asn)
         f_mesh = pool.submit(
             mesh_mod.get_safe_mesh_snapshot,
@@ -420,8 +423,16 @@ def _collect_unified_snapshot(
             False,
             force_mobile,
         )
+        f_sh = pool.submit(sh_mod.collect_smart_home, force, True, 24)
         snap = dict(f_hl.result())
         snap["mesh"] = f_mesh.result()
+        sh_data = f_sh.result()
+        snap["smart_home"] = sh_mod.enrich_snapshot_network(
+            sh_data,
+            slate=snap.get("slate"),
+            zima=snap.get("zima"),
+            flows=(snap.get("inspection") or {}).get("flows"),
+        )
     return snap
 
 
@@ -489,6 +500,9 @@ def _compact_status_text(snap: Dict[str, Any]) -> str:
             f"{ms.get('total_active_jobs')} running jobs, {ms.get('total_active_ssh')} active SSH | "
             + " ; ".join(mlines)
         )
+    sh_line = sh_mod.format_smarthome_summary_line(snap.get("smart_home") or {})
+    if sh_line:
+        lines.append(sh_line)
     lines.append(
         f"Findings: {s.get('findings_total')} total ({s.get('findings_high')} high), Unexpected listeners: {s.get('unexpected_listeners')}"
     )
@@ -574,6 +588,13 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                     }
                     for pk, pv in (ms.get("peers") or {}).items()
                 },
+            },
+            "smart_home": {
+                "enabled": bool((snap.get("smart_home") or {}).get("enabled")),
+                "online": bool((snap.get("smart_home") or {}).get("online")),
+                "rtt_ms": (snap.get("smart_home") or {}).get("rtt_ms"),
+                "ha_version": ((snap.get("smart_home") or {}).get("ha_info") or {}).get("version"),
+                "summary": (snap.get("smart_home") or {}).get("summary"),
             },
             "findings": (snap.get("inspection") or {}).get("findings") or [],
         }
@@ -683,6 +704,13 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "checks": (snap.get("posture") or {}).get("checks"),
             "recommendations": (snap.get("posture") or {}).get("recommendations"),
             "unexpected_listeners": [l for l in (snap.get("all_listeners") or []) if not l.get("expected")],
+            "smart_home": {
+                "enabled": bool((snap.get("smart_home") or {}).get("enabled")),
+                "online": bool((snap.get("smart_home") or {}).get("online")),
+                "rtt_ms": (snap.get("smart_home") or {}).get("rtt_ms"),
+                "ha_version": ((snap.get("smart_home") or {}).get("ha_info") or {}).get("version"),
+                "summary": (snap.get("smart_home") or {}).get("summary"),
+            },
             "findings": (snap.get("inspection") or {}).get("findings") or [],
         }
         return {
@@ -752,6 +780,9 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "structuredContent": res,
             "isError": res.get("ok") is False,
         }
+
+    if name in SH_TOOL_NAMES:
+        return sh_mod.handle_tool(name, args)
 
     if name in MESH_TOOL_NAMES:
         return mesh_mod.handle_tool(name, args)

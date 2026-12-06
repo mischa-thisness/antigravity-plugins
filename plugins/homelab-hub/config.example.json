@@ -203,6 +203,23 @@
       "router"
     ]
   },
+  "smart_home": {
+    "enabled": false,
+    "provider": "home_assistant",
+    "label": "Home Assistant · Smart Home",
+    "tab_label": "Smart Home",
+    "base_url": "http://192.168.1.6:8123",
+    "web_url": "http://192.168.1.6:8123",
+    "url_env": "HA_URL",
+    "token_env": "HA_TOKEN",
+    "creds_file": "~/.config/homelab/ha_creds.json",
+    "prefs_file": "~/.config/homelab/lights_prefs.json",
+    "op_item_id": "",
+    "utility_rate_per_kwh": 0.115,
+    "circuit_limit_watts": 1800.0,
+    "verify_tls": true,
+    "pending_devices": []
+  },
   "known_devices": {
     "192.168.1.1": {
       "name": "router",

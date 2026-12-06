@@ -483,6 +483,103 @@
     background: #060911; color: #dbeafe; border: 1px solid var(--border); border-radius: 7px;
     padding: 6px 10px; font-family: var(--mono); font-size: 11px; margin-bottom: 6px;
   }
+
+  /* Integrated Smart Home & Home Assistant Cockpit Styles */
+  .sh-dev-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(335px, 1fr)); gap: 9px; margin-bottom: 10px; }
+  .sh-card {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; transition: border-color .15s, box-shadow .15s;
+  }
+  .sh-card.is-on { border-color: rgba(251, 191, 36, 0.45); }
+  .sh-card.plug-on { border-color: rgba(16, 185, 129, 0.45); }
+  .sh-card.plug-locked { border-color: rgba(245, 158, 11, 0.55); }
+  .sh-card.is-pending { border-style: dashed; opacity: 0.88; }
+  .sh-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+  .sh-dev-ident { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .sh-orb {
+    width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0;
+    border: 1.5px solid var(--border); background: rgba(148,163,184,0.14);
+    display: flex; align-items: center; justify-content: center; font-size: 13px;
+    transition: all .2s ease;
+  }
+  .sh-dev-name { font-size: 12.5px; font-weight: 800; color: var(--fg); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .sh-dev-meta { font-size: 10px; color: var(--muted); display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 2px; }
+
+  .sh-switch {
+    position: relative; width: 38px; height: 21px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface); cursor: pointer;
+    flex-shrink: 0; transition: all .16s ease; padding: 0;
+  }
+  .sh-switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px;
+    border-radius: 50%; background: var(--muted); transition: transform .16s ease, background .16s ease;
+  }
+  .sh-switch.on { background: var(--ok-soft); border-color: rgba(16,185,129,0.65); }
+  .sh-switch.on::after { transform: translateX(17px); background: var(--ok); }
+  .sh-switch.light-on { background: rgba(251,191,36,0.25); border-color: rgba(251,191,36,0.7); }
+  .sh-switch.light-on::after { transform: translateX(17px); background: #fbbf24; }
+  .sh-switch:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .sh-slider-row { display: flex; align-items: center; gap: 7px; margin: 5px 0; }
+  .sh-slider-lbl { width: 58px; font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; flex-shrink: 0; }
+  .sh-slider-val { width: 46px; text-align: right; font-family: var(--mono); font-size: 10.5px; font-weight: 700; color: var(--fg); flex-shrink: 0; }
+  .sh-range { flex: 1; accent-color: var(--cyan); cursor: pointer; height: 5px; padding: 0; border: none; background: transparent; }
+  .sh-range-kelvin {
+    -webkit-appearance: none; appearance: none; flex: 1; height: 6px; border-radius: 999px; border: none; padding: 0; cursor: pointer;
+    background: linear-gradient(90deg, #ff9d47 0%, #ffd29d 35%, #fff5e6 60%, #d8ecff 100%);
+  }
+  .sh-range-kelvin::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; border: 2px solid #0f172a; box-shadow: 0 1px 4px rgba(0,0,0,0.45); cursor: pointer;
+  }
+  .sh-color-inp {
+    width: 26px; height: 22px; padding: 1px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--surface); cursor: pointer; flex-shrink: 0;
+  }
+  .sh-swatch {
+    width: 19px; height: 19px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.28);
+    cursor: pointer; padding: 0; transition: transform .12s, border-color .12s;
+  }
+  .sh-swatch:hover { transform: scale(1.16); border-color: #fff; }
+  .sh-preset-btn {
+    padding: 4px 9px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface2); color: var(--fg); cursor: pointer; font-family: inherit;
+    font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px;
+    transition: border-color .14s, background .14s;
+  }
+  .sh-preset-btn:hover { border-color: var(--cyan); }
+  .sh-preset-btn small { font-weight: 600; color: var(--muted); font-size: 9.5px; }
+
+  .sh-power-strip {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin: 7px 0;
+  }
+  .sh-pbox {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 5px 7px;
+  }
+  .sh-pbox-k { font-size: 9px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
+  .sh-pbox-v { font-size: 12.5px; font-weight: 800; color: var(--fg); font-family: var(--mono); }
+
+  .sh-spark-wrap {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
+    padding: 5px 7px; margin: 6px 0;
+  }
+  .sh-spark-hdr { display: flex; justify-content: space-between; align-items: center; font-size: 9.5px; color: var(--muted); margin-bottom: 3px; }
+
+  .sh-cfg-drawer {
+    margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
+  }
+  .sh-cfg-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 5px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border);
+    margin-bottom: 5px; font-size: 11px;
+  }
+  .sh-cfg-row.disabled-ent { opacity: 0.72; border-style: dashed; }
+  .sh-cfg-name { font-weight: 700; color: var(--fg); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .sh-cfg-ctrl { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .sh-card-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+    margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--border);
+  }
 </style>
 </head>
 <body>
@@ -523,6 +620,10 @@
     <button class="tab active" data-tab="overview" onclick="switchTab('overview')">
       <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
       Overview
+    </button>
+    <button class="tab" data-tab="home" onclick="switchTab('home')">
+      <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
+      <span id="lblTabHome">Smart Home</span> <span id="cntHome" class="cnt">–</span>
     </button>
     <button class="tab" data-tab="mesh" onclick="switchTab('mesh')">
       <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><line x1="8.7" y1="7.5" x2="10.8" y2="15.3"/><line x1="15.3" y1="7.5" x2="13.2" y2="15.3"/><line x1="9" y1="6" x2="15" y2="6"/></svg>
@@ -683,6 +784,142 @@
           <thead><tr><th>Device</th><th>IP</th><th>MAC</th><th>VLAN / Medium</th><th>Wi-Fi 7 PHY / RSSI</th><th>Flows</th><th>Sent / Recv</th><th>Inspect</th></tr></thead>
           <tbody id="devicesBody"></tbody>
         </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 1A: SMART HOME (Home Assistant Bulbs, Smart Plugs, Power Analytics & Entity Registry) -->
+  <div id="pane-home" class="pane-fill" style="display:none;">
+    <div class="card grow">
+      <div class="card-hdr">
+        <div class="card-title">
+          <span id="shLiveDot" class="dot"></span>
+          <span id="shCardTitle">Smart Home · Home Assistant</span>
+          <span id="shVersionPill" class="pill p-cyan">–</span>
+          <span id="shLocalOnlyPill" class="pill p-ok" style="display:none;">100% Local VLAN</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button class="btn-ghost btn-sm" id="shRefreshBtn" onclick="refreshSmartHome(true)">↻ Refresh HA</button>
+          <button class="btn-ghost btn-sm" onclick="openHaWeb()">↗ Open Home Assistant</button>
+          <button class="btn-ai btn-sm" onclick="askAiSmartHomeReview()">✦ AI Smart Home Audit</button>
+        </div>
+      </div>
+
+      <div id="shSetupNotice" style="display:none;margin-bottom:9px;"></div>
+
+      <div class="subtabs">
+        <button class="btn-ghost active" data-hsub="control" onclick="switchHomeSub('control')">Bulbs &amp; Plugs Control (<span id="shCntControl">0</span>)</button>
+        <button class="btn-ghost" data-hsub="config" onclick="switchHomeSub('config')">Fleet Hardware Config</button>
+        <button class="btn-ghost" data-hsub="energy" onclick="switchHomeSub('energy')">Power &amp; Energy Analytics</button>
+        <button class="btn-ghost" data-hsub="explorer" onclick="switchHomeSub('explorer')">HA Entity Explorer &amp; Logbook (<span id="shCntEntities">0</span>)</button>
+        <span id="shLastSyncLbl" style="margin-left:auto;font-size:10.5px;color:var(--muted);"></span>
+      </div>
+
+      <!-- Home Sub 1: Bulbs & Plugs Live Cockpit -->
+      <div id="home-sub-control" class="pane-fill">
+        <!-- Room Power & Circuit Headroom Bar -->
+        <div id="shPowerBanner"></div>
+
+        <!-- Master Lighting Command Deck -->
+        <div id="shLightsMasterCard" class="card" style="background:var(--surface2);margin-bottom:9px;"></div>
+
+        <!-- Smart Bulbs Grid -->
+        <div class="sec-lbl" style="margin-top:2px;">
+          <span>Smart Bulbs &amp; Hardware Controls</span>
+          <span id="shBulbsSummaryLbl" class="pill">0 bulbs</span>
+        </div>
+        <div id="shBulbsGrid" class="sh-dev-grid"></div>
+
+        <!-- Smart Plugs Command Strip & Grid -->
+        <div class="sec-lbl">
+          <span>Power-Monitoring Smart Plugs</span>
+          <div id="shPlugsBulkBar" style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"></div>
+        </div>
+        <div id="shPlugsGrid" class="sh-dev-grid"></div>
+      </div>
+
+      <!-- Home Sub 2: Fleet Hardware Config Matrix -->
+      <div id="home-sub-config" class="pane-fill" style="display:none;">
+        <div id="shConfigMatrixWrap"></div>
+      </div>
+
+      <!-- Home Sub 3: Power & Energy Analytics -->
+      <div id="home-sub-energy" class="pane-fill" style="display:none;">
+        <div class="toolbar">
+          <strong style="font-size:11px;">History Window:</strong>
+          <button class="btn-ghost btn-sm" data-ehours="6" onclick="loadShEnergyHistory(6)">6h</button>
+          <button class="btn-ghost btn-sm active" data-ehours="24" onclick="loadShEnergyHistory(24)">24h</button>
+          <button class="btn-ghost btn-sm" data-ehours="48" onclick="loadShEnergyHistory(48)">48h</button>
+          <button class="btn-ghost btn-sm" data-ehours="168" onclick="loadShEnergyHistory(168)">7 Days</button>
+          <span id="shEnergyStatusLbl" class="pill" style="margin-left:auto;">24h window</span>
+        </div>
+        <div id="shEnergyChartWrap"></div>
+        <div id="shEnergyTableWrap"></div>
+      </div>
+
+      <!-- Home Sub 4: Full HA Entity Explorer, Services & Logbook -->
+      <div id="home-sub-explorer" class="pane-fill" style="display:none;">
+        <div id="shSystemStrip" style="margin-bottom:8px;"></div>
+        <div class="toolbar">
+          <input type="text" id="shEntSearch" placeholder="Filter entity_id, name, device, state…" style="flex:1;min-width:180px;" oninput="renderShExplorer()" />
+          <select id="shEntDomain" onchange="renderShExplorer()"><option value="">All Domains</option></select>
+          <select id="shEntDevice" onchange="renderShExplorer()"><option value="">All Devices</option></select>
+          <select id="shEntCat" onchange="renderShExplorer()">
+            <option value="">All Categories</option>
+            <option value="primary">Primary</option>
+            <option value="config">Config</option>
+            <option value="diagnostic">Diagnostic</option>
+          </select>
+          <select id="shEntEnabled" onchange="renderShExplorer()">
+            <option value="all">Active + Disabled</option>
+            <option value="enabled">Active Only</option>
+            <option value="disabled">Disabled Only</option>
+          </select>
+          <span id="shEntShownPill" class="pill">0 shown</span>
+        </div>
+        <div class="tbl-wrap med" style="margin-bottom:10px;">
+          <table>
+            <thead><tr><th>Entity / Device</th><th>Domain</th><th>Category</th><th>State &amp; Live Control</th><th>HA Registry</th></tr></thead>
+            <tbody id="shExplorerBody"></tbody>
+          </table>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:0;">
+          <div class="card" style="margin-bottom:0;background:var(--surface2);">
+            <div class="card-hdr">
+              <div class="card-title">Live Home Assistant Logbook</div>
+              <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                <select id="shLogEntity" onchange="loadShLogbook()" style="max-width:190px;"><option value="">All Entities</option></select>
+                <select id="shLogHours" onchange="loadShLogbook()">
+                  <option value="6">6h</option>
+                  <option value="24" selected>24h</option>
+                  <option value="72">72h</option>
+                </select>
+                <button class="btn-ghost btn-sm" onclick="loadShLogbook()">↻</button>
+              </div>
+            </div>
+            <div class="tbl-wrap" style="max-height:240px;">
+              <table>
+                <thead><tr><th>Time</th><th>Entity</th><th>State / Event</th></tr></thead>
+                <tbody id="shLogbookBody"><tr><td colspan="3" style="color:var(--muted);text-align:center;padding:14px;">Click Refresh to load Home Assistant logbook events.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:0;background:var(--surface2);">
+            <div class="card-hdr"><div class="card-title">Call Any Home Assistant Service</div></div>
+            <div class="toolbar">
+              <input type="text" id="shSvcDomain" placeholder="domain (e.g. light, switch, scene)" style="width:140px;" />
+              <input type="text" id="shSvcName" placeholder="service (e.g. turn_on, reload)" style="width:150px;" />
+              <input type="text" id="shSvcEntity" placeholder="optional entity_id" style="flex:1;min-width:140px;" />
+            </div>
+            <div class="toolbar">
+              <input type="text" id="shSvcJson" placeholder='Optional JSON service_data (e.g. {"brightness": 128, "transition": 2})' style="flex:1;" />
+              <button class="btn btn-sm" onclick="callCustomHaService()">▶ Call Service</button>
+            </div>
+            <div id="shSvcOut" class="pre-box" style="display:none;max-height:140px;"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1304,7 +1541,7 @@
 
   <div class="footer-note">
     <span id="lastSyncText">Connecting to homelab-hub_netops…</span>
-    <span>Homelab Stack v2.2 · Unified Network NOC + Peer Mesh + Tailscale · Zero-flash-wear · Config-Driven</span>
+    <span>Homelab Stack v2.3 · Unified Network NOC + Smart Home + Peer Mesh + Tailscale · Zero-flash-wear · Config-Driven</span>
   </div>
 
 <script>
@@ -1345,6 +1582,19 @@ let meshRefreshInFlight = false;
 let meshMobileNote = "";
 const meshExpandedIds = new Set();
 const armedKillJobs = new Map();
+
+// Integrated Smart Home (Home Assistant Bulbs & Plugs) state
+let shState = null;
+let activeHomeSub = "control";
+let shRefreshInFlight = false;
+let shInteractingUntil = 0;
+let shEnergyHours = 24;
+let shEnergyData = null;
+let shLogbookData = null;
+let shTransitionSec = 0.25;
+const shExpandedDevices = new Set();
+const shDebounceTimers = new Map();
+const armedShDanger = new Map();
 
 function rpcSend(method, params, timeoutMs = 45000) {
   return new Promise((resolve, reject) => {
@@ -1395,7 +1645,7 @@ window.addEventListener("message", (ev) => {
     const a = msg.params.arguments;
     if (a.mesh_peer || a.target) meshSelectedPeer = String(a.mesh_peer || a.target || "all");
     const t = a.tab || (a.target !== undefined || a.force_mobile !== undefined ? "mesh" : "");
-    if (t && ["overview","mesh","zima","slate","nano","inspect","tune","services"].includes(t)) switchTab(t);
+    if (t && ["overview","home","mesh","zima","slate","nano","inspect","tune","services"].includes(t)) switchTab(t);
   } else if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
     receivedToolResult = true;
     const sc = msg.params.structuredContent;
@@ -1480,15 +1730,38 @@ function hideToast() {
 function switchTab(tab) {
   activeTab = tab;
   for (const el of document.querySelectorAll(".tab")) el.classList.toggle("active", el.dataset.tab === tab);
-  for (const name of ["overview", "mesh", "zima", "slate", "nano", "inspect", "tune", "services"]) {
+  for (const name of ["overview", "home", "mesh", "zima", "slate", "nano", "inspect", "tune", "services"]) {
     const p = document.getElementById("pane-" + name);
     if (p) p.style.display = (name === tab) ? "" : "none";
+  }
+  if (tab === "home") {
+    renderSmartHome();
+    if (!shState) refreshSmartHome(false);
   }
   if (tab === "mesh") {
     renderMeshAll();
     refreshMeshNow(false);
   }
   scheduleMeshPoll();
+  reportSize();
+}
+
+function switchHomeSub(sub) {
+  activeHomeSub = sub;
+  for (const b of document.querySelectorAll("[data-hsub]")) b.classList.toggle("active", b.dataset.hsub === sub);
+  for (const name of ["control", "config", "energy", "explorer"]) {
+    const el = document.getElementById("home-sub-" + name);
+    if (el) el.style.display = (name === sub) ? "" : "none";
+  }
+  if (sub === "energy") {
+    renderShEnergy();
+    if (!shEnergyData) loadShEnergyHistory(shEnergyHours);
+  }
+  if (sub === "explorer") {
+    renderShExplorer();
+    if (!shLogbookData) loadShLogbook();
+  }
+  if (sub === "config") renderShConfigMatrix();
   reportSize();
 }
 
@@ -1926,6 +2199,7 @@ function buildLiveContextText() {
     `Wi-Fi AP (${state.slate?.host || 'ap'}): peak TSENS ${state.slate?.peak_temp_c}°C, fan ${state.slate?.fan?.cur_state}/255 (target ${state.slate?.fan?.config?.temperature}°C), NAND ${state.slate?.nand_overlay_pct}%`,
     `AdGuard: ${state.zima?.adguard?.num_dns_queries_24h} queries/24h (${state.zima?.adguard?.block_pct}% blocked, ${state.zima?.adguard?.avg_processing_ms}ms avg)`,
     `Peer Mesh: ${Object.values(meshState.peers||{}).filter(p=>p.online).length}/${Object.keys(meshState.peers||{}).length} peers online | ${meshState.total_active_jobs||0} active jobs | ${meshState.total_active_ssh||0} active SSH`,
+    shState && shState.enabled ? `Smart Home (HA ${shState.ha_info?.version || ''}): ${shState.online ? `Bulbs ${shState.summary?.bulbs_on}/${shState.summary?.bulbs_total} on, Plugs ${shState.summary?.plugs_on}/${shState.summary?.plugs_total} on, ${shState.summary?.total_watts}W live, ${shState.summary?.daily_kwh} kWh ($${Number(shState.summary?.daily_cost_usd||0).toFixed(2)}) today` : 'OFFLINE'}` : "",
     "Top External Destinations:\n" + dsts.map(d => `- ${d.dest} (${d.service_label || d.org}): ${fmtBytes(d.bytes_out + d.bytes_in)}, clients=[${(d.clients||[]).join(', ')}]`).join("\n"),
     "Findings:\n" + (findings.length ? findings.map(f => `- [${f.severity}] ${f.title}: ${f.summary}`).join("\n") : "- None"),
   ].join("\n");
@@ -1967,6 +2241,8 @@ function applyDynamicConfigLabels() {
   setText("lblTabZima", (nd.pve && nd.pve.tab_label) || "Core Host");
   setText("lblTabSlate", (nd.slate && nd.slate.tab_label) || "Wi-Fi AP");
   setText("lblTabNano", (nd.nano && nd.nano.tab_label) || "OOB KVM");
+  setText("lblTabHome", (m.smart_home && m.smart_home.tab_label) || "Smart Home");
+  setText("shCardTitle", (m.smart_home && m.smart_home.label) || "Smart Home · Home Assistant");
   setText("pveCardTitle", (nd.pve && nd.pve.label) || "Proxmox VE Host");
   setText("pveCardMeta", [(nd.pve && nd.pve.ssh_host) || "pve", (nd.pve && nd.pve.ip) || ""].filter(Boolean).join(" · "));
   setText("zimaCardTitle", (nd.zima && nd.zima.label) || "OpenWrt Core Router");
@@ -2047,16 +2323,20 @@ function hydrate(snap, fromToolResult = false) {
   if (snap.mesh && snap.mesh.peers) {
     meshState = snap.mesh;
   }
+  if (snap.smart_home) {
+    shState = snap.smart_home;
+  }
   if ((first || fromToolResult) && snap.initial_mesh_peer) {
     meshSelectedPeer = String(snap.initial_mesh_peer);
   }
-  if ((first || fromToolResult) && snap.initial_tab && ["overview","mesh","zima","slate","nano","inspect","tune","services"].includes(snap.initial_tab)) {
+  if ((first || fromToolResult) && snap.initial_tab && ["overview","home","mesh","zima","slate","nano","inspect","tune","services"].includes(snap.initial_tab)) {
     switchTab(snap.initial_tab);
   }
   applyDynamicConfigLabels();
   renderHeader();
   renderHero();
   renderOverview();
+  renderSmartHome();
   renderMeshAll();
   renderZima();
   renderSlate();
@@ -2109,6 +2389,15 @@ function renderHeader() {
     </button>`;
   }).join("");
 
+  if (shState && shState.enabled) {
+    const shUp = Boolean(shState.online);
+    const shSum = shState.summary || {};
+    const shTail = shUp ? ` ${shSum.bulbs_on || 0}💡 ${shFmtW(shSum.total_watts || 0)}` : " OFF";
+    stripHtml += `<button class="node-chip ${shUp ? 'up' : 'down'}" onclick="switchTab('home')" title="Home Assistant: ${shUp ? `${shSum.bulbs_on}/${shSum.bulbs_total} bulbs, ${shSum.plugs_on}/${shSum.plugs_total} plugs, ${shSum.total_watts}W` : (shState.error || 'Offline')}">
+      <span class="dot ${shUp ? '' : 'err'}" style="width:7px;height:7px;"></span>HA${esc(shTail)}
+    </button>`;
+  }
+
   if (mPeers.length) {
     stripHtml += `<span class="strip-sep"></span>` + mPeers.map(p => {
       const up = Boolean(p.online);
@@ -2125,6 +2414,8 @@ function renderHeader() {
   document.getElementById("nodeStrip").innerHTML = stripHtml;
 
   const mUp = mPeers.filter(p => p.online).length;
+  const shSumHdr = (shState && shState.summary) || {};
+  document.getElementById("cntHome").textContent = (!shState || !shState.enabled) ? "OFF" : (shState.online ? `${shSumHdr.bulbs_on || 0}/${shSumHdr.bulbs_total || 0}💡 · ${shFmtW(shSumHdr.total_watts || 0)}` : "DOWN");
   document.getElementById("cntMesh").textContent = mJobs > 0 ? `⚡${mJobs} RUN` : (mPeers.length ? `${mUp}/${mPeers.length} UP` : "—");
   document.getElementById("cntZima").textContent = (state.pve && state.pve.enabled === false && state.zima && state.zima.enabled === false) ? "OFF" : String(((state.pve && state.pve.guests) || []).length + " VM");
   document.getElementById("cntSlate").textContent = (state.slate && state.slate.enabled === false) ? "OFF" : String(((state.slate && state.slate.stations) || []).length + " STA");
@@ -2186,7 +2477,7 @@ function renderHero() {
     <div class="h-card">
       <div class="h-lbl">
         <span class="h-lbl-left"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg> Reliability</span>
-        <span class="pill ${s.nodes_online === 4 ? 'p-ok' : 'p-err'}">${s.nodes_online}/${s.nodes_total} Online</span>
+        <span class="pill ${s.nodes_online === s.nodes_total ? 'p-ok' : 'p-err'}">${s.nodes_online}/${s.nodes_total} Online</span>
       </div>
       <div class="h-val" style="color:${scoreColor(rel.score)}">${rel.score}<span style="font-size:12px;color:var(--muted);">/100</span></div>
       <div class="bar-track"><div class="bar-fill" style="width:${rel.score}%;background:${scoreColor(rel.score)}"></div></div>
@@ -2201,6 +2492,19 @@ function renderHero() {
       <div class="h-sub" style="margin-top:4px;"><span>${esc(mBat)}</span><span>·</span><span>${m1h} events/1h</span></div>
       <div style="margin-top:6px;"><button class="btn-ghost btn-sm" style="width:100%;justify-content:center;border-color:rgba(56,189,248,0.4);color:var(--pill-cyan-fg);" onclick="event.stopPropagation();switchTab('mesh')">Open Peer Mesh Monitor →</button></div>
     </div>
+    ${shState && shState.enabled ? (() => {
+      const shs = shState.summary || {};
+      const shUp = Boolean(shState.online);
+      return `<div class="h-card" style="cursor:pointer;border-color:${shUp ? 'rgba(251,191,36,0.42)' : 'rgba(239,68,68,0.45)'};" onclick="switchTab('home')">
+        <div class="h-lbl">
+          <span class="h-lbl-left"><svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg> Smart Home</span>
+          <span class="pill ${shUp ? 'p-ok' : 'p-err'}">${shUp ? `HA ${esc(shState.ha_info?.version || 'Live')}` : 'Offline'}</span>
+        </div>
+        <div class="h-val">${shs.bulbs_on || 0}/${shs.bulbs_total || 0} <span style="font-size:12px;color:var(--muted);">bulbs ·</span> ${shFmtW(shs.total_watts || 0)}</div>
+        <div class="h-sub" style="margin-top:4px;"><span>${shs.plugs_on || 0}/${shs.plugs_total || 0} plugs on</span><span>·</span><span>${Number(shs.daily_kwh || 0).toFixed(2)} kWh ($${Number(shs.daily_cost_usd || 0).toFixed(2)})</span></div>
+        <div style="margin-top:6px;"><button class="btn-ghost btn-sm" style="width:100%;justify-content:center;border-color:rgba(251,191,36,0.45);color:var(--pill-warn-fg);" onclick="event.stopPropagation();switchTab('home')">Open Bulbs &amp; Plugs →</button></div>
+      </div>`;
+    })() : ''}
     <div class="h-card ai-card">
       <div class="h-lbl">
         <span class="h-lbl-left"><svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg> Packet &amp; Threat Intel</span>
@@ -4327,6 +4631,1108 @@ function askAiNanoHelp() {
   );
 }
 
+/* ==========================================================================
+ * Integrated Smart Home & Home Assistant Cockpit (`pane-home`)
+ * ========================================================================== */
+function shFmtW(w) {
+  const n = Number(w || 0);
+  if (n < 0.05) return "0 W";
+  if (n < 10) return n.toFixed(1) + " W";
+  return Math.round(n) + " W";
+}
+
+function shFmtTimer(sec) {
+  const s = Math.max(0, Math.floor(Number(sec || 0)));
+  if (s <= 0) return "";
+  if (s >= 3600) {
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return m > 0 ? `${h}h${String(m).padStart(2, "0")}m` : `${h}h`;
+  }
+  const m = Math.floor(s / 60), r = s % 60;
+  return `${m}:${String(r).padStart(2, "0")}`;
+}
+
+function shKelvinToHex(kelvin) {
+  const k = Math.max(2000, Math.min(7000, Number(kelvin || 2800))) / 100;
+  let r, g, b;
+  if (k <= 66) {
+    r = 255;
+    g = Math.max(0, Math.min(255, Math.round(99.4708 * Math.log(k) - 161.1196)));
+    b = k <= 19 ? 0 : Math.max(0, Math.min(255, Math.round(138.5177 * Math.log(k - 10) - 305.0448)));
+  } else {
+    r = Math.max(0, Math.min(255, Math.round(329.6987 * Math.pow(k - 60, -0.1332))));
+    g = Math.max(0, Math.min(255, Math.round(288.1221 * Math.pow(k - 60, -0.0755))));
+    b = 255;
+  }
+  return "#" + [r, g, b].map(v => v.toString(16).padStart(2, "0")).join("");
+}
+
+function shRgbToHex(rgb) {
+  if (!Array.isArray(rgb) || rgb.length !== 3) return "#ffb347";
+  return "#" + rgb.map(v => Math.max(0, Math.min(255, Math.round(Number(v) || 0))).toString(16).padStart(2, "0")).join("");
+}
+
+function shHexToRgb(hex) {
+  const m = String(hex || "").trim().match(/^#?([0-9a-f]{6})$/i);
+  if (!m) return [255, 180, 71];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function shBulbColorHex(b) {
+  if (!b || !b.is_on) return "#475569";
+  if (b.color_mode === "rgb" && Array.isArray(b.rgb_color) && b.rgb_color.length === 3) {
+    return shRgbToHex(b.rgb_color);
+  }
+  return shKelvinToHex(b.color_temp_kelvin || 2800);
+}
+
+function shRenderSparklineSvg(buckets, stroke = "#38bdf8", height = 38) {
+  const vals = Array.isArray(buckets) && buckets.length ? buckets.map(v => Number(v || 0)) : new Array(24).fill(0);
+  const w = 260, h = height;
+  const maxV = Math.max(1, ...vals);
+  const stepX = vals.length > 1 ? w / (vals.length - 1) : w;
+  const pts = vals.map((v, i) => {
+    const x = (i * stepX).toFixed(1);
+    const y = (h - 4 - ((v / maxV) * (h - 8))).toFixed(1);
+    return `${x},${y}`;
+  });
+  const area = `0,${h} ${pts.join(" ")} ${w},${h}`;
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:${h}px;display:block;" preserveAspectRatio="none">
+    <polygon points="${area}" fill="${stroke}" fill-opacity="0.16" />
+    <polyline points="${pts.join(" ")}" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" />
+  </svg>`;
+}
+
+function shMarkInteracting(ms = 2400) {
+  shInteractingUntil = Math.max(shInteractingUntil, Date.now() + ms);
+}
+
+function shDebounce(key, fn, delayMs = 150) {
+  shMarkInteracting(delayMs + 1800);
+  if (shDebounceTimers.has(key)) clearTimeout(shDebounceTimers.get(key));
+  shDebounceTimers.set(key, setTimeout(() => {
+    shDebounceTimers.delete(key);
+    fn();
+  }, delayMs));
+}
+
+function openHaWeb() {
+  const url = (shState && shState.web_url) || (state && state.meta && state.meta.smart_home && state.meta.smart_home.web_url) || "";
+  if (url) openExternalUrl(url);
+  else showToast(false, "smart_home.web_url not configured in ~/.config/homelab/config.json");
+}
+
+async function refreshSmartHome(force = false) {
+  if (shRefreshInFlight) return;
+  shRefreshInFlight = true;
+  const btn = document.getElementById("shRefreshBtn");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "smarthome_snapshot",
+      arguments: { force: Boolean(force), include_history: true, history_hours: shEnergyHours }
+    }, 20000);
+    if (res && res.structuredContent) {
+      shState = res.structuredContent;
+      if (state) state.smart_home = shState;
+      renderSmartHome();
+      if (state) {
+        renderHeader();
+        renderHero();
+      }
+    }
+  } catch (e) {
+    showToast(false, "Smart Home refresh failed: " + String(e.message || e));
+  } finally {
+    shRefreshInFlight = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function shCall(tool, args, refreshAfter = true, okMsg = "") {
+  shMarkInteracting(1500);
+  try {
+    const res = await rpcSend("tools/call", { name: tool, arguments: args }, 25000);
+    const d = (res && res.structuredContent) || {};
+    if (res && res.isError || d.ok === false) {
+      showToast(false, d.error || "Smart Home action failed");
+      return d;
+    }
+    if (okMsg) showToast(true, okMsg, "", null, 4000);
+    if (refreshAfter) {
+      setTimeout(() => refreshSmartHome(false), 180);
+    }
+    return d;
+  } catch (e) {
+    showToast(false, String(e.message || e));
+    return { ok: false, error: String(e) };
+  }
+}
+
+function toggleShDevConfig(deviceId) {
+  if (!deviceId) return;
+  if (shExpandedDevices.has(deviceId)) shExpandedDevices.delete(deviceId);
+  else shExpandedDevices.add(deviceId);
+  renderShControl();
+  reportSize();
+}
+
+function renderShEntityControlRow(ent) {
+  const eid = ent.entity_id;
+  const dom = ent.domain;
+  const attrs = ent.attributes || {};
+  const enabled = Boolean(ent.enabled);
+  const avail = Boolean(ent.available);
+  let ctrlHtml = "";
+
+  if (!enabled) {
+    ctrlHtml = `<span class="pill p-dim">Disabled in HA</span>
+      <button class="btn-ok btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, true)">+ Enable in HA</button>`;
+  } else if (dom === "select") {
+    const opts = Array.isArray(attrs.options) ? attrs.options : [];
+    ctrlHtml = `<select data-eid="${esc(eid)}" onchange="shSetSelect(this.dataset.eid, this.value)" style="max-width:210px;">
+      ${opts.map(o => `<option value="${esc(o)}" ${o === ent.state ? "selected" : ""}>${esc(o)}</option>`).join("")}
+    </select>
+    <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, false)" title="Disable entity in Home Assistant">Hide</button>`;
+  } else if (dom === "number") {
+    const lo = attrs.min != null ? Number(attrs.min) : 0;
+    const hi = attrs.max != null ? Number(attrs.max) : 100;
+    const step = attrs.step != null ? Number(attrs.step) : 1;
+    const unit = attrs.unit_of_measurement ? ` ${attrs.unit_of_measurement}` : "";
+    const curVal = avail ? Number(ent.state) : lo;
+    const isSlider = (hi - lo) <= 100 && step >= 1;
+    if (isSlider) {
+      ctrlHtml = `<input type="range" class="sh-range" style="width:105px;" min="${lo}" max="${hi}" step="${step}" value="${curVal}"
+          oninput="shMarkInteracting();this.nextElementSibling.textContent=this.value+'${esc(unit)}'"
+          onchange="shSetNumber(this.dataset.eid, Number(this.value))" data-eid="${esc(eid)}" />
+        <span class="mono" style="min-width:44px;text-align:right;">${curVal}${esc(unit)}</span>
+        <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, false)" title="Disable in HA">Hide</button>`;
+    } else {
+      ctrlHtml = `<input type="number" min="${lo}" max="${hi}" step="${step}" value="${curVal}" style="width:82px;" data-eid="${esc(eid)}"
+          onfocus="shMarkInteracting(5000)" onkeydown="if(event.key==='Enter')shSetNumber(this.dataset.eid, Number(this.value))" />
+        <span class="mono" style="color:var(--muted);">${esc(unit)}</span>
+        <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shSetNumber(this.dataset.eid, Number(this.parentElement.querySelector('input[type=number]').value))">Set</button>
+        <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, false)" title="Disable in HA">Hide</button>`;
+    }
+  } else if (dom === "switch") {
+    const isOn = ent.state === "on";
+    ctrlHtml = `<button class="sh-switch ${isOn ? 'on' : ''}" data-eid="${esc(eid)}" onclick="shSetSwitch(this.dataset.eid, ${isOn ? 'false' : 'true'})" title="Toggle ${esc(eid)}"></button>
+      <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, false)" title="Disable in HA">Hide</button>`;
+  } else if (dom === "button") {
+    const isDanger = /restart|reboot|reset|factory/i.test(eid);
+    ctrlHtml = `<button class="${isDanger ? 'btn-warn' : 'btn-ghost'} btn-sm" data-eid="${esc(eid)}" onclick="shPressButton(this.dataset.eid, ${isDanger ? 'true' : 'false'}, this)">${isDanger ? '↻ Restart Firmware' : '▶ Press'}</button>
+      <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, false)" title="Disable in HA">Hide</button>`;
+  } else if (dom === "light") {
+    const isOn = ent.state === "on";
+    const hex = shRgbToHex(attrs.rgb_color);
+    ctrlHtml = `<input type="color" class="sh-color-inp" value="${hex}" data-eid="${esc(eid)}" onchange="shSetSubLightColor(this.dataset.eid, this.value)" title="Calibrate RGB tint" />
+      <button class="sh-switch ${isOn ? 'light-on' : ''}" data-eid="${esc(eid)}" onclick="shToggleLight(this.dataset.eid)"></button>
+      <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, false)" title="Disable in HA">Hide</button>`;
+  } else {
+    const unit = attrs.unit_of_measurement ? ` ${attrs.unit_of_measurement}` : "";
+    ctrlHtml = `<span class="pill p-cyan mono">${esc(ent.state)}${esc(unit)}</span>
+      <button class="btn-ghost btn-sm" data-eid="${esc(eid)}" onclick="shToggleEntityEnabled(this.dataset.eid, false)" title="Disable in HA">Hide</button>`;
+  }
+
+  const catBadge = ent.entity_category ? `<span class="pill ${ent.entity_category === 'config' ? 'p-violet' : 'p-teal'}">${esc(ent.entity_category)}</span>` : "";
+  return `<div class="sh-cfg-row ${enabled ? '' : 'disabled-ent'}">
+    <div class="sh-cfg-name">
+      <span>${esc(ent.short_label || ent.name)}</span>
+      ${catBadge}
+      <span class="mono" style="font-size:9.5px;color:var(--muted);">${esc(eid)}</span>
+    </div>
+    <div class="sh-cfg-ctrl">${ctrlHtml}</div>
+  </div>`;
+}
+
+function renderShDeviceRegistryEditor(dev) {
+  if (!dev.device_id) return "";
+  const areas = (shState && shState.areas) || [];
+  const inpId = "shRename_" + dev.device_id.replace(/[^a-zA-Z0-9]/g, "");
+  const areaSelId = "shArea_" + dev.device_id.replace(/[^a-zA-Z0-9]/g, "");
+  return `<div class="sh-cfg-row" style="background:rgba(56,189,248,0.06);border-color:rgba(56,189,248,0.28);">
+    <div class="sh-cfg-name"><span>Device Name &amp; HA Area</span><span class="mono" style="font-size:9.5px;color:var(--muted);">${esc(dev.orig_name || '')}</span></div>
+    <div class="sh-cfg-ctrl">
+      <input type="text" id="${inpId}" value="${esc(dev.name || '')}" onfocus="shMarkInteracting(8000)" style="width:155px;" placeholder="Friendly name" />
+      <select id="${areaSelId}" onfocus="shMarkInteracting(8000)">
+        <option value="">No Area</option>
+        ${areas.map(a => `<option value="${esc(a.area_id)}" ${a.area_id === dev.area_id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
+      </select>
+      <button class="btn btn-sm" data-did="${esc(dev.device_id)}" data-inpid="${inpId}" data-areaid="${areaSelId}" onclick="shSaveDeviceMeta(this.dataset.did, this.dataset.inpid, this.dataset.areaid)">Save</button>
+    </div>
+  </div>`;
+}
+
+function renderShDeviceDrawer(dev) {
+  const cfgEnts = dev.config_entities || [];
+  const diagEnts = dev.diagnostic_entities || [];
+  const activeCfg = cfgEnts.filter(e => e.enabled);
+  const hiddenCfg = cfgEnts.filter(e => !e.enabled);
+  const activeDiag = diagEnts.filter(e => e.enabled);
+  const hiddenDiag = diagEnts.filter(e => !e.enabled);
+
+  return `<div class="sh-cfg-drawer">
+    ${renderShDeviceRegistryEditor(dev)}
+    <div class="sec-lbl" style="margin:6px 0 4px 0;">
+      <span>Active Hardware Configuration (${activeCfg.length})</span>
+      <span class="mono" style="font-weight:600;text-transform:none;">${esc(dev.sw_version || '')}</span>
+    </div>
+    ${activeCfg.length ? activeCfg.map(renderShEntityControlRow).join("") : '<div style="color:var(--muted);font-size:10.5px;margin-bottom:5px;">No enabled config entities.</div>'}
+    ${activeDiag.length ? `<div class="sec-lbl" style="margin:7px 0 4px 0;"><span>Active Diagnostics (${activeDiag.length})</span></div>` + activeDiag.map(renderShEntityControlRow).join("") : ""}
+    ${(hiddenCfg.length + hiddenDiag.length) > 0 ? `
+      <details class="cfg-details" style="margin-top:6px;">
+        <summary>Hidden ESPHome Calibration &amp; Diagnostic Entities (${hiddenCfg.length + hiddenDiag.length} — Click to Enable in HA)</summary>
+        <div style="margin-top:6px;">
+          ${hiddenCfg.map(renderShEntityControlRow).join("")}
+          ${hiddenDiag.map(renderShEntityControlRow).join("")}
+        </div>
+      </details>
+    ` : ""}
+  </div>`;
+}
+
+function renderSmartHome() {
+  const sh = shState;
+  const dot = document.getElementById("shLiveDot");
+  const verPill = document.getElementById("shVersionPill");
+  const locPill = document.getElementById("shLocalOnlyPill");
+  const setupEl = document.getElementById("shSetupNotice");
+
+  if (!sh || !sh.enabled) {
+    if (dot) dot.className = "dot warn";
+    if (verPill) verPill.textContent = "Disabled";
+    if (locPill) locPill.style.display = "none";
+    if (setupEl) {
+      setupEl.style.display = "block";
+      setupEl.innerHTML = `<div class="prov-strip">
+        <div><strong>Smart Home (Home Assistant) is not enabled yet.</strong> Enable <code>smart_home.enabled: true</code> with your <code>base_url</code> and <code>~/.config/homelab/ha_creds.json</code> (or <code>HA_URL</code> / <code>HA_TOKEN</code>) in <code>~/.config/homelab/config.json</code>.</div>
+      </div>`;
+    }
+    document.getElementById("shPowerBanner").innerHTML = "";
+    document.getElementById("shLightsMasterCard").innerHTML = "";
+    document.getElementById("shBulbsGrid").innerHTML = "";
+    document.getElementById("shPlugsGrid").innerHTML = "";
+    return;
+  }
+
+  if (!sh.online) {
+    if (dot) dot.className = "dot err";
+    if (verPill) { verPill.className = "pill p-err"; verPill.textContent = "Offline"; }
+    if (locPill) locPill.style.display = "none";
+    if (setupEl) {
+      setupEl.style.display = "block";
+      setupEl.innerHTML = `<div class="finding HIGH"><strong>Home Assistant unreachable:</strong> ${esc(sh.error || "Connection failed")}</div>`;
+    }
+    return;
+  }
+
+  setupEl.style.display = "none";
+  const s = sh.summary || {};
+  const info = sh.ha_info || {};
+  dot.className = "dot pulse";
+  verPill.className = "pill p-cyan";
+  verPill.textContent = `HA ${info.version || "Live"} · ${Math.round(sh.rtt_ms || 0)}ms`;
+  if (s.all_local_only) {
+    locPill.style.display = "";
+    locPill.className = "pill p-ok";
+    locPill.textContent = "100% Local-Only · 0 WAN Flows";
+  } else {
+    locPill.style.display = "";
+    locPill.className = "pill p-warn";
+    locPill.textContent = "WAN Flow Detected on IoT";
+  }
+  document.getElementById("shCntControl").textContent = String((s.bulbs_total || 0) + (s.plugs_total || 0));
+  document.getElementById("shCntEntities").textContent = String(info.total_entities || (sh.all_entities || []).length);
+  document.getElementById("shLastSyncLbl").textContent = sh.generated_at ? `HA synced ${new Date(sh.generated_at).toLocaleTimeString()}` : "";
+
+  if (activeHomeSub === "control") renderShControl();
+  else if (activeHomeSub === "config") renderShConfigMatrix();
+  else if (activeHomeSub === "energy") renderShEnergy();
+  else if (activeHomeSub === "explorer") renderShExplorer();
+}
+
+function renderShControl() {
+  if (!shState || !shState.online) return;
+  // Avoid clobbering active sliders/inputs during background poll
+  const activeEl = document.activeElement;
+  if (Date.now() < shInteractingUntil && activeEl && document.getElementById("pane-home")?.contains(activeEl) && ["INPUT", "SELECT"].includes(activeEl.tagName)) {
+    return;
+  }
+
+  const s = shState.summary || {};
+  const prefs = shState.prefs || {};
+  const bulbs = shState.bulbs || [];
+  const groups = shState.light_groups || [];
+  const plugs = shState.plugs || [];
+  const pendingDevs = shState.pending_devices || [];
+
+  // 1. Power & 15A Circuit Headroom Banner
+  const loadPct = Number(s.circuit_load_pct || 0);
+  const loadCol = loadPct >= 85 ? "var(--err)" : (loadPct >= 60 ? "var(--warn)" : "var(--ok)");
+  document.getElementById("shPowerBanner").innerHTML = `
+    <div class="grid-2" style="margin-bottom:9px;">
+      <div class="card" style="margin-bottom:0;background:var(--surface2);">
+        <div class="kv-grid" style="margin-bottom:6px;">
+          <div class="kv"><div class="kv-k">Live Room Power</div><div class="kv-v" style="color:${s.total_watts > 0 ? 'var(--pill-ok-fg)' : 'var(--fg)'};">⚡ ${shFmtW(s.total_watts)}</div></div>
+          <div class="kv"><div class="kv-k">Current / Line</div><div class="kv-v">${Number(s.total_amps || 0).toFixed(2)} A · ${s.line_voltage > 50 ? Number(s.line_voltage).toFixed(1) + ' V' : '— V'}</div></div>
+          <div class="kv"><div class="kv-k">Today Energy</div><div class="kv-v">${Number(s.daily_kwh || 0).toFixed(2)} kWh · $${Number(s.daily_cost_usd || 0).toFixed(2)}</div></div>
+          <div class="kv"><div class="kv-k">Projected / Peak</div><div class="kv-v">~$${Number(s.monthly_projected_usd || 0).toFixed(2)}/mo · ${shFmtW(s.peak_24h_w)}</div></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted);">
+          <span>15A Circuit Headroom (@ $${Number(prefs.UtilityRatePerKwh || 0.115).toFixed(3)}/kWh)</span>
+          <span class="mono" style="color:var(--fg);font-weight:700;">${Math.round(s.total_watts || 0)} / ${Math.round(s.circuit_limit_watts || 1800)} W (${loadPct.toFixed(0)}%)</span>
+        </div>
+        <div class="bar-track" style="height:6px;margin-top:4px;"><div class="bar-fill" style="width:${Math.min(100, loadPct)}%;background:${loadCol};"></div></div>
+      </div>
+      <div class="card" style="margin-bottom:0;background:var(--surface2);">
+        <div class="sh-spark-hdr" style="margin-bottom:5px;">
+          <strong style="color:var(--fg);font-size:11px;">Aggregate 24-Hour Room Power Curve</strong>
+          <span class="mono">Peak ${shFmtW(s.peak_24h_w)} · <a href="javascript:void(0)" style="color:var(--pill-cyan-fg);text-decoration:none;" onclick="switchHomeSub('energy')">Full Analytics →</a></span>
+        </div>
+        ${shRenderSparklineSvg(shState.room_sparkline_24h, "#10b981", 56)}
+      </div>
+    </div>
+  `;
+
+  // 2. Master Lighting Command Deck
+  const anyOn = (s.bulbs_on || 0) > 0;
+  const masterHex = s.master_mode === "rgb" && s.master_rgb ? shRgbToHex(s.master_rgb) : shKelvinToHex(s.master_kelvin || 2800);
+  const presetBtns = [
+    { id: "night", icon: "🌙", lbl: "Night", sub: "1% 2800K" },
+    { id: "dim", icon: "🕯️", lbl: "Dim", sub: "10% 2800K" },
+    { id: "cozy", icon: "✨", lbl: "Cozy", sub: "45% 2800K" },
+    { id: "bright", icon: "☀️", lbl: "Bright", sub: "100% 2800K" },
+    { id: "daylight", icon: "🌤️", lbl: "Daylight", sub: "100% 5000K" },
+    { id: "ember", icon: "🔥", lbl: "Ember", sub: "18% RGB" },
+  ];
+  const swatches = [
+    { id: "ember", bg: "#ff7014", title: "Ember RGB" },
+    { id: "warm", bg: "#ffad5c", title: "2800K Warm" },
+    { id: "soft", bg: "#ffd7a8", title: "3600K Soft" },
+    { id: "neutral", bg: "#fff4e6", title: "4800K Neutral" },
+    { id: "cool", bg: "#d6ebff", title: "6500K Cool" },
+    { id: "ruby", bg: "#ff2a20", title: "Ruby Red" },
+    { id: "ocean", bg: "#2e98ff", title: "Ocean Blue" },
+  ];
+
+  document.getElementById("shLightsMasterCard").innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <button class="${anyOn ? 'btn-warn' : 'btn-ok'} btn-sm" onclick="shCall('smarthome_light_control', {action: '${anyOn ? 'all_off' : 'all_on'}', transition: shTransitionSec}, true, '${anyOn ? 'All bulbs off ✓' : 'All bulbs on ✓'}')">${anyOn ? '⏻ All Lights Off' : '💡 All Lights On'}</button>
+        ${presetBtns.map(p => `<button class="sh-preset-btn" onclick="shApplyPreset('${p.id}')">${p.icon} ${p.lbl} <small>${p.sub}</small></button>`).join("")}
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+        <label style="font-size:10.5px;color:var(--muted);">Fade:
+          <select onchange="shTransitionSec=Number(this.value)" style="margin-left:3px;">
+            ${[[0,"Instant"],[0.25,"0.25s"],[1,"1s"],[3,"3s"],[10,"10s"]].map(([v,l]) => `<option value="${v}" ${shTransitionSec===v?'selected':''}>${l}</option>`).join("")}
+          </select>
+        </label>
+      </div>
+    </div>
+    <div class="grid-2" style="margin-bottom:0;">
+      <div>
+        <div class="sh-slider-row">
+          <span class="sh-slider-lbl">Master %</span>
+          <input type="range" class="sh-range" min="1" max="100" value="${s.master_brightness_pct || 10}"
+            oninput="shMasterBriInput(this)" />
+          <span class="sh-slider-val" id="shMasterBriVal">${s.master_brightness_pct || 10}%</span>
+        </div>
+        <div class="sh-slider-row">
+          <span class="sh-slider-lbl">Warmth</span>
+          <input type="range" class="sh-range-kelvin" min="2800" max="6600" step="50" value="${s.master_kelvin || 2800}"
+            oninput="shMasterKelvinInput(this)" />
+          <span class="sh-slider-val" id="shMasterKelVal">${s.master_mode === 'rgb' ? 'RGB' : (s.master_kelvin || 2800) + 'K'}</span>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="sh-slider-lbl" style="width:auto;">Tone / RGB:</span>
+          ${swatches.map(sw => `<button class="sh-swatch" style="background:${sw.bg};" title="${sw.title}" onclick="shApplySwatch('${sw.id}')"></button>`).join("")}
+          <input type="color" class="sh-color-inp" value="${masterHex}" title="Pick custom RGB for active bulbs" onchange="shMasterRgbChange(this.value)" />
+        </div>
+        ${groups.length ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          <span class="sh-slider-lbl" style="width:auto;">HA Groups:</span>
+          ${groups.map(g => `<button class="toggle-chip ${g.is_on ? 'on' : ''}" data-eid="${esc(g.entity_id)}" onclick="shToggleLight(this.dataset.eid)" title="Members: ${esc((g.members||[]).join(', '))}">
+            ${g.is_on ? '●' : '○'} ${esc(g.name)} (${(g.members||[]).length})
+          </button>`).join("")}
+        </div>` : ""}
+      </div>
+    </div>
+  `;
+
+  // 3. Smart Bulbs Grid
+  document.getElementById("shBulbsSummaryLbl").textContent = `${s.bulbs_on || 0}/${s.bulbs_total || 0} on`;
+  document.getElementById("shBulbsGrid").innerHTML = bulbs.map(b => {
+    const colHex = shBulbColorHex(b);
+    const glow = b.is_on ? `background:${colHex};box-shadow:0 0 14px ${colHex}aa;border-color:${colHex};color:#0a0e17;` : "";
+    const isExp = shExpandedDevices.has(b.device_id);
+    const rssi = b.wifi && b.wifi.rssi_dbm != null ? `<span class="pill ${b.wifi.rssi_dbm >= -60 ? 'p-ok' : 'p-warn'}" title="${esc((b.wifi.band||'') + ' · ' + (b.wifi.tx_rate||'') + '/' + (b.wifi.rx_rate||''))}">${b.wifi.rssi_dbm} dBm</span>` : "";
+    const locBadge = b.network && b.network.local_only ? `<span class="pill p-teal" title="${esc(b.network.vlan || 'IoT')} · ${b.network.lan_flows} LAN / 0 WAN flows">${esc(b.network.vlan || 'Local')} · 0 WAN</span>` : "";
+    const modeTxt = !b.available ? "Offline" : (!b.is_on ? "Off" : (b.color_mode === "rgb" ? `RGB ${shRgbToHex(b.rgb_color).toUpperCase()}` : `${b.color_temp_kelvin}K`));
+    const tmrTxt = b.timer_remaining_s > 0 ? `<span class="pill p-warn">⏱ ${shFmtTimer(b.timer_remaining_s)}</span>` : "";
+
+    return `<div class="sh-card ${b.is_on ? 'is-on' : ''}">
+      <div class="sh-card-top">
+        <div class="sh-dev-ident">
+          <div class="sh-orb" style="${glow}">💡</div>
+          <div style="min-width:0;">
+            <div class="sh-dev-name">
+              <span>${esc(b.name)}</span>
+              ${b.area_name ? `<span class="pill p-indigo">${esc(b.area_name)}</span>` : ""}
+              <span class="pill ${b.is_on ? 'p-warn' : 'p-dim'}">${b.is_on ? b.brightness_pct + '%' : esc(modeTxt)}</span>
+              ${tmrTxt}
+            </div>
+            <div class="sh-dev-meta">
+              <span class="mono">${esc(b.ip || b.entity_id)}</span>
+              <span>${esc(b.manufacturer || '')} ${esc(b.model || '')}</span>
+              ${rssi} ${locBadge}
+            </div>
+          </div>
+        </div>
+        <button class="sh-switch ${b.is_on ? 'light-on' : ''}" data-eid="${esc(b.entity_id)}" onclick="shToggleLight(this.dataset.eid)" title="Toggle ${esc(b.name)}" ${b.available ? '' : 'disabled'}></button>
+      </div>
+
+      <div class="sh-slider-row">
+        <span class="sh-slider-lbl">Bright</span>
+        <input type="range" class="sh-range" min="1" max="100" value="${b.brightness_pct || 10}" data-eid="${esc(b.entity_id)}"
+          oninput="shSingleBulbBri(this)" ${b.available ? '' : 'disabled'} />
+        <span class="sh-slider-val">${b.is_on ? b.brightness_pct + '%' : 'Off'}</span>
+      </div>
+      <div class="sh-slider-row">
+        <span class="sh-slider-lbl">Kelvin</span>
+        <input type="range" class="sh-range-kelvin" min="${b.min_kelvin || 2800}" max="${b.max_kelvin || 6600}" step="50" value="${b.color_temp_kelvin || 2800}" data-eid="${esc(b.entity_id)}"
+          oninput="shSingleBulbKelvin(this)" ${b.available ? '' : 'disabled'} />
+        <span class="sh-slider-val">${b.color_mode === 'rgb' ? 'RGB' : (b.color_temp_kelvin || 2800) + 'K'}</span>
+        <input type="color" class="sh-color-inp" value="${colHex}" data-eid="${esc(b.entity_id)}" onchange="shSingleBulbRgb(this.dataset.eid, this.value)" title="Pick RGB color for ${esc(b.name)}" ${b.available ? '' : 'disabled'} />
+      </div>
+
+      <div class="sh-card-foot">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+          <button class="btn-ghost btn-sm ${isExp ? 'active' : ''}" data-did="${esc(b.device_id)}" onclick="toggleShDevConfig(this.dataset.did)">⚙ Config (${b.entities_enabled_count}/${b.entities_total_count})</button>
+          <select style="font-size:10px;padding:2px 5px;" data-eid="${esc(b.entity_id)}" onchange="shHandleTimerSelect(this)">
+            <option value="">⏱ Timer</option>
+            <option value="15">Off in 15m</option>
+            <option value="30">Off in 30m</option>
+            <option value="60">Off in 1h</option>
+            <option value="120">Off in 2h</option>
+            ${b.timer_remaining_s > 0 ? '<option value="0">Cancel Timer</option>' : ''}
+          </select>
+        </div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          ${b.configuration_url ? `<button class="btn-ghost btn-sm" data-url="${esc(b.configuration_url)}" onclick="openExternalUrl(this.dataset.url)" title="Open ESPHome local web UI">↗ Web</button>` : ""}
+          ${b.ha_device_url ? `<button class="btn-ghost btn-sm" data-url="${esc(b.ha_device_url)}" onclick="openExternalUrl(this.dataset.url)" title="Open in Home Assistant">↗ HA</button>` : ""}
+          <button class="btn-ghost btn-sm" data-eid="${esc(b.entity_id)}" onclick="shOpenDeviceLogbook(this.dataset.eid)">📜</button>
+        </div>
+      </div>
+      ${isExp ? renderShDeviceDrawer(b) : ""}
+    </div>`;
+  }).join("") || `<div class="card" style="color:var(--muted);">No smart bulbs discovered in Home Assistant.</div>`;
+
+  // 4. Smart Plugs Bulk Bar & Grid
+  const unlockedOn = plugs.filter(p => p.is_on && !p.locked).length;
+  const ledsOff = Boolean(s.plug_leds_blackout);
+  const nightSync = Boolean(prefs.NightBlackoutPlugLeds);
+  document.getElementById("shPlugsBulkBar").innerHTML = `
+    <span class="pill">${s.plugs_on || 0}/${s.plugs_total || 0} on · ${s.plugs_locked || 0} locked</span>
+    <button class="${unlockedOn > 0 ? 'btn-warn' : 'btn-ok'} btn-sm" onclick="shCall('smarthome_plug_control', {action:'${unlockedOn > 0 ? 'all_off' : 'all_on'}'}, true, '${unlockedOn > 0 ? 'Unlocked plugs off ✓' : 'All plugs on ✓'}')">${unlockedOn > 0 ? '⏻ Unlocked Off' : '⚡ All Plugs On'}</button>
+    <button class="btn-ghost btn-sm" onclick="shCall('smarthome_plug_control', {action:'vampire_off', threshold_w:5}, true, 'Vampire-Off sweep complete ✓')" title="Shut off unlocked ON plugs drawing < 5W">🧛 Vampire Off (&lt;5W)</button>
+    <button class="btn-ghost btn-sm ${ledsOff ? 'active' : ''}" onclick="shCall('smarthome_plug_control', {action:'set_leds', led_mode:'${ledsOff ? 'restore' : 'night_blackout'}'}, true, '${ledsOff ? 'Plug LEDs restored (75%) ✓' : 'Plug LEDs blacked out ✓'}')">${ledsOff ? '💡 LEDs: Blackout' : '💡 LEDs: 75%'}</button>
+    <button class="btn-ghost btn-sm ${nightSync ? 'active' : ''}" onclick="shCall('smarthome_plug_control', {action:'update_prefs', night_blackout_plug_leds:${nightSync ? 'false' : 'true'}}, true, 'Night LED Auto-Sync updated ✓')" title="Auto-blackout plug LEDs when Night preset runs">${nightSync ? '🌙 Night LED: Auto' : '🌙 Night LED: Manual'}</button>
+  `;
+
+  const plugCards = plugs.map(p => {
+    const isExp = shExpandedDevices.has(p.device_id);
+    const cardCls = p.locked ? "plug-locked" : (p.is_on ? "plug-on" : "");
+    const orbStyle = p.is_on
+      ? (p.locked ? "background:var(--warn-soft);border-color:var(--warn);" : "background:var(--ok-soft);border-color:var(--ok);box-shadow:0 0 12px rgba(16,185,129,0.45);")
+      : "";
+    const rssi = p.wifi && p.wifi.rssi_dbm != null ? `<span class="pill ${p.wifi.rssi_dbm >= -60 ? 'p-ok' : 'p-warn'}" title="${esc((p.wifi.band||'') + ' · ' + (p.wifi.tx_rate||'') + '/' + (p.wifi.rx_rate||''))}">${p.wifi.rssi_dbm} dBm</span>` : "";
+    const locBadge = p.network && p.network.local_only ? `<span class="pill p-teal">${esc(p.network.vlan || 'Local')} · 0 WAN</span>` : "";
+    const tmrBadge = p.timer_remaining_s > 0 ? `<span class="pill p-warn">⏱ ${shFmtTimer(p.timer_remaining_s)}</span>` : "";
+    const pfTxt = p.power_factor != null ? ` · PF ${p.power_factor.toFixed(2)}` : "";
+
+    return `<div class="sh-card ${cardCls}">
+      <div class="sh-card-top">
+        <div class="sh-dev-ident">
+          <div class="sh-orb" style="${orbStyle}">🔌</div>
+          <div style="min-width:0;">
+            <div class="sh-dev-name">
+              <span>${esc(p.name)}</span>
+              ${p.area_name ? `<span class="pill p-indigo">${esc(p.area_name)}</span>` : ""}
+              ${p.device_in_use ? '<span class="pill p-ok">In Use</span>' : ""}
+              ${p.rebooting ? '<span class="pill p-warn">Rebooting…</span>' : ""}
+              ${p.locked ? '<span class="pill p-warn">🔒 Locked</span>' : ""}
+              ${tmrBadge}
+            </div>
+            <div class="sh-dev-meta">
+              <span class="mono">${esc(p.ip || p.entity_id)}</span>
+              <span>${esc(p.manufacturer || '')} ${esc(p.model || '')}</span>
+              ${rssi} ${locBadge}
+            </div>
+          </div>
+        </div>
+        <button class="sh-switch ${p.is_on ? 'on' : ''}" data-eid="${esc(p.entity_id)}" onclick="shTogglePlug(this.dataset.eid)" title="${p.locked ? 'Safety Locked — unlock first' : 'Toggle ' + esc(p.name)}" ${(!p.available || p.locked || p.rebooting) ? 'disabled' : ''}></button>
+      </div>
+
+      <div class="sh-power-strip">
+        <div class="sh-pbox"><div class="sh-pbox-k">Power</div><div class="sh-pbox-v" style="color:${p.power_w > 0 ? 'var(--pill-ok-fg)' : 'var(--fg)'};">${shFmtW(p.power_w)}</div></div>
+        <div class="sh-pbox"><div class="sh-pbox-k">Current</div><div class="sh-pbox-v">${Number(p.current_a || 0).toFixed(2)} A</div></div>
+        <div class="sh-pbox"><div class="sh-pbox-k">Voltage</div><div class="sh-pbox-v">${Number(p.voltage_v || 0).toFixed(1)} V<span style="font-size:9px;color:var(--muted);">${pfTxt}</span></div></div>
+        <div class="sh-pbox"><div class="sh-pbox-k">Today</div><div class="sh-pbox-v">${Number(p.daily_kwh || 0).toFixed(2)}<span style="font-size:9px;color:var(--muted);"> kWh ($${Number(p.daily_cost_usd || 0).toFixed(2)})</span></div></div>
+      </div>
+
+      <div class="sh-spark-wrap">
+        <div class="sh-spark-hdr">
+          <span>24h Load · Boot: <strong>${esc(p.boot_state || '—')}</strong> · Btn: <strong>${esc(p.button_config || '—')}</strong></span>
+          <span class="mono">Peak ${shFmtW(p.peak_24h_w)}</span>
+        </div>
+        ${shRenderSparklineSvg(p.sparkline_24h, p.is_on ? "#10b981" : "#38bdf8", 32)}
+      </div>
+
+      <div class="sh-card-foot">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+          <button class="btn-ghost btn-sm ${isExp ? 'active' : ''}" data-did="${esc(p.device_id)}" onclick="toggleShDevConfig(this.dataset.did)">⚙ Config (${p.entities_enabled_count}/${p.entities_total_count})</button>
+          <button class="${p.locked ? 'btn-warn' : 'btn-ghost'} btn-sm" data-eid="${esc(p.entity_id)}" onclick="shCall('smarthome_plug_control', {action:'set_lock', entity_id:this.dataset.eid, locked:${p.locked ? 'false' : 'true'}}, true, '${p.locked ? 'Plug unlocked ✓' : 'Plug Safety Locked 🔒'}')" title="Protect from accidental shutoff, reboot & Vampire Off">${p.locked ? '🔒 Unlock' : '🔓 Lock'}</button>
+          <button class="btn-ghost btn-sm" data-eid="${esc(p.entity_id)}" onclick="shPowerCyclePlug(this.dataset.eid, this)" ${(!p.available || p.locked || p.rebooting) ? 'disabled' : ''} title="Turn OFF for 5s, then back ON">🔄 5s Cycle</button>
+          <select style="font-size:10px;padding:2px 5px;" data-eid="${esc(p.entity_id)}" onchange="shHandleTimerSelect(this)" ${p.locked ? 'disabled' : ''}>
+            <option value="">⏱ Timer</option>
+            <option value="15">Off in 15m</option>
+            <option value="30">Off in 30m</option>
+            <option value="60">Off in 1h</option>
+            <option value="120">Off in 2h</option>
+            <option value="240">Off in 4h</option>
+            ${p.timer_remaining_s > 0 ? '<option value="0">Cancel Timer</option>' : ''}
+          </select>
+        </div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          ${p.configuration_url ? `<button class="btn-ghost btn-sm" data-url="${esc(p.configuration_url)}" onclick="openExternalUrl(this.dataset.url)" title="Open ESPHome local web UI">↗ Web</button>` : ""}
+          ${p.ha_device_url ? `<button class="btn-ghost btn-sm" data-url="${esc(p.ha_device_url)}" onclick="openExternalUrl(this.dataset.url)" title="Open in Home Assistant">↗ HA</button>` : ""}
+          <button class="btn-ghost btn-sm" data-eid="${esc(p.entity_id)}" onclick="shOpenDeviceLogbook(this.dataset.eid)">📜</button>
+        </div>
+      </div>
+      ${isExp ? renderShDeviceDrawer(p) : ""}
+    </div>`;
+  });
+
+  const pendingCards = pendingDevs.map(pd => `
+    <div class="sh-card is-pending">
+      <div class="sh-card-top">
+        <div class="sh-dev-ident">
+          <div class="sh-orb">⏳</div>
+          <div>
+            <div class="sh-dev-name">
+              <span>${esc(pd.name || pd.hostname || "Pending Device")}</span>
+              <span class="pill p-warn">Pending Onboarding</span>
+            </div>
+            <div class="sh-dev-meta">
+              <span class="mono">${esc(pd.ip || "")}</span>
+              <span class="mono">${esc(pd.mac || "")}</span>
+              <span>${esc(pd.manufacturer || "")} ${esc(pd.model || "")}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style="font-size:11px;color:var(--pill-warn-fg);font-weight:700;margin-bottom:4px;">${esc(pd.status || "")}</div>
+      <div style="font-size:10.5px;color:var(--muted);">${esc(pd.note || "")}</div>
+    </div>
+  `);
+
+  document.getElementById("shPlugsGrid").innerHTML = plugCards.concat(pendingCards).join("") || `<div class="card" style="color:var(--muted);">No smart plugs discovered in Home Assistant.</div>`;
+}
+
+function renderShConfigMatrix() {
+  if (!shState || !shState.online) return;
+  const bulbs = shState.bulbs || [];
+  const plugs = shState.plugs || [];
+  const prefs = shState.prefs || {};
+
+  document.getElementById("shConfigMatrixWrap").innerHTML = `
+    <div class="card" style="background:var(--surface2);">
+      <div class="card-hdr">
+        <div class="card-title">💡 Smart Bulbs Fleet Configuration Matrix (${bulbs.length})</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+          <select id="shBulkBulbPos">
+            <option value="Always On - Last Value">Power-On: Always On - Last Value</option>
+            <option value="Restore Power Off State">Power-On: Restore Power Off State</option>
+            <option value="Always On - Bright White">Power-On: Always On - Bright White</option>
+            <option value="Always Off">Power-On: Always Off</option>
+            <option value="Invert State">Power-On: Invert State</option>
+          </select>
+          <button class="btn-ghost btn-sm" onclick="shBulkApply('bulbs','power_on_state', document.getElementById('shBulkBulbPos').value)">Apply to All Bulbs</button>
+          <input type="number" id="shBulkBulbFade" min="0" max="5000" step="50" value="500" style="width:72px;" />
+          <button class="btn-ghost btn-sm" onclick="shBulkApply('bulbs','default_fade', Number(document.getElementById('shBulkBulbFade').value))">Set All Fade (ms)</button>
+          <button class="btn-ok btn-sm" onclick="shBulkApply('bulbs','enable_diagnostics', true)">+ Enable All Bulb Diagnostics</button>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Bulb</th><th>Area</th><th>IP / RSSI</th><th>Firmware</th><th>Power-On State</th><th>Default Fade</th><th>Effect</th><th>HA Entities</th></tr></thead>
+          <tbody>
+            ${bulbs.map(b => `<tr>
+              <td><strong>${esc(b.name)}</strong><div class="mono" style="font-size:9.5px;color:var(--muted);">${esc(b.entity_id)}</div></td>
+              <td>${esc(b.area_name || "—")}</td>
+              <td class="mono">${esc(b.ip || "—")}${b.wifi ? ` · ${b.wifi.rssi_dbm} dBm` : ""}</td>
+              <td class="mono">${esc(b.sw_version || "—")}</td>
+              <td><span class="pill p-cyan">${esc(b.power_on_state || "—")}</span></td>
+              <td class="mono">${b.default_fade_ms != null ? b.default_fade_ms + " ms" : "—"}</td>
+              <td>${esc(b.effect || "None")}</td>
+              <td><span class="pill">${b.entities_enabled_count}/${b.entities_total_count}</span> <button class="btn-ghost btn-sm" data-did="${esc(b.device_id)}" onclick="shExpandedDevices.add(this.dataset.did);switchHomeSub('control');">Edit</button></td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" style="background:var(--surface2);">
+      <div class="card-hdr">
+        <div class="card-title">🔌 Smart Plugs Fleet Configuration Matrix (${plugs.length})</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+          <select id="shBulkPlugBoot">
+            <option value="Restore Power Off State">Boot: Restore Power Off State</option>
+            <option value="Always On">Boot: Always On</option>
+            <option value="Always Off">Boot: Always Off</option>
+            <option value="Invert Power Off State">Boot: Invert Power Off State</option>
+          </select>
+          <button class="btn-ghost btn-sm" onclick="shBulkApply('plugs','boot_state', document.getElementById('shBulkPlugBoot').value)">Set All Boot</button>
+          <select id="shBulkPlugBtn">
+            <option value="Toggle on Release">Button: Toggle on Release</option>
+            <option value="Toggle on Press">Button: Toggle on Press</option>
+            <option value="Don't Toggle">Button: Don't Toggle (Child Lock)</option>
+          </select>
+          <button class="btn-ghost btn-sm" onclick="shBulkApply('plugs','button_config', document.getElementById('shBulkPlugBtn').value)">Set All Button</button>
+          <button class="btn-ok btn-sm" onclick="shBulkApply('plugs','enable_diagnostics', true)">+ Enable All Plug Diagnostics</button>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Plug</th><th>IP / RSSI</th><th>Firmware</th><th>Boot State</th><th>Button</th><th>Blue LED</th><th>Red LED</th><th>Lock</th><th>HA Entities</th></tr></thead>
+          <tbody>
+            ${plugs.map(p => `<tr>
+              <td><strong>${esc(p.name)}</strong><div class="mono" style="font-size:9.5px;color:var(--muted);">${esc(p.entity_id)}</div></td>
+              <td class="mono">${esc(p.ip || "—")}${p.wifi ? ` · ${p.wifi.rssi_dbm} dBm` : ""}</td>
+              <td class="mono">${esc(p.sw_version || "—")}</td>
+              <td><span class="pill p-cyan">${esc(p.boot_state || "—")}</span></td>
+              <td>${esc(p.button_config || "—")}</td>
+              <td>${esc(p.blue_led_config || "—")} (${p.blue_led_brightness ?? "—"}%)</td>
+              <td>${esc(p.red_led_config || "—")} (${p.red_led_brightness ?? "—"}%)</td>
+              <td>${p.locked ? '<span class="pill p-warn">🔒 Locked</span>' : '<span class="pill p-ok">Unlocked</span>'}</td>
+              <td><span class="pill">${p.entities_enabled_count}/${p.entities_total_count}</span> <button class="btn-ghost btn-sm" data-did="${esc(p.device_id)}" onclick="shExpandedDevices.add(this.dataset.did);switchHomeSub('control');">Edit</button></td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" style="background:var(--surface2);margin-bottom:0;">
+      <div class="card-hdr">
+        <div class="card-title">⚙ Shared Energy &amp; Safety Preferences (Synced with LightsWin / Lights.app)</div>
+        <span class="mono" style="font-size:10px;color:var(--muted);">~/.config/homelab/lights_prefs.json</span>
+      </div>
+      <div class="toolbar" style="margin-bottom:0;">
+        <label style="font-size:11px;color:var(--muted);">Utility Rate ($/kWh):
+          <input type="number" id="shPrefRate" step="0.005" min="0.01" max="5" value="${Number(prefs.UtilityRatePerKwh || 0.115)}" style="width:88px;margin-left:4px;" />
+        </label>
+        <label style="font-size:11px;color:var(--muted);">Circuit Limit (W):
+          <input type="number" id="shPrefLimit" step="100" min="500" max="15000" value="${Number(prefs.CircuitLimitWatts || 1800)}" style="width:92px;margin-left:4px;" />
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--fg);">
+          <input type="checkbox" id="shPrefNightLed" ${prefs.NightBlackoutPlugLeds ? "checked" : ""} /> Auto-blackout plug LEDs on Night preset
+        </label>
+        <button class="btn btn-sm" onclick="shSaveSharedPrefs()">Save Shared Prefs</button>
+      </div>
+    </div>
+  `;
+}
+
+async function loadShEnergyHistory(hours) {
+  shEnergyHours = Number(hours || 24);
+  for (const b of document.querySelectorAll("[data-ehours]")) b.classList.toggle("active", Number(b.dataset.ehours) === shEnergyHours);
+  document.getElementById("shEnergyStatusLbl").textContent = `Loading ${shEnergyHours}h history…`;
+  const d = await shCall("smarthome_entity_config", { action: "get_history", hours: shEnergyHours, buckets: 36 }, false);
+  if (d && d.ok) {
+    shEnergyData = d;
+    document.getElementById("shEnergyStatusLbl").textContent = `${shEnergyHours}h window · ${Object.keys(d.series || {}).length} sensors`;
+    renderShEnergy();
+  }
+}
+
+function renderShEnergy() {
+  if (!shState || !shState.online) return;
+  const plugs = shState.plugs || [];
+  const s = shState.summary || {};
+  const colors = ["#38bdf8", "#10b981", "#f59e0b", "#a78bfa", "#f43f5e", "#14b8a6"];
+  const room = (shEnergyData && shEnergyData.room_total) || shState.room_sparkline_24h || new Array(24).fill(0);
+  const seriesMap = (shEnergyData && shEnergyData.series) || {};
+
+  const allVals = [...room];
+  plugs.forEach(p => {
+    const ser = (seriesMap[p.power_sensor_id] && seriesMap[p.power_sensor_id].buckets) || p.sparkline_24h || [];
+    allVals.push(...ser);
+  });
+  const maxW = Math.max(10, ...allVals);
+  const W = 760, H = 175, padL = 42, padR = 12, padT = 14, padB = 22;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const mkPts = (arr) => {
+    const step = arr.length > 1 ? plotW / (arr.length - 1) : plotW;
+    return arr.map((v, i) => `${(padL + i * step).toFixed(1)},${(padT + plotH - (Number(v || 0) / maxW) * plotH).toFixed(1)}`).join(" ");
+  };
+
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map(f => {
+    const y = (padT + plotH * (1 - f)).toFixed(1);
+    const lbl = shFmtW(maxW * f);
+    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(148,163,184,0.18)" stroke-dasharray="3 3"/>
+      <text x="${padL - 5}" y="${Number(y) + 3}" fill="#94a3b8" font-size="9" text-anchor="end">${esc(lbl)}</text>`;
+  }).join("");
+
+  const plugLines = plugs.map((p, idx) => {
+    const arr = (seriesMap[p.power_sensor_id] && seriesMap[p.power_sensor_id].buckets) || p.sparkline_24h || [];
+    const col = colors[idx % colors.length];
+    return `<polyline points="${mkPts(arr)}" fill="none" stroke="${col}" stroke-width="1.8" opacity="0.9"/>`;
+  }).join("");
+
+  const roomPts = mkPts(room);
+  const roomArea = `${padL},${padT + plotH} ${roomPts} ${W - padR},${padT + plotH}`;
+
+  document.getElementById("shEnergyChartWrap").innerHTML = `
+    <div class="card" style="background:var(--surface2);">
+      <div class="card-hdr">
+        <div class="card-title">Multi-Plug Power Telemetry (${shEnergyHours}h Window)</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <span class="pill p-ok">● Room Total</span>
+          ${plugs.map((p, idx) => `<span class="pill" style="border:1px solid ${colors[idx % colors.length]};color:${colors[idx % colors.length]};">● ${esc(p.name)}</span>`).join("")}
+        </div>
+      </div>
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:190px;display:block;">
+        ${gridLines}
+        <polygon points="${roomArea}" fill="#10b981" fill-opacity="0.12"/>
+        <polyline points="${roomPts}" fill="none" stroke="#10b981" stroke-width="2.4"/>
+        ${plugLines}
+        <text x="${padL}" y="${H - 5}" fill="#94a3b8" font-size="9">-${shEnergyHours}h</text>
+        <text x="${W - padR}" y="${H - 5}" fill="#94a3b8" font-size="9" text-anchor="end">Now</text>
+      </svg>
+    </div>
+  `;
+
+  const rate = Number((shState.prefs || {}).UtilityRatePerKwh || 0.115);
+  document.getElementById("shEnergyTableWrap").innerHTML = `
+    <div class="tbl-wrap med">
+      <table>
+        <thead><tr><th>Plug</th><th>State</th><th>Live W</th><th>Amps</th><th>Voltage</th><th>Window Peak / Avg</th><th>Today kWh</th><th>Today Cost</th><th>Est. 30-Day</th><th>Standby Audit</th></tr></thead>
+        <tbody>
+          ${plugs.map(p => {
+            const ser = seriesMap[p.power_sensor_id] || {};
+            const pk = ser.peak_w != null ? ser.peak_w : p.peak_24h_w;
+            const avg = ser.avg_w != null ? ser.avg_w : p.avg_24h_w;
+            const estMo = (p.daily_kwh > 0.01 ? p.daily_kwh : (p.power_w / 1000 * 24)) * 30 * rate;
+            const standby = p.is_on && p.power_w < 5 ? '<span class="pill p-warn">Vampire (&lt;5W)</span>' : (p.is_on ? '<span class="pill p-ok">Active Load</span>' : '<span class="pill p-dim">Off (0W)</span>');
+            return `<tr>
+              <td><strong>${esc(p.name)}</strong></td>
+              <td><span class="pill ${p.is_on ? 'p-ok' : 'p-dim'}">${p.is_on ? 'ON' : 'OFF'}</span></td>
+              <td class="mono"><strong>${shFmtW(p.power_w)}</strong></td>
+              <td class="mono">${Number(p.current_a || 0).toFixed(2)} A</td>
+              <td class="mono">${Number(p.voltage_v || 0).toFixed(1)} V</td>
+              <td class="mono">${shFmtW(pk)} / ${shFmtW(avg)}</td>
+              <td class="mono">${Number(p.daily_kwh || 0).toFixed(3)} kWh</td>
+              <td class="mono">$${Number(p.daily_cost_usd || 0).toFixed(3)}</td>
+              <td class="mono">~$${estMo.toFixed(2)}/mo</td>
+              <td>${standby}</td>
+            </tr>`;
+          }).join("")}
+          <tr style="font-weight:800;background:rgba(56,189,248,0.06);">
+            <td>TOTAL (${plugs.length} plugs)</td>
+            <td>${s.plugs_on || 0} ON</td>
+            <td class="mono">${shFmtW(s.total_watts)}</td>
+            <td class="mono">${Number(s.total_amps || 0).toFixed(2)} A</td>
+            <td class="mono">${Number(s.line_voltage || 0).toFixed(1)} V avg</td>
+            <td class="mono">${shFmtW(s.peak_24h_w)} peak</td>
+            <td class="mono">${Number(s.daily_kwh || 0).toFixed(3)} kWh</td>
+            <td class="mono">$${Number(s.daily_cost_usd || 0).toFixed(2)}</td>
+            <td class="mono">~$${Number(s.monthly_projected_usd || 0).toFixed(2)}/mo</td>
+            <td>${Number(s.circuit_load_pct || 0).toFixed(0)}% of 15A</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderShExplorer() {
+  if (!shState || !shState.online) return;
+  const ents = shState.all_entities || [];
+  const info = shState.ha_info || {};
+  const updates = info.updates || [];
+
+  document.getElementById("shSystemStrip").innerHTML = `
+    <div class="prov-strip" style="margin-bottom:0;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <strong>Home Assistant ${esc(info.version || "")}</strong>
+        <span class="pill p-cyan">${esc(info.location_name || "Local")} · ${esc(info.time_zone || "")}</span>
+        <span class="pill p-ok">${info.enabled_entities || 0} active</span>
+        <span class="pill p-dim">${info.disabled_entities || 0} disabled</span>
+        <span class="pill">${info.total_devices || 0} devices</span>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+        ${updates.map(u => `<span class="pill ${u.update_available ? 'p-warn' : 'p-ok'}">${esc((u.name||'').replace(/Home Assistant /i,'').replace(/ Update/i,''))}: ${esc(u.installed_version || '—')}${u.update_available ? ' → ' + esc(u.latest_version) : ' ✓'}</span>`).join("")}
+      </div>
+    </div>
+  `;
+
+  // Populate Domain, Device, and Logbook dropdowns once/dynamically preserving selection
+  const domSel = document.getElementById("shEntDomain");
+  const devSel = document.getElementById("shEntDevice");
+  const logSel = document.getElementById("shLogEntity");
+  const doms = [...new Set(ents.map(e => e.domain).filter(Boolean))].sort();
+  const devs = [...new Set(ents.map(e => e.device_name).filter(Boolean))].sort();
+
+  const syncSel = (sel, firstOpt, items) => {
+    if (!sel) return;
+    const prev = sel.value;
+    const want = [firstOpt, ...items.map(x => [x, x])];
+    if (sel.options.length !== want.length) {
+      sel.innerHTML = want.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+      if (want.some(([v]) => v === prev)) sel.value = prev;
+    }
+  };
+  syncSel(domSel, ["", "All Domains"], doms);
+  syncSel(devSel, ["", "All Devices"], devs);
+  if (logSel && logSel.options.length <= 1) {
+    const keyEids = [
+      ...(shState.bulbs || []).map(b => [b.entity_id, `💡 ${b.name}`]),
+      ...(shState.plugs || []).map(p => [p.entity_id, `🔌 ${p.name}`]),
+      ...(shState.plugs || []).filter(p => p.power_sensor_id).map(p => [p.power_sensor_id, `⚡ ${p.name} Power`]),
+    ];
+    logSel.innerHTML = `<option value="">All Entities</option>` + keyEids.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+  }
+
+  const q = (document.getElementById("shEntSearch")?.value || "").trim().toLowerCase();
+  const fDom = domSel?.value || "";
+  const fDev = devSel?.value || "";
+  const fCat = document.getElementById("shEntCat")?.value || "";
+  const fEn = document.getElementById("shEntEnabled")?.value || "all";
+
+  const filtered = ents.filter(e => {
+    if (fDom && e.domain !== fDom) return false;
+    if (fDev && e.device_name !== fDev) return false;
+    if (fCat === "primary" && e.entity_category) return false;
+    if (fCat && fCat !== "primary" && e.entity_category !== fCat) return false;
+    if (fEn === "enabled" && !e.enabled) return false;
+    if (fEn === "disabled" && e.enabled) return false;
+    if (q && !`${e.entity_id} ${e.name} ${e.device_name} ${e.state} ${e.area_name}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  document.getElementById("shEntShownPill").textContent = `${filtered.length} / ${ents.length} shown`;
+
+  document.getElementById("shExplorerBody").innerHTML = filtered.slice(0, 220).map(e => {
+    const attrs = e.attributes || {};
+    const unit = attrs.unit_of_measurement ? ` ${attrs.unit_of_measurement}` : "";
+    let inlineCtrl = `<span class="mono">${esc(e.state)}${esc(unit)}</span>`;
+    if (e.enabled) {
+      if (e.domain === "switch") {
+        inlineCtrl = `<button class="btn-ghost btn-sm" data-eid="${esc(e.entity_id)}" onclick="shSetSwitch(this.dataset.eid, ${e.state === 'on' ? 'false' : 'true'})">${e.state === 'on' ? '● ON (Off)' : '○ OFF (On)'}</button>`;
+      } else if (e.domain === "light") {
+        inlineCtrl = `<button class="btn-ghost btn-sm" data-eid="${esc(e.entity_id)}" onclick="shToggleLight(this.dataset.eid)">${e.state === 'on' ? '💡 ON (Toggle)' : '○ OFF (Toggle)'}</button>`;
+      } else if (e.domain === "select" && Array.isArray(attrs.options)) {
+        inlineCtrl = `<select data-eid="${esc(e.entity_id)}" onchange="shSetSelect(this.dataset.eid, this.value)" style="max-width:170px;">${attrs.options.map(o => `<option value="${esc(o)}" ${o === e.state ? 'selected' : ''}>${esc(o)}</option>`).join("")}</select>`;
+      } else if (e.domain === "number") {
+        inlineCtrl = `<input type="number" value="${esc(e.state)}" min="${attrs.min ?? ''}" max="${attrs.max ?? ''}" step="${attrs.step ?? 'any'}" style="width:74px;" data-eid="${esc(e.entity_id)}" onchange="shSetNumber(this.dataset.eid, Number(this.value))" /><span class="mono" style="color:var(--muted);">${esc(unit)}</span>`;
+      } else if (e.domain === "button") {
+        inlineCtrl = `<button class="btn-warn btn-sm" data-eid="${esc(e.entity_id)}" onclick="shPressButton(this.dataset.eid, true, this)">▶ Press</button>`;
+      }
+    }
+    return `<tr style="${e.enabled ? '' : 'opacity:0.65;'}">
+      <td>
+        <strong>${esc(e.name)}</strong> ${e.device_name ? `<span class="pill p-dim">${esc(e.device_name)}</span>` : ""}
+        <div class="mono" style="font-size:9.5px;color:var(--muted);">${esc(e.entity_id)}</div>
+      </td>
+      <td><span class="pill p-cyan">${esc(e.domain)}</span></td>
+      <td>${e.entity_category ? `<span class="pill p-violet">${esc(e.entity_category)}</span>` : '<span class="pill p-dim">primary</span>'}</td>
+      <td>${inlineCtrl}</td>
+      <td>
+        <button class="${e.enabled ? 'btn-ghost' : 'btn-ok'} btn-sm" data-eid="${esc(e.entity_id)}" onclick="shToggleEntityEnabled(this.dataset.eid, ${e.enabled ? 'false' : 'true'})">${e.enabled ? 'Enabled (Disable)' : '+ Enable'}</button>
+      </td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No matching HA entities.</td></tr>`;
+}
+
+async function loadShLogbook() {
+  const eid = document.getElementById("shLogEntity")?.value || "";
+  const hrs = Number(document.getElementById("shLogHours")?.value || 24);
+  const body = document.getElementById("shLogbookBody");
+  if (body) body.innerHTML = `<tr><td colspan="3" style="color:var(--cyan);text-align:center;padding:12px;">Loading HA logbook…</td></tr>`;
+  const d = await shCall("smarthome_entity_config", { action: "get_logbook", entity_id: eid, hours: hrs, limit: 80 }, false);
+  shLogbookData = d;
+  const rows = (d && d.entries) || [];
+  if (body) {
+    body.innerHTML = rows.map(r => {
+      const tm = r.when ? new Date(r.when).toLocaleTimeString() : "—";
+      return `<tr>
+        <td class="mono">${esc(tm)}</td>
+        <td><strong>${esc(r.name || r.entity_id)}</strong><div class="mono" style="font-size:9.5px;color:var(--muted);">${esc(r.entity_id || '')}</div></td>
+        <td><span class="pill ${r.state === 'on' ? 'p-ok' : (r.state === 'unavailable' ? 'p-err' : 'p-dim')}">${esc(r.state || r.message || '—')}</span> ${r.message ? `<span style="color:var(--muted);">${esc(r.message)}</span>` : ""}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="3" style="color:var(--muted);text-align:center;padding:14px;">No logbook events in the last ${hrs}h.</td></tr>`;
+  }
+}
+
+function shOpenDeviceLogbook(eid) {
+  switchHomeSub("explorer");
+  const sel = document.getElementById("shLogEntity");
+  if (sel) {
+    if (![...sel.options].some(o => o.value === eid)) {
+      const opt = document.createElement("option");
+      opt.value = eid; opt.textContent = eid;
+      sel.appendChild(opt);
+    }
+    sel.value = eid;
+  }
+  loadShLogbook();
+}
+
+/* Interactive Smart Home Action Handlers */
+function shApplyPreset(pid) {
+  shCall("smarthome_light_control", { action: "preset", preset: pid, transition: shTransitionSec }, true, `Preset "${pid}" applied ✓`);
+}
+function shApplySwatch(sw) {
+  shCall("smarthome_light_control", { action: "swatch", swatch: sw, transition: shTransitionSec }, true, `Tone "${sw}" applied ✓`);
+}
+function shMasterBriInput(el) {
+  const v = Number(el.value);
+  const lbl = document.getElementById("shMasterBriVal");
+  if (lbl) lbl.textContent = v + "%";
+  shDebounce("master_bri", () => shCall("smarthome_light_control", { action: "turn_on", entity_ids: ["all"], brightness_pct: v, transition: shTransitionSec }, true), 140);
+}
+function shMasterKelvinInput(el) {
+  const v = Number(el.value);
+  const lbl = document.getElementById("shMasterKelVal");
+  if (lbl) lbl.textContent = v + "K";
+  shDebounce("master_kel", () => shCall("smarthome_light_control", { action: "turn_on", entity_ids: ["all"], kelvin: v, transition: shTransitionSec }, true), 140);
+}
+function shMasterRgbChange(hex) {
+  shCall("smarthome_light_control", { action: "turn_on", entity_ids: ["all"], rgb: shHexToRgb(hex), transition: shTransitionSec }, true, `Master RGB ${hex.toUpperCase()} ✓`);
+}
+function shToggleLight(eid) {
+  shCall("smarthome_light_control", { action: "toggle", entity_id: eid, transition: shTransitionSec }, true);
+}
+function shSingleBulbBri(el) {
+  const eid = el.dataset.eid, v = Number(el.value);
+  if (el.nextElementSibling) el.nextElementSibling.textContent = v + "%";
+  shDebounce("bri_" + eid, () => shCall("smarthome_light_control", { action: "turn_on", entity_id: eid, brightness_pct: v, transition: shTransitionSec }, true), 130);
+}
+function shSingleBulbKelvin(el) {
+  const eid = el.dataset.eid, v = Number(el.value);
+  if (el.nextElementSibling) el.nextElementSibling.textContent = v + "K";
+  shDebounce("kel_" + eid, () => shCall("smarthome_light_control", { action: "turn_on", entity_id: eid, kelvin: v, transition: shTransitionSec }, true), 130);
+}
+function shSingleBulbRgb(eid, hex) {
+  shCall("smarthome_light_control", { action: "turn_on", entity_id: eid, rgb: shHexToRgb(hex), transition: shTransitionSec }, true, `Color ${hex.toUpperCase()} ✓`);
+}
+function shSetSubLightColor(eid, hex) {
+  shCall("smarthome_light_control", { action: "turn_on", entity_id: eid, rgb: shHexToRgb(hex) }, true, `Updated ${eid} RGB ✓`);
+}
+function shTogglePlug(eid) {
+  shCall("smarthome_plug_control", { action: "toggle", entity_id: eid }, true);
+}
+function shPowerCyclePlug(eid, btn) {
+  const now = Date.now();
+  const prev = armedShDanger.get("cyc_" + eid) || 0;
+  if (now - prev > 5000) {
+    armedShDanger.set("cyc_" + eid, now);
+    const orig = btn.textContent;
+    btn.textContent = "Confirm 5s Cycle!";
+    setTimeout(() => { if (armedShDanger.get("cyc_" + eid) === now) { armedShDanger.delete("cyc_" + eid); btn.textContent = orig; } }, 5000);
+    return;
+  }
+  armedShDanger.delete("cyc_" + eid);
+  shCall("smarthome_plug_control", { action: "power_cycle", entity_id: eid, delay_s: 5 }, true, `Power-cycling ${eid} (5s OFF → ON)…`);
+  setTimeout(() => refreshSmartHome(false), 5800);
+}
+function shHandleTimerSelect(sel) {
+  const val = sel.value;
+  const eid = sel.dataset.eid;
+  sel.value = "";
+  if (val === "") return;
+  const mins = Number(val);
+  if (mins <= 0) shCall("smarthome_plug_control", { action: "cancel_timer", entity_id: eid }, true, "Auto-off timer cancelled ✓");
+  else shCall("smarthome_plug_control", { action: "set_timer", entity_id: eid, minutes: mins }, true, `Auto-off set for ${mins}m ✓`);
+}
+function shSetSelect(eid, option) {
+  shCall("smarthome_entity_config", { action: "select_option", entity_id: eid, option }, true, `${eid} → ${option} ✓`);
+}
+function shSetNumber(eid, value) {
+  shCall("smarthome_entity_config", { action: "set_number", entity_id: eid, value }, true, `${eid} → ${value} ✓`);
+}
+function shSetSwitch(eid, enabled) {
+  shCall("smarthome_entity_config", { action: "set_switch", entity_id: eid, enabled }, true, `${eid} → ${enabled ? "ON" : "OFF"} ✓`);
+}
+function shPressButton(eid, needConfirm, btn) {
+  if (needConfirm) {
+    const now = Date.now();
+    const prev = armedShDanger.get("btn_" + eid) || 0;
+    if (now - prev > 5000) {
+      armedShDanger.set("btn_" + eid, now);
+      const orig = btn.textContent;
+      btn.textContent = "Confirm Restart!";
+      setTimeout(() => { if (armedShDanger.get("btn_" + eid) === now) { armedShDanger.delete("btn_" + eid); btn.textContent = orig; } }, 5000);
+      return;
+    }
+    armedShDanger.delete("btn_" + eid);
+  }
+  shCall("smarthome_entity_config", { action: "press_button", entity_id: eid, confirm: true }, true, `Triggered ${eid} ✓`);
+}
+function shToggleEntityEnabled(eid, enabled) {
+  shCall("smarthome_entity_config", { action: "update_entity", entity_id: eid, enabled }, false, `${enabled ? "Enabled" : "Disabled"} ${eid} in HA ✓`)
+    .then(() => { setTimeout(() => refreshSmartHome(true), 650); });
+}
+function shSaveDeviceMeta(did, inpId, areaId) {
+  const name = (document.getElementById(inpId)?.value || "").trim();
+  const area = (document.getElementById(areaId)?.value || "").trim();
+  shCall("smarthome_entity_config", { action: "update_device", device_id: did, name_by_user: name, area_id: area }, false, `Saved device "${name || did}" in HA ✓`)
+    .then(() => { setTimeout(() => refreshSmartHome(true), 400); });
+}
+function shBulkApply(deviceType, setting, value) {
+  shCall("smarthome_entity_config", { action: "bulk_apply_config", device_type: deviceType, setting, value }, false, `Applied ${setting} across all ${deviceType} ✓`)
+    .then(() => { setTimeout(() => refreshSmartHome(true), 650); });
+}
+function shSaveSharedPrefs() {
+  const rate = Number(document.getElementById("shPrefRate")?.value || 0.115);
+  const limit = Number(document.getElementById("shPrefLimit")?.value || 1800);
+  const nightLed = Boolean(document.getElementById("shPrefNightLed")?.checked);
+  shCall("smarthome_plug_control", { action: "update_prefs", utility_rate_per_kwh: rate, circuit_limit_watts: limit, night_blackout_plug_leds: nightLed }, true, "Saved shared prefs to ~/.config/homelab/lights_prefs.json ✓");
+}
+async function callCustomHaService() {
+  const domain = (document.getElementById("shSvcDomain")?.value || "").trim();
+  const service = (document.getElementById("shSvcName")?.value || "").trim();
+  const entity_id = (document.getElementById("shSvcEntity")?.value || "").trim();
+  const rawJson = (document.getElementById("shSvcJson")?.value || "").trim();
+  if (!domain || !service) { showToast(false, "Enter both HA domain and service name."); return; }
+  let service_data = {};
+  if (rawJson) {
+    try { service_data = JSON.parse(rawJson); } catch (e) { showToast(false, "Invalid JSON in service_data: " + e.message); return; }
+  }
+  const args = { action: "call_service", domain, service, service_data };
+  if (entity_id) args.entity_id = entity_id;
+  const d = await shCall("smarthome_entity_config", args, true, `Called ${domain}.${service} ✓`);
+  const out = document.getElementById("shSvcOut");
+  if (out) { out.style.display = ""; out.textContent = JSON.stringify(d, null, 2); }
+}
+function askAiSmartHomeReview() {
+  if (!shState || !shState.online) return;
+  const brief = {
+    ha: shState.ha_info,
+    summary: shState.summary,
+    bulbs: (shState.bulbs || []).map(b => ({ name: b.name, area: b.area_name, on: b.is_on, bri: b.brightness_pct, k: b.color_temp_kelvin, mode: b.color_mode, fade_ms: b.default_fade_ms, power_on: b.power_on_state, rssi: b.wifi?.rssi_dbm, local_only: b.network?.local_only })),
+    plugs: (shState.plugs || []).map(p => ({ name: p.name, on: p.is_on, w: p.power_w, v: p.voltage_v, kwh: p.daily_kwh, locked: p.locked, boot: p.boot_state, btn: p.button_config, blue_led: `${p.blue_led_config}@${p.blue_led_brightness}%`, rssi: p.wifi?.rssi_dbm, local_only: p.network?.local_only })),
+    pending: shState.pending_devices,
+  };
+  runInlineAi(
+    "Smart Home & Energy Audit",
+    "Audit my live Home Assistant smart bulbs and power-monitoring smart plugs for power efficiency, standby/vampire loads, Wi-Fi RF health, local-only IoT security, and recommended KAUF hardware settings:\n\n```json\n" + JSON.stringify(brief, null, 2) + "\n```",
+    "smarthome",
+    true
+  );
+}
+
 async function refreshNow(force) {
   if (refreshInFlight) return;
   refreshInFlight = true;
@@ -4374,7 +5780,7 @@ document.addEventListener("visibilitychange", () => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Homelab Stack", version: "2.2.0" },
+      appInfo: { name: "Homelab Stack", version: "2.3.0" },
       appCapabilities: {}
     });
     if (init && init.hostContext) applyStyles(init.hostContext);

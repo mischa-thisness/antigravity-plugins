@@ -4,6 +4,14 @@ All notable changes to **Antigravity Plugins** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.3.0] — 2026-12-05
+
+### Added
+- **Homelab Stack `v2.3.0` Smart Home & Home Assistant Cockpit (`plugins/homelab-hub/scripts/smart_home_core.py`, `Smart Home` tab):**
+  - Added a dedicated, config-driven **Smart Home** tab (`open_homelab_hub(tab="home")`) powered by pure-stdlib Home Assistant REST + RFC 6455 WebSocket registry APIs (`smart_home.*` in `~/.config/homelab/config.json`).
+  - Full Home Assistant-level visibility and configuration for smart bulbs, light groups, and power-monitoring smart plugs: master brightness/Kelvin/RGB/transition controls, 6 scene presets with Night LED blackout sync, 24h power sparklines & multi-window (`6h`/`24h`/`48h`/`7d`) analytics, 15A circuit headroom bar, Safety Locks & Auto-Off countdown timers (synced via `~/.config/homelab/lights_prefs.json`), 5s power-cycle, Vampire-Off sweep, per-device ESPHome hardware configuration, inline device rename/Area editor, 1-click Enable/Disable of hidden HA diagnostic/calibration entities, Fleet Hardware Config Matrix, searchable HA Entity Explorer, live Logbook, generic HA Service Caller, and Wi-Fi RSSI / zero-WAN local-only correlation.
+  - Added 5 Smart Home MCP tools (`smarthome_status`, `smarthome_snapshot`, `smarthome_light_control`, `smarthome_plug_control`, `smarthome_entity_config`, 51 tools total) and allowlisted Smart Home AI Action Chips in `netops_ai.py`.
+
 ## [v2.2.1] — 2026-12-05
 
 ### Added

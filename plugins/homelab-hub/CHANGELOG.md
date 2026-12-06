@@ -4,7 +4,14 @@ All notable changes to **Homelab Stack (`homelab-hub`)** are documented in this 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.3.0] - 2026-12-05
+
+### Added
+- **Smart Home & Home Assistant Cockpit (`scripts/smart_home_core.py`, `Smart Home` tab):** Added a dedicated, config-driven **Smart Home** tab (`open_homelab_hub(tab="home")`) backed by pure-stdlib Home Assistant REST + RFC 6455 WebSocket registry APIs (`smart_home.*` in `~/.config/homelab/config.json`).
+  - **Bulbs & Plugs Control Cockpit:** Master brightness, warm-to-cool Kelvin slider, full RGB color picker, 6 scene presets (`Night`, `Dim`, `Cozy`, `Bright`, `Daylight`, `Ember`), light groups, per-bulb/per-plug cards with live Wi-Fi RSSI/PHY correlation from the AP and zero-WAN local-only verification from OpenWrt, 15A circuit headroom meter, Safety Locks & Auto-Off countdown timers (synced via `~/.config/homelab/lights_prefs.json`), 5s power-cycle, Vampire-Off sweep, and indicator LED blackout sync.
+  - **Home Assistant-Level Device & Entity Registry Configuration:** Per-device expandable config drawers & Fleet Hardware Config Matrix for inline device renaming, Area assignment, live ESPHome config controls (`Power On State`, `Default Fade`, `Boot State`, `Button Config`, `Blue/Red LED Config & Brightness`), bulk-apply fleet controls, and 1-click Enable/Disable of hidden HA diagnostic & calibration entities (`IP Address`, `Uptime`, `Restart Firmware`, `Scale Power/Voltage/Current`, `Use Threshold`, `Debounce Time`, `Cold/Warm RGB`, `Max Power`).
+  - **Power & Energy Analytics + HA Entity Explorer & Logbook:** Multi-window (`6h`/`24h`/`48h`/`7d`) multi-plug SVG power curves, daily kWh / cost / 30-day projection breakdown, standby audit, searchable complete HA Entity Registry table, live HA Logbook viewer, and generic HA Service Caller.
+  - **New Smart Home MCP Tools (51 total):** `smarthome_status`, `smarthome_snapshot` (app-only fast refresh), `smarthome_light_control`, `smarthome_plug_control`, and `smarthome_entity_config`, plus allowlisted AI Action Chips in `scripts/netops_ai.py`.
 
 ### Changed
 - **Dual-Theme Pure Vector Icon (`assets/logo.svg`, `assets/icon.png`):** Replaced the 46.6 KB base64-wrapped dark raster PNG favicon with a crisp 1.3 KB pure geometric cyan-teal 3-layer isometric vector SVG (`viewBox="0 0 64 64"`) and 256×256 alpha-transparent `icon.png` for clear 18px sidebar and catalog legibility across Dark and Light themes.

@@ -1,5 +1,5 @@
-# Homelab Stack, Peer Mesh & Tailscale Rules (`homelab-hub`)
-- **Dashboard & Tailscale**: Use `open_homelab_hub` / `open_mesh_monitor` on `homelab-hub_netops` for homelab nodes (Proxmox VE, OpenWrt + AdGuard, Wi-Fi AP, NanoKVM-Pro), flows/PCAP, Peer Mesh jobs/SSH, and `ts_*` tailnet control.
+# Homelab Stack, Smart Home, Peer Mesh & Tailscale Rules (`homelab-hub`)
+- **Dashboard & Smart Home**: Use `open_homelab_hub` (`tab="home"` for Smart Home bulbs/plugs) / `open_mesh_monitor` on `homelab-hub_netops` for homelab nodes (Proxmox VE, OpenWrt + AdGuard, Wi-Fi AP, NanoKVM-Pro), Home Assistant (`smarthome_*`), flows/PCAP, Peer Mesh jobs/SSH, and `ts_*` tailnet control.
 - **Config-Driven Topology**: Keep personal SSH aliases, IPs, NIC maps, and 1Password IDs exclusively in `~/.config/homelab/config.json` and `~/.config/antigravity-mesh/peers.json` — never hardcode personal IPs, tailnet names, or creds in repos.
 - **Mesh Transport**: Prefer `peer_ask`/`peer_exec` over authenticated Tailscale HTTPS (`:8443` + Bearer) over raw SSH for native desktop Keychain/Credential Manager.
 - **Zero Flash Wear**: Keep packet captures (`netops_packet_capture`/`netops_threat_hunt`) RAM-only & bounded (`max_packets <= 500`, `duration_s <= 15`); never write continuous logs/PCAPs to router NAND (`/overlay`) or hypervisor eMMC.
