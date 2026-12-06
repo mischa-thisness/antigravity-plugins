@@ -28,7 +28,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 > Rendered live from all **6** native Antigravity SEP-1865 MCP App UIs with sanitized synthetic demo data.
 
 <p align="center">
-  <img src="docs/assets/showcase-mcp-apps-1.png" alt="Command Deck, Life OS, Cortex Memory & Colab Cloud Hub MCP Apps" width="100%" />
+  <img src="docs/assets/showcase-mcp-apps-1.png" alt="Life OS v3.0, Command Deck v2.2 & Cortex Memory 2.0 Interactive MCP Apps" width="100%" />
 </p>
 
 <p align="center">
@@ -48,7 +48,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 - **12 Consolidated Sovereign Plugins Across 3 OSes:**
   - **10 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory & agency (`cortex-memory`), Life OS Real-Life, Money & 7-Pillar Privacy Command Center (`life-os`), config-driven Homelab Stack NOC + Peer Mesh + Tailscale (`homelab-hub`), Command Deck Capability Atlas (`command-deck`), Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge (`grokbot-bridge`), Sonos local UPnP (`sonos-bridge`), Android/Pixel control & DeskPresence BLE (`pixel-bridge`), Beeper (`beeper-bridge`), and Fastmail JMAP (`fastmail-bridge`).
   - **2 Native OS & Safety Suites:** `macos-bridge` (macOS) and `windows-bridge` (Windows 11), each uniting native desktop telemetry, window management, AudioGuard, zero-hijack computer-use runbooks, and deterministic `PreToolUse` catastrophic circuit breakers.
-- **1-Command Cross-Platform Installer (`install.py`):** Automatically resolves host `python3`/`node`/`npx` binaries and `$HOME` paths into `mcp_config.json` and `hooks.json` while keeping canonical portable placeholders in Git.
+- **1-Command Zero-Churn Cross-Platform Installer (`install.py`):** Automatically resolves host `python3`/`node`/`npx` binaries and `$HOME` paths into `mcp_config.json` and `hooks.json` while keeping canonical portable placeholders in Git, skipping disk rewrites whenever normalized bytes already match.
 
 ---
 
@@ -198,7 +198,9 @@ antigravity-plugins/
 ├── plugins/                             # 12 consolidated Antigravity plugins (plugin.json, MCP servers, skills, hooks)
 │   └── homelab-hub/                     # Config-driven Homelab Stack NOC + Peer Mesh + Tailscale (v2.2.0)
 ├── .github/workflows/ci.yml             # Multi-OS CI (Ubuntu, macOS, Windows): syntax, tests, PII hygiene, MCP self-test
-├── .githooks/pre-commit                 # Local secret/PII/DB pre-commit guard
+├── .githooks/
+│   ├── pre-commit                       # Local secret/PII/DB pre-commit guard
+│   └── pre-push                         # Non-blocking pre-push updater fan-out hook
 ├── CHANGELOG.md                         # Release history & plugin consolidation changelog
 ├── llms.txt                             # Machine-readable AI discovery index
 ├── AGENTS.md                            # Developer / coding-agent workspace context

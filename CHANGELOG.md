@@ -4,14 +4,17 @@ All notable changes to **Antigravity Plugins** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v2.2.1] — 2026-12-05
+
+### Added
+- **Auto-Updater `pre-push` Hook (`.githooks/pre-push`):** Added non-blocking `pre-push` hook alongside `pre-commit` so local `.githooks` no longer masks the global `sovereign-updater` fan-out hook.
 
 ### Changed
 - **Zero-Churn Installer (`install.py`):** `install.py install` now skips rewriting files whose normalized bytes already match on disk and only writes `~/.gemini/config/config.json` when a plugin's enablement entry actually changes.
 - **Homelab Stack Dual-Theme Vector Icon (`plugins/homelab-hub/assets/logo.svg`, `icon.png`):** Replaced the 46.6 KB base64-wrapped dark raster PNG favicon with a crisp 1.3 KB pure geometric cyan-teal 3-layer isometric vector SVG (`viewBox="0 0 64 64"`) and 256×256 alpha-transparent `icon.png` matching the rest of the Sovereign Suite sidebar icons.
 
-### Added
-- **Auto-Updater `pre-push` Hook (`.githooks/pre-push`):** Added non-blocking `pre-push` hook alongside `pre-commit` so local `.githooks` no longer masks the global `sovereign-updater` fan-out hook.
+### Fixed
+- **Tailscale ACL Raw HuJSON (`plugins/homelab-hub/scripts/tailscale_core.py`):** `ts_acl_get` now returns the raw HuJSON ACL policy string rather than forcing strict JSON parsing on commented HuJSON policies.
 
 ## [v2.2.0] — 2026-12-04
 
