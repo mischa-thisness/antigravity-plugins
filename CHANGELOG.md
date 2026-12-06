@@ -4,6 +4,17 @@ All notable changes to **Antigravity Plugins** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.3.1] — 2026-12-05
+
+### Added
+- **Grok Bot Bridge `v2.1.0` Full Life OS, Homelab Stack & Cortex Hub Interoperability (`plugins/grokbot-bridge/`):**
+  - Dynamically mounts 90 typed, schema-validated MCP tools across installed sibling plugins (`life-os`, `homelab-hub`, `cortex-memory`) directly in `antigravity-mcp`: full Life OS briefing/search/tasks/correspondence/sync/Money Manager/Privacy & Debt Defense (with automatic background CRDT peer sync and audit logging), full Homelab Stack / Smart Home / Peer Mesh / Tailscale telemetry & control (with native MCP image block pass-through for NanoKVM screenshots), and full Cortex 2.0 Hub (`cortex_recall`, Hybrid RRF `cortex_search`/`cortex_store`, Knowledge Graph, Standing Intents, Artifacts, Transcripts, Routines, and `cortex_sync`), while preserving strict remote security boundaries (blocking raw shell/file exfil, secret files, Plaid credential provisioning, irreversible bulk inbox deletes, and destructive tailnet mutations).
+  - Added fallback Tailscale Funnel health telemetry (`ingress_fallback_funnel`) to `grokbot_status` and observability subcommands (`tail`, `search`, `routines-list`, `skills-list`, `approvals`, `mcp-list`, `computers`) to `grokbot_cli`.
+
+### Fixed
+- **1Password Cache-First Webhook Auth & Fail-Fast Guard (`plugins/grokbot-bridge/scripts/agy_bridge.py`):** Routed webhook and token `op://` reads through `~/.config/op/op_cache.py` / `op-cached` (TTL + stale-while-revalidate) before raw `op read`, and aborted webhook sends locally if secret resolution returns empty instead of transmitting an unauthenticated HTTP 401 request.
+- **Late-Import Stdio Safety (`plugins/homelab-hub/scripts/peer_mesh_core.py`):** Guarded `sys.stdin.reconfigure` / `sys.stdout.reconfigure` against `io.UnsupportedOperation` when imported after stdin reads.
+
 ## [v2.3.0] — 2026-12-05
 
 ### Added

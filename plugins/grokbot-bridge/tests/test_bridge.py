@@ -82,11 +82,24 @@ class BridgeUnitTests(unittest.TestCase):
         resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
         self.assertEqual(len(resps), 2)
         tools = [t["name"] for t in resps[1]["result"]["tools"]]
-        self.assertEqual(len(tools), 17)
+        self.assertGreaterEqual(len(tools), 17)
         self.assertIn("agy_ask", tools)
         self.assertIn("agy_deep_research", tools)
         for expected in ("life_action_upsert", "life_action_complete", "life_obligation_upsert", "life_log_run"):
             self.assertIn(expected, tools)
+        # When sibling plugins are installed, dynamic discovery mounts Life OS, Homelab Stack, and Cortex Hub tools
+        if agy_bridge._resolve_plugin_scripts_dir("life-os", "life_mcp.py"):
+            for life_tool in ("life_action_list", "life_finance_summary", "privacy_dashboard_summary", "life_sync_peers"):
+                self.assertIn(life_tool, tools)
+        if agy_bridge._resolve_plugin_scripts_dir("homelab-hub", "homelab_hub_mcp.py"):
+            for hl_tool in ("homelab_status", "netops_adguard_control", "peer_status", "ts_devices_list"):
+                self.assertIn(hl_tool, tools)
+        if agy_bridge._resolve_plugin_scripts_dir("cortex-memory", "cortex_mcp.py"):
+            for cx_tool in ("cortex_recall", "kg_query_entity", "intent_manage", "cortex_sync"):
+                self.assertIn(cx_tool, tools)
+        # Forbidden remote tools must never appear in tools/list
+        for banned in ("life_finance_configure", "life_cleaner_execute", "peer_exec", "peer_read_file", "ts_device_delete", "ts_api_raw", "profile_doc"):
+            self.assertNotIn(banned, tools)
 
     def test_grokbot_mcp_sep1865_protocol(self) -> None:
         msgs = "\n".join(
@@ -134,7 +147,20 @@ class BridgeUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             agy_bridge.JOBS_DB = Path(td) / "jobs.db"
             try:
-                for bad_tool in ("life_cleaner_execute", "life_finance_summary", "life_agent_run", "life_agent_batch", "open_life_hub"):
+                for bad_tool in (
+                    "life_cleaner_execute",
+                    "life_finance_configure",
+                    "life_finance_link_start",
+                    "sync_1password_audit",
+                    "life_agent_batch",
+                    "open_life_hub",
+                    "peer_exec",
+                    "peer_read_file",
+                    "ts_device_delete",
+                    "ts_keys_manage",
+                    "ts_api_raw",
+                    "profile_doc",
+                ):
                     res = antigravity_mcp.call_tool(bad_tool, {})
                     self.assertFalse(res.get("ok"))
                     self.assertTrue(res.get("rejected"))
@@ -148,11 +174,59 @@ class BridgeUnitTests(unittest.TestCase):
                 self.assertFalse(sec_res.get("ok"))
                 self.assertTrue(sec_res.get("rejected"))
 
+                sec_res2 = antigravity_mcp.call_tool(
+                    "homelab_status",
+                    {"note": "check ~/.config/op/bot-service-token"},
+                )
+                self.assertFalse(sec_res2.get("ok"))
+                self.assertTrue(sec_res2.get("rejected"))
+
                 no_key = antigravity_mcp.call_tool("life_action_complete", {"slug": "foo"})
                 self.assertFalse(no_key.get("ok"))
                 self.assertIn("idempotency_key", no_key.get("error", ""))
             finally:
                 agy_bridge.JOBS_DB = orig_jobs_db
+
+    def test_redact_obj_and_webhook_fail_fast_on_missing_secret(self) -> None:
+        tok_crsr = "crsr_" + "1234567890abcdef1234"
+        nested = {"a": "Bearer super_secret_token_" + "value_123456", "b": ["ok", tok_crsr]}
+        clean = agy_bridge.redact_obj(nested)
+        self.assertNotIn("super_secret_token_" + "value_123456", clean["a"])
+        self.assertNotIn(tok_crsr, clean["b"][1])
+
+        orig_wh = agy_bridge.WEBHOOKS_FILE
+        orig_sec = agy_bridge.WEBHOOK_SECRETS_FILE
+        orig_jobs = agy_bridge.JOBS_DB
+        orig_read = agy_bridge._op_read_cached
+        with tempfile.TemporaryDirectory() as td:
+            agy_bridge.WEBHOOKS_FILE = Path(td) / "webhooks.json"
+            agy_bridge.WEBHOOK_SECRETS_FILE = Path(td) / "webhook_secrets.json"
+            agy_bridge.JOBS_DB = Path(td) / "jobs.db"
+            agy_bridge.WEBHOOKS_FILE.write_text(
+                json.dumps(
+                    {
+                        "default": "inbox",
+                        "routines": {
+                            "inbox": {
+                                "url": "https://example.com/webhook",
+                                "secret_op_ref": "op://Bot/MissingItem/credential",
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            agy_bridge._op_read_cached = lambda ref, timeout=15: ""
+            try:
+                res = agy_bridge.send_grokbot_webhook(title="Test", summary="Body")
+                self.assertFalse(res.get("ok"))
+                self.assertIn("secret resolution returned empty", res.get("error", ""))
+                self.assertNotIn("http_status", res)
+            finally:
+                agy_bridge.WEBHOOKS_FILE = orig_wh
+                agy_bridge.WEBHOOK_SECRETS_FILE = orig_sec
+                agy_bridge.JOBS_DB = orig_jobs
+                agy_bridge._op_read_cached = orig_read
 
     def test_life_migration_idempotency_and_event_sync(self) -> None:
         lm, ls = agy_bridge._load_life_modules()

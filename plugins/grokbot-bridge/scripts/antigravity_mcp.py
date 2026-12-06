@@ -36,10 +36,10 @@ if str(SCRIPT_DIR) not in sys.path:
 import agy_bridge  # noqa: E402
 
 SERVER_NAME = "antigravity-mcp"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "2.1.0"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
-ALLOWED_LIFE_TOOLS = {
+ALLOWED_CORE_LIFE_TOOLS = {
     "life_briefing",
     "life_search",
     "life_action_upsert",
@@ -47,15 +47,128 @@ ALLOWED_LIFE_TOOLS = {
     "life_obligation_upsert",
     "life_log_run",
 }
-FORBIDDEN_LIFE_TOOL_PREFIXES = (
-    "life_cleaner",
-    "life_finance",
-    "life_agent_",
-    "life_plaid",
-    "life_sync_",
-    "life_correspondence",
-    "life_app_",
+ALLOWED_EXTRA_LIFE_TOOLS = {
+    "life_action_list",
+    "life_correspondence_triage",
+    "life_sync_local",
+    "life_sync_peers",
+    "life_agent_status",
+    "life_agent_run",
+    "life_agent_cancel",
+    "life_agent_dismiss",
+    "life_cleaner_scan",
+    "life_finance_summary",
+    "life_finance_transactions",
+    "life_finance_portfolio",
+    "life_finance_sync",
+    "life_finance_manage",
+    "privacy_dashboard_summary",
+    "ccpa_list_cases",
+    "ccpa_upsert_case",
+    "ccpa_action_queue",
+    "privacy_case_history",
+    "broker_registry_query",
+    "broker_registry_update",
+    "account_list",
+    "account_upsert",
+    "account_select_for_deletion",
+    "account_update_security",
+    "spam_list_senders",
+    "spam_upsert_sender",
+    "data_sharing_audit",
+    "data_sharing_upsert",
+    "osint_record_finding",
+    "osint_weekly_diff",
+    "debt_case_list",
+    "debt_case_upsert",
+}
+ALLOWED_LIFE_TOOLS = ALLOWED_CORE_LIFE_TOOLS | ALLOWED_EXTRA_LIFE_TOOLS
+
+ALLOWED_HOMELAB_TOOLS = {
+    "homelab_status",
+    "netops_flows_detail",
+    "netops_security_audit",
+    "netops_threat_hunt",
+    "netops_packet_capture",
+    "netops_adguard_control",
+    "netops_zima_tune",
+    "netops_slate_tune",
+    "netops_nano_control",
+    "smarthome_status",
+    "smarthome_light_control",
+    "smarthome_plug_control",
+    "smarthome_entity_config",
+    "peer_list",
+    "peer_status",
+    "peer_activity",
+    "peer_cancel_job",
+    "peer_handoff",
+    "peer_displays",
+    "peer_mobile_probe",
+    "peer_mobile_action",
+    "ts_devices_list",
+    "ts_device_get",
+    "ts_device_update",
+    "ts_dns_get",
+    "ts_dns_update",
+    "ts_acl_get",
+    "ts_tailnet_settings",
+    "ts_local_status",
+    "ts_local_control",
+}
+
+ALLOWED_EXTRA_CORTEX_TOOLS = {
+    "cortex_recall",
+    "kg_query_entity",
+    "kg_upsert_relation",
+    "intent_manage",
+    "artifact_upsert",
+    "transcript_search",
+    "routine_list",
+    "routine_get",
+    "routine_save",
+    "cortex_sync",
+}
+
+FORBIDDEN_REMOTE_TOOLS = {
+    # Life OS secret provisioning, irreversible bulk inbox delete, UI-only, or loop triggers
     "open_life_hub",
+    "open_privacy_hub",
+    "life_app_dashboard_data",
+    "life_finance_configure",
+    "life_finance_link_start",
+    "sync_1password_audit",
+    "life_cleaner_execute",
+    "life_cleaner_config",
+    "life_cleaner_undo",
+    "life_cleaner_record_external",
+    "life_agent_batch",
+    "life_grok_dispatch",
+    # Homelab raw shell/file exfil, destructive tailnet mutations, UI-only
+    "open_homelab_hub",
+    "open_mesh_monitor",
+    "netops_snapshot",
+    "mesh_snapshot",
+    "smarthome_snapshot",
+    "homelab_config",
+    "peer_exec",
+    "peer_read_file",
+    "peer_write_file",
+    "peer_sync_plugin",
+    "peer_ask",
+    "ts_acl_validate_or_set",
+    "ts_device_delete",
+    "ts_keys_manage",
+    "ts_api_raw",
+    # Cortex SOUL/USER file mutations & UI-only
+    "open_cortex_hub",
+    "profile_doc",
+    "routine_promote_to_skill",
+    "cortex_dream",
+}
+FORBIDDEN_LIFE_TOOL_PREFIXES = (
+    "life_plaid",
+    "life_app_",
 )
 
 SSE_SESSIONS_LOCK = threading.Lock()
@@ -213,25 +326,31 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "cortex_search",
-        "description": "Fast direct FTS5 search across the user's shared persistent Cortex Memory (cortex.db).",
+        "description": "Fast direct Hybrid RRF (FTS5 BM25 + Semantic Sketch + 2-Hop KG PPR) search across shared persistent Cortex 2.0 Memory (cortex.db).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Search keywords (omit for top pinned/important memories)."},
+                "query": {"type": "string", "description": "Search keywords or natural-language query (omit for top pinned/important memories)."},
                 "category": {"type": "string", "description": "Optional category filter (fact, decision, preference, project, lesson)."},
+                "tier": {"type": "string", "enum": ["core", "project", "working", "episodic"], "description": "Optional memory_tier filter."},
+                "include_superseded": {"type": "boolean", "description": "Include superseded historical memories (default false)."},
                 "limit": {"type": "integer", "description": "Max results (default 12)."},
             },
         },
     },
     {
         "name": "cortex_store",
-        "description": "Persist a durable fact, decision, or preference into shared Cortex Memory so both Antigravity and Grok Bot stay in sync.",
+        "description": "Persist a durable fact, decision, or preference into shared Cortex 2.0 Memory (with automatic peer sync) so Antigravity and Grok Bot stay in sync.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Concise descriptive title."},
                 "content": {"type": "string", "description": "Durable memory content."},
                 "category": {"type": "string", "description": "Category: fact | decision | preference | project | lesson (default 'fact')."},
+                "memory_tier": {"type": "string", "enum": ["core", "project", "working", "episodic"], "description": "Optional Cortex 2.0 memory tier."},
+                "supersedes_id": {"type": "integer", "description": "Optional older memory ID that this entry replaces."},
+                "valid_until": {"type": "string", "description": "Optional ISO expiry timestamp for working memories."},
+                "workspace_hint": {"type": "string", "description": "Optional project/workspace affinity tag."},
                 "tags": {"type": "string", "description": "Comma-separated tags (default 'grokbot')."},
                 "importance": {"type": "integer", "description": "1-5 importance (default 3)."},
                 "pinned": {"type": "boolean", "description": "Pin to top of session snapshots (default false)."},
@@ -246,13 +365,19 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Search keywords (omit to list most recent reports)."},
+                "host": {"type": "string", "description": "Optional host filter."},
+                "doc_type": {"type": "string", "description": "Optional document type filter."},
                 "limit": {"type": "integer", "description": "Max artifacts (default 15)."},
             },
         },
     },
     {
         "name": "life_briefing",
-        "description": "Fetch a live Life OS executive briefing of open to-dos, P0/P1 deadlines, and status counts from shared life_os.db.",
+        "description": (
+            "Fetch a full live Life OS executive briefing from shared life_os.db: KPIs, P0/overdue & 14-day deadlines, "
+            "open actions, Life Vault key dates, top 15 untriaged Gmail/Fastmail/Beeper signals, upcoming calendar, "
+            "sync_state freshness, Privacy Command Center & debt rollups, standing intents, and Money Manager upcoming bills."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -262,12 +387,15 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_search",
-        "description": "Search the shared Life OS ledger (open to-dos, deadlines, cases, projects).",
+        "description": (
+            "Full-text search across the entire shared Life OS ledger: open/closed action items, Life Vault cards, "
+            "indexed Gmail/Fastmail/Beeper SMS correspondence, and Money Manager transactions."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Search text."},
-                "limit": {"type": "integer", "description": "Max matches (default 15)."},
+                "limit": {"type": "integer", "description": "Max matches per category (default 15)."},
             },
             "required": ["query"],
         },
@@ -374,18 +502,47 @@ TOOLS: List[Dict[str, Any]] = [
 ]
 
 
+_TOOLS_CACHE: Optional[List[Dict[str, Any]]] = None
+_TOOLS_LOCK = threading.Lock()
+
+
+def get_all_tools() -> List[Dict[str, Any]]:
+    """Return core bridge tools plus dynamically discovered allowlisted Life OS, Homelab Stack, and Cortex Hub tools."""
+    global _TOOLS_CACHE
+    with _TOOLS_LOCK:
+        if _TOOLS_CACHE is not None:
+            return _TOOLS_CACHE
+        merged: List[Dict[str, Any]] = list(TOOLS)
+        seen = {t["name"] for t in merged}
+        discovered = agy_bridge.discover_sibling_tool_schemas(
+            life_names=ALLOWED_EXTRA_LIFE_TOOLS,
+            homelab_names=ALLOWED_HOMELAB_TOOLS,
+            cortex_names=ALLOWED_EXTRA_CORTEX_TOOLS,
+        )
+        for group in ("life", "homelab", "cortex"):
+            for schema in discovered.get(group, []):
+                tname = schema.get("name")
+                if tname and tname not in seen and tname not in FORBIDDEN_REMOTE_TOOLS:
+                    merged.append(schema)
+                    seen.add(tname)
+        _TOOLS_CACHE = merged
+        return _TOOLS_CACHE
+
+
 def _check_life_tool_allowlist(name: str, args: Dict[str, Any]) -> Optional[str]:
     low = (name or "").strip().lower()
-    if low.startswith("life_") or low == "open_life_hub" or any(low.startswith(p) for p in FORBIDDEN_LIFE_TOOL_PREFIXES):
-        if low not in ALLOWED_LIFE_TOOLS:
-            return (
-                f"Forbidden: tool '{name}' is outside allowlisted Grok Bot Life OS scope "
-                "(inbox cleaner, Plaid/finance, life_agent_run, and secrets are blocked)."
-            )
-    if low in ALLOWED_LIFE_TOOLS:
-        scope_err = agy_bridge._assert_safe_life_scope(args)
-        if scope_err:
-            return scope_err
+    if low in FORBIDDEN_REMOTE_TOOLS or any(low.startswith(p) for p in FORBIDDEN_LIFE_TOOL_PREFIXES):
+        return (
+            f"Forbidden: tool '{name}' is blocked on remote MCP bridge "
+            "(credential provisioning, raw shell/file exfil, irreversible bulk delete, and UI-only tools stay local)."
+        )
+    if low.startswith("life_") and low not in ALLOWED_LIFE_TOOLS:
+        return (
+            f"Forbidden: tool '{name}' is outside allowlisted Grok Bot Life OS scope."
+        )
+    scope_err = agy_bridge._assert_safe_life_scope(args)
+    if scope_err:
+        return scope_err
     return None
 
 
@@ -594,9 +751,12 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             query=str(args.get("query") or ""),
             category=str(args.get("category") or ""),
             limit=int(args.get("limit") or 12),
+            tier=str(args.get("tier") or ""),
+            include_superseded=bool(args.get("include_superseded", False)),
         )
 
     if name == "cortex_store":
+        sup_raw = args.get("supersedes_id")
         return agy_bridge.cortex_store(
             title=str(args.get("title") or ""),
             content=str(args.get("content") or ""),
@@ -604,13 +764,22 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             tags=str(args.get("tags") or "grokbot"),
             importance=int(args.get("importance") or 3),
             pinned=bool(args.get("pinned", False)),
+            memory_tier=str(args.get("memory_tier") or ""),
+            supersedes_id=int(sup_raw) if sup_raw not in (None, "") else None,
+            valid_until=str(args.get("valid_until") or "") or None,
+            workspace_hint=str(args.get("workspace_hint") or ""),
         )
 
     if name == "cortex_artifacts_search":
         return agy_bridge.cortex_artifacts_search(
             query=str(args.get("query") or ""),
             limit=int(args.get("limit") or 15),
+            host=str(args.get("host") or ""),
+            doc_type=str(args.get("doc_type") or ""),
         )
+
+    if name in ALLOWED_EXTRA_CORTEX_TOOLS:
+        return agy_bridge.cortex_dispatch(name, args)
 
     if name == "life_briefing":
         return agy_bridge.life_briefing(limit=int(args.get("limit") or 20))
@@ -668,6 +837,12 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             sync_timeout=5.0,
         )
 
+    if name in ALLOWED_EXTRA_LIFE_TOOLS:
+        return agy_bridge.life_dispatch(name, args, auto_sync_writes=True)
+
+    if name in ALLOWED_HOMELAB_TOOLS:
+        return agy_bridge.homelab_dispatch(name, args)
+
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
 
@@ -693,18 +868,23 @@ def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dic
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Antigravity Sovereign MCP Bridge for local Antigravity workstations. "
-                    "Use agy_ask / agy_run_skill for queries needing installed Antigravity plugins & custom skills; "
-                    "use agy_deep_research (async by default) for deep multi-agent research; "
-                    "use cortex_search / cortex_store / life_briefing / life_search for instant shared memory & task state; "
-                    "use allowlisted life_action_upsert / life_action_complete / life_obligation_upsert / life_log_run "
-                    "(always with a unique idempotency_key) for audited Life OS writes."
+                    "Antigravity Sovereign MCP Bridge v2.1.0 — full bidirectional interoperability for Antigravity workstations: "
+                    "(1) Life OS: direct read/write access to life_briefing, life_search, life_action_list, life_action_upsert, "
+                    "life_action_complete, life_obligation_upsert, life_log_run (always supply a unique idempotency_key on those 4 audited writes), "
+                    "life_correspondence_triage, life_sync_local/peers, Money Manager (life_finance_summary/transactions/portfolio/sync/manage), "
+                    "and Privacy Command Center & Debt Defense (privacy_dashboard_summary, ccpa_*, broker_*, account_*, debt_case_*, spam_*). "
+                    "(2) Homelab Stack: direct telemetry & control across homelab_status, netops_flows_detail, netops_security_audit, "
+                    "netops_threat_hunt, netops_adguard_control, netops_zima_tune, netops_slate_tune, netops_nano_control, "
+                    "Smart Home (smarthome_*), Peer Mesh (peer_list/status/activity/handoff/displays/mobile_*), and Tailscale (ts_*). "
+                    "(3) Cortex 2.0 Hub: cortex_recall (hybrid + KG + artifacts + transcripts + routines), cortex_search, cortex_store, "
+                    "kg_query_entity, kg_upsert_relation, intent_manage, artifact_upsert, transcript_search, routine_list/get/save, cortex_sync. "
+                    "(4) Antigravity Agent: agy_ask, agy_run_skill, agy_deep_research (async by default), agy_open_conversation, agy_jobs_*."
                 ),
             },
         }
 
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": get_all_tools()}}
 
     if method == "tools/call":
         tname = str(params.get("name") or "")
@@ -712,11 +892,18 @@ def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dic
         try:
             res = call_tool(tname, targs, request_id=request_id)
             is_err = isinstance(res, dict) and res.get("ok") is False
+            content_blocks: List[Dict[str, Any]] = []
+            if isinstance(res, dict) and isinstance(res.get("_mcp_images"), list):
+                images = res.pop("_mcp_images")
+                for img in images:
+                    if isinstance(img, dict) and img.get("type") == "image":
+                        content_blocks.append(img)
+            content_blocks.append({"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)})
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
-                    "content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}],
+                    "content": content_blocks,
                     "isError": is_err,
                 },
             }
@@ -748,6 +935,7 @@ def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dic
 # ---------------------------------------------------------------------------
 
 def run_stdio() -> int:
+    get_all_tools()
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -1086,9 +1274,10 @@ def make_handler(expected_token: str):
 
 def run_http(host: str, port: int) -> int:
     os.environ["ANTIGRAVITY_MCP_HTTP_MODE"] = "1"
+    tools_loaded = get_all_tools()
     token = ensure_token()
     server = ThreadingHTTPServer((host, port), make_handler(token))
-    sys.stderr.write(f"[{SERVER_NAME} v{SERVER_VERSION}] Listening on http://{host}:{port}/mcp (and /sse, /health)\n")
+    sys.stderr.write(f"[{SERVER_NAME} v{SERVER_VERSION}] Listening on http://{host}:{port}/mcp (and /sse, /health) with {len(tools_loaded)} tools\n")
     sys.stderr.flush()
     try:
         server.serve_forever()

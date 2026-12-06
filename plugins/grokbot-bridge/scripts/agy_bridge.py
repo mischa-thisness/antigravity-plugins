@@ -58,7 +58,7 @@ if hasattr(sys.stderr, "reconfigure"):
     except Exception:
         pass
 
-BRIDGE_VERSION = "1.1.0"
+BRIDGE_VERSION = "2.1.0"
 IS_WINDOWS = os.name == "nt"
 IS_MACOS = sys.platform == "darwin"
 
@@ -153,6 +153,76 @@ def redact(text: Optional[str]) -> str:
         else:
             out = pat.sub("[REDACTED]", out)
     return out
+
+
+def redact_obj(obj: Any) -> Any:
+    """Recursively redact secrets across JSON-serializable dicts/lists/strings."""
+    if isinstance(obj, str):
+        return redact(obj)
+    if isinstance(obj, dict):
+        return {k: redact_obj(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [redact_obj(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [redact_obj(v) for v in obj]
+    return obj
+
+
+def _op_read_cached(ref: str, timeout: int = 15) -> str:
+    """Read an op:// reference via shared ~/.config/op/op_cache.py TTL cache first,
+    then op-cached CLI, then raw `op read` (with bot-service-token injected).
+    Prevents 1Password rate-limit failures and HTTP 401 webhook drops."""
+    clean_ref = (ref or "").strip()
+    if not clean_ref:
+        return ""
+    # 1. Direct Python import of ~/.config/op/op_cache.py (TTL + stale-while-revalidate)
+    op_cache_py = Path.home() / ".config" / "op" / "op_cache.py"
+    if op_cache_py.is_file():
+        try:
+            op_dir_str = str(op_cache_py.parent)
+            if op_dir_str not in sys.path:
+                sys.path.insert(0, op_dir_str)
+            import op_cache  # type: ignore
+
+            val = str(op_cache.read_ref(clean_ref) or "").strip()
+            if val:
+                return val
+        except Exception:
+            pass
+
+    env = enriched_env()
+    tok_file = Path.home() / ".config" / "op" / "bot-service-token"
+    if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
+        try:
+            env["OP_SERVICE_ACCOUNT_TOKEN"] = tok_file.read_text(encoding="utf-8").strip()
+        except Exception:
+            pass
+
+    # 2. CLI fallback: op-cached -> op
+    for bin_name, argv in (("op-cached", ["read", clean_ref]), ("op", ["read", clean_ref])):
+        exe = find_bin(bin_name, env)
+        if not exe:
+            if bin_name == "op":
+                exe = "op"
+            else:
+                continue
+        try:
+            r = subprocess.run(
+                [exe] + argv,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                timeout=timeout,
+                **no_window_kwargs(),
+            )
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except Exception:
+            pass
+    return ""
 
 
 def enriched_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -1548,10 +1618,262 @@ def _extract_frontmatter_desc(skill_md: Path) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Direct Shared Cortex & Life OS Operations (Zero-Hop)
+# Direct Shared Cortex, Life OS & Homelab Stack Operations (Zero-Hop)
 # ---------------------------------------------------------------------------
 
-def cortex_search(query: str = "", category: str = "", limit: int = 12) -> Dict[str, Any]:
+_MODULE_LOAD_LOCK = threading.Lock()
+_CORTEX_MODULES_CACHE: Optional[Tuple[Any, Any]] = None
+_HOMELAB_MODULE_CACHE: Optional[Any] = None
+
+LIFE_MUTATING_TOOLS = {
+    "life_correspondence_triage",
+    "life_finance_manage",
+    "life_finance_sync",
+    "life_sync_local",
+    "life_agent_run",
+    "life_agent_cancel",
+    "life_agent_dismiss",
+    "ccpa_upsert_case",
+    "broker_registry_update",
+    "account_upsert",
+    "account_select_for_deletion",
+    "account_update_security",
+    "spam_upsert_sender",
+    "data_sharing_upsert",
+    "osint_record_finding",
+    "debt_case_upsert",
+}
+
+
+def _resolve_plugin_scripts_dir(plugin_name: str, marker_file: str) -> Optional[Path]:
+    for cand in (
+        Path(__file__).resolve().parents[2] / plugin_name / "scripts",
+        PLUGINS_DIR / plugin_name / "scripts",
+    ):
+        if (cand / marker_file).is_file():
+            return cand
+    return None
+
+
+def _load_cortex_modules() -> Optional[Tuple[Any, Any]]:
+    global _CORTEX_MODULES_CACHE
+    with _MODULE_LOAD_LOCK:
+        if _CORTEX_MODULES_CACHE is not None:
+            return _CORTEX_MODULES_CACHE
+        sdir = _resolve_plugin_scripts_dir("cortex-memory", "cortex_mcp.py")
+        if not sdir:
+            return None
+        try:
+            if str(sdir) not in sys.path:
+                sys.path.insert(0, str(sdir))
+            import cortex_engine as ce  # type: ignore
+            import cortex_mcp as cm  # type: ignore
+
+            _CORTEX_MODULES_CACHE = (cm, ce)
+            return _CORTEX_MODULES_CACHE
+        except Exception:
+            return None
+
+
+def _load_homelab_module() -> Optional[Any]:
+    global _HOMELAB_MODULE_CACHE
+    with _MODULE_LOAD_LOCK:
+        if _HOMELAB_MODULE_CACHE is not None:
+            return _HOMELAB_MODULE_CACHE
+        sdir = _resolve_plugin_scripts_dir("homelab-hub", "homelab_hub_mcp.py")
+        if not sdir:
+            return None
+        try:
+            if str(sdir) not in sys.path:
+                sys.path.insert(0, str(sdir))
+            import homelab_hub_mcp as hm  # type: ignore
+
+            _HOMELAB_MODULE_CACHE = hm
+            return _HOMELAB_MODULE_CACHE
+        except Exception:
+            return None
+
+
+def _normalize_mcp_response(raw: Any) -> Dict[str, Any]:
+    """Normalize a sibling MCP server's handle_tool() return dict into a redacted JSON-ready dict."""
+    if not isinstance(raw, dict):
+        return {"ok": True, "result": redact_obj(raw)}
+    is_err = bool(raw.get("isError"))
+    structured = raw.get("structuredContent")
+    content_blocks = raw.get("content") if isinstance(raw.get("content"), list) else []
+    images = [b for b in content_blocks if isinstance(b, dict) and b.get("type") == "image"]
+    text_parts = [str(b.get("text") or "") for b in content_blocks if isinstance(b, dict) and b.get("type") == "text"]
+    joined_text = "\n".join(p for p in text_parts if p).strip()
+
+    out: Dict[str, Any]
+    if isinstance(structured, dict):
+        out = dict(redact_obj(structured))
+        if "ok" not in out:
+            out["ok"] = not is_err
+        if joined_text and "summary_text" not in out and not joined_text.lstrip().startswith("{"):
+            out["summary_text"] = redact(joined_text)[:4000]
+    elif joined_text:
+        parsed: Any = None
+        if joined_text.startswith(("{", "[")):
+            try:
+                parsed = json.loads(joined_text)
+            except Exception:
+                parsed = None
+        if isinstance(parsed, dict):
+            out = dict(redact_obj(parsed))
+            if "ok" not in out:
+                out["ok"] = not is_err
+        elif isinstance(parsed, list):
+            out = {"ok": not is_err, "count": len(parsed), "items": redact_obj(parsed)}
+        else:
+            out = {"ok": not is_err, "error" if is_err else "text": redact(joined_text)}
+    else:
+        out = {"ok": not is_err}
+
+    if is_err and out.get("ok") is not False:
+        out["ok"] = False
+    if images:
+        out["_mcp_images"] = images
+    return out
+
+
+def discover_sibling_tool_schemas(
+    *,
+    life_names: Optional[set] = None,
+    homelab_names: Optional[set] = None,
+    cortex_names: Optional[set] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Discover exact MCP tool schemas from installed sibling plugins (life-os, homelab-hub, cortex-memory)."""
+    discovered: Dict[str, List[Dict[str, Any]]] = {"life": [], "homelab": [], "cortex": []}
+
+    def _clean_schema(t: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "name": str(t["name"]),
+            "description": str(t.get("description") or ""),
+            "inputSchema": t.get("inputSchema") or {"type": "object", "properties": {}},
+        }
+
+    if life_names:
+        try:
+            lm, _ = _load_life_modules()
+            for t in getattr(lm, "TOOLS", []):
+                if t.get("name") in life_names:
+                    discovered["life"].append(_clean_schema(t))
+        except Exception:
+            pass
+
+    if homelab_names:
+        hm = _load_homelab_module()
+        if hm is not None:
+            for t in getattr(hm, "TOOLS", []):
+                if t.get("name") in homelab_names:
+                    discovered["homelab"].append(_clean_schema(t))
+
+    if cortex_names:
+        mods = _load_cortex_modules()
+        if mods is not None:
+            cm, _ = mods
+            for t in getattr(cm, "TOOLS", []):
+                if t.get("name") in cortex_names:
+                    discovered["cortex"].append(_clean_schema(t))
+
+    return discovered
+
+
+def cortex_dispatch(
+    tool_name: str,
+    args: Dict[str, Any],
+    *,
+    cortex_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Execute a Cortex 2.0 Hub MCP tool directly via cortex_mcp.handle_tool()."""
+    mods = _load_cortex_modules()
+    if mods is None:
+        return {"ok": False, "error": "cortex-memory plugin not installed on this workstation"}
+    cm, ce = mods
+    cdir = Path(cortex_dir) if cortex_dir is not None else CORTEX_DIR
+    conn = ce.init_cortex_db(cdir)
+    try:
+        raw = cm.handle_tool(tool_name, args or {}, cdir, conn)
+        out = _normalize_mcp_response(raw)
+        out.setdefault("host", self_host())
+        return out
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "host": self_host(), "error": redact(str(exc))}
+    finally:
+        conn.close()
+
+
+def life_dispatch(
+    tool_name: str,
+    args: Dict[str, Any],
+    *,
+    data_dir: Optional[Path] = None,
+    auto_sync_writes: bool = True,
+) -> Dict[str, Any]:
+    """Execute a Life OS MCP tool directly via life_mcp.handle_tool() with automatic peer sync on writes."""
+    try:
+        lm, _ = _load_life_modules()
+    except Exception as exc:
+        return {"ok": False, "error": f"life-os plugin not available: {redact(str(exc))}"}
+    ddir = _resolve_life_data_dir(data_dir)
+    conn = lm.init_db(ddir)
+    try:
+        raw = lm.handle_tool(tool_name, args or {}, conn, ddir)
+        out = _normalize_mcp_response(raw)
+        out.setdefault("host", self_host())
+        if auto_sync_writes and out.get("ok") is not False and tool_name in LIFE_MUTATING_TOOLS:
+            out["peer_sync"] = _trigger_life_peer_sync(ddir, mode="thread", timeout=5.0)
+        return out
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"ok": False, "host": self_host(), "error": redact(str(exc))}
+    finally:
+        conn.close()
+
+
+def homelab_dispatch(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Execute a Homelab Stack / Smart Home / Peer Mesh / Tailscale tool directly via homelab_hub_mcp.handle_tool()."""
+    hm = _load_homelab_module()
+    if hm is None:
+        return {"ok": False, "error": "homelab-hub plugin not installed on this workstation"}
+    try:
+        raw = hm.handle_tool(tool_name, args or {})
+        out = _normalize_mcp_response(raw)
+        out.setdefault("host", self_host())
+        return out
+    except Exception as exc:
+        return {"ok": False, "host": self_host(), "error": redact(str(exc))}
+
+
+def cortex_search(
+    query: str = "",
+    category: str = "",
+    limit: int = 12,
+    tier: str = "",
+    include_superseded: bool = False,
+) -> Dict[str, Any]:
+    if _load_cortex_modules() is not None and CORTEX_DB.exists():
+        res = cortex_dispatch(
+            "memory_search",
+            {
+                "query": query,
+                "category": category,
+                "tier": tier,
+                "limit": max(1, min(int(limit), 50)),
+                "include_superseded": include_superseded,
+            },
+        )
+        if res.get("ok") is not False:
+            items = res.get("items") if isinstance(res.get("items"), list) else res.get("memories", [])
+            return {"ok": True, "host": self_host(), "count": len(items), "memories": items}
     if not CORTEX_DB.exists():
         return {"ok": False, "error": f"Cortex DB not found at {CORTEX_DB}"}
     conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
@@ -1559,7 +1881,6 @@ def cortex_search(query: str = "", category: str = "", limit: int = 12) -> Dict[
     try:
         lim = max(1, min(int(limit), 50))
         if query.strip():
-            # Sanitize FTS5 query tokens cleanly
             tokens = re.findall(r"[A-Za-z0-9_.\-]+", query)
             safe_q = query.replace('"', '""')
             fts_q = " OR ".join(f'"{t}"' for t in tokens[:10]) if tokens else f'"{safe_q}"'
@@ -1589,7 +1910,47 @@ def cortex_search(query: str = "", category: str = "", limit: int = 12) -> Dict[
         conn.close()
 
 
-def cortex_store(title: str, content: str, category: str = "fact", tags: str = "", importance: int = 3, pinned: bool = False) -> Dict[str, Any]:
+def cortex_store(
+    title: str,
+    content: str,
+    category: str = "fact",
+    tags: str = "",
+    importance: int = 3,
+    pinned: bool = False,
+    memory_tier: str = "",
+    supersedes_id: Optional[int] = None,
+    valid_until: Optional[str] = None,
+    workspace_hint: str = "",
+) -> Dict[str, Any]:
+    if _load_cortex_modules() is not None and CORTEX_DB.exists():
+        payload: Dict[str, Any] = {
+            "title": title.strip(),
+            "content": redact(content.strip()),
+            "category": category or "fact",
+            "tags": tags.strip() or "grokbot",
+            "importance": max(1, min(int(importance), 5)),
+            "pinned": bool(pinned),
+        }
+        if memory_tier:
+            payload["memory_tier"] = memory_tier
+        if supersedes_id is not None:
+            payload["supersedes_id"] = int(supersedes_id)
+        if valid_until:
+            payload["valid_until"] = valid_until
+        if workspace_hint:
+            payload["workspace_hint"] = workspace_hint
+        res = cortex_dispatch("memory_store", payload)
+        if res.get("ok") is not False:
+            return {
+                "ok": True,
+                "id": res.get("stored_id"),
+                "uuid": res.get("uuid"),
+                "memory_tier": res.get("memory_tier"),
+                "superseded": res.get("superseded"),
+                "title": title,
+                "category": category,
+                "peer_synced": True,
+            }
     if not CORTEX_DB.exists():
         return {"ok": False, "error": f"Cortex DB not found at {CORTEX_DB}"}
     conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
@@ -1606,7 +1967,6 @@ def cortex_store(title: str, content: str, category: str = "fact", tags: str = "
     finally:
         conn.close()
 
-    # Best-effort peer sync
     sync_ok = False
     try:
         cortex_scripts = PLUGINS_DIR / "cortex-memory" / "scripts"
@@ -1621,7 +1981,15 @@ def cortex_store(title: str, content: str, category: str = "fact", tags: str = "
     return {"ok": True, "id": mem_id, "title": title, "category": category, "peer_synced": sync_ok}
 
 
-def cortex_artifacts_search(query: str = "", limit: int = 15) -> Dict[str, Any]:
+def cortex_artifacts_search(query: str = "", limit: int = 15, host: str = "", doc_type: str = "") -> Dict[str, Any]:
+    if _load_cortex_modules() is not None and CORTEX_DB.exists():
+        res = cortex_dispatch(
+            "artifact_search",
+            {"query": query, "host": host, "doc_type": doc_type, "limit": max(1, min(int(limit), 50))},
+        )
+        if res.get("ok") is not False:
+            items = res.get("items") if isinstance(res.get("items"), list) else res.get("artifacts", [])
+            return {"ok": True, "count": len(items), "artifacts": items}
     if not CORTEX_DB.exists():
         return {"ok": False, "error": f"Cortex DB not found at {CORTEX_DB}"}
     conn = sqlite3.connect(str(CORTEX_DB), timeout=15.0)
@@ -1654,6 +2022,14 @@ def cortex_artifacts_search(query: str = "", limit: int = 15) -> Dict[str, Any]:
 def life_briefing(limit: int = 20) -> Dict[str, Any]:
     if not LIFE_OS_DB.exists():
         return {"ok": False, "error": f"Life OS DB not found at {LIFE_OS_DB}"}
+    rich: Dict[str, Any] = {}
+    try:
+        res = life_dispatch("life_briefing", {}, auto_sync_writes=False)
+        if res.get("ok") is not False:
+            rich = res
+    except Exception:
+        rich = {}
+
     conn = sqlite3.connect(str(LIFE_OS_DB), timeout=15.0)
     conn.row_factory = sqlite3.Row
     try:
@@ -1661,9 +2037,9 @@ def life_briefing(limit: int = 20) -> Dict[str, Any]:
             dict(r)
             for r in conn.execute(
                 """
-                SELECT slug, title, domain, priority, status, due_date, amount_usd, next_step, updated_at
+                SELECT slug, title, domain, priority, status, due_date, amount_usd, next_step, owner, updated_at
                 FROM action_items
-                WHERE status IN ('open', 'in_progress', 'waiting')
+                WHERE status IN ('open', 'in_progress', 'waiting', 'blocked')
                 ORDER BY CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END,
                          CASE WHEN due_date = '' THEN '9999-12-31' ELSE due_date END ASC
                 LIMIT ?
@@ -1676,7 +2052,25 @@ def life_briefing(limit: int = 20) -> Dict[str, Any]:
                 "SELECT status, COUNT(*) FROM action_items GROUP BY status"
             ).fetchall()
         )
-        return {"ok": True, "host": self_host(), "status_counts": counts, "open_actions": actions}
+        vault_dates = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT slug, category, name, identifier, status, key_date, portal_url
+                FROM obligations_and_accounts
+                WHERE key_date != ''
+                ORDER BY key_date ASC
+                LIMIT 20
+                """
+            ).fetchall()
+        ]
+        out: Dict[str, Any] = dict(rich)
+        out["ok"] = True
+        out["host"] = self_host()
+        out["status_counts"] = counts
+        out["open_actions"] = actions
+        out["vault_key_dates"] = vault_dates
+        return out
     finally:
         conn.close()
 
@@ -1684,11 +2078,21 @@ def life_briefing(limit: int = 20) -> Dict[str, Any]:
 def life_search(query: str, limit: int = 15) -> Dict[str, Any]:
     if not LIFE_OS_DB.exists():
         return {"ok": False, "error": f"Life OS DB not found at {LIFE_OS_DB}"}
+    lim = max(1, min(int(limit), 50))
+    try:
+        res = life_dispatch("life_search", {"query": query, "limit": lim}, auto_sync_writes=False)
+        if res.get("ok") is not False:
+            res.setdefault("query", query)
+            if "actions" in res and "action_items" not in res:
+                res["action_items"] = res["actions"]
+            res.setdefault("count", len(res.get("action_items") or []))
+            return res
+    except Exception:
+        pass
     conn = sqlite3.connect(str(LIFE_OS_DB), timeout=15.0)
     conn.row_factory = sqlite3.Row
     try:
         like = f"%{query.strip()}%"
-        lim = max(1, min(int(limit), 50))
         actions = [
             dict(r)
             for r in conn.execute(
@@ -1725,11 +2129,11 @@ ALLOWED_OBLIGATION_UPSERT_KEYS = {
 }
 FORBIDDEN_LIFE_SCOPE_PATTERNS = (
     "plaid_secrets",
-    "life_finance_",
-    "life_cleaner_",
-    "life_agent_run",
-    "life_agent_batch",
-    "life_plaid",
+    "bot-service-token",
+    "webhook_secrets",
+    "op_service_account_token",
+    "secret.hex",
+    "bridge_token",
 )
 
 _LIFE_SYNC_LOCK = threading.Lock()
@@ -2290,28 +2694,7 @@ def _resolve_webhook_secrets(name: str, entry: Dict[str, Any]) -> Tuple[str, str
     bearer_op_ref = str(entry.get("bearer_op_ref") or "").strip()
 
     def _op_read(ref: str) -> str:
-        try:
-            env = enriched_env()
-            tok_file = Path.home() / ".config" / "op" / "bot-service-token"
-            if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
-                env["OP_SERVICE_ACCOUNT_TOKEN"] = tok_file.read_text(encoding="utf-8").strip()
-            op_bin = find_bin("op", env) or "op"
-            r = subprocess.run(
-                [op_bin, "read", ref],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                timeout=15,
-                **no_window_kwargs(),
-            )
-            if r.returncode == 0:
-                return r.stdout.strip()
-        except Exception:
-            pass
-        return ""
+        return _op_read_cached(ref, timeout=15)
 
     if not bearer_token and bearer_op_ref:
         bearer_token = _op_read(bearer_op_ref)
@@ -2367,6 +2750,26 @@ def send_grokbot_webhook(
     if url_err:
         return {"ok": False, "routine": rname, "error": url_err}
     signing_secret, bearer_token = _resolve_webhook_secrets(rname, entry)
+    expects_auth = bool(entry.get("secret_op_ref") or entry.get("bearer_op_ref") or entry.get("has_local_secret"))
+    if expects_auth and not (signing_secret or bearer_token):
+        out = {
+            "ok": False,
+            "routine": rname,
+            "error": (
+                "Webhook secret resolution returned empty (op_cache / op read failed); "
+                "aborted send instead of transmitting an unauthenticated request."
+            ),
+        }
+        log_bridge_event(
+            "antigravity->grokbot",
+            "webhook",
+            f"webhook:{rname}",
+            "error",
+            actor=self_host(),
+            summary=f"{title} (secret resolution failed)",
+            detail=out,
+        )
+        return out
     msg_id = f"msg_{uuid.uuid4().hex}"
     ts = str(int(time.time()))
     envelope = {

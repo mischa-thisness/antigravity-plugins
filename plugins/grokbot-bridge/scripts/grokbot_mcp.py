@@ -43,12 +43,30 @@ if str(SCRIPT_DIR) not in sys.path:
 import agy_bridge  # noqa: E402
 
 SERVER_NAME = "grokbot-bridge_grokbot"
-SERVER_VERSION = "2.0.0"
+SERVER_VERSION = "2.1.0"
 APP_URI = "ui://grokbot-bridge/monitor.html"
 UI_HTML_PATH = SCRIPT_DIR / "bridge_monitor_ui.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
-ALLOWED_GROKBOT_SUBCMDS = {"agents", "team", "inbox", "ask", "send", "wait", "reply", "status", "version", "--version"}
+ALLOWED_GROKBOT_SUBCMDS = {
+    "agents",
+    "team",
+    "inbox",
+    "ask",
+    "send",
+    "wait",
+    "reply",
+    "status",
+    "tail",
+    "search",
+    "routines-list",
+    "skills-list",
+    "approvals",
+    "mcp-list",
+    "computers",
+    "version",
+    "--version",
+}
 
 _PROBE_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 _PROBE_TTL_SEC = 15.0
@@ -151,15 +169,22 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "grokbot_cli",
         "description": (
-            "Run `grokbotagent-cli` (`grokbot`) commands (`agents`, `team`, `inbox`, `ask`, `send`, `wait`, `reply`) "
+            "Run `grokbotagent-cli` (`grokbot`) commands (`agents`, `team`, `inbox`, `ask`, `send`, `wait`, `reply`, "
+            "`tail`, `search`, `routines-list`, `skills-list`, `approvals`, `mcp-list`, `computers`) "
             "locally on macOS or remotely via a configured Peer Mesh macOS node."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "subcommand": {"type": "string", "enum": ["agents", "team", "inbox", "ask", "send", "wait", "reply", "status"]},
-                "prompt_or_arg": {"type": "string", "description": "Prompt text (for ask/send/reply) or job ID (for wait)."},
-                "agent": {"type": "string", "description": "Optional target bot name (--agent)."},
+                "subcommand": {
+                    "type": "string",
+                    "enum": [
+                        "agents", "team", "inbox", "ask", "send", "wait", "reply", "status",
+                        "tail", "search", "routines-list", "skills-list", "approvals", "mcp-list", "computers",
+                    ],
+                },
+                "prompt_or_arg": {"type": "string", "description": "Prompt text (for ask/send/reply/search) or job ID (for wait)."},
+                "agent": {"type": "string", "description": "Optional target bot name (--agent or positional agent for routines-list/skills-list)."},
                 "job_id": {"type": "string", "description": "Job ID for reply/wait."},
                 "now": {"type": "boolean", "description": "For 'ask': pass --now to send immediately even while the bot is busy."},
                 "timeout": {"type": "integer", "description": "Timeout in seconds (default 180)."},
@@ -229,25 +254,9 @@ def _load_bridge_token() -> str:
             return t
     op_ref = str(agy_bridge.load_bridge_config().get("mcp_token_op_ref") or "").strip()
     if op_ref:
-        try:
-            env = agy_bridge.enriched_env()
-            tok_file = Path.home() / ".config" / "op" / "bot-service-token"
-            if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.exists():
-                env["OP_SERVICE_ACCOUNT_TOKEN"] = tok_file.read_text(encoding="utf-8").strip()
-            op_bin = agy_bridge.find_bin("op", env) or "op"
-            r = subprocess.run(
-                [op_bin, "read", op_ref],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                env=env,
-                timeout=6,
-                **agy_bridge.no_window_kwargs(),
-            )
-            if r.returncode == 0 and r.stdout.strip():
-                return r.stdout.strip()
-        except Exception:
-            pass
+        val = agy_bridge._op_read_cached(op_ref, timeout=8)
+        if val:
+            return val
     return ""
 
 
@@ -257,6 +266,7 @@ def _public_config_summary() -> Dict[str, Any]:
     peers = cfg.get("peers") or mesh_peers or [agy_bridge.self_host()]
     return {
         "primary_funnel_url": str(cfg.get("primary_funnel_url") or "").rstrip("/"),
+        "fallback_funnel_url": str(cfg.get("fallback_funnel_url") or "").rstrip("/"),
         "secondary_custom_url": str(cfg.get("secondary_custom_url") or "").rstrip("/"),
         "primary_node": str(cfg.get("primary_node") or agy_bridge.self_host()),
         "grok_cli_node": str(cfg.get("grok_cli_node") or ""),
@@ -273,14 +283,17 @@ def _cached_health_probes(force: bool = False) -> Dict[str, Any]:
         return _PROBE_CACHE["data"]
     pub = _public_config_summary()
     funnel_url = f"{pub['primary_funnel_url']}/health" if pub["primary_funnel_url"] else ""
+    fallback_url = f"{pub['fallback_funnel_url']}/health" if pub["fallback_funnel_url"] else ""
     cf_url = f"{pub['secondary_custom_url']}/health" if pub["secondary_custom_url"] else ""
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         f_local = pool.submit(_probe_url, "http://127.0.0.1:18791/health", 1.5)
         f_funnel = pool.submit(_probe_url, funnel_url, 3.0)
+        f_fallback = pool.submit(_probe_url, fallback_url, 3.0)
         f_cf = pool.submit(_probe_url, cf_url, 3.0)
         data = {
             "local_mcp": f_local.result(),
             "funnel": f_funnel.result(),
+            "fallback_funnel": f_fallback.result(),
             "cloudflare": f_cf.result(),
             "grok_bots": pub["grok_bots"],
         }
@@ -427,6 +440,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "grok": agy_bridge.find_bin("grok", env),
             },
             "ingress_primary_funnel": health["funnel"],
+            "ingress_fallback_funnel": health.get("fallback_funnel", {"ok": False, "configured": False}),
             "ingress_secondary_custom": health["cloudflare"],
             "antigravity_mcp_http_18791": health["local_mcp"],
             "peer_mesh_local": mesh_local,
@@ -498,6 +512,19 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 res = {"ok": False, "error": "job_id and prompt_or_arg are required for reply"}
                 return {"content": [{"type": "text", "text": json.dumps(res)}], "isError": True}
             cmd.extend([jid, parg])
+        elif sub == "tail":
+            if agent:
+                cmd.extend(["--agent", agent])
+            cmd.extend(["-n", parg if parg.isdigit() else "15"])
+        elif sub == "search":
+            if not parg:
+                res = {"ok": False, "error": "prompt_or_arg (search query) is required for search"}
+                return {"content": [{"type": "text", "text": json.dumps(res)}], "isError": True}
+            if agent:
+                cmd.extend(["--agent", agent])
+            cmd.append(parg)
+        elif sub in ("routines-list", "skills-list"):
+            cmd.append(agent or parg or "Grok")
         t0 = time.time()
         res = _run_grok_cli(cmd, timeout=timeout)
         agy_bridge.log_bridge_event(
