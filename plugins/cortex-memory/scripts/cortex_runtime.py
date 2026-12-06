@@ -73,7 +73,9 @@ DEFAULT_SIGNAL_KEYWORDS: List[str] = [
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "inject_soul_chars": 1800,
     "inject_user_chars": 2500,
-    "tier0_cap": 8,
+    "min_soul_chars": 600,
+    "min_user_chars": 800,
+    "tier0_cap": 5,
     "ws_memories_cap": 4,
     "ws_artifacts_cap": 2,
     "recall_memories_cap": 3,
@@ -84,10 +86,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "emit_notices": True,
     "notice_format": "render_info",  # "render_info" (verified on agy 1.5.25)
     "inject_last_session": True,
+    "show_recent_repos": True,
+    "recent_repos_cap": 5,
     "welcome_back_hours": 6.0,
     "isolate_worktrees": False,
     "signal_keywords": list(DEFAULT_SIGNAL_KEYWORDS),
     "workspace_entity_hints": {},
+    "workspace_aliases": {},
     "debug": False,
 }
 
@@ -669,6 +674,7 @@ def load_settings(cortex_dir: Path, workspace_anchor: Optional[Path] = None) -> 
     cfg = dict(DEFAULT_SETTINGS)
     cfg["signal_keywords"] = list(DEFAULT_SIGNAL_KEYWORDS)
     cfg["workspace_entity_hints"] = {}
+    cfg["workspace_aliases"] = {}
 
     global_cfg = _read_json_dict(cortex_dir / "settings.json")
     proj_cfg: Dict[str, Any] = {}
@@ -690,6 +696,13 @@ def load_settings(cortex_dir: Path, workspace_anchor: Optional[Path] = None) -> 
                     if isinstance(hv, list):
                         hints[str(hk).lower()] = [str(x) for x in hv if str(x).strip()]
                 cfg["workspace_entity_hints"] = hints
+            elif k == "workspace_aliases" and isinstance(v, dict):
+                aliases = dict(cfg["workspace_aliases"])
+                for ak, av in v.items():
+                    ks, vs = str(ak).strip().lower(), str(av).strip().lower()
+                    if ks and vs:
+                        aliases[ks] = vs
+                cfg["workspace_aliases"] = aliases
             elif v is not None:
                 cfg[k] = v
 
@@ -797,6 +810,45 @@ def write_last_session(cortex_dir: Path, repo_id: str, data: Dict[str, Any]) -> 
         atomic_write_json(last_session_path(cortex_dir, repo_id), data, indent=2)
     except Exception:
         pass
+
+
+def normalize_workspace_name(name: str, aliases: Optional[Dict[str, str]] = None) -> str:
+    raw = (name or "").strip()
+    if not raw:
+        return ""
+    low = raw.lower()
+    if aliases and low in aliases:
+        return str(aliases[low]).strip().lower()
+    return low
+
+
+def list_recent_sessions(cortex_dir: Path, limit: int = 5, exclude_conv_id: str = "") -> List[Dict[str, Any]]:
+    """Return newest repo last_sessions entries (fast read-only scan for parent Projects/ root sessions)."""
+    ldir = cortex_dir / "last_sessions"
+    if not ldir.is_dir() or limit <= 0:
+        return []
+    rows: List[Dict[str, Any]] = []
+    seen_ws: set[str] = set()
+    try:
+        files = sorted(ldir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except Exception:
+        return []
+    for p in files[: max(limit * 3, 12)]:
+        data = _read_json_dict(p)
+        ws = str(data.get("workspace") or "").strip()
+        ended = float(data.get("ended_at") or 0)
+        cid = str(data.get("conversation_id") or "").strip()
+        if not ws or ended <= 0 or (exclude_conv_id and cid == exclude_conv_id):
+            continue
+        wkey = ws.lower()
+        if wkey in seen_ws:
+            continue
+        seen_ws.add(wkey)
+        rows.append(data)
+        if len(rows) >= limit:
+            break
+    rows.sort(key=lambda r: float(r.get("ended_at") or 0), reverse=True)
+    return rows[:limit]
 
 
 def format_relative_age(epoch_sec: float) -> str:

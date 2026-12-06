@@ -1,6 +1,6 @@
 {
   "life-os-session-boot": {
-    "enabled": true,
+    "enabled": false,
     "SessionStart": [
       {
         "type": "command",

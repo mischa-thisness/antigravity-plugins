@@ -153,11 +153,12 @@ def main() -> None:
 
         if settings.get("isolate_worktrees"):
             ws_info = cortex_runtime.resolve_workspace(payload, isolate_worktrees=True, plugin_dir=SCRIPT_DIR.parent)
-        ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
+        raw_ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
+        ws_name = cortex_runtime.normalize_workspace_name(raw_ws_name, settings.get("workspace_aliases"))
 
         soul_cap = max(200, int(settings.get("inject_soul_chars", 1800)))
         user_cap = max(200, int(settings.get("inject_user_chars", 2500)))
-        tier0_cap = max(0, int(settings.get("tier0_cap", 8)))
+        tier0_cap = max(0, int(settings.get("tier0_cap", 5)))
         ws_mems_cap = max(0, int(settings.get("ws_memories_cap", 4)))
         ws_arts_cap = max(0, int(settings.get("ws_artifacts_cap", 2)))
 
@@ -292,6 +293,16 @@ def main() -> None:
                 for r in intents:
                     lines.append(f"- [#{r['id']} P{r['priority']}] **{r['title']}**: {clean_snippet(r['directive'], 280)}")
                 sections.append("\n".join(lines))
+            if settings.get("show_recent_repos", True):
+                rcap = max(0, int(settings.get("recent_repos_cap", 5)))
+                recent_repos = cortex_runtime.list_recent_sessions(cortex_dir, limit=rcap, exclude_conv_id=conv_id)
+                if recent_repos:
+                    rlines = ["## Recently Active Repos"]
+                    for rs in recent_repos:
+                        rage = cortex_runtime.format_relative_age(float(rs["ended_at"]))
+                        rgoal = clean_snippet(str(rs.get("last_goal") or ""), 90)
+                        rlines.append(f"- `{rs['workspace']}` ({rage}): {rgoal}")
+                    sections.append("\n".join(rlines))
 
         sections.append(
             f"_Cortex Vault: {active_mem_cnt} memories · {rel_cnt} KG links · {art_cnt} reports · {tx_cnt} indexed chats "

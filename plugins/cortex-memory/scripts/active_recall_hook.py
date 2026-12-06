@@ -39,22 +39,33 @@ _SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)")
 
 # Generic engineering/conversation words that frequently cause false-positive BM25/artifact hits
 _GENERIC_PROMPT_WORDS: Set[str] = {
-    "add", "agent", "app", "audit", "auto", "better", "bug", "build", "call", "change", "changes",
-    "check", "clean", "cleanup", "code", "command", "commands", "comprehensive", "config", "configure",
-    "context", "create", "current", "data", "debug", "default", "delete", "deploy", "design", "detail",
-    "detailed", "diff", "dir", "doc", "docs", "edit", "enable", "disable", "error", "errors", "everything",
-    "execute", "file", "files", "find", "fits", "fix", "folder", "full", "goal", "goals", "grill", "help",
-    "improve", "info", "inspect", "install", "issue", "issues", "item", "items", "job", "jobs", "keep",
-    "latest", "line", "lines", "list", "load", "local", "log", "logs", "manage", "mode", "modify", "move",
-    "new", "note", "notes", "old", "open", "option", "options", "output", "page", "path", "plan", "post",
-    "pre", "print", "problem", "project", "projects", "prompt", "pull", "push", "query", "quick", "read",
-    "recent", "refactor", "refresh", "remove", "rename", "replace", "repo", "repos", "report", "reports",
-    "reset", "restart", "review", "rule", "rules", "run", "running", "save", "scan", "script", "scripts",
-    "search", "send", "server", "service", "session", "sessions", "set", "setting", "settings", "setup",
-    "show", "simple", "start", "startup", "state", "status", "step", "steps", "stop", "stuff", "summary",
-    "switch", "sync", "system", "task", "tasks", "test", "tests", "text", "time", "today", "tool", "tools",
-    "trim", "turn", "update", "updated", "upgrade", "useful", "user", "verify", "version", "view", "watch",
-    "workflow", "workspace", "write",
+    "actually", "add", "agent", "anything", "app", "around", "audit", "auto", "basically", "better",
+    "bit", "bug", "build", "call", "change", "changes", "check", "clean", "cleanup", "code", "command",
+    "commands", "comprehensive", "config", "configure", "context", "council", "create", "current", "data",
+    "debug", "default", "delete", "deploy", "design", "detail", "detailed", "diff", "dir", "doc", "docs",
+    "document", "documents", "edit", "enable", "disable", "error", "errors", "everything", "execute",
+    "file", "files", "find", "fits", "fix", "folder", "full", "general", "goal", "goals", "grill",
+    "help", "hook", "hooks", "improve", "info", "inspect", "install", "issue", "issues", "item", "items",
+    "job", "jobs", "keep", "latest", "line", "lines", "list", "little", "load", "local", "log", "logs",
+    "looking", "manage", "maybe", "mode", "modify", "mostly", "move", "new", "note", "notes", "old",
+    "open", "optimize", "optimizing", "option", "options", "output", "overall", "page", "path", "plan",
+    "post", "pre", "pre-hooks", "pre-session", "pretty", "print", "problem", "project", "projects",
+    "prompt", "prompts", "pull", "push", "query", "quick", "quite", "read", "really", "recent",
+    "refactor", "refresh", "remove", "rename", "replace", "repo", "repos", "report", "reports", "reset",
+    "restart", "review", "rule", "rules", "run", "running", "save", "scan", "script", "scripts", "search",
+    "send", "server", "service", "session", "sessions", "set", "setting", "settings", "setup", "show",
+    "simple", "sole", "something", "sparse", "specific", "start", "startup", "state", "status", "step",
+    "steps", "stop", "stuff", "summary", "switch", "sync", "system", "take", "task", "tasks", "test",
+    "tests", "text", "time", "today", "tool", "tools", "trim", "turn", "update", "updated", "upgrade",
+    "useful", "user", "verify", "version", "view", "watch", "wondering", "workflow", "workspace", "write",
+}
+
+# Explicit technical short acronyms allowed to pass the <=3-char noise floor
+_ALLOWED_SHORT_TERMS: Set[str] = {
+    "mcp", "adb", "ble", "gpu", "cpu", "dns", "vpn", "pra", "kvm", "ssh", "api", "rpc", "sql",
+    "fts", "ppr", "stt", "tts", "ram", "ssd", "usb", "lan", "wan", "acl", "jit", "cli", "gui",
+    "tui", "ue5", "pve", "ios", "mac", "win", "git", "r2", "d1", "kv", "s3", "k2", "op", "pt",
+    "os", "3d", "4d", "soc", "gis", "sdm", "hdr", "edid", "i2c", "spi", "pwm", "n150", "rtx",
 }
 
 
@@ -102,9 +113,24 @@ def _count_term_hits(terms: List[str], haystack: str) -> int:
     low = haystack.lower()
     hits = 0
     for t in terms:
-        if re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", low):
+        # Hyphen-safe word boundary: stops e.g. "bit" from matching "24-bit" or "pre" matching "pre-hooks"
+        if re.search(rf"(?<![a-z0-9-]){re.escape(t)}(?![a-z0-9-])", low):
             hits += 1
     return hits
+
+
+def _infer_prompt_workspace(clean_prompt: str, settings: Dict[str, Any]) -> str:
+    """When opened in parent Projects/ (ws_name == ''), infer workspace_hint if prompt names a known repo slug/alias."""
+    low = clean_prompt.lower()
+    aliases = settings.get("workspace_aliases") or {}
+    hints = settings.get("workspace_entity_hints") or {}
+    candidates = sorted(set(list(hints.keys()) + list(aliases.keys())), key=len, reverse=True)
+    for slug in candidates:
+        if len(slug) < 4:
+            continue
+        if re.search(rf"(?<![a-z0-9-]){re.escape(slug)}(?![a-z0-9-])", low):
+            return cortex_runtime.normalize_workspace_name(slug, aliases)
+    return ""
 
 
 def main() -> int:
@@ -134,7 +160,8 @@ def main() -> int:
             cortex_runtime.write_hook_json({})
             return 0
 
-        ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
+        raw_ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
+        ws_name = cortex_runtime.normalize_workspace_name(raw_ws_name, settings.get("workspace_aliases"))
         conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
 
         raw_input = str(payload.get("lastUserInput") or payload.get("last_user_input") or "")
@@ -147,12 +174,18 @@ def main() -> int:
             cortex_runtime.write_hook_json({})
             return 0
 
+        if not ws_name:
+            ws_name = _infer_prompt_workspace(clean, settings)
+
         terms = cortex_engine.extract_terms(clean)
         if not terms:
             cortex_runtime.write_hook_json({})
             return 0
 
-        spec_terms = [t for t in terms if len(t) >= 3 and t.lower() not in _GENERIC_PROMPT_WORDS]
+        spec_terms = [
+            t for t in terms
+            if t.lower() not in _GENERIC_PROMPT_WORDS and (len(t) >= 4 or t.lower() in _ALLOWED_SHORT_TERMS)
+        ]
         if not spec_terms:
             cortex_runtime.write_hook_json({})
             return 0
@@ -255,10 +288,15 @@ def main() -> int:
                     continue
                 if len(picked_edges) >= edge_cap:
                     break
-                if float(e.get("ppr_score") or 0.0) >= 0.30:
-                    ehay = f"{e.get('subject', '')} {e.get('object', '')} {e.get('notes', '')}"
-                    if _count_term_hits(spec_terms, ehay) >= 1:
-                        picked_edges.append(e)
+                ppr = float(e.get("ppr_score") or 0.0)
+                if ppr < 0.45:
+                    continue
+                ehay = f"{e.get('subject', '')} {e.get('object', '')} {e.get('notes', '')}"
+                ent_hay = f"{e.get('subject', '')} {e.get('object', '')}"
+                edge_hits = _count_term_hits(spec_terms, ehay)
+                ent_hits = _count_term_hits(spec_terms, ent_hay)
+                if (edge_hits >= 2) or (ppr >= 0.65 and ent_hits >= 1):
+                    picked_edges.append(e)
         finally:
             conn.close()
 

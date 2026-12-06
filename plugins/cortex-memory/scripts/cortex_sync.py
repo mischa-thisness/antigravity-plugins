@@ -36,10 +36,36 @@ if str(SCRIPT_DIR) not in sys.path:
 import cortex_engine
 
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
-MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
+MESH_DIR = Path(os.environ.get("ANTIGRAVITY_MESH_DIR", str(Path.home() / ".config" / "antigravity-mesh")))
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
 PROFILE_DOCS = ("SOUL.md", "USER.md")
+SYNCED_CONFIG_DOCS = ("settings.json",)
+MIN_PROFILE_DOC_CHARS: Dict[str, int] = {"SOUL.md": 400, "USER.md": 400}
+MAX_PROFILE_SHRINK_RATIO = 0.50
+TINY_PEER_LOCAL_THRESHOLD = 50
+TINY_PEER_INCOMING_THRESHOLD = 10
+
+
+def _mesh_paths() -> Tuple[Path, Path]:
+    env_dir = os.environ.get("ANTIGRAVITY_MESH_DIR", "").strip()
+    if env_dir:
+        mdir = Path(os.path.expanduser(env_dir))
+        return mdir / "peers.json", mdir / "token"
+    return PEERS_FILE, TOKEN_FILE
+
+
+def _write_rotating_bak(cortex_dir: Path, doc_name: str, content: str, keep_history: int = 3) -> None:
+    """Write .bak plus a timestamped rotating backup so a second bad sync can never wipe recovery."""
+    (cortex_dir / f"{doc_name}.bak").write_text(content, encoding="utf-8", newline="\n")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    (cortex_dir / f"{doc_name}.bak.{ts}").write_text(content, encoding="utf-8", newline="\n")
+    hist = sorted(cortex_dir.glob(f"{doc_name}.bak.20*"), key=lambda p: p.name, reverse=True)
+    for old in hist[keep_history:]:
+        try:
+            old.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 ROUTINES_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS routines (
@@ -248,6 +274,22 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
                 "sha256": hashlib.sha256(txt.encode("utf-8")).hexdigest(),
             }
 
+    config_docs: Dict[str, Any] = {}
+    for cfg_name in SYNCED_CONFIG_DOCS:
+        fp = cortex_dir / cfg_name
+        if fp.exists():
+            txt = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
+            try:
+                parsed = json.loads(txt)
+                if isinstance(parsed, dict):
+                    config_docs[cfg_name] = {
+                        "content": txt,
+                        "mtime": fp.stat().st_mtime,
+                        "sha256": hashlib.sha256(txt.encode("utf-8")).hexdigest(),
+                    }
+            except Exception:
+                pass
+
     return {
         "schema_version": 4,
         "exported_utc": datetime.now(timezone.utc).isoformat(),
@@ -261,12 +303,19 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
         "intent_events": intent_events,
         "routines": routines,
         "docs": docs,
+        "config_docs": config_docs,
     }
 
 
-def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
+def merge_snapshot(
+    incoming: Dict[str, Any],
+    cortex_dir: Path = CORTEX_DIR,
+    *,
+    allow_doc_shrink: bool = False,
+    allow_tiny_peer: bool = False,
+) -> Dict[str, Any]:
     conn = ensure_db(cortex_dir)
-    stats = {
+    stats: Dict[str, Any] = {
         "memories_added": 0,
         "memories_updated": 0,
         "memories_superseded": 0,
@@ -279,8 +328,28 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
         "routines_added": 0,
         "routines_updated": 0,
         "docs_updated": [],
+        "docs_rejected": [],
+        "config_docs_updated": [],
     }
     try:
+        # 0. Anti-test-poisoning circuit breaker: reject tiny incoming DBs (<10 memories) into established prod vaults (>=50)
+        local_active_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE superseded_by IS NULL").fetchone()[0]
+        inc_active_cnt = sum(
+            1
+            for m in (incoming.get("memories") or [])
+            if isinstance(m, dict) and m.get("superseded_by") is None and (m.get("title") or "").strip()
+        )
+        if (
+            not allow_tiny_peer
+            and local_active_cnt >= TINY_PEER_LOCAL_THRESHOLD
+            and inc_active_cnt < TINY_PEER_INCOMING_THRESHOLD
+        ):
+            stats["rejected"] = "tiny_peer_guard"
+            stats["reason"] = (
+                f"Refused merging tiny incoming snapshot ({inc_active_cnt} memories) into established vault "
+                f"({local_active_cnt} memories); pass --allow-tiny-peer to override."
+            )
+            return stats
         # 1. Merge active memories + superseded tombstones so supersessions propagate and never resurrect
         existing_mems: Dict[str, sqlite3.Row] = {}
         local_tombstones_by_key: Dict[str, str] = {}
@@ -914,7 +983,7 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
     finally:
         conn.close()
 
-    # 7. Merge constitutional markdown docs (newest mtime wins; keep .bak before replacing; LF-normalized)
+    # 7. Merge constitutional markdown docs (newest mtime wins; shrink-guard + rotating .bak; LF-normalized)
     for doc_name, meta in (incoming.get("docs") or {}).items():
         if doc_name not in PROFILE_DOCS or not isinstance(meta, dict):
             continue
@@ -923,6 +992,8 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
         if not isinstance(inc_txt, str) or not inc_txt.strip():
             continue
         inc_norm = _canonical_lf(inc_txt)
+        inc_len = len(inc_norm.strip())
+        min_floor = MIN_PROFILE_DOC_CHARS.get(doc_name, 400)
         fp = cortex_dir / doc_name
         if not fp.exists():
             fp.write_text(inc_norm, encoding="utf-8", newline="\n")
@@ -930,22 +1001,66 @@ def merge_snapshot(incoming: Dict[str, Any], cortex_dir: Path = CORTEX_DIR) -> D
             stats["docs_updated"].append(doc_name)
         else:
             cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
+            cur_len = len(cur_norm.strip())
             cur_mtime = fp.stat().st_mtime
             if cur_norm != inc_norm and inc_mtime > cur_mtime + 1.0:
-                (cortex_dir / f"{doc_name}.bak").write_text(cur_norm, encoding="utf-8", newline="\n")
+                if not allow_doc_shrink and cur_len >= min_floor and (
+                    inc_len < min_floor or inc_len < int(cur_len * MAX_PROFILE_SHRINK_RATIO)
+                ):
+                    stats["docs_rejected"].append(
+                        {
+                            "doc": doc_name,
+                            "reason": "shrink_guard",
+                            "current_chars": cur_len,
+                            "incoming_chars": inc_len,
+                            "min_floor": min_floor,
+                        }
+                    )
+                    continue
+                _write_rotating_bak(cortex_dir, doc_name, cur_norm)
                 fp.write_text(inc_norm, encoding="utf-8", newline="\n")
                 os.utime(fp, (inc_mtime, inc_mtime))
                 stats["docs_updated"].append(doc_name)
+
+    # 8. Merge synced JSON config docs (e.g. settings.json; strictly validated JSON dict; newest mtime wins)
+    for cfg_name, meta in (incoming.get("config_docs") or {}).items():
+        if cfg_name not in SYNCED_CONFIG_DOCS or not isinstance(meta, dict):
+            continue
+        inc_txt = meta.get("content")
+        inc_mtime = float(meta.get("mtime") or 0)
+        if not isinstance(inc_txt, str) or not inc_txt.strip():
+            continue
+        try:
+            parsed = json.loads(inc_txt)
+            if not isinstance(parsed, dict):
+                continue
+        except Exception:
+            continue
+        inc_norm = _canonical_lf(inc_txt)
+        fp = cortex_dir / cfg_name
+        if not fp.exists():
+            fp.write_text(inc_norm, encoding="utf-8", newline="\n")
+            os.utime(fp, (inc_mtime or time.time(), inc_mtime or time.time()))
+            stats["config_docs_updated"].append(cfg_name)
+        else:
+            cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
+            cur_mtime = fp.stat().st_mtime
+            if cur_norm != inc_norm and inc_mtime > cur_mtime + 1.0:
+                _write_rotating_bak(cortex_dir, cfg_name, cur_norm)
+                fp.write_text(inc_norm, encoding="utf-8", newline="\n")
+                os.utime(fp, (inc_mtime, inc_mtime))
+                stats["config_docs_updated"].append(cfg_name)
 
     stats["totals"] = totals
     return stats
 
 
 def _load_mesh() -> Tuple[Dict[str, Any], str]:
-    cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
+    peers_file, token_file = _mesh_paths()
+    cfg = json.loads(peers_file.read_text(encoding="utf-8"))
     token = os.environ.get("PEER_MESH_TOKEN", "").strip()
     if not token:
-        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        token = token_file.read_text(encoding="utf-8").strip()
     return cfg, token
 
 
@@ -954,7 +1069,8 @@ def _http_call(peer_meta: Dict[str, Any], token: str, method: str, path: str, pa
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     self_peer = ""
     try:
-        self_peer = (json.loads(PEERS_FILE.read_text(encoding="utf-8")).get("self") or "").strip()
+        peers_file, _ = _mesh_paths()
+        self_peer = (json.loads(peers_file.read_text(encoding="utf-8")).get("self") or "").strip()
     except Exception:
         pass
     headers = {
@@ -1101,8 +1217,11 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
 
 
 def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX_DIR, timeout: float = 12.0) -> Dict[str, Any]:
+    if os.environ.get("CORTEX_NO_SYNC", "").strip().lower() in ("1", "true", "yes", "on"):
+        return {"ok": True, "skipped": "CORTEX_NO_SYNC", "results": []}
+    peers_file, token_file = _mesh_paths()
     env_token = os.environ.get("PEER_MESH_TOKEN", "").strip()
-    if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
+    if not peers_file.exists() or (not env_token and not token_file.exists()):
         return {"ok": False, "error": "Antigravity peer mesh config not found"}
     cfg, token = _load_mesh()
     self_name = (cfg.get("self") or "").strip()
@@ -1138,6 +1257,8 @@ def main() -> int:
     parser.add_argument("--sync", action="store_true", help="Bidirectionally sync with configured Cortex peer(s)")
     parser.add_argument("--peer", help="Optional specific peer name (e.g. mac-host or win-host)")
     parser.add_argument("--timeout", type=float, default=12.0)
+    parser.add_argument("--allow-doc-shrink", action="store_true", help="Allow >50% or <400-char SOUL.md/USER.md replacement")
+    parser.add_argument("--allow-tiny-peer", action="store_true", help="Allow merging a <10-memory snapshot into a >=50-memory vault")
     parser.add_argument("--status", action="store_true", help="Print local Cortex counts and last sync timestamp")
     args = parser.parse_args()
 
@@ -1155,7 +1276,12 @@ def main() -> int:
     if args.merge_file:
         in_p = Path(args.merge_file)
         incoming = json.loads(in_p.read_text(encoding="utf-8"))
-        stats = merge_snapshot(incoming, cdir)
+        stats = merge_snapshot(
+            incoming,
+            cdir,
+            allow_doc_shrink=args.allow_doc_shrink,
+            allow_tiny_peer=args.allow_tiny_peer,
+        )
         try:
             in_p.unlink(missing_ok=True)
         except Exception:

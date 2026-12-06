@@ -9,8 +9,7 @@ description: >-
 # Proactive Heartbeat Engine (`/heartbeat`)
 
 1. **On-Demand Heartbeat Run**:
-   - Read `~/.gemini/cortex/HEARTBEAT.md` via `profile_doc(action="read", doc_name="HEARTBEAT.md")`.
-   - Check active Standing Intents via `intent_manage(action="list")`.
+   - Check active Standing Intents via `intent_manage(action="list")` and overdue/P0 Life OS items via `life_briefing`.
    - Check host health via `macos_system_status`.
    - Deliver a concise executive delta summary (and trigger `macos_notify` if running unattended and actionable items exist).
 2. **Recurring Background Schedule**:

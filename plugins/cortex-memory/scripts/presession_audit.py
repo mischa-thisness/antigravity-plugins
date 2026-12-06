@@ -103,27 +103,49 @@ def _audit_plugin_rules(cfg: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _audit_profile_docs() -> Dict[str, Any]:
+def _load_cortex_settings() -> Dict[str, Any]:
+    sp = CORTEX_DIR / "settings.json"
+    if not sp.is_file():
+        return {}
+    try:
+        data = json.loads(sp.read_text(encoding="utf-8", errors="replace"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _audit_profile_docs(settings: Dict[str, Any]) -> Dict[str, Any]:
     docs: Dict[str, Any] = {}
     flags: List[str] = []
-    caps = {"SOUL.md": 1800, "USER.md": 2500}
+    caps = {
+        "SOUL.md": int(settings.get("inject_soul_chars", 1800)),
+        "USER.md": int(settings.get("inject_user_chars", 2500)),
+    }
+    floors = {
+        "SOUL.md": int(settings.get("min_soul_chars", 600)),
+        "USER.md": int(settings.get("min_user_chars", 800)),
+    }
     for name, cap in caps.items():
         p = CORTEX_DIR / name
+        floor = floors[name]
         if not p.is_file():
             docs[name] = {"exists": False}
             flags.append(f"Missing constitutional doc: {name}")
             continue
         txt = p.read_text(encoding="utf-8", errors="replace")
-        chars = len(txt)
+        chars = len(txt.strip())
         stale_hits = [tok for tok in RETIRED_TOKENS if tok.lower() in txt.lower()]
         docs[name] = {
             "exists": True,
             "chars": chars,
             "est_tokens": chars // 4,
+            "min_floor": floor,
             "cap": cap,
             "sha256": _sha256(txt.replace("\r\n", "\n")),
             "stale_refs": stale_hits,
         }
+        if chars < floor:
+            flags.append(f"{name} below min floor ({chars}/{floor} chars) — possible test wipe or truncation!")
         if chars > cap:
             flags.append(f"{name} exceeds cap ({chars}/{cap} chars)")
         if stale_hits:
@@ -133,7 +155,7 @@ def _audit_profile_docs() -> Dict[str, Any]:
     return {"docs": docs, "flags": flags}
 
 
-def _audit_cortex_db(prune_safe: bool) -> Dict[str, Any]:
+def _audit_cortex_db(prune_safe: bool, tier0_cap: int = 5) -> Dict[str, Any]:
     db_path = CORTEX_DIR / "cortex.db"
     flags: List[str] = []
     if not db_path.is_file():
@@ -162,8 +184,8 @@ def _audit_cortex_db(prune_safe: bool) -> Dict[str, Any]:
     finally:
         conn.close()
 
-    if len(tier0) > 8:
-        flags.append(f"Tier-0 core guardrails exceeded cap of 8 ({len(tier0)} rows)")
+    if len(tier0) > tier0_cap:
+        flags.append(f"Tier-0 core guardrails exceeded cap of {tier0_cap} ({len(tier0)} rows)")
 
     today = date.today()
     intent_summaries = []
@@ -224,6 +246,8 @@ def _audit_hooks(cfg: Dict[str, Any]) -> Dict[str, Any]:
     results: List[Dict[str, Any]] = []
     flags: List[str] = []
     enabled_ss = 0
+    injecting_ss = 0
+    lifecycle_counts: Dict[str, int] = {"PreToolUse": 0, "Stop": 0}
     if not PLUGINS_DIR.is_dir():
         return {"hooks": [], "flags": ["plugins dir missing"]}
 
@@ -242,6 +266,11 @@ def _audit_hooks(cfg: Dict[str, Any]) -> Dict[str, Any]:
             if not isinstance(gbody, dict):
                 continue
             is_on = gbody.get("enabled", True) is not False
+            if is_on:
+                for lc in ("PreToolUse", "Stop"):
+                    lc_entries = gbody.get(lc) or []
+                    if isinstance(lc_entries, list):
+                        lifecycle_counts[lc] += len(lc_entries)
             for ev in ("SessionStart", "PreInvocation"):
                 entries = gbody.get(ev) or []
                 if not isinstance(entries, list):
@@ -306,6 +335,8 @@ def _audit_hooks(cfg: Dict[str, Any]) -> Dict[str, Any]:
                                 flags.append(f"Broken {ev} hook {pdir.name}/{gname}: rc={p.returncode}, valid_json={valid_json}")
                             if dt_ms > 350:
                                 flags.append(f"Slow {ev} hook {pdir.name}/{gname}: {dt_ms}ms")
+                            if ev == "SessionStart" and inj_chars > 0:
+                                injecting_ss += 1
                             if ev == "SessionStart" and inj_chars // 4 > 2200:
                                 flags.append(f"Large {ev} injection {pdir.name}/{gname}: ~{inj_chars // 4} tok")
                             if ev == "PreInvocation" and pdir.name == "cortex-memory" and inj_chars > 0:
@@ -319,9 +350,15 @@ def _audit_hooks(cfg: Dict[str, Any]) -> Dict[str, Any]:
     probe_f = CORTEX_DIR / ".recall_state" / (hashlib.sha256(b"presession-audit-probe").hexdigest()[:20] + ".json")
     probe_f.unlink(missing_ok=True)
 
-    if enabled_ss > 1:
-        flags.append(f"Multiple SessionStart hooks enabled ({enabled_ss}) — verify intentional")
-    return {"enabled_session_start_count": enabled_ss, "hooks": results, "flags": flags}
+    if injecting_ss > 1:
+        flags.append(f"Multiple token-injecting SessionStart hooks enabled ({injecting_ss}) — verify intentional")
+    return {
+        "enabled_session_start_count": enabled_ss,
+        "injecting_session_start_count": injecting_ss,
+        "lifecycle_hook_counts": lifecycle_counts,
+        "hooks": results,
+        "flags": flags,
+    }
 
 
 def _audit_sidecars(cfg: Dict[str, Any]) -> Dict[str, Any]:
@@ -366,10 +403,11 @@ def main() -> int:
 
     cfg_path = CONFIG_DIR / "config.json"
     cfg = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace")) if cfg_path.is_file() else {}
+    settings = _load_cortex_settings()
 
     rules = _audit_plugin_rules(cfg)
-    profile = _audit_profile_docs()
-    db = _audit_cortex_db(prune_safe=args.prune_safe)
+    profile = _audit_profile_docs(settings)
+    db = _audit_cortex_db(prune_safe=args.prune_safe, tier0_cap=int(settings.get("tier0_cap", 5)))
     hooks = _audit_hooks(cfg)
     sidecars = _audit_sidecars(cfg)
 

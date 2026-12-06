@@ -126,8 +126,13 @@ FORCE_ASK_PATTERNS = [
         "Modifying Antigravity safety hooks via shell requires explicit approval.",
     ),
     (
-        r"jit_plugins\.py\b[^\n;&|]*\bdisable\b[^\n;&|]*(?:agency-engine|beeper-bridge|macos-control|peer-mesh)",
+        r"jit_plugins\.py\b[^\n;&|]*\bdisable\b[^\n;&|]*(?:cortex-memory|homelab-hub|windows-bridge|macos-bridge|beeper-bridge|op-bot|life-os|agency-engine|macos-control|peer-mesh)",
         "Disabling protected Antigravity security plugins requires explicit approval.",
+    ),
+    # Catastrophic shell overwrite/truncation of constitutional SOUL.md / USER.md
+    (
+        r"(?:>|Set-Content|Out-File|Clear-Content|truncate|rm\b|Remove-Item)[^\n;&|]*\.gemini[\\/]cortex[\\/](?:SOUL|USER)\.md\b",
+        "Overwriting or deleting constitutional SOUL.md / USER.md via shell requires explicit approval.",
     ),
     # Reading or copying raw private keys, cloud credentials, or mesh/bridge/Plaid/1Password tokens
     (
@@ -195,12 +200,29 @@ def evaluate_command(cmd: str) -> dict:
     return {"decision": "allow"}
 
 
-def evaluate_path(path: str) -> dict:
+_CONSTITUTIONAL_DOC_RE = re.compile(r"\.gemini[\\/]cortex[\\/](?:SOUL|USER)\.md$", re.IGNORECASE)
+_MIN_CONSTITUTIONAL_CHARS = 400
+
+
+def evaluate_path(path: str, *, content: str = "", overwrite: bool = False) -> dict:
     if not path:
         return {"decision": "allow"}
     for pat, reason in FORCE_ASK_PATH_PATTERNS:
         if re.search(pat, path, re.IGNORECASE):
             return {"decision": "force_ask", "reason": reason}
+    # Protect constitutional SOUL.md / USER.md against catastrophic shrink/wipe overwrites
+    if overwrite and content is not None and _CONSTITUTIONAL_DOC_RE.search(path):
+        new_len = len(content.strip())
+        try:
+            cur_p = Path(path)
+            cur_len = len(cur_p.read_text(encoding="utf-8", errors="replace").strip()) if cur_p.is_file() else 0
+        except Exception:
+            cur_len = 0
+        if new_len < _MIN_CONSTITUTIONAL_CHARS or (cur_len >= _MIN_CONSTITUTIONAL_CHARS and new_len < int(cur_len * 0.50)):
+            return {
+                "decision": "force_ask",
+                "reason": f"Catastrophic shrink detected on constitutional doc ({cur_len} -> {new_len} chars); requires explicit approval.",
+            }
     return {"decision": "allow"}
 
 
@@ -248,7 +270,9 @@ def evaluate_payload(payload: dict) -> dict:
         targs = tc.get("args") if isinstance(tc.get("args"), dict) else {}
         if name in FILE_EDIT_TOOLS:
             path = str(targs.get("Path") or targs.get("TargetFile") or targs.get("path") or "")
-            return evaluate_path(path)
+            content = str(targs.get("Content") or targs.get("CodeContent") or "")
+            is_full_write = name in ("write_file", "write_to_file") and not bool(targs.get("Append"))
+            return evaluate_path(path, content=content, overwrite=is_full_write)
         if name == "call_mcp_tool":
             tname = str(targs.get("ToolName") or "")
             margs = _parse_mcp_args(targs.get("Arguments"))

@@ -30,8 +30,13 @@ import cortex_dream
 import cortex_engine
 import cortex_mcp
 import cortex_runtime
+import cortex_sync
+import active_recall_hook
 import safety_guard
 import statusline
+
+# Hard-isolate the entire unit-test process from production Peer Mesh sync
+os.environ["CORTEX_NO_SYNC"] = "1"
 
 
 def _isolated_env(home_dir: Path, cortex_dir: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
@@ -39,6 +44,8 @@ def _isolated_env(home_dir: Path, cortex_dir: Path, extra: Optional[Dict[str, st
     env["HOME"] = str(home_dir)
     env["USERPROFILE"] = str(home_dir)
     env["CORTEX_DIR"] = str(cortex_dir)
+    env["CORTEX_NO_SYNC"] = "1"
+    env["ANTIGRAVITY_MESH_DIR"] = str(home_dir / ".config" / "antigravity-mesh-disabled")
     env["PYTHONUTF8"] = "1"
     env.pop("CORTEX_RECALL_MODE", None)
     env.pop("CORTEX_STOP_CAPTURE", None)
@@ -855,6 +862,101 @@ class TestMcpStdioRootsAndAlwaysLoad(unittest.TestCase):
                 if proc.stderr:
                     proc.stderr.close()
                 proc.wait(timeout=5)
+
+
+class TestSyncHardeningAndRecallPrecision(unittest.TestCase):
+    def test_background_sync_blocked_for_tempdir_and_no_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(os.path.realpath(td)) / "cortex"
+            cdir.mkdir(parents=True)
+            old_no_sync = os.environ.pop("CORTEX_NO_SYNC", None)
+            try:
+                # Even without CORTEX_NO_SYNC, a non-canonical tempdir must NEVER trigger background Peer Mesh sync
+                self.assertFalse(cortex_mcp._is_background_sync_allowed(cdir))
+                os.environ["CORTEX_NO_SYNC"] = "1"
+                self.assertFalse(cortex_mcp._is_background_sync_allowed(Path.home() / ".gemini" / "cortex"))
+                res = cortex_sync.sync_with_peers(cortex_dir=cdir)
+                self.assertTrue(res.get("ok"))
+                self.assertEqual(res.get("skipped"), "CORTEX_NO_SYNC")
+            finally:
+                if old_no_sync is not None:
+                    os.environ["CORTEX_NO_SYNC"] = old_no_sync
+
+    def test_sync_shrink_guard_tiny_peer_guard_and_settings_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(os.path.realpath(td)) / "cortex"
+            cdir.mkdir(parents=True)
+            good_soul = "# SOUL.md\n" + ("Verify everything live with rigorous engineering discipline.\n" * 16)
+            (cdir / "SOUL.md").write_text(good_soul, encoding="utf-8", newline="\n")
+            conn = cortex_engine.init_cortex_db(cdir)
+            try:
+                for i in range(55):
+                    conn.execute(
+                        "INSERT INTO memories(uuid, category, memory_tier, title, content, tags, importance) VALUES(?, 'fact', 'project', ?, ?, 'prod', 3)",
+                        (f"u-{i}", f"Prod memory {i}", f"Verified production memory payload number {i}."),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+
+            # 1. Tiny-peer circuit breaker rejects 2-memory mock DB against 55-memory prod DB
+            tiny_snap = {
+                "memories": [
+                    {"title": "Mock E2E 1", "content": "fake", "superseded_by": None},
+                    {"title": "Mock E2E 2", "content": "fake", "superseded_by": None},
+                ],
+                "docs": {"SOUL.md": {"content": "# SOUL\nVerify everything live.\n", "mtime": time.time() + 100}},
+            }
+            st_tiny = cortex_sync.merge_snapshot(tiny_snap, cdir)
+            self.assertEqual(st_tiny.get("rejected"), "tiny_peer_guard")
+            self.assertEqual((cdir / "SOUL.md").read_text(encoding="utf-8"), good_soul)
+
+            # 2. Shrink guard rejects 31-byte SOUL wipe even when allow_tiny_peer=True, while syncing valid settings.json
+            wipe_snap = {
+                "memories": [],
+                "docs": {"SOUL.md": {"content": "# SOUL\nVerify everything live.\n", "mtime": time.time() + 100}},
+                "config_docs": {
+                    "settings.json": {
+                        "content": json.dumps({"tier0_cap": 5, "workspace_aliases": {"phys-proof": "physproof"}}),
+                        "mtime": time.time() + 100,
+                    }
+                },
+            }
+            st_wipe = cortex_sync.merge_snapshot(wipe_snap, cdir, allow_tiny_peer=True)
+            self.assertEqual(len(st_wipe.get("docs_rejected") or []), 1)
+            self.assertEqual((cdir / "SOUL.md").read_text(encoding="utf-8"), good_soul)
+            self.assertIn("settings.json", st_wipe.get("config_docs_updated") or [])
+            self.assertTrue((cdir / "settings.json").is_file())
+
+    def test_recall_hyphen_boundary_and_safety_guard_constitution(self) -> None:
+        # "bit" must NOT match "24-bit" across hyphen boundary
+        self.assertEqual(active_recall_hook._count_term_hits(["bit"], "24-bit Cubic Hermite DSP"), 0)
+        self.assertEqual(active_recall_hook._count_term_hits(["24-bit"], "24-bit Cubic Hermite DSP"), 1)
+        # Prompt workspace inference from settings
+        ws = active_recall_hook._infer_prompt_workspace(
+            "check phys-proof build status",
+            {"workspace_aliases": {"phys-proof": "physproof"}, "workspace_entity_hints": {"physproof": ["Lean"]}},
+        )
+        self.assertEqual(ws, "physproof")
+        # safety_guard blocks disabling active security plugins & catastrophic SOUL shrink
+        self.assertEqual(safety_guard.evaluate_command("python jit_plugins.py disable cortex-memory")["decision"], "force_ask")
+        self.assertEqual(safety_guard.evaluate_command("python jit_plugins.py disable homelab-hub")["decision"], "force_ask")
+        self.assertEqual(
+            safety_guard.evaluate_path(
+                "/tmp/example/.gemini/cortex/SOUL.md",
+                content="# SOUL\nTiny.\n",
+                overwrite=True,
+            )["decision"],
+            "force_ask",
+        )
+        self.assertEqual(
+            safety_guard.evaluate_path(
+                "/tmp/example/.gemini/cortex/SOUL.md",
+                content="# SOUL\n" + ("Rich operating charter rule.\n" * 20),
+                overwrite=True,
+            )["decision"],
+            "allow",
+        )
 
 
 if __name__ == "__main__":

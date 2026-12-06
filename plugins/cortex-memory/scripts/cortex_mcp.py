@@ -37,8 +37,23 @@ _SYNC_PENDING = False
 _SYNC_DEBOUNCE_SEC = 1.5
 
 
+def _is_background_sync_allowed(cortex_dir: Path) -> bool:
+    """Prevent isolated/tempdir tests or CORTEX_NO_SYNC environments from ever pushing to production Peer Mesh."""
+    if os.environ.get("CORTEX_NO_SYNC", "").strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    if os.environ.get("CORTEX_ALLOW_CUSTOM_DIR_SYNC", "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    try:
+        canonical = (Path.home() / ".gemini" / "cortex").resolve()
+        return cortex_dir.resolve() == canonical
+    except Exception:
+        return False
+
+
 def trigger_background_sync(cortex_dir: Path) -> None:
     """Coalesced, serialized best-effort bidirectional Cortex sync with configured mesh peer(s)."""
+    if not _is_background_sync_allowed(cortex_dir):
+        return
     global _SYNC_RUNNING, _SYNC_PENDING
     with _SYNC_LOCK:
         if _SYNC_RUNNING:

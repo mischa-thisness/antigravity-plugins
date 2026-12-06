@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -68,14 +70,96 @@ def _save_state(state: dict) -> None:
         pass
 
 
+def _read_hook_stdin(timeout_sec: float = 2.0) -> dict:
+    """Windows-safe non-blocking incremental JSON stdin reader (prevents EOF pipe hangs)."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return {}
+    except Exception:
+        pass
+    box = {"parsed": None, "raw": ""}
+    done = threading.Event()
+    dec = json.JSONDecoder()
+
+    def _reader() -> None:
+        buf = bytearray()
+        stream = getattr(sys.stdin, "buffer", None)
+        fd = None
+        try:
+            if stream is not None:
+                fd = stream.fileno()
+        except Exception:
+            fd = None
+        try:
+            while True:
+                if fd is not None:
+                    try:
+                        chunk = os.read(fd, 65536)
+                    except Exception:
+                        chunk = stream.read() if stream is not None else b""
+                elif stream is not None:
+                    chunk = stream.read()
+                else:
+                    txt = sys.stdin.read()
+                    chunk = txt.encode("utf-8", errors="replace") if txt else b""
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                text = buf.decode("utf-8", errors="replace").strip()
+                box["raw"] = text
+                if text:
+                    try:
+                        obj, idx = dec.raw_decode(text)
+                        if not text[idx:].strip():
+                            box["parsed"] = obj
+                            done.set()
+                            return
+                    except json.JSONDecodeError:
+                        pass
+                if fd is None:
+                    break
+        except Exception:
+            pass
+        finally:
+            text = buf.decode("utf-8", errors="replace").strip()
+            if box["parsed"] is None and text:
+                try:
+                    box["parsed"] = json.loads(text)
+                except Exception:
+                    pass
+            done.set()
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    done.wait(timeout=max(0.05, timeout_sec))
+    return box["parsed"] if isinstance(box["parsed"], dict) else {}
+
+
+def _is_subagent(payload: dict) -> bool:
+    parent_id = payload.get("parentConversationId") or payload.get("parent_conversation_id")
+    if isinstance(parent_id, str) and parent_id.strip():
+        return True
+    for key in ("lastUserInput", "last_user_input"):
+        if key in payload and isinstance(payload[key], str) and not payload[key].strip():
+            return True
+    return False
+
+
 def main() -> int:
     try:
-        raw = sys.stdin.read()
-        if not raw.strip():
+        payload = _read_hook_stdin(timeout_sec=2.0)
+        if not payload:
             sys.stdout.write("{}\n")
             return 0
-        payload = json.loads(raw)
-        if not isinstance(payload, dict):
+
+        # Fast-exit (<5ms) on subagents and mid-turn tool loops before touching disk state
+        if _is_subagent(payload):
+            sys.stdout.write("{}\n")
+            return 0
+        inv_num = payload.get("invocationNum")
+        if inv_num is None:
+            inv_num = payload.get("invocation_num")
+        if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 0:
             sys.stdout.write("{}\n")
             return 0
 

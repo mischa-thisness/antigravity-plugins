@@ -226,20 +226,40 @@ CORE_DIRECTIVE_RE = re.compile(
     re.IGNORECASE,
 )
 
-WORKSPACE_ENTITY_HINTS: Dict[str, List[str]] = {
-    "antigravity-sovereign-plugins": ["cortex-memory", "life-os", "command-deck", "antigravity"],
-    "phys-proof": ["PhysProof", "physproof-site", "Lean", "Mathlib"],
-    "physproof": ["PhysProof", "physproof-site", "Lean", "Mathlib"],
-    "everything-port-townsend": ["Everything Port Townsend", "port-townsend", "TrailScan", "UE5"],
-    "homelab": ["zima", "Proxmox", "NanoKVM", "Slate 7", "Roomlab"],
-    "media-hub": ["MediaHub", "Transmission", "Prowlarr", "Mullvad"],
-    "sonos-beam": ["sonos-beam-suite", "Sonos Beam", "BeamWin", "Beam.app"],
-    "warpkm": ["WarpKM", "android-phone", "Pixel 10 Pro XL"],
-    "desk-presence": ["DeskPresence"],
-    "deskpresence": ["DeskPresence"],
-    "pixel": ["SovereignDeck", "android-phone", "PixelWin", "Pixel.app"],
-    "sovereigndeck": ["SovereignDeck", "android-phone"],
-}
+# Personal repo hints live in private ~/.gemini/cortex/settings.json (`workspace_entity_hints`)
+# and per-repo `<repo>/.agents/cortex.json` — kept empty here so public exports contain zero personal repos.
+WORKSPACE_ENTITY_HINTS: Dict[str, List[str]] = {}
+_HINTS_CACHE: Dict[str, Any] = {"mtime": -1.0, "hints": {}, "aliases": {}}
+
+
+def _load_runtime_workspace_maps() -> Tuple[Dict[str, List[str]], Dict[str, str]]:
+    merged_hints: Dict[str, List[str]] = {k.lower(): list(v) for k, v in WORKSPACE_ENTITY_HINTS.items()}
+    aliases: Dict[str, str] = {}
+    sp = Path(os.environ.get("CORTEX_DIR", str(CORTEX_DIR))) / "settings.json"
+    try:
+        if sp.is_file():
+            mt = sp.stat().st_mtime
+            if _HINTS_CACHE["mtime"] != mt:
+                data = json.loads(sp.read_text(encoding="utf-8", errors="replace"))
+                if isinstance(data, dict):
+                    raw_h = data.get("workspace_entity_hints") or {}
+                    raw_a = data.get("workspace_aliases") or {}
+                    _HINTS_CACHE["hints"] = {
+                        str(k).lower(): [str(x) for x in v if str(x).strip()]
+                        for k, v in raw_h.items()
+                        if isinstance(v, list)
+                    } if isinstance(raw_h, dict) else {}
+                    _HINTS_CACHE["aliases"] = {
+                        str(k).strip().lower(): str(v).strip().lower()
+                        for k, v in raw_a.items()
+                        if str(k).strip() and str(v).strip()
+                    } if isinstance(raw_a, dict) else {}
+                _HINTS_CACHE["mtime"] = mt
+            merged_hints.update(_HINTS_CACHE["hints"])
+            aliases.update(_HINTS_CACHE["aliases"])
+    except Exception:
+        pass
+    return merged_hints, aliases
 
 
 def utc_now_str() -> str:
@@ -319,9 +339,10 @@ def infer_memory_tier(category: str, title: str, content: str, pinned: int, impo
 
 def infer_workspace_hint(title: str, content: str, tags: str) -> str:
     blob = f"{title} {tags} {content[:300]}".lower()
-    for ws, hints in WORKSPACE_ENTITY_HINTS.items():
-        if ws in blob or any(h.lower() in blob for h in hints[:2]):
-            return ws
+    hints_map, aliases = _load_runtime_workspace_maps()
+    for ws, hints in hints_map.items():
+        if ws in blob or any(h.lower() in blob for h in hints[:3]):
+            return aliases.get(ws, ws)
     return ""
 
 

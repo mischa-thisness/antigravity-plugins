@@ -178,6 +178,9 @@ def run_e2e() -> int:
         home.mkdir(parents=True)
         cdir.mkdir(parents=True)
         workspace.mkdir(parents=True)
+        # Hard-isolate test process & child processes from live Peer Mesh sync
+        os.environ["CORTEX_NO_SYNC"] = "1"
+        os.environ["ANTIGRAVITY_MESH_DIR"] = str(root / "mesh-disabled")
 
         _prepare_portable_plugin_copy(plugin_copy)
 
@@ -246,6 +249,8 @@ def run_e2e() -> int:
                 "HOME": str(home),
                 "USERPROFILE": str(home),
                 "CORTEX_DIR": str(cdir),
+                "CORTEX_NO_SYNC": "1",
+                "ANTIGRAVITY_MESH_DIR": str(root / "mesh-disabled"),
                 "PYTHONUTF8": "1",
                 "GEMINI_API_KEY": "mock-gemini-key",
                 "GOOGLE_GEMINI_BASE_URL": base_url,

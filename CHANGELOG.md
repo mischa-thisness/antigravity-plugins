@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- **Cortex Sync Isolation, Shrink-Guard, `settings.json` Sync & Recall Hardening (`plugins/cortex-memory/`, `plugins/command-deck/`):**
+  - Added multi-layer test-to-production sync isolation (`CORTEX_NO_SYNC=1`, canonical `cortex_dir` check in `cortex_mcp.py`, `ANTIGRAVITY_MESH_DIR` override), tiny-peer anti-poisoning circuit breaker, `SOUL.md`/`USER.md` shrink-guard with rotating timestamped `.bak.*` backups, and validated `settings.json` JSON sync in `cortex_sync.py`.
+  - Added `workspace_aliases`, `min_soul_chars`/`min_user_chars`, and `show_recent_repos` (`Recently Active Repos` strip in `session_boot.py` when opened at a generic workspace root), removed hardcoded personal workspace hints from `cortex_engine.py`, and expanded `test_cortex_memory.py` to 18 tests.
+
+### Changed
+- **Hook Precision, Non-Blocking Stdin & Audit Floors (`plugins/cortex-memory/`, `plugins/command-deck/`):**
+  - Hardened `active_recall_hook.py` with hyphen-safe word boundaries (`(?<![a-z0-9-])`), expanded conversational stopwords + technical short-acronym allowlist, tighter KG edge gating (`ppr >= 0.45` + `>=2` hits or `ppr >= 0.65` + exact entity hit), and prompt-based workspace inference.
+  - Added Windows-safe non-blocking incremental JSON stdin parsing, `<5 ms` `is_subagent()` fast-exit, and pre-I/O `invocationNum > 0` skip to `command-deck/scripts/auto_route_hook.py`.
+  - Updated `safety_guard.py` (`PreToolUse`) to protect active security plugins and guard `SOUL.md`/`USER.md` against catastrophic truncation/overwrite; upgraded `presession_audit.py` with constitutional min-length floors, `settings.json`-driven `tier0_cap`, zero-token `SessionStart` exemption, and `PreToolUse`/`Stop` counts.
+
 - **Cortex 2.0 `v2.2.0` Antigravity Platform Hardening, Non-Blocking `Stop` Indexer, MCP `roots/list`, Flash Gatherer & Real-`agy` E2E CI (`plugins/cortex-memory/`, `.github/workflows/ci.yml`):**
   - Added shared pure-stdlib `scripts/cortex_runtime.py` (Windows-safe non-blocking JSON stdin parsing, atomic writes with Windows `PermissionError` retry, cross-process `O_EXCL` file lock with dead-PID + stale recovery, pure-Python `.git` root/worktree/origin-remote scoping, `file://` URI decoding, subagent detection, and 3-tier layered settings `defaults < ~/.gemini/cortex/settings.json < <repo>/.agents/cortex.json < env`).
   - Added non-blocking `Stop` hook (`scripts/capture_hook.py`) → detached local `scripts/capture_worker.py` (`step_index` cursor, `created_at` compaction fallback, `USER_EXPLICIT` filter, trailing user-turn holdback, signal-keyword tagging, and per-workspace Last-Session Continuity).

@@ -9,8 +9,7 @@ description: >-
 # Proactive Heartbeat Engine (`/heartbeat`)
 
 1. **On-Demand Heartbeat Run**:
-   - Read `~/.gemini/cortex/HEARTBEAT.md` via `profile_doc(action="read", doc_name="HEARTBEAT.md")`.
-   - Check active Standing Intents via `intent_manage(action="list")`.
+   - Check active Standing Intents via `intent_manage(action="list")` and overdue/P0 Life OS items via `life_briefing`.
    - Check Windows host health (battery, RAM, disks, displays, AudioGuard) via `win_desktop_state`.
    - Deliver a concise executive delta summary (and trigger `win_notify(mode="hud")` or `mode="toast"` if running unattended and actionable items exist).
 2. **Recurring Background Schedule**:
