@@ -1,20 +1,26 @@
 ---
 name: wrap
-description: End-of-session closeout trigger (/wrap). Evaluates touched Git repos and commits/pushes session work when needed, distills durable facts, architectural decisions, preferences, file paths, and lessons learned into Cortex 2.0 Memory and Knowledge Graph, indexes reports & transcripts, updates the Git-tracked Obsidian Markdown Vault, bidirectionally syncs win-host <-> mac-host, and archives the conversation out of the Antigravity sidebar.
+description: End-of-session closeout trigger (/wrap). Evaluates touched Git repos, updates any applicable changelogs (CHANGELOG.md), and commits/pushes session work when needed, distills durable facts, architectural decisions, preferences, file paths, and lessons learned into Cortex 2.0 Memory and Knowledge Graph, indexes reports & transcripts, updates the Git-tracked Obsidian Markdown Vault, bidirectionally syncs win-host <-> mac-host, and archives the conversation out of the Antigravity sidebar.
 ---
 
 # Session Closeout, Git Sync, Shared Cortex Sync & Archive (`/wrap`)
 
 Run this 5-step closeout procedure whenever the user invokes `/wrap` or asks to wrap up / archive a session:
 
-1. **Audit Touched Git Repositories — Commit & Push Accordingly**:
-   - Inspect the active workspace repo and any other Git repositories modified during the session (`git status -sb`, `git diff --stat`, ahead/behind tracking status). If installed Antigravity plugins under `~/.gemini/config/plugins/` were edited in this session, also check the plugins repo (e.g., `sync.py status` / `sync.py export --plugins <changed>`).
+1. **Audit Touched Git Repositories — Update Changelogs, Commit & Push Accordingly**:
+   - Inspect the active workspace repo and any other Git repositories modified or committed to during the session (`git status -sb`, `git diff --stat`, recent session commits via `git log -n 5 --stat`, and ahead/behind tracking status). If installed Antigravity plugins under `~/.gemini/config/plugins/` were edited in this session, also check the plugins repo (e.g., `sync.py status` / `sync.py export --plugins <changed>`).
+   - **Update applicable changelogs** *(before committing/pushing — including when session work was already committed earlier without a changelog entry)*:
+     - Check every touched repo for a root `CHANGELOG.md` as well as any relevant nested/component changelogs for modified subpackages or plugins (e.g., `plugins/<name>/CHANGELOG.md`, `docs/CHANGELOG.md`).
+     - Whenever notable changes were made during the session (features, fixes, behavioral/architecture/security/breaking changes, or release milestones) and are not yet recorded:
+       - Update each applicable changelog in its existing style (Keep a Changelog 1.1.0 + SemVer: concise bullets under `## [Unreleased]` — or the stamped release heading if cutting a release — grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`, with zero surname, personal emails, secrets, or PII).
+       - If an owned repository has notable changes and is missing a root `CHANGELOG.md`, scaffold a Keep a Changelog 1.1.0 `CHANGELOG.md` and link `[CHANGELOG.md](CHANGELOG.md)` from `README.md`.
+       - Skip changelog edits for read-only/no-op sessions, trivial scratch edits, third-party repos without a changelog, or changes already accurately documented.
    - **Decide whether a commit and/or push is needed**:
-     - **Clean / untouched**: If no repo was modified and no session commits are unpushed, note "no repo commit/push needed" and proceed immediately to Step 2.
-     - **Ready to commit & push**: If completed, verified session work has uncommitted changes or unpushed local commits:
+     - **Clean / untouched**: If no repo was modified (and no missed changelog entries remain) and no session commits are unpushed, note "no repo commit/push needed" and proceed immediately to Step 2.
+     - **Ready to commit & push**: If completed, verified session work (including any changelog updates) has uncommitted changes or unpushed local commits:
        - Verify hygiene first: no secrets, tokens, `.env` files, private keys, runtime SQLite DBs (`.db`/`-wal`/`-shm`), or scratch/build artifacts; honor configured Git identity, signing, and `USER.md` privacy/attribution directives (zero surname / private email leaks).
-       - Stage **only** files belonging to this session's work (leave unrelated WIP untouched and report it), create a concise conventional commit, and push to the repo's tracking remote (`origin/<branch>`).
-       - If the repo is also checked out cleanly on a reachable peer host (`win-host` ↔ `mac-host`), fast-forward pull it (and run `sync.py install --plugins <changed>` when plugin code changed).
+       - Stage **only** files belonging to this session's work (leave unrelated WIP untouched and report it), create a concise conventional commit (including changelog updates, or a `docs(changelog): ...` commit if code was already committed), and push to the repo's tracking remote (`origin/<branch>`).
+       - If the repo is also checked out cleanly on a reachable peer host (`win-host` ↔ `mac-host`), fast-forward pull it (and run `sync.py install --no-enable --plugins <changed>` when plugin code changed).
      - **Hold & ask (safety gates)**: Do **not** auto-commit or push if changes are incomplete/failing verification, branches have diverged (never force-push or amend already-pushed commits), the target is a third-party `upstream` remote, or a public/release repo needs explicit user confirmation (e.g., sanitized public export via `export_public.py`). Flag the exact status in Step 5 instead.
 
 2. **Distill Durable Knowledge & Index Reports**:
@@ -33,4 +39,4 @@ Run this 5-step closeout procedure whenever the user invokes `/wrap` or asks to 
    - If `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` / `ANTIGRAVITY_CONVERSATION_ID` are unavailable (e.g., headless CLI / remote run), skip cleanly and note it.
 
 5. **Concise Handoff Confirmation**:
-   - Summarize in 3–6 bullets: Git repository action taken (repo, branch, commit SHA, push & peer sync status — or why no commit/push was needed / what was held back), what was saved to Cortex, the unified counts synced across `win-host` and `mac-host`, the Obsidian Vault Git commit SHA, whether the conversation was archived (or why it was kept open), and any pending user actions.
+   - Summarize in 3–6 bullets: Git repository & changelog actions taken (repo, branch, updated changelogs or why none applied, commit SHA, push & peer sync status — or why no commit/push was needed / what was held back), what was saved to Cortex, the unified counts synced across `win-host` and `mac-host`, the Obsidian Vault Git commit SHA, whether the conversation was archived (or why it was kept open), and any pending user actions.

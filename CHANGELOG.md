@@ -4,6 +4,11 @@ All notable changes to **Antigravity Plugins** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **`/wrap` Automatic Changelog Maintenance (`plugins/cortex-memory/skills/wrap/SKILL.md`, `rules/AGENTS.md`, `plugins/command-deck/`):** Extended Step 1 of `/wrap` to inspect touched repositories (including changes already committed earlier in the session) and update any applicable root or nested/component `CHANGELOG.md` files (Keep a Changelog 1.1.0 + SemVer, zero PII) — scaffolding a root `CHANGELOG.md` linked from `README.md` for owned repos missing one — before staging/committing/pushing, and to report changelog updates in the Step 5 closeout summary. Also updated Step 1 peer plugin sync guidance to pass `--no-enable`.
+
 ## [v2.3.1] — 2026-12-05
 
 ### Added

@@ -95,7 +95,7 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
             r"\bwrap\s+up\s+(?:this|the)\s+(?:session|chat|conversation)\b",
         ],
         "examples": ["wrap this up", "let's wrap up", "close out this session"],
-        "notes": "Runs the 5-step /wrap closeout (Git repo commit/push audit + Cortex memory_store/KG/artifacts + Dream/Obsidian Vault + peer sync + sidebar archive) automatically.",
+        "notes": "Runs the 5-step /wrap closeout (Git repo & changelog audit/commit/push + Cortex memory_store/KG/artifacts + Dream/Obsidian Vault + peer sync + sidebar archive) automatically.",
     },
     {
         "id": "command-deck-atlas",
