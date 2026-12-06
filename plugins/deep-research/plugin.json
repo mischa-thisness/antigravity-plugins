@@ -1,0 +1,17 @@
+{
+  "name": "deep-research",
+  "displayName": "Deep Research & Evidence Ledger",
+  "version": "2.0.0",
+  "description": "Subscription-only multi-agent Deep Research engine with 3 adaptive tiers (Quick, Deep, Swarm Research Room), primary-source tool routing (web, browser, repo, free academic APIs), mandatory counter-evidence & citation-laundering audit, and a live Research Ledger MCP App HUD.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Deep Research Evidence Ledger dashboard",
+    "Run a Deep Research investigation comparing architectures with primary sources and counter-evidence",
+    "Run a Swarm Research Room investigation combining live repo analysis and primary web docs"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

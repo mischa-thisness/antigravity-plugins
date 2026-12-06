@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="drBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1020"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="drRing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="52%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#drBg)" stroke="#1e293b" stroke-width="2"/>
+  <circle cx="58" cy="58" r="36" fill="none" stroke="rgba(34,211,238,0.16)" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <circle cx="58" cy="58" r="24" fill="none" stroke="url(#drRing)" stroke-width="3.2"/>
+  <line x1="76" y1="76" x2="100" y2="100" stroke="url(#drRing)" stroke-width="7" stroke-linecap="round"/>
+  <line x1="58" y1="34" x2="58" y2="42" stroke="#22d3ee" stroke-width="2" stroke-linecap="round"/>
+  <line x1="58" y1="74" x2="58" y2="82" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+  <line x1="34" y1="58" x2="42" y2="58" stroke="#6366f1" stroke-width="2" stroke-linecap="round"/>
+  <line x1="74" y1="58" x2="82" y2="58" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="58" cy="58" r="6" fill="#22d3ee"/>
+  <circle cx="26" cy="30" r="4.5" fill="#10b981"/>
+  <circle cx="94" cy="30" r="4.5" fill="#6366f1"/>
+  <circle cx="28" cy="92" r="4.5" fill="#f59e0b"/>
+  <line x1="29.5" y1="33.5" x2="41" y2="43" stroke="#10b981" stroke-width="1.4" stroke-opacity="0.6"/>
+  <line x1="90.5" y1="33.5" x2="75" y2="43" stroke="#6366f1" stroke-width="1.4" stroke-opacity="0.6"/>
+  <line x1="31.5" y1="88.5" x2="42" y2="75" stroke="#f59e0b" stroke-width="1.4" stroke-opacity="0.6"/>
+</svg>

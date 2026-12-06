@@ -32,6 +32,7 @@ PORTABLE_PLUGINS = [
     "command-deck",
     "cortex-memory",
     "council",
+    "deep-research",
     "fastmail-bridge",
     "grokbot-bridge",
     "homelab-hub",

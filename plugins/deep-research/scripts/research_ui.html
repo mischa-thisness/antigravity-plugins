@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Deep Research // Evidence Ledger</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #070a10);
+    --surface: var(--color-background-secondary, #0d121d);
+    --surface2: var(--color-background-tertiary, #141c2c);
+    --surface3: #1d273b;
+    --fg: var(--color-text-primary, #eef2f8);
+    --muted: var(--color-text-secondary, #93a3b8);
+    --dim: #627289;
+    --border: var(--color-border-primary, rgba(148,163,184,0.17));
+    --border-strong: rgba(148,163,184,0.34);
+    --grid-line: rgba(148,163,184,0.06);
+    --cyan: #22d3ee;
+    --cyan-soft: rgba(34,211,238,0.14);
+    --cyan-fg: #67e8f9;
+    --accent: #6366f1;
+    --accent-soft: rgba(99,102,241,0.17);
+    --accent-fg: #a5b4fc;
+    --ok: #10b981;
+    --ok-soft: rgba(16,185,129,0.15);
+    --ok-fg: #34d399;
+    --warn: #f59e0b;
+    --warn-soft: rgba(245,158,11,0.16);
+    --warn-fg: #fbbf24;
+    --rose: #f43f5e;
+    --rose-soft: rgba(244,63,94,0.16);
+    --rose-fg: #fda4af;
+    --violet: #a855f7;
+    --violet-soft: rgba(168,85,247,0.16);
+    --violet-fg: #d8b4fe;
+    --canvas-bg: #05080e;
+    --shadow: 0 18px 44px rgba(0,0,0,0.52);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  }
+  :root[data-theme="light"] {
+    --bg: var(--color-background-primary, #f4f6fa);
+    --surface: var(--color-background-secondary, #ffffff);
+    --surface2: var(--color-background-tertiary, #edf1f7);
+    --surface3: #dfe6f0;
+    --fg: var(--color-text-primary, #0f172a);
+    --muted: var(--color-text-secondary, #475569);
+    --dim: #64748b;
+    --border: var(--color-border-primary, rgba(15,23,42,0.13));
+    --border-strong: rgba(15,23,42,0.28);
+    --grid-line: rgba(15,23,42,0.05);
+    --cyan: #0891b2;
+    --cyan-soft: rgba(8,145,178,0.12);
+    --cyan-fg: #0e7490;
+    --accent: #4f46e5;
+    --accent-soft: rgba(79,70,229,0.11);
+    --accent-fg: #3730a3;
+    --ok: #059669;
+    --ok-soft: rgba(5,150,105,0.12);
+    --ok-fg: #047857;
+    --warn: #d97706;
+    --warn-soft: rgba(217,119,6,0.14);
+    --warn-fg: #92400e;
+    --rose: #e11d48;
+    --rose-soft: rgba(225,29,72,0.12);
+    --rose-fg: #9f1239;
+    --violet: #7c3aed;
+    --violet-soft: rgba(124,58,237,0.12);
+    --violet-fg: #5b21b6;
+    --canvas-bg: #eef2f8;
+    --shadow: 0 12px 32px rgba(15,23,42,0.12);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font);
+    font-size: 12.5px; line-height: 1.48; display: flex; flex-direction: column;
+    overflow: hidden; font-variant-numeric: tabular-nums;
+  }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 14px; border-bottom: 1px solid var(--border);
+    background: var(--surface); flex-shrink: 0; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .brand-emblem { width: 24px; height: 24px; flex-shrink: 0; display: grid; place-items: center; }
+  .brand-title {
+    font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .brand-sep { color: var(--dim); font-family: var(--mono); font-weight: 400; }
+  .session-select {
+    background: var(--surface2); color: var(--fg); border: 1px solid var(--border-strong);
+    border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 11px;
+    max-width: 285px; outline: none;
+  }
+  .session-select:focus { border-color: var(--cyan); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    text-transform: uppercase; background: var(--surface2); border: 1px solid var(--border); color: var(--muted);
+    white-space: nowrap;
+  }
+  .pill-cyan { background: var(--cyan-soft); color: var(--cyan-fg); border-color: rgba(34,211,238,0.28); }
+  .pill-accent { background: var(--accent-soft); color: var(--accent-fg); border-color: rgba(99,102,241,0.3); }
+  .pill-ok { background: var(--ok-soft); color: var(--ok-fg); border-color: rgba(16,185,129,0.3); }
+  .pill-warn { background: var(--warn-soft); color: var(--warn-fg); border-color: rgba(245,158,11,0.34); }
+  .pill-rose { background: var(--rose-soft); color: var(--rose-fg); border-color: rgba(244,63,94,0.34); }
+  .pill-violet { background: var(--violet-soft); color: var(--violet-fg); border-color: rgba(168,85,247,0.32); }
+
+  .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  button {
+    font-family: inherit; font-size: 11.5px; font-weight: 600; border-radius: 6px; cursor: pointer;
+    padding: 5px 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--fg);
+    display: inline-flex; align-items: center; gap: 5px; transition: border-color 0.12s, background 0.12s, transform 0.08s;
+    white-space: nowrap;
+  }
+  button:hover { border-color: var(--border-strong); background: var(--surface3); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: linear-gradient(135deg, #0891b2, #4f46e5); border-color: rgba(34,211,238,0.45); color: #fff; }
+  .btn-primary:hover { filter: brightness(1.08); background: linear-gradient(135deg, #0891b2, #4f46e5); }
+  .btn-cyan { background: var(--cyan-soft); border-color: rgba(34,211,238,0.4); color: var(--cyan-fg); }
+  .btn-accent { background: var(--accent-soft); border-color: rgba(99,102,241,0.42); color: var(--accent-fg); }
+  .btn-warn { background: var(--warn-soft); border-color: rgba(245,158,11,0.45); color: var(--warn-fg); }
+  .btn-ok { background: var(--ok-soft); border-color: rgba(16,185,129,0.42); color: var(--ok-fg); }
+  .btn-danger { color: var(--rose-fg); border-color: rgba(244,63,94,0.38); }
+  .btn-sm { padding: 3px 8px; font-size: 10.5px; border-radius: 5px; }
+  .kbd {
+    font-family: var(--mono); font-size: 9.5px; padding: 1px 4px; border-radius: 3px;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted);
+  }
+
+  .pipeline-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 14px; border-bottom: 1px solid var(--border);
+    background: var(--bg); flex-shrink: 0; overflow-x: auto;
+  }
+  .stages { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .stage {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    border: 1px solid var(--border); background: var(--surface); color: var(--dim); white-space: nowrap;
+  }
+  .stage .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+  .stage.done { border-color: rgba(16,185,129,0.32); background: var(--ok-soft); color: var(--ok-fg); }
+  .stage.active { border-color: rgba(34,211,238,0.52); background: var(--cyan-soft); color: var(--cyan-fg); }
+  .stage.active .dot { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: pulse 1.5s infinite; }
+  .stage-arrow { color: var(--dim); font-family: var(--mono); font-size: 10px; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  .demo-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 6px 14px; background: var(--warn-soft); border-bottom: 1px solid rgba(245,158,11,0.38);
+    color: var(--warn-fg); font-size: 11.5px; font-weight: 600; flex-shrink: 0;
+  }
+  .demo-banner.show { display: flex; }
+
+  .nav {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 0 14px; border-bottom: 1px solid var(--border);
+    background: var(--surface); flex-shrink: 0; overflow-x: auto;
+  }
+  .tabs { display: flex; gap: 2px; }
+  .tab {
+    background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    padding: 9px 11px; color: var(--muted); font-size: 11.5px; font-weight: 700;
+    letter-spacing: 0.02em; gap: 6px;
+  }
+  .tab:hover { background: transparent; color: var(--fg); border-color: transparent; }
+  .tab.active { color: var(--cyan-fg); border-bottom-color: var(--cyan); }
+  .tab .cnt {
+    font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 99px;
+    background: var(--surface2); color: var(--muted);
+  }
+  .tab.active .cnt { background: var(--cyan-soft); color: var(--cyan-fg); }
+
+  main { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .pane { display: none; flex-direction: column; gap: 12px; }
+  .pane.active { display: flex; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 13px 15px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding-bottom: 8px; border-bottom: 1px solid var(--border);
+  }
+  .card-title {
+    font-family: var(--mono); font-size: 11px; font-weight: 800; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 6px;
+  }
+  .grid-2 { display: grid; grid-template-columns: minmax(290px, 1.05fr) minmax(300px, 1fr); gap: 12px; }
+  .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
+  @media (max-width: 780px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .hero {
+    background: radial-gradient(circle at top right, rgba(34,211,238,0.11), transparent 52%),
+                radial-gradient(circle at bottom left, rgba(16,185,129,0.08), transparent 46%),
+                var(--surface);
+    border: 1px solid var(--border-strong); border-radius: 11px; padding: 14px 16px;
+    display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center;
+  }
+  @media (max-width: 680px) { .hero { grid-template-columns: 1fr; } }
+  .hero-title { font-size: 16px; font-weight: 800; letter-spacing: -0.01em; margin: 4px 0 6px; }
+  .hero-summary { font-size: 13px; color: var(--fg); line-height: 1.5; margin: 0 0 8px; }
+  .hero-q { font-size: 11.5px; color: var(--muted); margin: 0 0 10px; }
+  .hero-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  .gauge-cluster { display: flex; align-items: center; gap: 12px; }
+  .grade-badge {
+    width: 64px; height: 64px; border-radius: 12px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; border: 2px solid var(--cyan);
+    background: var(--cyan-soft); font-family: var(--mono);
+  }
+  .grade-badge .g-letter { font-size: 28px; font-weight: 900; line-height: 1; }
+  .grade-badge .g-lbl { font-size: 8.5px; font-weight: 800; letter-spacing: 0.08em; opacity: 0.85; margin-top: 2px; }
+  .gauge-box { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 96px; }
+  .gauge-lbl { font-family: var(--mono); font-size: 9.5px; font-weight: 700; color: var(--muted); margin-top: 2px; }
+
+  .meter-track {
+    height: 7px; border-radius: 99px; background: var(--surface2); overflow: hidden;
+    border: 1px solid var(--border); flex: 1; min-width: 80px;
+  }
+  .meter-fill { height: 100%; border-radius: 99px; transition: width 0.25s ease; }
+
+  .topo-wrap {
+    background: var(--canvas-bg);
+    background-image: linear-gradient(var(--grid-line) 1px, transparent 1px),
+                      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 20px 20px; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px; min-height: 270px; display: flex; flex-direction: column;
+  }
+  .topo-svg { width: 100%; height: 262px; display: block; }
+  .track-node { cursor: pointer; transition: opacity 0.14s; }
+  .track-node:hover { opacity: 0.88; }
+
+  .quote-box {
+    border-left: 3px solid var(--cyan); background: var(--surface2); border-radius: 0 6px 6px 0;
+    padding: 7px 10px; font-size: 11.5px; color: var(--fg); margin: 4px 0;
+  }
+  .quote-box.warn { border-left-color: var(--warn); }
+  .quote-box.rose { border-left-color: var(--rose); }
+
+  .filter-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    padding: 3px 9px; border-radius: 99px; font-family: var(--mono); font-size: 10.5px;
+    font-weight: 700; border: 1px solid var(--border); background: var(--surface2);
+    color: var(--muted); cursor: pointer;
+  }
+  .chip.active { background: var(--cyan-soft); color: var(--cyan-fg); border-color: rgba(34,211,238,0.45); }
+
+  .item-card {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .item-card.flagged { border-color: rgba(244,63,94,0.45); background: linear-gradient(180deg, rgba(244,63,94,0.06), var(--surface2)); }
+  .row-flex { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--muted); }
+  .dim { color: var(--dim); }
+
+  .conflict-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  @media (max-width: 640px) { .conflict-grid { grid-template-columns: 1fr; } }
+  .side-box { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+
+  .archive-grid { display: grid; grid-template-columns: minmax(250px, 0.95fr) minmax(290px, 1.15fr); gap: 12px; min-height: 360px; }
+  @media (max-width: 760px) { .archive-grid { grid-template-columns: 1fr; } }
+  .archive-list { display: flex; flex-direction: column; gap: 6px; max-height: 480px; overflow-y: auto; }
+  .archive-row {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 9px 11px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+  }
+  .archive-row:hover { border-color: var(--border-strong); }
+  .archive-row.selected { border-color: var(--cyan); background: var(--cyan-soft); }
+  .archive-row-title { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; font-size: 12px; }
+  .archive-row-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .kpi-card {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 9px;
+    padding: 11px 13px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .kpi-val { font-family: var(--mono); font-size: 22px; font-weight: 800; line-height: 1.1; }
+  .kpi-lbl { font-family: var(--mono); font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+
+  .bar-row { display: grid; grid-template-columns: 110px 1fr 44px; align-items: center; gap: 8px; font-size: 11px; }
+  .input, select.input, textarea.input {
+    background: var(--surface2); color: var(--fg); border: 1px solid var(--border-strong);
+    border-radius: 6px; padding: 6px 9px; font-family: inherit; font-size: 12px; outline: none; width: 100%;
+  }
+  .input:focus { border-color: var(--cyan); }
+  textarea.input { resize: vertical; min-height: 68px; }
+  .md-link { color: var(--cyan-fg); text-decoration: none; border-bottom: 1px dotted rgba(34,211,238,0.45); }
+  .md-link:hover { text-decoration: underline; }
+
+  .empty-state {
+    margin: auto; text-align: center; max-width: 520px; padding: 28px 20px;
+    background: var(--surface); border: 1px dashed var(--border-strong); border-radius: 12px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .empty-state h2 { margin: 0; font-size: 16px; }
+  .empty-state p { margin: 0; color: var(--muted); font-size: 12.5px; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(3,6,12,0.72); display: none;
+    align-items: center; justify-content: center; padding: 16px; z-index: 50;
+  }
+  .modal-backdrop.show { display: flex; }
+  .modal {
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 11px;
+    box-shadow: var(--shadow); width: min(640px, 100%); max-height: 86vh;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal.wide { width: min(820px, 100%); }
+  .modal-head {
+    padding: 11px 15px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .modal-body { padding: 14px 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .modal-foot { padding: 10px 15px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; }
+  .md-render h1, .md-render h2, .md-render h3 { margin: 12px 0 6px; }
+  .md-render p { margin: 0 0 8px; }
+  .md-render ul, .md-render ol { margin: 0 0 8px; padding-left: 20px; }
+  .md-render pre { background: var(--canvas-bg); border: 1px solid var(--border); border-radius: 6px; padding: 9px; overflow-x: auto; font-family: var(--mono); font-size: 11px; }
+  .md-render code { font-family: var(--mono); font-size: 11px; background: var(--surface2); padding: 1px 4px; border-radius: 4px; }
+  .md-render blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--cyan); background: var(--surface2); }
+
+  .toast {
+    position: fixed; bottom: 14px; right: 14px; background: var(--surface3); color: var(--fg);
+    border: 1px solid var(--cyan); border-radius: 8px; padding: 8px 13px; font-size: 12px;
+    font-weight: 600; box-shadow: var(--shadow); opacity: 0; pointer-events: none;
+    transform: translateY(8px); transition: opacity 0.16s, transform 0.16s; z-index: 80;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-emblem" aria-hidden="true">
+      <svg viewBox="0 0 28 28" width="24" height="24">
+        <rect x="1" y="1" width="26" height="26" rx="7" fill="#0f172a" stroke="#22d3ee" stroke-opacity="0.5"/>
+        <circle cx="12.5" cy="12.5" r="6" fill="none" stroke="#22d3ee" stroke-width="2"/>
+        <line x1="17" y1="17" x2="22.5" y2="22.5" stroke="#10b981" stroke-width="2.4" stroke-linecap="round"/>
+        <circle cx="12.5" cy="12.5" r="2" fill="#6366f1"/>
+      </svg>
+    </span>
+    <span class="brand-title">RESEARCH LEDGER <span class="brand-sep">//</span></span>
+    <select id="sessionSelect" class="session-select" aria-label="Select research dossier"></select>
+    <span id="hdrTierPill" class="pill pill-cyan">STANDBY</span>
+    <span id="hdrModePill" class="pill">WEB</span>
+    <span id="hdrModelPill" class="pill">MODEL: INHERIT</span>
+    <span class="pill pill-ok" title="Zero external paid APIs — runs exclusively on your Antigravity subscription">SUB-ONLY</span>
+  </div>
+  <div class="actions">
+    <button class="btn-primary btn-sm" data-action="open-new">+ Investigate</button>
+    <button class="btn-sm" data-action="open-search" title="Quick jump (Ctrl+K)">Jump <span class="kbd">⌘K</span></button>
+    <button class="btn-sm" data-action="refresh" title="Refresh ledger">↻ Sync</button>
+  </div>
+</header>
+
+<section class="pipeline-bar">
+  <div id="pipelineStages" class="stages"></div>
+  <div id="pipeMeta" class="row-flex"></div>
+</section>
+
+<div id="demoBanner" class="demo-banner">
+  <span>SYNTHETIC PREVIEW MODE — Ephemeral sample dossier (not saved to SQLite).</span>
+  <button class="btn-sm" data-action="exit-demo">Exit Preview</button>
+</div>
+
+<nav class="nav">
+  <div id="tabBar" class="tabs">
+    <button class="tab active" data-tab="observatory">1 · Observatory</button>
+    <button class="tab" data-tab="claims">2 · Claims <span id="cntClaims" class="cnt">0</span></button>
+    <button class="tab" data-tab="sources">3 · Sources <span id="cntSources" class="cnt">0</span></button>
+    <button class="tab" data-tab="conflicts">4 · Conflicts &amp; Gaps <span id="cntConflicts" class="cnt">0</span></button>
+    <button class="tab" data-tab="archive">5 · Archive <span id="cntArchive" class="cnt">0</span></button>
+    <button class="tab" data-tab="analytics">6 · Hygiene</button>
+  </div>
+  <div id="navRight" class="row-flex"></div>
+</nav>
+
+<main>
+  <section id="pane-observatory" class="pane active"></section>
+  <section id="pane-claims" class="pane"></section>
+  <section id="pane-sources" class="pane"></section>
+  <section id="pane-conflicts" class="pane"></section>
+  <section id="pane-archive" class="pane">
+    <div class="card">
+      <div class="row-flex">
+        <input id="arcQ" class="input" style="max-width:290px;" placeholder="FTS5 search dossiers, claims, domains, tags..." />
+        <select id="arcTier" class="input" style="max-width:130px;">
+          <option value="">All Tiers</option>
+          <option value="quick">Tier 1 · Quick</option>
+          <option value="deep">Tier 2 · Deep</option>
+          <option value="swarm">Tier 3 · Swarm</option>
+        </select>
+        <select id="arcMode" class="input" style="max-width:140px;">
+          <option value="">All Modes</option>
+          <option value="web">Web</option>
+          <option value="repo">Repo / Code</option>
+          <option value="academic">Academic</option>
+          <option value="hybrid">Hybrid</option>
+        </select>
+        <label class="row-flex muted" style="font-size:11.5px;cursor:pointer;">
+          <input id="arcUncommitted" type="checkbox" /> Uncommitted to Cortex
+        </label>
+      </div>
+      <div class="archive-grid">
+        <div id="archiveList" class="archive-list"></div>
+        <div id="archiveDetail" class="card" style="background:var(--surface2);"></div>
+      </div>
+    </div>
+  </section>
+  <section id="pane-analytics" class="pane"></section>
+</main>
+
+<!-- New Investigation Modal -->
+<div id="newModal" class="modal-backdrop" data-backdrop="1">
+  <div class="modal">
+    <div class="modal-head">
+      <strong class="mono">LAUNCH DEEP RESEARCH INVESTIGATION</strong>
+      <button class="btn-sm" data-action="close-modals">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="muted mono" style="font-size:10.5px;">RESEARCH QUESTION / SCOPE</label>
+      <textarea id="nrQuestion" class="input" placeholder="What should the parallel scouts, disconfirmation skeptic, and citation auditor investigate?"></textarea>
+      <div class="grid-2" style="gap:10px;">
+        <div>
+          <label class="muted mono" style="font-size:10.5px;">DEPTH TIER</label>
+          <select id="nrTier" class="input">
+            <option value="deep" selected>Tier 2 · Deep Investigation (Scouts + Skeptic + Auditor)</option>
+            <option value="quick">Tier 1 · Rapid Brief (2 Scouts + Fast Synthesis)</option>
+            <option value="swarm">Tier 3 · Swarm Research Room (Live Shared Board + PoCs)</option>
+          </select>
+        </div>
+        <div>
+          <label class="muted mono" style="font-size:10.5px;">RESEARCH MODE</label>
+          <select id="nrMode" class="input">
+            <option value="hybrid" selected>Hybrid (Web + Local/Cortex + Primary Docs)</option>
+            <option value="web">Web &amp; Primary Documentation</option>
+            <option value="repo">Repo &amp; Codebase Audit (gh / local source)</option>
+            <option value="academic">Academic &amp; Scientific (arXiv / OpenAlex / PubMed)</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid-2" style="gap:10px;">
+        <div>
+          <label class="muted mono" style="font-size:10.5px;">FRESHNESS WINDOW</label>
+          <select id="nrFreshness" class="input">
+            <option value="current" selected>Current (prefer 2025–2026 primary sources)</option>
+            <option value="90d">Last 90 days (bleeding edge / recent releases)</option>
+            <option value="all_time">All time (historical / foundational literature)</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:flex-end;">
+          <label class="row-flex" style="font-size:11.5px;cursor:pointer;padding-bottom:6px;">
+            <input id="nrBrowser" type="checkbox" checked /> Escalate key primary URLs to Browser Reader
+          </label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button data-action="close-modals">Cancel</button>
+      <button class="btn-primary" data-action="launch-research">Dispatch /deep-research</button>
+    </div>
+  </div>
+</div>
+
+<!-- Quick Jump Modal -->
+<div id="jumpModal" class="modal-backdrop" data-backdrop="1">
+  <div class="modal">
+    <div class="modal-head">
+      <input id="jumpInput" class="input" placeholder="Jump to research dossier by ID, title, tag, or mode..." />
+      <button class="btn-sm" data-action="close-modals">Esc</button>
+    </div>
+    <div id="jumpResults" class="modal-body" style="max-height:360px;"></div>
+  </div>
+</div>
+
+<!-- Artifact Reader Modal -->
+<div id="artifactModal" class="modal-backdrop" data-backdrop="1">
+  <div class="modal wide">
+    <div class="modal-head">
+      <div>
+        <strong id="artModalTitle" class="mono">Research Artifact</strong>
+        <div id="artModalPath" class="mono muted" style="font-size:10px;"></div>
+      </div>
+      <div class="row-flex">
+        <button class="btn-cyan btn-sm" data-action="open-artifact-native">Open in Side Pane</button>
+        <button class="btn-sm" data-action="close-modals">✕</button>
+      </div>
+    </div>
+    <div id="artModalBody" class="modal-body md-render"></div>
+  </div>
+</div>
+
+<div id="toastBar" class="toast"></div>
+
+<script>
+const VALID_TABS = new Set(["observatory", "claims", "sources", "conflicts", "archive", "analytics"]);
+const STAGES = [
+  { key: "phase0_internal", code: "00", label: "INTERNAL" },
+  { key: "phase1_scouts", code: "01", label: "SCOUTS" },
+  { key: "phase2_skeptic_gaps", code: "02", label: "SKEPTIC & GAPS" },
+  { key: "phase3_audit", code: "03", label: "CLAIM AUDIT" },
+  { key: "completed", code: "04", label: "DOSSIER" },
+];
+const PHASE_RANK = {
+  scoped: 0, phase0_internal: 0, phase1_scouts: 1, phase2_skeptic_gaps: 2,
+  phase3_audit: 3, synthesizing: 3, completed: 4, archived: 4,
+};
+
+let rpcId = 1;
+const pending = new Map();
+let hostCaps = {};
+let bootState = { stats: {}, recent_sessions: [], roles: [], workspace_context: "", active_bundle: null };
+let curBundle = null;
+let activeTab = "observatory";
+let selectedTrackKey = "";
+let archiveItems = [];
+let selectedArchiveId = "";
+let claimFilter = "all";
+let sourceTierFilter = "all";
+let fetchFilter = "all";
+let demoMode = false;
+let lastArtifactMeta = null;
+let archiveDebounce = null;
+
+function rpcSend(method, params) {
+  const id = rpcId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    setTimeout(() => {
+      if (pending.has(id)) { pending.delete(id); reject(new Error("RPC timeout")); }
+    }, 30000);
+  });
+}
+function rpcNotify(method, params) {
+  window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+}
+async function callTool(name, args) {
+  const res = await rpcSend("tools/call", { name, arguments: args || {} });
+  if (res && res.isError) {
+    const txt = (res.content && res.content[0] && res.content[0].text) || "Tool error";
+    throw new Error(txt);
+  }
+  if (res && res.structuredContent) return res.structuredContent;
+  if (res && res.content && res.content[0] && res.content[0].text) {
+    try { return JSON.parse(res.content[0].text); } catch (e) { return { text: res.content[0].text }; }
+  }
+  return res || {};
+}
+
+function applyHostContext(ctx) {
+  if (!ctx) return;
+  if (ctx.theme === "light" || ctx.theme === "dark") document.documentElement.dataset.theme = ctx.theme;
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      if (v) document.documentElement.style.setProperty(k, v);
+    }
+  }
+}
+
+window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent) return;
+  const msg = ev.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(msg.error); else resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
+    hydrateFromPayload(msg.params.structuredContent);
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    applyHostContext(msg.params);
+  }
+});
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById("toastBar");
+  el.textContent = msg; el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+function copyText(txt, label) {
+  const done = () => toast(label || "Copied to clipboard");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+  } else fallbackCopy(txt, done);
+}
+function fallbackCopy(txt, cb) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select(); document.execCommand("copy");
+    document.body.removeChild(ta); if (cb) cb();
+  } catch (e) {}
+}
+
+function gradeTone(g) {
+  const v = String(g || "").toUpperCase();
+  if (v === "A") return { cls: "pill-ok", color: "#10b981", label: "GRADE A" };
+  if (v === "B") return { cls: "pill-cyan", color: "#22d3ee", label: "GRADE B" };
+  if (v === "C") return { cls: "pill-warn", color: "#f59e0b", label: "GRADE C" };
+  if (v === "D") return { cls: "pill-rose", color: "#f43f5e", label: "GRADE D" };
+  return { cls: "pill-accent", color: "#6366f1", label: "IN PROGRESS" };
+}
+function tierBadge(t) {
+  const v = String(t || "deep").toLowerCase();
+  if (v === "swarm") return { cls: "pill-violet", label: "TIER 3 · SWARM ROOM" };
+  if (v === "quick") return { cls: "pill-cyan", label: "TIER 1 · RAPID BRIEF" };
+  return { cls: "pill-accent", label: "TIER 2 · DEEP RESEARCH" };
+}
+function modeBadge(m) {
+  const v = String(m || "web").toLowerCase();
+  if (v === "repo") return { cls: "pill-ok", label: "MODE: REPO" };
+  if (v === "academic") return { cls: "pill-cyan", label: "MODE: ACADEMIC" };
+  if (v === "hybrid") return { cls: "pill-violet", label: "MODE: HYBRID" };
+  return { cls: "pill", label: "MODE: WEB" };
+}
+function verBadge(v) {
+  const s = String(v || "").toLowerCase();
+  if (s === "verified") return { cls: "pill-ok", label: "VERIFIED" };
+  if (s === "corroborated") return { cls: "pill-cyan", label: "CORROBORATED" };
+  if (s === "single_source") return { cls: "pill-accent", label: "SINGLE SOURCE" };
+  if (s === "contested") return { cls: "pill-warn", label: "CONTESTED" };
+  if (s === "refuted") return { cls: "pill-rose", label: "REFUTED" };
+  return { cls: "pill", label: "UNVERIFIED" };
+}
+function sourceTierBadge(t) {
+  const s = String(t || "").toLowerCase();
+  if (s === "primary") return "pill-ok";
+  if (s === "academic") return "pill-cyan";
+  if (s === "local_code") return "pill-accent";
+  if (s === "internal_cortex") return "pill-violet";
+  if (s === "secondary") return "pill-warn";
+  return "pill";
+}
+function fetchBadge(m) {
+  const s = String(m || "").toLowerCase();
+  if (s === "search_snippet") return { cls: "pill-warn", label: "SNIPPET ONLY" };
+  if (s === "browser_read") return { cls: "pill-violet", label: "BROWSER READ" };
+  if (s === "repo_read") return { cls: "pill-ok", label: "REPO SOURCE" };
+  if (s === "academic_api") return { cls: "pill-cyan", label: "ACADEMIC API" };
+  if (s === "cortex_recall") return { cls: "pill-accent", label: "CORTEX" };
+  return { cls: "pill-ok", label: "PRIMARY READ" };
+}
+
+function renderMarkdown(md) {
+  const src = String(md || "").replace(/\r\n/g, "\n");
+  const lines = src.split("\n");
+  const out = [];
+  let inCode = false, codeBuf = [], inUl = false, inOl = false;
+  const flushLists = () => {
+    if (inUl) { out.push("</ul>"); inUl = false; }
+    if (inOl) { out.push("</ol>"); inOl = false; }
+  };
+  const inline = (t) => {
+    const codes = [];
+    const masked = String(t).replace(/`([^`]+)`/g, (_, inner) => {
+      const idx = codes.push(`<code>${esc(inner)}</code>`) - 1;
+      return `\x00C${idx}\x00`;
+    });
+    let s = esc(masked);
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, l, u) =>
+      `<a href="#" class="md-link" data-action="open-url" data-url="${u}">${l}</a>`
+    );
+    return s.replace(/\x00C(\d+)\x00/g, (_, i) => codes[Number(i)] || "");
+  };
+  for (const rawLine of lines) {
+    const t = rawLine.trim();
+    if (t.startsWith("```")) {
+      flushLists();
+      if (!inCode) { inCode = true; codeBuf = []; }
+      else { out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`); inCode = false; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(rawLine); continue; }
+    if (!t) { flushLists(); continue; }
+    if (t.startsWith("### ")) { flushLists(); out.push(`<h3>${inline(t.slice(4))}</h3>`); continue; }
+    if (t.startsWith("## ")) { flushLists(); out.push(`<h2>${inline(t.slice(3))}</h2>`); continue; }
+    if (t.startsWith("# ")) { flushLists(); out.push(`<h1>${inline(t.slice(2))}</h1>`); continue; }
+    if (t.startsWith("> ")) { flushLists(); out.push(`<blockquote>${inline(t.slice(2))}</blockquote>`); continue; }
+    const ulM = t.match(/^[-*]\s+(.*)$/);
+    if (ulM) { if (inOl) { out.push("</ol>"); inOl = false; } if (!inUl) { out.push("<ul>"); inUl = true; } out.push(`<li>${inline(ulM[1])}</li>`); continue; }
+    const olM = t.match(/^\d+\.\s+(.*)$/);
+    if (olM) { if (inUl) { out.push("</ul>"); inUl = false; } if (!inOl) { out.push("<ol>"); inOl = true; } out.push(`<li>${inline(olM[1])}</li>`); continue; }
+    flushLists();
+    out.push(`<p>${inline(t)}</p>`);
+  }
+  flushLists();
+  if (inCode) out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`);
+  return out.join("\n");
+}
+
+async function sendChatMessage(text, isNew) {
+  if (!hostCaps || !hostCaps.message) { copyText(text, "Copied prompt (no active chat)"); return false; }
+  try {
+    const params = { role: "user", content: { type: "text", text } };
+    if (isNew) params._meta = { "com.google.antigravity/message": { target: "new" } };
+    await rpcSend("ui/message", params);
+    toast(isNew ? "Started new conversation" : "Dispatched to chat");
+    return true;
+  } catch (e) { copyText(text, "Copied prompt to clipboard"); return false; }
+}
+async function attachContext(title, body) {
+  const payload = `### Deep Research Dossier: ${title}\n${body}`;
+  if (!hostCaps || !hostCaps.updateModelContext) { copyText(payload, "Copied dossier context"); return; }
+  try {
+    await rpcSend("ui/update-model-context", { content: [{ type: "text", text: payload }] });
+    toast(`Attached "${title}" to next chat message`);
+  } catch (e) { copyText(payload, "Copied dossier context"); }
+}
+async function openExternalUrl(url) {
+  if (!/^https?:\/\//i.test(url)) return;
+  try { await rpcSend("ui/open-link", { url }); }
+  catch (e) { copyText(url, "Copied URL"); }
+}
+async function openFileInNativePane(fileUri, fallbackPath) {
+  if (!fileUri) { if (fallbackPath) copyText(fallbackPath, "Copied path"); return false; }
+  try {
+    const res = await rpcSend("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri: fileUri });
+    if (res && res.isError) return false;
+    toast("Opened Research Artifact in side pane");
+    return true;
+  } catch (e) { return false; }
+}
+
+function makeDemoBundle() {
+  return {
+    session: {
+      id: "DR-DEMO-0001",
+      title: "SQLite WAL + FTS5 vs Embedded Vector Stores for Local Agent Memory (2026)",
+      question: "Compare zero-dependency SQLite WAL + FTS5 hybrid search against embedded Rust/C++ vector databases for local cross-platform Antigravity plugins.",
+      workspace: "demo-workspace", tier: "deep", mode: "hybrid", engine: "run_workflow",
+      phase: "completed", status: "completed", model_policy: "inherit", as_of_date: "2026-12-06",
+      executive_summary: "Zero-dependency SQLite WAL + FTS5 combined with compact local lexical/sketch scoring delivers <12ms cold boot and 100% Win/Mac/Linux portability without binary wheel drift. Dedicated embedded vector engines improve dense semantic recall on >100k chunks by 9–14% MRR, but introduce 40–180 MB native binary dependencies and cross-OS packaging failures.",
+      evidence_grade: "A", confidence: 91, primary_source_ratio: 86,
+      artifact_path: "", cortex_logged: false, cortex_memory_id: null, council_session_id: "",
+      tags: "sqlite,fts5,memory,benchmarks,portability", notes: "",
+      created_at: "2026-12-06 18:10:00", updated_at: "2026-12-06 18:14:22",
+    },
+    tracks: [
+      { track_key: "primary_docs", track_label: "SQLite WAL & FTS5 Primary Spec", role_kind: "scout", short: "SCOUT", color: "#22d3ee", tool_lane: "browser", status: "done", sub_question: "Verify official SQLite WAL concurrency, busy_timeout, and FTS5 BM25 limits.", budget_used: 6, budget_max: 10, findings_summary: "Confirmed WAL allows unlimited concurrent readers alongside 1 writer; FTS5 ships compiled into Python 3.9+ stdlib on Win11, macOS, and Linux.", primary_sources_found: 3, gaps: [] },
+      { track_key: "repo_bench", track_label: "Local Repo & Embedding Footprint Audit", role_kind: "repo_inspector", short: "REPO", color: "#10b981", tool_lane: "local_repo", status: "done", sub_question: "Measure cold-boot latency and wheel footprint on Windows + macOS.", budget_used: 5, budget_max: 10, findings_summary: "Stdlib sqlite3 initializes in 4.2ms with 0 extra disk bytes; native vector wheels add 68–185MB and failed on Python 3.15 alpha without Rust toolchain.", primary_sources_found: 2, gaps: [] },
+      { track_key: "academic_ir", track_label: "Hybrid Lexical + Graph Retrieval Literature", role_kind: "academic", short: "ACADEMIC", color: "#38bdf8", tool_lane: "academic_api", status: "done", sub_question: "Check arXiv/OpenAlex papers on BM25 + 2-hop KG Personalized PageRank vs dense-only.", budget_used: 5, budget_max: 10, findings_summary: "HippoRAG (NeurIPS 2024) and follow-up 2025 benchmarks confirm 2-hop KG PPR recovers multi-hop entity recall that dense vector kNN misses.", primary_sources_found: 2, gaps: [] },
+      { track_key: "skeptic", track_label: "Disconfirmation & Failure-Mode Hunt", role_kind: "skeptic", short: "SKEPTIC", color: "#f43f5e", tool_lane: "search_web", status: "done", sub_question: "Find cases where FTS5 fails badly or SQLite WAL corrupts across cloud sync.", budget_used: 7, budget_max: 10, findings_summary: "Surfaced two real failure modes: synonym-only queries with zero lexical overlap drop recall sharply, and naive Dropbox/iCloud file sync corrupts active WAL -shm/-wal pairs.", primary_sources_found: 2, gaps: ["Need >50k-row Windows NTFS WAL checkpoint latency measurement"] },
+      { track_key: "auditor", track_label: "Claim & Anti-Laundering Audit", role_kind: "auditor", short: "AUDITOR", color: "#f59e0b", tool_lane: "hybrid", status: "done", sub_question: "Audit every metric quote, catch secondary-blog laundering, and stamp dates.", budget_used: 4, budget_max: 8, findings_summary: "Flagged 1 widely-repeated blog claim claiming '10x faster vector recall' as laundered from a 2023 vendor microbenchmark without warm-cache parity.", primary_sources_found: 1, gaps: [] },
+    ],
+    sources: [
+      { id: 1, track_key: "primary_docs", title: "SQLite Write-Ahead Logging (Official Documentation)", url: "https://sqlite.org/wal.html", domain: "sqlite.org", source_tier: "primary", fetch_method: "browser_read", published_date: "2026-08-14", retrieved_date: "2026-12-06", reliability: "high", quote_excerpt: "Readers do not block writers and a writer does not block readers. Reading and writing can proceed concurrently." },
+      { id: 2, track_key: "primary_docs", title: "SQLite FTS5 Extension Reference", url: "https://sqlite.org/fts5.html", domain: "sqlite.org", source_tier: "primary", fetch_method: "browser_read", published_date: "2026-09-02", retrieved_date: "2026-12-06", reliability: "high", quote_excerpt: "FTS5 provides built-in BM25 ranking via bm25() and configurable unicode61/porter tokenizers." },
+      { id: 3, track_key: "academic_ir", title: "HippoRAG: Neurobiologically Inspired Long-Term Memory for LLMs (arXiv:2405.14831)", url: "https://arxiv.org/abs/2405.14831", domain: "arxiv.org", source_tier: "academic", fetch_method: "academic_api", published_date: "2024-11-18", retrieved_date: "2026-12-06", reliability: "high", quote_excerpt: "Personalized PageRank over an extracted knowledge graph outperforms single-step dense retrieval by up to 20% on multi-hop QA." },
+      { id: 4, track_key: "repo_bench", title: "Local Python 3.13/3.15 Stdlib SQLite Cold-Boot Harness", url: "", domain: "local-repo", source_tier: "local_code", fetch_method: "repo_read", published_date: "2026-12-06", retrieved_date: "2026-12-06", reliability: "high", quote_excerpt: "connect_db() + FTS5 MATCH across 5,000 rows: 4.2ms median on Win11 NVMe." },
+      { id: 5, track_key: "skeptic", title: "SQLite How To Corrupt An SQLite Database File (Section 2.1 Synced Folders)", url: "https://sqlite.org/howtocorrupt.html", domain: "sqlite.org", source_tier: "primary", fetch_method: "primary_read", published_date: "2026-04-10", retrieved_date: "2026-12-06", reliability: "high", quote_excerpt: "Copying a live WAL database while transactions are active without copying matching -wal/-shm files or using sqlite3 backup API causes corruption." },
+      { id: 6, track_key: "auditor", title: "Secondary Blog Roundup Claiming 10x Vector Speedup", url: "https://example.com/vector-blog-2025", domain: "example.com", source_tier: "secondary", fetch_method: "search_snippet", published_date: "2025-02-01", retrieved_date: "2026-12-06", reliability: "low", quote_excerpt: "Laundered vendor benchmark lacking cold-boot & dependency weight accounting." },
+    ],
+    claims: [
+      { id: 1, track_key: "primary_docs", claim_text: "SQLite WAL permits concurrent readers during active writes when paired with busy_timeout, eliminating read stalls.", category: "architecture", verification: "verified", confidence: 96, evidence_quote: "Readers do not block writers and a writer does not block readers.", source_urls: ["https://sqlite.org/wal.html"], source_tier: "primary", as_of_date: "2026-12-06", laundering_flag: false, auditor_note: "Confirmed directly on official sqlite.org WAL spec via full page read." },
+      { id: 2, track_key: "academic_ir", claim_text: "2-hop Knowledge Graph Personalized PageRank paired with lexical search recovers multi-hop recall missed by single-step dense embeddings.", category: "benchmark", verification: "corroborated", confidence: 88, evidence_quote: "Outperforms single-step dense retrieval by up to 20% on multi-hop QA.", source_urls: ["https://arxiv.org/abs/2405.14831"], source_tier: "academic", as_of_date: "2026-12-06", laundering_flag: false, auditor_note: "Verified via arXiv primary metadata + peer-reviewed NeurIPS proceedings." },
+      { id: 3, track_key: "skeptic", claim_text: "File-syncing raw SQLite WAL files across machines risks silent corruption unless using SQLite backup API or logical CRDT/JSONL sync.", category: "counter_evidence", verification: "verified", confidence: 97, evidence_quote: "Copying a live WAL database without matching -wal/-shm causes corruption.", source_urls: ["https://sqlite.org/howtocorrupt.html"], source_tier: "primary", as_of_date: "2026-12-06", laundering_flag: false, auditor_note: "Critical operational constraint; dictates logical sync over raw file sync." },
+      { id: 4, track_key: "auditor", claim_text: "Vendor blog claim that embedded vector engines are '10x faster end-to-end' fails to count 120–350ms native library load times.", category: "counter_evidence", verification: "contested", confidence: 74, evidence_quote: "Microbenchmark excluded process startup and index mmap warmup.", source_urls: ["https://example.com/vector-blog-2025"], source_tier: "secondary", as_of_date: "2026-12-06", laundering_flag: true, auditor_note: "LAUNDERING CAUGHT: 3 blogs cited the same 2023 vendor chart without cold-start parity." },
+    ],
+    conflicts: [
+      { id: 1, topic: "End-to-End Query Latency: Embedded Vector Engine vs SQLite FTS5 + Sketch", severity: "high", resolved: true, position_a: "Vector DB vendor benchmarks claim sub-2ms warm ANN search at 100k vectors.", sources_a: "Vendor microbenchmarks (warm daemon)", position_b: "Short-lived CLI/MCP processes pay 120–350ms native runtime import + wheel maintenance cost vs 4.2ms stdlib SQLite.", sources_b: "Local Python 3.13/3.15 cold-boot harness", resolution: "Use SQLite WAL + FTS5 + KG PPR for <50k local personal vaults; consider dedicated persistent vector daemon only above 100k dense chunks." },
+    ],
+    gaps: [
+      { id: 1, question: "What is Windows NTFS WAL autocheckpoint P99 latency above 50,000 stored claims?", reason: "Local harness tested 5,000 rows; 10x scale not yet profiled on NTFS.", impact: "medium", suggested_next_step: "Run a 50k-row synthetic insert/FTS benchmark on win-host NVMe.", status: "open" },
+    ],
+    telemetry: {
+      track_count: 5, tracks_done: 5, tracks_running: 0, source_count: 6, primary_source_count: 5,
+      snippet_only_count: 1, primary_ratio_pct: 83, claim_count: 4, verified_claims: 2,
+      contested_claims: 1, refuted_claims: 0, unverified_claims: 0, laundering_flags: 1,
+      conflict_count: 1, open_conflicts: 0, gap_count: 1, open_gaps: 1, mean_claim_confidence: 89,
+    },
+  };
+}
+
+function hydrateFromPayload(payload) {
+  if (!payload || typeof payload !== "object") return;
+  demoMode = false;
+  document.getElementById("demoBanner").classList.remove("show");
+  bootState = {
+    stats: payload.stats || bootState.stats || {},
+    recent_sessions: payload.recent_sessions || bootState.recent_sessions || [],
+    roles: payload.roles || bootState.roles || [],
+    workspace_context: payload.workspace_context || bootState.workspace_context || "",
+    active_bundle: payload.active_bundle !== undefined ? payload.active_bundle : bootState.active_bundle,
+  };
+  curBundle = bootState.active_bundle || null;
+  archiveItems = bootState.recent_sessions || [];
+  if (curBundle && curBundle.tracks && curBundle.tracks.length) {
+    if (!curBundle.tracks.some(t => t.track_key === selectedTrackKey)) {
+      selectedTrackKey = curBundle.tracks[0].track_key;
+    }
+    selectedArchiveId = curBundle.session.id;
+  } else {
+    selectedTrackKey = "";
+  }
+  if (payload.initial_tab && VALID_TABS.has(payload.initial_tab)) activeTab = payload.initial_tab;
+  renderAll();
+}
+
+function switchTab(tab) {
+  if (!VALID_TABS.has(tab)) return;
+  activeTab = tab;
+  document.querySelectorAll("#tabBar .tab").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === tab));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("active", p.id === `pane-${tab}`));
+  if (tab === "archive") loadArchiveSearch();
+}
+
+function renderAll() {
+  renderHeader();
+  renderPipeline();
+  renderTabCounts();
+  renderObservatory();
+  renderClaims();
+  renderSources();
+  renderConflicts();
+  renderArchiveList();
+  renderArchiveDetail();
+  renderAnalytics();
+  switchTab(activeTab);
+}
+
+function renderHeader() {
+  const sel = document.getElementById("sessionSelect");
+  const sessions = demoMode && curBundle ? [curBundle.session] : (bootState.recent_sessions || []);
+  sel.innerHTML = sessions.length
+    ? sessions.map(s => `<option value="${esc(s.id)}" ${curBundle && curBundle.session.id === s.id ? "selected" : ""}>${esc(s.id)} · ${esc(String(s.title || "").slice(0, 42))}</option>`).join("")
+    : `<option value="">No research dossiers recorded</option>`;
+  const s = curBundle && curBundle.session;
+  const tEl = document.getElementById("hdrTierPill");
+  const mEl = document.getElementById("hdrModePill");
+  const modEl = document.getElementById("hdrModelPill");
+  if (s) {
+    const tb = tierBadge(s.tier), mb = modeBadge(s.mode);
+    tEl.className = `pill ${tb.cls}`; tEl.textContent = tb.label;
+    mEl.className = `pill ${mb.cls}`; mEl.textContent = mb.label;
+    modEl.textContent = `MODEL: ${String(s.model_policy || "inherit").toUpperCase()}`;
+  } else {
+    tEl.className = "pill pill-cyan"; tEl.textContent = "STANDBY";
+    mEl.className = "pill"; mEl.textContent = "READY";
+    modEl.textContent = "MODEL: INHERIT";
+  }
+}
+
+function renderPipeline() {
+  const s = curBundle && curBundle.session;
+  const t = curBundle && curBundle.telemetry;
+  const rank = s ? (PHASE_RANK[s.phase] ?? 0) : -1;
+  document.getElementById("pipelineStages").innerHTML = STAGES.map((st, idx) => {
+    const stRank = PHASE_RANK[st.key];
+    let cls = "stage", mark = `<span class="dot"></span>`;
+    if (rank > stRank || (s && s.phase === "completed")) { cls += " done"; mark = `<span>✓</span>`; }
+    else if (rank === stRank) { cls += " active"; }
+    return `<span class="${cls}">${mark}<span>${st.code} ${st.label}</span></span>${idx < STAGES.length - 1 ? `<span class="stage-arrow">──▶</span>` : ""}`;
+  }).join("");
+
+  const meta = document.getElementById("pipeMeta");
+  if (s && t) {
+    const ws = s.workspace ? `<span class="pill">${esc(s.workspace)}</span>` : "";
+    const primCls = t.primary_ratio_pct >= 70 ? "pill-ok" : t.primary_ratio_pct >= 45 ? "pill-warn" : "pill-rose";
+    const laun = t.laundering_flags > 0 ? `<span class="pill pill-rose">⚠ ${t.laundering_flags} LAUNDERING</span>` : "";
+    meta.innerHTML = `${ws}<span class="pill pill-cyan">${t.tracks_done}/${t.track_count} TRACKS</span><span class="pill ${primCls}">${t.primary_ratio_pct}% PRIMARY</span>${laun}`;
+  } else {
+    meta.innerHTML = `<span class="pill">SCOUTS + SKEPTIC + CITATION AUDITOR</span>`;
+  }
+}
+
+function renderTabCounts() {
+  const t = curBundle && curBundle.telemetry;
+  document.getElementById("cntClaims").textContent = t ? t.claim_count : 0;
+  document.getElementById("cntSources").textContent = t ? t.source_count : 0;
+  document.getElementById("cntConflicts").textContent = t ? (t.conflict_count + t.gap_count) : 0;
+  document.getElementById("cntArchive").textContent = (bootState.stats && bootState.stats.total_sessions) || archiveItems.length || 0;
+  const uncom = (bootState.stats && bootState.stats.uncommitted_cortex) || 0;
+  document.getElementById("navRight").innerHTML = uncom > 0
+    ? `<span class="pill pill-warn">${uncom} UNCOMMITTED TO CORTEX</span>`
+    : `<span class="pill pill-ok">LEDGER SYNCED</span>`;
+}
+
+function renderConfidenceRing(conf, grade) {
+  const c = Math.max(0, Math.min(100, Number(conf) || 0));
+  const gt = gradeTone(grade);
+  const r = 32, circ = 2 * Math.PI * r, off = circ * (1 - c / 100);
+  return `
+    <div class="gauge-box">
+      <svg width="80" height="80" viewBox="0 0 80 80">
+        <circle cx="40" cy="40" r="${r}" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="5.5"/>
+        <circle cx="40" cy="40" r="${r}" fill="none" stroke="${gt.color}" stroke-width="5.5"
+                stroke-linecap="round" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"
+                transform="rotate(-90 40 40)"/>
+        <text x="40" y="38" text-anchor="middle" fill="currentColor" font-family="var(--mono)" font-size="17" font-weight="800">${c}%</text>
+        <text x="40" y="51" text-anchor="middle" fill="var(--muted)" font-family="var(--mono)" font-size="8" font-weight="700">CONFIDENCE</text>
+      </svg>
+    </div>
+  `;
+}
+
+function renderTrackTopologySvg(bundle) {
+  const tracks = bundle.tracks || [];
+  const s = bundle.session;
+  const cx = 190, cy = 132, maxR = 96;
+  if (!tracks.length) {
+    return `<div style="flex:1;display:grid;place-items:center;color:var(--muted);font-family:var(--mono);font-size:11px;">AWAITING TRACK INITIALIZATION...</div>`;
+  }
+  const gt = gradeTone(s.evidence_grade);
+  const rings = [48, 96].map(r => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.15)" stroke-dasharray="${r === 96 ? "" : "3 3"}"/>`).join("");
+  const nodes = tracks.map((tr, i) => {
+    const angle = (-Math.PI / 2) + (i * 2 * Math.PI / tracks.length);
+    const x = cx + Math.cos(angle) * maxR, y = cy + Math.sin(angle) * maxR;
+    const tx = cx + Math.cos(angle) * (maxR + 17), ty = cy + Math.sin(angle) * (maxR + 15);
+    const anchor = Math.cos(angle) > 0.25 ? "start" : (Math.cos(angle) < -0.25 ? "end" : "middle");
+    const col = tr.color || "#22d3ee";
+    const isSel = tr.track_key === selectedTrackKey;
+    const statusStroke = tr.status === "done" ? "#10b981" : tr.status === "running" ? "#22d3ee" : tr.status === "error" ? "#f43f5e" : "#64748b";
+    return `
+      <g class="track-node" data-action="select-track" data-track="${esc(tr.track_key)}">
+        <line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${col}" stroke-opacity="${isSel ? "0.85" : "0.35"}" stroke-width="${isSel ? "2.2" : "1.4"}"/>
+        ${isSel ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="14" fill="none" stroke="${col}" stroke-opacity="0.6" stroke-width="1.6"/>` : ""}
+        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="${col}" stroke="${statusStroke}" stroke-width="2.2"/>
+        <text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="middle" fill="#070a10" font-family="var(--mono)" font-size="8.5" font-weight="900">${tr.primary_sources_found || 0}</text>
+        <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="${isSel ? "#ffffff" : "var(--fg)"}" font-family="var(--mono)" font-size="8.8" font-weight="800">${esc(tr.short || tr.role_kind.toUpperCase())}</text>
+        <text x="${tx.toFixed(1)}" y="${(ty + 10).toFixed(1)}" text-anchor="${anchor}" fill="var(--muted)" font-family="var(--mono)" font-size="7.8">${esc(tr.tool_lane)} · ${tr.budget_used}/${tr.budget_max}</text>
+      </g>
+    `;
+  }).join("");
+  return `
+    <svg class="topo-svg" viewBox="0 0 380 264" role="img" aria-label="Deep Research track and primary-source topology">
+      ${rings}${nodes}
+      <circle cx="${cx}" cy="${cy}" r="18" fill="${gt.color}" stroke="#f8fafc" stroke-width="2"/>
+      <text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#070a10" font-family="var(--mono)" font-size="14" font-weight="900">${esc(s.evidence_grade || "…")}</text>
+    </svg>
+  `;
+}
+
+function renderTrackInspector(track, bundle) {
+  if (!track) return `<div class="muted mono" style="margin:auto;font-size:11px;">Click any track node to inspect its findings, tool lane, and claims.</div>`;
+  const trackClaims = (bundle.claims || []).filter(c => c.track_key === track.track_key);
+  const pct = Math.min(100, Math.round(((track.budget_used || 0) / Math.max(1, track.budget_max || 10)) * 100));
+  return `
+    <div class="row-between">
+      <div class="row-flex">
+        <span style="width:10px;height:10px;border-radius:50%;background:${esc(track.color)};display:inline-block;"></span>
+        <strong style="font-size:13.5px;">${esc(track.track_label || track.track_key)}</strong>
+        <span class="pill">${esc(track.role_kind)}</span>
+      </div>
+      <div class="row-flex">
+        <span class="pill pill-cyan">${esc(track.tool_lane)}</span>
+        <span class="pill ${track.status === "done" ? "pill-ok" : track.status === "error" ? "pill-rose" : "pill-warn"}">${esc(track.status)}</span>
+      </div>
+    </div>
+    ${track.sub_question ? `<div class="muted" style="font-size:11.5px;"><strong>Angle:</strong> ${esc(track.sub_question)}</div>` : ""}
+    <div class="row-flex">
+      <span class="mono muted" style="font-size:10px;">BUDGET ${track.budget_used}/${track.budget_max}</span>
+      <div class="meter-track"><div class="meter-fill" style="width:${pct}%;background:${esc(track.color)};"></div></div>
+      <span class="pill pill-ok">${track.primary_sources_found || 0} PRIMARY</span>
+    </div>
+    <div class="quote-box">${esc(track.findings_summary || "Track in progress — awaiting structured return.")}</div>
+    ${track.gaps && track.gaps.length ? `
+      <div style="font-size:11px;"><span class="mono warn" style="color:var(--warn-fg);font-weight:700;">TRACK GAPS:</span> ${track.gaps.map(g => `<span class="pill pill-warn" style="margin:2px 2px 0 0;">${esc(g)}</span>`).join("")}</div>
+    ` : ""}
+    ${trackClaims.length ? `
+      <div class="mono muted" style="font-size:10px;margin-top:2px;">AUDITED CLAIMS FROM TRACK (${trackClaims.length})</div>
+      ${trackClaims.slice(0, 3).map(c => {
+        const vb = verBadge(c.verification);
+        return `<div class="item-card" style="padding:7px 9px;"><div class="row-flex"><span class="pill ${vb.cls}">${vb.label}</span><span class="mono muted" style="font-size:10px;">${c.confidence}%</span>${c.laundering_flag ? `<span class="pill pill-rose">LAUNDERING</span>` : ""}</div><div style="font-size:11.5px;">${esc(c.claim_text)}</div></div>`;
+      }).join("")}
+    ` : ""}
+  `;
+}
+
+function renderObservatory() {
+  const el = document.getElementById("pane-observatory");
+  if (!curBundle) {
+    el.innerHTML = `
+      <div class="empty-state">
+        <h2>Deep Research &amp; Evidence Ledger</h2>
+        <p>Subscription-only multi-agent research with parallel scouts, primary-source tool routing (Web · Browser · Repo · Academic), mandatory disconfirmation skeptic, and anti-laundering claim audits.</p>
+        <div class="row-flex" style="margin-top:6px;">
+          <button class="btn-primary" data-action="open-new">+ Start Investigation</button>
+          <button class="btn-cyan" data-action="load-demo">Load Synthetic Preview</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+  const s = curBundle.session, t = curBundle.telemetry;
+  const gt = gradeTone(s.evidence_grade);
+  const track = (curBundle.tracks || []).find(x => x.track_key === selectedTrackKey) || (curBundle.tracks || [])[0] || null;
+  const primColor = t.primary_ratio_pct >= 70 ? "#10b981" : t.primary_ratio_pct >= 45 ? "#f59e0b" : "#f43f5e";
+
+  el.innerHTML = `
+    <div class="hero">
+      <div>
+        <div class="row-flex">
+          <span class="pill ${gt.cls}">${gt.label}</span>
+          <span class="pill">AS OF ${esc(s.as_of_date || "TODAY")}</span>
+          <span class="pill ${s.cortex_logged ? "pill-ok" : "pill-warn"}">${s.cortex_logged ? `CORTEX #${s.cortex_memory_id || "LOGGED"}` : "NOT YET IN CORTEX"}</span>
+          ${s.council_session_id ? `<span class="pill pill-violet">COUNCIL ${esc(s.council_session_id)}</span>` : ""}
+        </div>
+        <div class="hero-title">${esc(s.title)}</div>
+        <p class="hero-summary">${esc(s.executive_summary || "Investigation active — parallel scouts and auditors are compiling the verified dossier.")}</p>
+        ${s.question && s.question !== s.title ? `<p class="hero-q"><strong>Scope:</strong> ${esc(s.question)}</p>` : ""}
+        <div class="row-flex" style="margin-bottom:10px;max-width:440px;">
+          <span class="mono muted" style="font-size:10px;">PRIMARY SOURCE RATIO</span>
+          <div class="meter-track"><div class="meter-fill" style="width:${t.primary_ratio_pct}%;background:${primColor};"></div></div>
+          <span class="mono" style="font-size:11px;font-weight:800;color:${primColor};">${t.primary_ratio_pct}% (${t.primary_source_count}/${t.source_count})</span>
+        </div>
+        <div class="hero-actions">
+          ${s.artifact_path ? `<button class="btn-cyan btn-sm" data-action="open-artifact">📄 Open Report Artifact</button>` : ""}
+          ${!s.cortex_logged && !demoMode ? `<button class="btn-ok btn-sm" data-action="commit-cortex">✦ Commit to Cortex Memory</button>` : ""}
+          <button class="btn-accent btn-sm" data-action="escalate-council">⚖ Escalate to /council</button>
+          <button class="btn-sm" data-action="attach-dossier">📎 Attach to Chat</button>
+          <button class="btn-sm" data-action="copy-dossier">⧉ Copy Brief</button>
+        </div>
+      </div>
+      <div class="gauge-cluster">
+        <div class="grade-badge" style="border-color:${gt.color};background:${gt.color}1e;color:${gt.color};">
+          <span class="g-letter">${esc(s.evidence_grade || "—")}</span>
+          <span class="g-lbl">EVIDENCE</span>
+        </div>
+        ${renderConfidenceRing(s.confidence, s.evidence_grade)}
+      </div>
+    </div>
+
+    <div class="grid-kpi">
+      <div class="kpi-card"><div class="kpi-val" style="color:var(--ok-fg);">${t.verified_claims}/${t.claim_count}</div><div class="kpi-lbl">Verified / Corroborated Claims</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:${t.contested_claims + t.refuted_claims ? "var(--warn-fg)" : "var(--fg)"};">${t.contested_claims} / ${t.refuted_claims}</div><div class="kpi-lbl">Contested / Refuted Claims</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:${t.laundering_flags ? "var(--rose-fg)" : "var(--ok-fg)"};">${t.laundering_flags}</div><div class="kpi-lbl">Laundering Flags Caught</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:${t.open_gaps ? "var(--warn-fg)" : "var(--ok-fg)"};">${t.open_gaps}/${t.gap_count}</div><div class="kpi-lbl">Open Unresolved Gaps</div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">INVESTIGATION TRACK TOPOLOGY</span>
+          <span class="mono muted" style="font-size:10px;">NODE NUMBER = PRIMARY SOURCES · CLICK TO INSPECT</span>
+        </div>
+        <div class="topo-wrap">${renderTrackTopologySvg(curBundle)}</div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">TRACK INSPECTOR</span>
+          <span class="mono muted" style="font-size:10px;">${track ? esc(track.track_key) : "NONE"}</span>
+        </div>
+        ${renderTrackInspector(track, curBundle)}
+      </div>
+    </div>
+  `;
+}
+
+function renderClaims() {
+  const el = document.getElementById("pane-claims");
+  if (!curBundle) { el.innerHTML = `<div class="card muted">Select or start a research session to inspect claims.</div>`; return; }
+  const claims = curBundle.claims || [];
+  const filtered = claims.filter(c => {
+    if (claimFilter === "all") return true;
+    if (claimFilter === "laundering") return c.laundering_flag;
+    return c.verification === claimFilter;
+  });
+  const chips = [
+    ["all", `All (${claims.length})`],
+    ["verified", "Verified"], ["corroborated", "Corroborated"], ["single_source", "Single Source"],
+    ["contested", "Contested"], ["refuted", "Refuted"], ["unverified", "Unverified"],
+    ["laundering", `⚠ Laundering (${claims.filter(c => c.laundering_flag).length})`],
+  ];
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">CLAIM-LEVEL VERIFICATION &amp; ANTI-LAUNDERING MATRIX</span>
+        <div class="filter-bar">
+          ${chips.map(([k, lbl]) => `<button class="chip ${claimFilter === k ? "active" : ""}" data-action="claim-filter" data-val="${k}">${lbl}</button>`).join("")}
+        </div>
+      </div>
+      ${filtered.length ? filtered.map(c => {
+        const vb = verBadge(c.verification);
+        return `
+          <div class="item-card ${c.laundering_flag ? "flagged" : ""}">
+            <div class="row-between">
+              <div class="row-flex">
+                <span class="pill ${vb.cls}">${vb.label}</span>
+                <span class="pill">${esc(c.category)}</span>
+                <span class="pill ${sourceTierBadge(c.source_tier)}">${esc(c.source_tier)}</span>
+                <span class="mono muted" style="font-size:10.5px;">${c.confidence}% · As of ${esc(c.as_of_date || "—")}</span>
+                ${c.laundering_flag ? `<span class="pill pill-rose">⚠ LAUNDERING RISK</span>` : ""}
+              </div>
+              ${!demoMode ? `
+                <div class="row-flex">
+                  <button class="btn-sm ${c.verification === "verified" ? "btn-ok" : ""}" data-action="set-claim" data-claim-id="${c.id}" data-status="verified">Verify</button>
+                  <button class="btn-sm ${c.verification === "contested" ? "btn-warn" : ""}" data-action="set-claim" data-claim-id="${c.id}" data-status="contested">Contest</button>
+                  <button class="btn-sm ${c.verification === "refuted" ? "btn-danger" : ""}" data-action="set-claim" data-claim-id="${c.id}" data-status="refuted">Refute</button>
+                </div>
+              ` : ""}
+            </div>
+            <div style="font-size:13px;font-weight:600;">${esc(c.claim_text)}</div>
+            ${c.evidence_quote ? `<div class="quote-box ${c.laundering_flag ? "rose" : ""}">“${esc(c.evidence_quote)}”</div>` : ""}
+            ${c.auditor_note ? `<div class="muted" style="font-size:11.5px;"><strong>Auditor:</strong> ${esc(c.auditor_note)}</div>` : ""}
+            ${(c.source_urls || []).length ? `
+              <div class="row-flex" style="font-size:11px;">
+                <span class="mono muted">SOURCES:</span>
+                ${c.source_urls.map((u, idx) => /^https?:\/\//i.test(u)
+                  ? `<a href="#" class="md-link mono" data-action="open-url" data-url="${esc(u)}">[${idx + 1}] ${esc(u.replace(/^https?:\/\//, "").slice(0, 56))}</a>`
+                  : `<span class="pill">${esc(u)}</span>`).join("")}
+              </div>
+            ` : ""}
+          </div>
+        `;
+      }).join("") : `<div class="muted">No claims match this filter.</div>`}
+    </div>
+  `;
+}
+
+function renderSources() {
+  const el = document.getElementById("pane-sources");
+  if (!curBundle) { el.innerHTML = `<div class="card muted">Select or start a research session to inspect sources.</div>`; return; }
+  const sources = curBundle.sources || [];
+  const t = curBundle.telemetry;
+  const filtered = sources.filter(src => {
+    if (sourceTierFilter !== "all" && src.source_tier !== sourceTierFilter) return false;
+    if (fetchFilter !== "all" && src.fetch_method !== fetchFilter) return false;
+    return true;
+  });
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">SOURCE PROVENANCE LEDGER (${t.primary_source_count} PRIMARY · ${t.snippet_only_count} SNIPPET-ONLY)</span>
+        <div class="filter-bar">
+          ${["all", "primary", "academic", "local_code", "internal_cortex", "secondary", "community"].map(k =>
+            `<button class="chip ${sourceTierFilter === k ? "active" : ""}" data-action="src-tier-filter" data-val="${k}">${k}</button>`
+          ).join("")}
+        </div>
+      </div>
+      <div class="filter-bar">
+        <span class="mono muted" style="font-size:10px;">FETCH LANE:</span>
+        ${["all", "primary_read", "browser_read", "repo_read", "academic_api", "cortex_recall", "search_snippet"].map(k =>
+          `<button class="chip ${fetchFilter === k ? "active" : ""}" data-action="fetch-filter" data-val="${k}">${k.replace("_", " ")}</button>`
+        ).join("")}
+      </div>
+      ${filtered.length ? filtered.map(src => {
+        const fb = fetchBadge(src.fetch_method);
+        return `
+          <div class="item-card ${src.fetch_method === "search_snippet" ? "flagged" : ""}">
+            <div class="row-between">
+              <div class="row-flex">
+                <span class="pill ${sourceTierBadge(src.source_tier)}">${esc(src.source_tier)}</span>
+                <span class="pill ${fb.cls}">${fb.label}</span>
+                ${src.domain ? `<span class="pill">${esc(src.domain)}</span>` : ""}
+                <span class="pill">${esc(src.reliability)}</span>
+              </div>
+              <span class="mono muted" style="font-size:10.5px;">PUB: ${esc(src.published_date || "n/a")} · READ: ${esc(src.retrieved_date || "—")}</span>
+            </div>
+            <div style="font-weight:700;font-size:12.5px;">
+              ${/^https?:\/\//i.test(src.url || "")
+                ? `<a href="#" class="md-link" data-action="open-url" data-url="${esc(src.url)}">${esc(src.title)}</a>`
+                : esc(src.title)}
+            </div>
+            ${src.quote_excerpt ? `<div class="quote-box">“${esc(src.quote_excerpt)}”</div>` : ""}
+            ${src.notes ? `<div class="muted" style="font-size:11px;">${esc(src.notes)}</div>` : ""}
+          </div>
+        `;
+      }).join("") : `<div class="muted">No sources match the active filters.</div>`}
+    </div>
+  `;
+}
+
+function renderConflicts() {
+  const el = document.getElementById("pane-conflicts");
+  if (!curBundle) { el.innerHTML = `<div class="card muted">Select or start a research session to inspect contradictions and gaps.</div>`; return; }
+  const conflicts = curBundle.conflicts || [];
+  const gaps = curBundle.gaps || [];
+  const s = curBundle.session;
+
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">CONTRADICTIONS &amp; COUNTER-EVIDENCE MATRIX (${conflicts.length})</span>
+      </div>
+      ${conflicts.length ? conflicts.map(cf => `
+        <div class="item-card">
+          <div class="row-between">
+            <strong style="font-size:13px;">${esc(cf.topic)}</strong>
+            <div class="row-flex">
+              <span class="pill ${cf.severity === "critical" ? "pill-rose" : cf.severity === "high" ? "pill-warn" : "pill-cyan"}">${esc(cf.severity)}</span>
+              <span class="pill ${cf.resolved ? "pill-ok" : "pill-warn"}">${cf.resolved ? "RESOLVED" : "UNRESOLVED"}</span>
+            </div>
+          </div>
+          <div class="conflict-grid">
+            <div class="side-box">
+              <div class="mono muted" style="font-size:10px;margin-bottom:3px;">POSITION A · ${esc(cf.sources_a || "Primary track")}</div>
+              <div>${esc(cf.position_a)}</div>
+            </div>
+            <div class="side-box">
+              <div class="mono muted" style="font-size:10px;margin-bottom:3px;">POSITION B · ${esc(cf.sources_b || "Counter-evidence")}</div>
+              <div>${esc(cf.position_b)}</div>
+            </div>
+          </div>
+          ${cf.resolution ? `<div class="quote-box"><strong>Resolution:</strong> ${esc(cf.resolution)}</div>` : ""}
+        </div>
+      `).join("") : `<div class="muted">No inter-source contradictions recorded for this investigation.</div>`}
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">UNRESOLVED GAPS &amp; FOLLOW-UP QUEUE (${gaps.length})</span>
+      </div>
+      ${gaps.length ? gaps.map(g => `
+        <div class="item-card">
+          <div class="row-between">
+            <div class="row-flex">
+              <span class="pill ${g.status === "resolved" ? "pill-ok" : g.status === "deferred" ? "pill" : "pill-warn"}">${esc(g.status)}</span>
+              <span class="pill ${g.impact === "high" ? "pill-rose" : g.impact === "medium" ? "pill-warn" : "pill-cyan"}">IMPACT: ${esc(g.impact)}</span>
+            </div>
+            <div class="row-flex">
+              <button class="btn-cyan btn-sm" data-action="followup-gap" data-gap-q="${esc(g.question)}">↻ Follow-Up Pass</button>
+              ${!demoMode ? `
+                <button class="btn-sm ${g.status === "open" ? "btn-warn" : ""}" data-action="set-gap" data-gap-id="${g.id}" data-status="open">Open</button>
+                <button class="btn-sm ${g.status === "resolved" ? "btn-ok" : ""}" data-action="set-gap" data-gap-id="${g.id}" data-status="resolved">Resolved</button>
+                <button class="btn-sm" data-action="set-gap" data-gap-id="${g.id}" data-status="deferred">Defer</button>
+              ` : ""}
+            </div>
+          </div>
+          <div style="font-weight:700;">${esc(g.question)}</div>
+          ${g.reason ? `<div class="muted" style="font-size:11.5px;"><strong>Why missing:</strong> ${esc(g.reason)}</div>` : ""}
+          ${g.suggested_next_step ? `<div class="muted" style="font-size:11.5px;"><strong>Suggested next step:</strong> ${esc(g.suggested_next_step)}</div>` : ""}
+        </div>
+      `).join("") : `<div class="muted">No unresolved gaps remaining.</div>`}
+    </div>
+
+    ${!demoMode ? `
+      <div class="card">
+        <div class="card-head"><span class="card-title">DOSSIER LIFECYCLE &amp; FRESHNESS NOTES</span></div>
+        <div class="row-flex">
+          <select id="lifeStatus" class="input" style="max-width:170px;">
+            ${["active", "completed", "stale", "archived"].map(st => `<option value="${st}" ${s.status === st ? "selected" : ""}>${st.toUpperCase()}</option>`).join("")}
+          </select>
+          <input id="lifeNotes" class="input" style="flex:1;" value="${esc(s.notes || "")}" placeholder="Staleness warnings, follow-up outcome, or verification notes..." />
+          <button class="btn-ok btn-sm" data-action="save-lifecycle">Save Notes</button>
+        </div>
+      </div>
+    ` : ""}
+  `;
+}
+
+function renderArchiveList() {
+  const el = document.getElementById("archiveList");
+  if (!archiveItems.length) { el.innerHTML = `<div class="muted" style="padding:12px;">No dossiers found.</div>`; return; }
+  el.innerHTML = archiveItems.map(s => {
+    const gt = gradeTone(s.evidence_grade);
+    return `
+      <div class="archive-row ${s.id === selectedArchiveId ? "selected" : ""}" data-action="pick-archive" data-id="${esc(s.id)}">
+        <div class="archive-row-title">
+          <span>${esc(s.title)}</span>
+          <span class="pill ${gt.cls}">${esc(s.evidence_grade || "…")} · ${s.confidence || 0}%</span>
+        </div>
+        <div class="archive-row-sub">${esc(s.executive_summary || s.question || "")}</div>
+        <div class="row-flex" style="margin-top:2px;">
+          <span class="mono muted" style="font-size:10px;">${esc(s.id)}</span>
+          <span class="pill">${esc(s.mode)}</span>
+          <span class="pill">${s.primary_source_ratio || 0}% PRIM</span>
+          ${s.cortex_logged ? `<span class="pill pill-ok">CORTEX</span>` : `<span class="pill pill-warn">UNCOMMITTED</span>`}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderArchiveDetail() {
+  const el = document.getElementById("archiveDetail");
+  const item = archiveItems.find(x => x.id === selectedArchiveId) || archiveItems[0];
+  if (!item) { el.innerHTML = `<div class="muted">Select a dossier from the archive.</div>`; return; }
+  const gt = gradeTone(item.evidence_grade);
+  el.innerHTML = `
+    <div class="row-between">
+      <span class="mono muted">${esc(item.id)}</span>
+      <span class="pill ${gt.cls}">${gt.label} · ${item.confidence || 0}%</span>
+    </div>
+    <strong style="font-size:14px;">${esc(item.title)}</strong>
+    <p style="margin:0;color:var(--fg);">${esc(item.executive_summary || item.question || "")}</p>
+    <div class="row-flex">
+      <span class="pill">${esc(item.tier)}</span>
+      <span class="pill">${esc(item.mode)}</span>
+      <span class="pill pill-ok">${item.primary_source_ratio || 0}% PRIMARY</span>
+      <span class="pill">AS OF ${esc(item.as_of_date || "—")}</span>
+      ${item.workspace ? `<span class="pill">${esc(item.workspace)}</span>` : ""}
+    </div>
+    <div class="row-flex" style="margin-top:6px;">
+      <button class="btn-primary btn-sm" data-action="load-into-obs" data-id="${esc(item.id)}">Open in Observatory</button>
+      ${!demoMode ? `<button class="btn-danger btn-sm" data-action="delete-session" data-id="${esc(item.id)}">Delete</button>` : ""}
+    </div>
+  `;
+}
+
+function renderBars(title, mapObj, color) {
+  const entries = Object.entries(mapObj || {}).sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...entries.map(e => e[1]));
+  return `
+    <div class="card">
+      <div class="card-head"><span class="card-title">${title}</span></div>
+      ${entries.length ? entries.map(([k, v]) => `
+        <div class="bar-row">
+          <span class="mono muted" style="overflow:hidden;text-overflow:ellipsis;">${esc(k)}</span>
+          <div class="meter-track"><div class="meter-fill" style="width:${Math.round((v / max) * 100)}%;background:${color};"></div></div>
+          <span class="mono" style="text-align:right;font-weight:700;">${v}</span>
+        </div>
+      `).join("") : `<div class="muted">No data yet.</div>`}
+    </div>
+  `;
+}
+
+function renderAnalytics() {
+  const el = document.getElementById("pane-analytics");
+  const st = bootState.stats || {};
+  const topDomMap = Object.fromEntries((st.top_domains || []).map(d => [d.domain, d.count]));
+  el.innerHTML = `
+    <div class="grid-kpi">
+      <div class="kpi-card"><div class="kpi-val">${st.total_sessions || 0}</div><div class="kpi-lbl">Total Dossiers</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:var(--ok-fg);">${st.mean_primary_ratio || 0}%</div><div class="kpi-lbl">Mean Primary Ratio</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:var(--cyan-fg);">${st.verified_claim_rate || 0}%</div><div class="kpi-lbl">Verified Claim Rate</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:var(--rose-fg);">${st.laundering_catches || 0}</div><div class="kpi-lbl">Laundering Catches</div></div>
+      <div class="kpi-card"><div class="kpi-val">${st.total_sources || 0}</div><div class="kpi-lbl">Tracked Sources</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:var(--violet-fg);">${st.council_escalated || 0}</div><div class="kpi-lbl">Escalated to Council</div></div>
+    </div>
+    <div class="grid-2">
+      ${renderBars("SOURCE TIER DISTRIBUTION", st.by_source_tier, "#10b981")}
+      ${renderBars("FETCH METHOD HYGIENE", st.by_fetch_method, "#22d3ee")}
+      ${renderBars("INVESTIGATIONS BY MODE", st.by_mode, "#6366f1")}
+      ${renderBars("TOP PRIMARY & CITED DOMAINS", topDomMap, "#f59e0b")}
+    </div>
+  `;
+}
+
+function openModal(id) { document.getElementById(id).classList.add("show"); }
+function closeModals() { document.querySelectorAll(".modal-backdrop").forEach(m => m.classList.remove("show")); }
+
+async function loadSession(sid) {
+  if (!sid || demoMode) return;
+  try {
+    const res = await callTool("research_ui_session", { session_id: sid });
+    if (res.bundle) {
+      curBundle = res.bundle;
+      selectedTrackKey = (curBundle.tracks && curBundle.tracks[0]) ? curBundle.tracks[0].track_key : "";
+      selectedArchiveId = sid;
+    }
+    if (res.stats) bootState.stats = res.stats;
+    renderAll();
+  } catch (e) { toast("Failed to load dossier: " + e.message); }
+}
+
+async function loadArchiveSearch() {
+  if (demoMode) { renderArchiveList(); renderArchiveDetail(); return; }
+  try {
+    const res = await callTool("research_ui_search", {
+      query: document.getElementById("arcQ").value.trim(),
+      tier: document.getElementById("arcTier").value,
+      mode: document.getElementById("arcMode").value,
+      uncommitted_only: document.getElementById("arcUncommitted").checked,
+      limit: 50,
+    });
+    archiveItems = res.items || [];
+    if (archiveItems.length && !archiveItems.some(x => x.id === selectedArchiveId)) selectedArchiveId = archiveItems[0].id;
+    renderArchiveList(); renderArchiveDetail();
+  } catch (e) { toast("Search failed: " + e.message); }
+}
+
+async function refreshAll() {
+  try {
+    const snap = await callTool("research_ui_bootstrap", { session_id: curBundle ? curBundle.session.id : "" });
+    hydrateFromPayload(snap);
+    toast("Research Ledger synced");
+  } catch (e) { toast("Sync failed: " + e.message); }
+}
+
+async function openArtifactAction() {
+  if (!curBundle || !curBundle.session) return;
+  const s = curBundle.session;
+  if (s.artifact_uri) {
+    const opened = await openFileInNativePane(s.artifact_uri, s.artifact_path);
+    if (opened) return;
+  }
+  try {
+    const res = await callTool("research_ui_read_artifact", { session_id: s.id });
+    lastArtifactMeta = res;
+    document.getElementById("artModalTitle").textContent = `Research Artifact · ${s.id}`;
+    document.getElementById("artModalPath").textContent = res.resolved_path || s.artifact_path || "";
+    document.getElementById("artModalBody").innerHTML = res.exists
+      ? renderMarkdown(res.content)
+      : `<p class="muted">Artifact file not found on disk (${esc(res.resolved_path || s.artifact_path)}).</p>`;
+    openModal("artifactModal");
+  } catch (e) { toast("Could not read artifact: " + e.message); }
+}
+
+function renderJumpResults(q) {
+  const term = String(q || "").trim().toLowerCase();
+  const list = (bootState.recent_sessions || []).filter(s => {
+    if (!term) return true;
+    return `${s.id} ${s.title} ${s.executive_summary} ${s.tags} ${s.mode} ${s.workspace}`.toLowerCase().includes(term);
+  }).slice(0, 15);
+  document.getElementById("jumpResults").innerHTML = list.length ? list.map(s => `
+    <div class="archive-row" data-action="jump-pick" data-id="${esc(s.id)}">
+      <div class="archive-row-title"><span>${esc(s.title)}</span><span class="pill mono">${esc(s.id)}</span></div>
+      <div class="archive-row-sub">${esc(s.executive_summary || s.question || "")}</div>
+    </div>
+  `).join("") : `<div class="muted">No matching research dossiers.</div>`;
+}
+
+document.addEventListener("click", async (ev) => {
+  if (ev.target && ev.target.dataset && ev.target.dataset.backdrop) { closeModals(); return; }
+  const tabEl = ev.target.closest("#tabBar .tab");
+  if (tabEl) { switchTab(tabEl.dataset.tab); return; }
+  const el = ev.target.closest("[data-action]");
+  if (!el) return;
+  const act = el.dataset.action;
+
+  if (act === "open-url") { ev.preventDefault(); openExternalUrl(el.dataset.url || ""); return; }
+  if (act === "close-modals") { closeModals(); return; }
+  if (act === "refresh") { refreshAll(); return; }
+  if (act === "open-new") { openModal("newModal"); document.getElementById("nrQuestion").focus(); return; }
+  if (act === "open-search") { openModal("jumpModal"); renderJumpResults(""); document.getElementById("jumpInput").focus(); return; }
+  if (act === "select-track") { selectedTrackKey = el.dataset.track || ""; renderObservatory(); return; }
+  if (act === "claim-filter") { claimFilter = el.dataset.val || "all"; renderClaims(); return; }
+  if (act === "src-tier-filter") { sourceTierFilter = el.dataset.val || "all"; renderSources(); return; }
+  if (act === "fetch-filter") { fetchFilter = el.dataset.val || "all"; renderSources(); return; }
+  if (act === "open-artifact") { openArtifactAction(); return; }
+  if (act === "open-artifact-native" && lastArtifactMeta && lastArtifactMeta.file_uri) {
+    openFileInNativePane(lastArtifactMeta.file_uri, lastArtifactMeta.resolved_path); return;
+  }
+  if (act === "load-demo") {
+    demoMode = true; curBundle = makeDemoBundle();
+    selectedTrackKey = curBundle.tracks[0].track_key;
+    selectedArchiveId = curBundle.session.id;
+    archiveItems = [curBundle.session];
+    document.getElementById("demoBanner").classList.add("show");
+    renderAll(); return;
+  }
+  if (act === "exit-demo") {
+    demoMode = false; document.getElementById("demoBanner").classList.remove("show");
+    refreshAll(); return;
+  }
+  if (act === "pick-archive") { selectedArchiveId = el.dataset.id; renderArchiveList(); renderArchiveDetail(); return; }
+  if (act === "load-into-obs") { await loadSession(el.dataset.id); switchTab("observatory"); return; }
+  if (act === "jump-pick") { closeModals(); await loadSession(el.dataset.id); switchTab("observatory"); return; }
+
+  if (act === "copy-dossier" && curBundle) {
+    const s = curBundle.session;
+    const claimsMd = (curBundle.claims || []).slice(0, 8).map(c => `- [${c.verification.toUpperCase()} · ${c.confidence}%] ${c.claim_text}`).join("\n");
+    copyText(`# ${s.title} (${s.id})\n- Grade: ${s.evidence_grade} (${s.confidence}% · ${s.primary_source_ratio}% primary · As of ${s.as_of_date})\n\n${s.executive_summary}\n\n## Key Claims\n${claimsMd}`, "Copied Dossier Brief");
+    return;
+  }
+  if (act === "attach-dossier" && curBundle) {
+    const s = curBundle.session;
+    const claimsTxt = (curBundle.claims || []).slice(0, 8).map(c => `- [${c.verification.toUpperCase()}] ${c.claim_text}`).join("\n");
+    attachContext(`${s.id}: ${s.title}`, `Grade ${s.evidence_grade} (${s.confidence}%, ${s.primary_source_ratio}% primary, As of ${s.as_of_date})\nSummary: ${s.executive_summary}\nClaims:\n${claimsTxt}`);
+    return;
+  }
+  if (act === "commit-cortex" && curBundle) {
+    const s = curBundle.session;
+    const msg = `Commit Deep Research Dossier ${s.id} ("${s.title}") to Cortex Memory: register artifact "${s.artifact_path || "none"}" via artifact_upsert (doc_type="deep-research"), store key durable findings via memory_store if appropriate, and mark committed via research_dossier_update(session_id="${s.id}", cortex_logged=true, cortex_memory_id=<stored_id>).`;
+    await sendChatMessage(msg, false); return;
+  }
+  if (act === "escalate-council" && curBundle) {
+    const s = curBundle.session;
+    const msg = `/council [tier=deep | deep_research=off] Evaluate our decision using verified Deep Research Dossier ${s.id} ("${s.title}") as Phase 0 ground truth. Fetch full evidence via research_ledger_query(session_id="${s.id}") and link the resulting council session via research_dossier_update(session_id="${s.id}", council_session_id=<council_id>).`;
+    await sendChatMessage(msg, false); return;
+  }
+  if (act === "followup-gap" && curBundle) {
+    const s = curBundle.session;
+    const gq = el.dataset.gapQ || "";
+    const msg = `/deep-research [tier=quick | mode=${s.mode}] Targeted follow-up pass for dossier ${s.id} ("${s.title}") to close unresolved gap: ${gq}`;
+    await sendChatMessage(msg, false); return;
+  }
+  if (act === "launch-research") {
+    const q = document.getElementById("nrQuestion").value.trim();
+    if (!q) { toast("Enter a research question first"); return; }
+    const tier = document.getElementById("nrTier").value;
+    const mode = document.getElementById("nrMode").value;
+    const freshness = document.getElementById("nrFreshness").value;
+    const br = document.getElementById("nrBrowser").checked;
+    const flags = [`tier=${tier}`, `mode=${mode}`, `freshness=${freshness}`, `browser_verify=${br ? "on" : "off"}`];
+    closeModals();
+    await sendChatMessage(`/deep-research [${flags.join(" | ")}] ${q}`, false);
+    return;
+  }
+  if (act === "set-claim" && curBundle && !demoMode) {
+    try {
+      const res = await callTool("research_ui_mutate", {
+        action: "update_claim", session_id: curBundle.session.id,
+        claim_id: Number(el.dataset.claimId), claim_verification: el.dataset.status,
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderClaims(); renderObservatory(); renderAnalytics();
+      toast(`Claim marked ${el.dataset.status.toUpperCase()}`);
+    } catch (e) { toast("Update failed: " + e.message); }
+    return;
+  }
+  if (act === "set-gap" && curBundle && !demoMode) {
+    try {
+      const res = await callTool("research_ui_mutate", {
+        action: "update_gap", session_id: curBundle.session.id,
+        gap_id: Number(el.dataset.gapId), gap_status: el.dataset.status,
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderConflicts(); renderObservatory(); renderTabCounts();
+      toast(`Gap -> ${el.dataset.status.toUpperCase()}`);
+    } catch (e) { toast("Update failed: " + e.message); }
+    return;
+  }
+  if (act === "save-lifecycle" && curBundle && !demoMode) {
+    try {
+      const res = await callTool("research_ui_mutate", {
+        action: "update_session", session_id: curBundle.session.id,
+        status: document.getElementById("lifeStatus").value,
+        notes: document.getElementById("lifeNotes").value.trim(),
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderAll(); toast("Dossier lifecycle saved");
+    } catch (e) { toast("Save failed: " + e.message); }
+    return;
+  }
+  if (act === "delete-session" && !demoMode) {
+    const sid = el.dataset.id;
+    if (!sid) return;
+    try {
+      await callTool("research_ui_mutate", { action: "delete_session", session_id: sid });
+      if (curBundle && curBundle.session.id === sid) curBundle = null;
+      toast(`Deleted ${sid}`); await refreshAll();
+    } catch (e) { toast("Delete failed: " + e.message); }
+  }
+});
+
+document.getElementById("sessionSelect").addEventListener("change", (e) => { if (e.target.value) loadSession(e.target.value); });
+document.getElementById("arcQ").addEventListener("input", () => { clearTimeout(archiveDebounce); archiveDebounce = setTimeout(loadArchiveSearch, 200); });
+document.getElementById("arcTier").addEventListener("change", loadArchiveSearch);
+document.getElementById("arcMode").addEventListener("change", loadArchiveSearch);
+document.getElementById("arcUncommitted").addEventListener("change", loadArchiveSearch);
+document.getElementById("jumpInput").addEventListener("input", (e) => renderJumpResults(e.target.value));
+
+document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault(); openModal("jumpModal"); renderJumpResults(""); document.getElementById("jumpInput").focus();
+  } else if (ev.key === "Escape") {
+    closeModals();
+  } else if (!["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement && document.activeElement.tagName) || "")) {
+    if (ev.key === "/") { ev.preventDefault(); openModal("jumpModal"); renderJumpResults(""); document.getElementById("jumpInput").focus(); }
+    const map = { "1": "observatory", "2": "claims", "3": "sources", "4": "conflicts", "5": "archive", "6": "analytics" };
+    if (map[ev.key]) switchTab(map[ev.key]);
+  }
+});
+
+(async () => {
+  try {
+    const init = await rpcSend("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Deep Research & Evidence Ledger", version: "2.0.0" },
+      appCapabilities: {},
+    });
+    if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
+    if (init && init.hostContext) applyHostContext(init.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+    const snap = await callTool("research_ui_bootstrap", {});
+    hydrateFromPayload(snap);
+  } catch (e) {
+    renderAll();
+  }
+})();
+</script>
+</body>
+</html>

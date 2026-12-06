@@ -227,14 +227,15 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
     {
         "id": "deep-research-auto",
         "skill": "deep-research",
-        "label": "Multi-Agent Deep Research",
+        "label": "Deep Research & Evidence Ledger",
         "enabled": True,
         "max_prompt_chars": 500,
         "patterns": [
-            r"\b(?:do|run|start|conduct|perform)\s+(?:a\s+)?deep\s+research\b",
+            r"\b(?:do|run|start|conduct|perform)\s+(?:a\s+)?(?:quick\s+|deep\s+|swarm\s+)?deep\s+research\b",
+            r"\b(?:open|show)\s+(?:the\s+)?(?:research|evidence)\s+ledger\b",
         ],
-        "examples": ["do deep research on local ecology sensors", "run deep research on X"],
-        "notes": "Spawns parallel research subagents for broad multi-angle synthesis.",
+        "examples": ["do deep research on local ecology sensors", "run deep research on X", "open the research ledger"],
+        "notes": "Launches the dedicated subscription-only Deep Research plugin (3 tiers, primary-source tool routing, Disconfirmation Skeptic, anti-laundering audit) and opens the tactical Research Ledger HUD.",
     },
     {
         "id": "cloud-hub-auto",

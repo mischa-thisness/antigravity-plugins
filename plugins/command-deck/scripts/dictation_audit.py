@@ -171,7 +171,7 @@ COMPOUND_REPLACEMENT_CANDIDATES = [
 # Spoken intent -> Antigravity /skill or /mode opportunities
 SKILL_ACTIVATION_CATALOG = [
     ("wrap", "/wrap", r"\b(?:wrap\s+(?:it|this|things)?\s*up|^rap\.?$)\b", "Session closeout, Git commit/push & Cortex sync"),
-    ("deep-research", "/deep-research", r"\b(?:do|perform|run|conduct)\s+(?:some\s+|a\s+)?deep\s+(?:online\s+)?research\b", "Parallel multi-agent deep research"),
+    ("deep-research", "/deep-research", r"\b(?:do|perform|run|conduct)\s+(?:some\s+|a\s+)?deep\s+(?:online\s+)?research\b|\b(?:open|show)\s+(?:the\s+)?(?:research|evidence)\s+ledger\b", "Subscription-only Deep Research & Evidence Ledger"),
     ("grill-me", "/grill-me", r"\bgrill\s+me\b", "Interactive design interview (client slash mode)"),
     ("plan", "/plan", r"\b(?:come\s+up\s+with|make|create|draft)\s+a\s+(?:step[- ]by[- ]step\s+)?plan\b", "Reviewable step-by-step plan (client slash mode)"),
     ("swarm", "/swarm", r"\b(?:run|start|use|launch)\s+a\s+swarm\b", "Multi-worker parallel board (client slash mode)"),

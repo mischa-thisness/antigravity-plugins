@@ -1,6 +1,6 @@
-# Antigravity Plugins (13 Consolidated Local-First Plugins + AI-Native MCP Manager)
+# Antigravity Plugins (14 Consolidated Local-First Plugins + AI-Native MCP Manager)
 
-> 13 local-first, cross-platform Google Antigravity plugins (11 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 15 MCP servers (14 plugin servers + Manager :18437), 220+ MCP tools, 31 skills, 9 specialist subagents, 7 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
+> 14 local-first, cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 230+ MCP tools, 32 skills, 13 specialist subagents, 8 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
 
 ## Quick AI Agent Connection
 
@@ -25,8 +25,8 @@
 - Resources: `agy-plugins://catalog`, `agy-plugins://status`, `agy-plugins://health`
 - Prompts: `recommend-plugins`, `install-workstation-suite`, `audit-plugin-hygiene`
 
-## 13-Plugin Suite Summary
-- **Core Cognition, Deliberation & Discovery (3):** `cortex-memory` (FTS5 + KG + `/routine` + `/evolve` + Chief-of-Staff, Cortex Gatherer & Red-Team Verifier), `council` (Adversarial Executive Council `/council`, 5 core + 5 specialist seats, Deep Research + Swarm War Room, tactical Decision Ledger MCP App), `command-deck` (Capability Atlas & usage analytics)
+## 14-Plugin Suite Summary
+- **Core Cognition, Deliberation, Research & Discovery (4):** `cortex-memory` (FTS5 + KG + `/routine` + `/evolve` + Chief-of-Staff, Cortex Gatherer & Red-Team Verifier), `council` (Adversarial Executive Council `/council`, 5 core + 5 specialist seats, Deep Research + Swarm War Room, tactical Decision Ledger MCP App), `deep-research` (Subscription-only multi-agent Deep Research `/deep-research`, 3 tiers, 4 primary-source modes, Disconfirmation Skeptic + anti-laundering audit, tactical Research Ledger MCP App), `command-deck` (Capability Atlas & usage analytics)
 - **Life Ops, Money, Privacy & Comms (3):** `life-os` (Real-Life + Plaid Money Manager + 7-pillar Privacy Command Center + `statutory-counsel`), `beeper-bridge`, `fastmail-bridge`
 - **Homelab, Mesh, Cloud & Hardware (5):** `homelab-hub` (Config-driven Proxmox/OpenWrt/AdGuard/AP/NanoKVM NOC + RAM-only `tcpdump` + Peer Mesh `:8443` + Tailscale Control Plane API v2), `colab-cloud-hub`, `grokbot-bridge`, `pixel-bridge` (ADB/scrcpy + DeskPresence BLE), `sonos-bridge`
 - **Native OS Bridges & Safety Suites (2):** `macos-bridge` (macOS telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker), `windows-bridge` (Windows 11 Win32 telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker)
