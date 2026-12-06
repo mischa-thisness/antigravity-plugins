@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Council Milestone 1A/1B/1C Hardening & Cortex Artifact Mirror Repair (`plugins/council/`, `plugins/cortex-memory/`, `plugins/windows-bridge/`, `plugins/macos-bridge/`):**
+  - **Cortex Mirror Sync Repair:** Expanded `cortex_artifacts.scan_local_brain()` and `sync_mirrors_with_peers()` to mirror `source='workspace'` artifacts, normalize legacy absolute `mirror_path` rows to safe POSIX paths, enforce a `<2.5 MiB` per-file transfer guard + `CORTEX_NO_SYNC=1` isolation, and wired `sync_mirrors_with_peers(sync_db=False)` into `cortex_dream(sync_peers=True)` and `/wrap`.
+  - **Council Security, Honest UX & Schema v2 Identity Hygiene:** Confined `council_ui_read_artifact` via `safe_artifact_path()` to approved roots, sanitized `ui/message` prompt payloads, relabeled `LEDGER SYNCED` to `LOCAL LEDGER · COMMITTED`, fixed `query_sessions(status="revisit_due")` dynamic overdue SQL, added 1-click `+14d`/`+30d`/`Mark Reviewed` snooze controls, added additive `origin_host`/`cortex_memory_uuid`/child `uid`/`updated_at` columns (strictly local, zero tombstones/network/mesh-token access), and expanded `test_council.py` to 11 hermetic tests.
+  - **Zero-Daemon Revisit Bridge:** Added opt-in sanitized Standing Intent projection (structured metadata only) for `type1_irreversible`/`hybrid` verdicts in Council HUD & `SKILL.md`, plus a silent-when-zero read-only `council_ledger_query(status="revisit_due")` check in `/heartbeat`.
+
 ## [v2.4.0] — 2026-12-06
 
 ### Added

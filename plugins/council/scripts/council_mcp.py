@@ -34,13 +34,58 @@ def load_ui_html() -> str:
     return "<!doctype html><html><body><h3>council_ui.html missing</h3></body></html>"
 
 
-def _path_to_file_uri(path_str: str) -> str:
+def _allowed_artifact_roots(extra_roots: Optional[List[Path]] = None) -> List[Path]:
+    """Approved root directories for council_ui_read_artifact (hard confinement against traversal)."""
+    roots: List[Path] = [
+        Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR") or (Path.home() / ".gemini" / "antigravity" / "brain")),
+        Path(os.environ.get("ANTIGRAVITY_REPORTS_DIR") or (Path.home() / "Documents" / "Antigravity-Reports")),
+        council_db.default_council_dir(),
+    ]
+    env_extra = os.environ.get("COUNCIL_ALLOWED_ARTIFACT_ROOTS", "").strip()
+    if env_extra:
+        for seg in env_extra.split(os.pathsep):
+            if seg.strip():
+                roots.append(Path(seg.strip()))
+    if extra_roots:
+        roots.extend(extra_roots)
+    resolved: List[Path] = []
+    for r in roots:
+        try:
+            resolved.append(r.expanduser().resolve())
+        except Exception:
+            continue
+    return resolved
+
+
+def safe_artifact_path(path_str: str, extra_roots: Optional[List[Path]] = None) -> Optional[Path]:
+    """Resolve an artifact path strictly within approved roots (blocks ../, symlinks out of root, and non-Markdown files)."""
     raw = str(path_str or "").strip()
-    if not raw:
+    if not raw or "\x00" in raw:
+        return None
+    parts = [seg for seg in raw.replace("\\", "/").split("/") if seg]
+    if ".." in parts:
+        return None
+    try:
+        cand = Path(raw).expanduser().resolve()
+    except Exception:
+        return None
+    if cand.suffix.lower() not in (".md", ".markdown", ".txt"):
+        return None
+    for root in _allowed_artifact_roots(extra_roots):
+        try:
+            cand.relative_to(root)
+            return cand
+        except ValueError:
+            continue
+    return None
+
+
+def _path_to_file_uri(path_str: str, extra_roots: Optional[List[Path]] = None) -> str:
+    safe = safe_artifact_path(path_str, extra_roots=extra_roots)
+    if safe is None:
         return ""
     try:
-        p = Path(raw).expanduser().resolve()
-        return p.as_uri()
+        return safe.as_uri()
     except Exception:
         return ""
 
@@ -76,6 +121,7 @@ def build_bootstrap_payload(
     tab: str = "chamber",
     workspace: str = "",
     default_workspace: str = "",
+    extra_artifact_roots: Optional[List[Path]] = None,
 ) -> Dict[str, Any]:
     stats = council_db.get_calibration_stats(conn)
     recent = council_db.query_sessions(conn, workspace=workspace, limit=50, offset=0)
@@ -97,8 +143,9 @@ def build_bootstrap_payload(
 
     if active_bundle and active_bundle.get("session", {}).get("artifact_path"):
         ap = active_bundle["session"]["artifact_path"]
-        active_bundle["session"]["artifact_uri"] = _path_to_file_uri(ap)
-        active_bundle["session"]["artifact_exists"] = Path(ap).expanduser().is_file()
+        safe_ap = safe_artifact_path(ap, extra_roots=extra_artifact_roots)
+        active_bundle["session"]["artifact_uri"] = safe_ap.as_uri() if safe_ap else ""
+        active_bundle["session"]["artifact_exists"] = bool(safe_ap and safe_ap.is_file())
 
     return {
         "initial_tab": tab if tab in ("chamber", "crossexam", "evidence", "gates", "ledger", "calibration") else "chamber",
@@ -306,10 +353,12 @@ TOOLS: List[Dict[str, Any]] = [
                 "status": {"type": "string", "enum": ["active", "decided", "revisit_due", "reversed", "superseded", "archived"]},
                 "cortex_logged": {"type": "boolean"},
                 "cortex_memory_id": {"type": "integer"},
+                "cortex_memory_uuid": {"type": "string"},
                 "review_date": {"type": "string"},
                 "outcome_notes": {"type": "string"},
                 "artifact_path": {"type": "string"},
                 "gate_id": {"type": "integer"},
+                "gate_uid": {"type": "string"},
                 "gate_status": {"type": "string", "enum": ["armed", "passed", "triggered", "mitigated"]},
             },
             "required": ["session_id"],
@@ -369,12 +418,14 @@ TOOLS: List[Dict[str, Any]] = [
                 },
                 "session_id": {"type": "string"},
                 "gate_id": {"type": "integer"},
+                "gate_uid": {"type": "string"},
                 "gate_status": {"type": "string"},
                 "status": {"type": "string"},
                 "review_date": {"type": "string"},
                 "outcome_notes": {"type": "string"},
                 "cortex_logged": {"type": "boolean"},
                 "cortex_memory_id": {"type": "integer"},
+                "cortex_memory_uuid": {"type": "string"},
             },
             "required": ["action", "session_id"],
         },
@@ -407,12 +458,20 @@ def handle_tool(
     conn: sqlite3.Connection,
     *,
     default_workspace: str = "",
+    extra_artifact_roots: Optional[List[Path]] = None,
 ) -> Dict[str, Any]:
     if name == "open_council_hub":
         sid = str(args.get("session_id") or "").strip()
         tab = str(args.get("tab") or "chamber").strip().lower()
         ws = str(args.get("workspace") or "").strip()
-        snap = build_bootstrap_payload(conn, session_id=sid, tab=tab, workspace=ws, default_workspace=default_workspace)
+        snap = build_bootstrap_payload(
+            conn,
+            session_id=sid,
+            tab=tab,
+            workspace=ws,
+            default_workspace=default_workspace,
+            extra_artifact_roots=extra_artifact_roots,
+        )
         active = snap.get("active_bundle")
         if active:
             s = active["session"]
@@ -523,10 +582,12 @@ def handle_tool(
             status=args.get("status"),
             cortex_logged=args.get("cortex_logged"),
             cortex_memory_id=args.get("cortex_memory_id"),
+            cortex_memory_uuid=args.get("cortex_memory_uuid"),
             review_date=args.get("review_date"),
             outcome_notes=args.get("outcome_notes"),
             artifact_path=args.get("artifact_path"),
             gate_id=args.get("gate_id"),
+            gate_uid=args.get("gate_uid"),
             gate_status=args.get("gate_status"),
         )
         return _json_result(
@@ -535,6 +596,7 @@ def handle_tool(
                 "status": bundle["session"]["status"],
                 "cortex_logged": bundle["session"]["cortex_logged"],
                 "cortex_memory_id": bundle["session"]["cortex_memory_id"],
+                "cortex_memory_uuid": bundle["session"].get("cortex_memory_uuid", ""),
                 "review_date": bundle["session"]["review_date"],
                 "telemetry": bundle["telemetry"],
             },
@@ -548,14 +610,16 @@ def handle_tool(
             session_id=str(args.get("session_id") or ""),
             workspace=str(args.get("workspace") or ""),
             default_workspace=default_workspace,
+            extra_artifact_roots=extra_artifact_roots,
         )
         return _json_result(snap, structured=True)
 
     if name == "council_ui_session":
         bundle = council_db.get_session_bundle(conn, str(args["session_id"]))
         ap = bundle["session"].get("artifact_path") or ""
-        bundle["session"]["artifact_uri"] = _path_to_file_uri(ap)
-        bundle["session"]["artifact_exists"] = bool(ap and Path(ap).expanduser().is_file())
+        safe_ap = safe_artifact_path(ap, extra_roots=extra_artifact_roots)
+        bundle["session"]["artifact_uri"] = safe_ap.as_uri() if safe_ap else ""
+        bundle["session"]["artifact_exists"] = bool(safe_ap and safe_ap.is_file())
         return _json_result(bundle, structured=True)
 
     if name == "council_ui_search":
@@ -582,7 +646,8 @@ def handle_tool(
             bundle = council_db.update_decision(
                 conn,
                 session_id=sid,
-                gate_id=int(args["gate_id"]),
+                gate_id=int(args["gate_id"]) if args.get("gate_id") is not None else None,
+                gate_uid=args.get("gate_uid"),
                 gate_status=str(args["gate_status"]),
             )
             return _json_result({"bundle": bundle, "stats": council_db.get_calibration_stats(conn)}, structured=True)
@@ -595,6 +660,7 @@ def handle_tool(
                 outcome_notes=args.get("outcome_notes"),
                 cortex_logged=args.get("cortex_logged"),
                 cortex_memory_id=args.get("cortex_memory_id"),
+                cortex_memory_uuid=args.get("cortex_memory_uuid"),
             )
             return _json_result({"bundle": bundle, "stats": council_db.get_calibration_stats(conn)}, structured=True)
         raise ValueError(f"Unsupported mutation action: {action}")
@@ -604,8 +670,13 @@ def handle_tool(
         ap = str(bundle["session"].get("artifact_path") or "").strip()
         if not ap:
             return _json_result({"exists": False, "resolved_path": "", "file_uri": "", "content": ""}, structured=True)
-        p = Path(ap).expanduser().resolve()
-        if not p.is_file() or p.suffix.lower() not in (".md", ".markdown", ".txt"):
+        p = safe_artifact_path(ap, extra_roots=extra_artifact_roots)
+        if p is None:
+            return _json_result(
+                {"exists": False, "rejected": True, "reason": "path_outside_allowed_roots", "resolved_path": "", "file_uri": "", "content": ""},
+                structured=True,
+            )
+        if not p.is_file():
             return _json_result({"exists": False, "resolved_path": str(p), "file_uri": "", "content": ""}, structured=True)
         content = p.read_text(encoding="utf-8", errors="replace")[:240_000]
         return _json_result(
@@ -637,6 +708,7 @@ def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
 
 def serve_stdio(db_path: Optional[Path] = None) -> None:
     conn = council_db.connect_db(db_path)
+    extra_artifact_roots = [db_path.parent] if db_path is not None else None
     client_supports_roots = False
     roots_req_seq = 0
     default_workspace = ""
@@ -731,6 +803,7 @@ def serve_stdio(db_path: Optional[Path] = None) -> None:
                         params.get("arguments") or {},
                         conn,
                         default_workspace=default_workspace,
+                        extra_artifact_roots=extra_artifact_roots,
                     )
                 except Exception as exc:
                     try:

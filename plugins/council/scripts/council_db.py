@@ -13,13 +13,14 @@ import hashlib
 import json
 import os
 import re
+import socket
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 VALID_TIERS = ("quick", "deep", "swarm")
 VALID_ENGINES = ("run_workflow", "swarm", "hybrid")
@@ -196,6 +197,25 @@ def default_db_path(council_dir: Optional[Path] = None) -> Path:
     return base / "ledger.db"
 
 
+def detect_local_host() -> str:
+    env_h = os.environ.get("COUNCIL_HOST", "").strip()
+    if env_h:
+        return env_h[:64]
+    try:
+        hn = socket.gethostname().split(".")[0].strip()
+        if hn:
+            return hn[:64]
+    except Exception:
+        pass
+    return "local"
+
+
+def stable_child_uid(prefix: str, session_id: str, seed_text: str) -> str:
+    norm = re.sub(r"\s+", " ", (seed_text or "").strip().lower())
+    digest = hashlib.sha256(f"{prefix}:{session_id}:{norm}".encode("utf-8")).hexdigest()[:12].upper()
+    return f"{prefix}-{digest}"
+
+
 def generate_session_id(title: str = "") -> str:
     seed = f"{title}:{uuid.uuid4().hex}".encode("utf-8")
     short = hashlib.sha256(seed).hexdigest()[:4].upper()
@@ -289,8 +309,10 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             execution_plan_md TEXT NOT NULL DEFAULT '',
             artifact_path TEXT NOT NULL DEFAULT '',
             conversation_id TEXT NOT NULL DEFAULT '',
+            origin_host TEXT NOT NULL DEFAULT '',
             cortex_logged INTEGER NOT NULL DEFAULT 0,
             cortex_memory_id INTEGER DEFAULT NULL,
+            cortex_memory_uuid TEXT NOT NULL DEFAULT '',
             review_date TEXT NOT NULL DEFAULT '',
             tags TEXT NOT NULL DEFAULT '',
             outcome_notes TEXT NOT NULL DEFAULT '',
@@ -325,17 +347,20 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS evidence (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            uid TEXT NOT NULL DEFAULT '',
             source_kind TEXT NOT NULL DEFAULT 'local_code',
             title TEXT NOT NULL,
             claim TEXT NOT NULL,
             verification TEXT NOT NULL DEFAULT 'verified',
             citation TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS fault_lines (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            uid TEXT NOT NULL DEFAULT '',
             topic TEXT NOT NULL,
             side_a_seats TEXT NOT NULL DEFAULT '',
             side_a_position TEXT NOT NULL DEFAULT '',
@@ -343,12 +368,14 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             side_b_position TEXT NOT NULL DEFAULT '',
             arbiter_ruling TEXT NOT NULL DEFAULT '',
             severity TEXT NOT NULL DEFAULT 'high',
-            resolved INTEGER NOT NULL DEFAULT 1
+            resolved INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS kill_criteria (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            uid TEXT NOT NULL DEFAULT '',
             kind TEXT NOT NULL DEFAULT 'kill_criterion',
             owner_seat TEXT NOT NULL DEFAULT 'contrarian',
             condition_text TEXT NOT NULL,
@@ -378,6 +405,43 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_gates_session ON kill_criteria(session_id);
         """
     )
+    # Idempotent additive local-hygiene migration for pre-v2 databases (zero tombstones / zero network state)
+    _additive_cols = [
+        ("sessions", "origin_host", "TEXT NOT NULL DEFAULT ''"),
+        ("sessions", "cortex_memory_uuid", "TEXT NOT NULL DEFAULT ''"),
+        ("evidence", "uid", "TEXT NOT NULL DEFAULT ''"),
+        ("evidence", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+        ("fault_lines", "uid", "TEXT NOT NULL DEFAULT ''"),
+        ("fault_lines", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+        ("kill_criteria", "uid", "TEXT NOT NULL DEFAULT ''"),
+    ]
+    for tbl, col, decl in _additive_cols:
+        existing_cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+        if col not in existing_cols:
+            conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {decl}")
+
+    # Backfill empty child UIDs deterministically on existing rows
+    now = utc_now_str()
+    for r in conn.execute("SELECT id, session_id, title, claim FROM evidence WHERE uid = ''").fetchall():
+        conn.execute(
+            "UPDATE evidence SET uid = ?, updated_at = CASE WHEN updated_at = '' THEN ? ELSE updated_at END WHERE id = ?",
+            (stable_child_uid("EV", r["session_id"], f"{r['title']}|{r['claim']}"), now, r["id"]),
+        )
+    for r in conn.execute("SELECT id, session_id, topic FROM fault_lines WHERE uid = ''").fetchall():
+        conn.execute(
+            "UPDATE fault_lines SET uid = ?, updated_at = CASE WHEN updated_at = '' THEN ? ELSE updated_at END WHERE id = ?",
+            (stable_child_uid("FL", r["session_id"], r["topic"]), now, r["id"]),
+        )
+    for r in conn.execute("SELECT id, session_id, kind, condition_text FROM kill_criteria WHERE uid = ''").fetchall():
+        conn.execute(
+            "UPDATE kill_criteria SET uid = ? WHERE id = ?",
+            (stable_child_uid("KC", r["session_id"], f"{r['kind']}|{r['condition_text']}"), r["id"]),
+        )
+    conn.execute(
+        "UPDATE sessions SET origin_host = ? WHERE origin_host = ''",
+        (detect_local_host(),),
+    )
+
     conn.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
         (str(SCHEMA_VERSION),),
@@ -562,10 +626,10 @@ def upsert_session(
             """
             INSERT INTO sessions (
                 id, title, question, workspace, tier, engine, phase, status, door_type,
-                model_policy, conversation_id, tags, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                model_policy, conversation_id, origin_host, tags, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (sid, clean_title, clean_q, ws_val, t_val, e_val, p_val, st_val, d_val, mp_val, cid_val, tags_val, now, now),
+            (sid, clean_title, clean_q, ws_val, t_val, e_val, p_val, st_val, d_val, mp_val, cid_val, detect_local_host(), tags_val, now, now),
         )
     else:
         updates: Dict[str, Any] = {"updated_at": now}
@@ -612,18 +676,21 @@ def upsert_session(
             ev_claim = redact_secrets(str(ev.get("claim") or "").strip())
             if not ev_title and not ev_claim:
                 continue
+            ev_uid = str(ev.get("uid") or "").strip() or stable_child_uid("EV", sid, f"{ev_title}|{ev_claim}")
             conn.execute(
                 """
-                INSERT INTO evidence (session_id, source_kind, title, claim, verification, citation, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO evidence (session_id, uid, source_kind, title, claim, verification, citation, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid,
+                    ev_uid,
                     _norm_enum(ev.get("source_kind"), VALID_EVIDENCE_KINDS, "local_code"),
                     ev_title or ev_claim[:72],
                     ev_claim or ev_title,
                     _norm_enum(ev.get("verification"), VALID_VERIFICATIONS, "verified"),
                     redact_secrets(str(ev.get("citation") or "").strip()),
+                    now,
                     now,
                 ),
             )
@@ -725,18 +792,21 @@ def record_verdict(
             ev_claim = redact_secrets(str(ev.get("claim") or "").strip())
             if not ev_title and not ev_claim:
                 continue
+            ev_uid = str(ev.get("uid") or "").strip() or stable_child_uid("EV", sid, f"{ev_title}|{ev_claim}")
             conn.execute(
                 """
-                INSERT INTO evidence (session_id, source_kind, title, claim, verification, citation, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO evidence (session_id, uid, source_kind, title, claim, verification, citation, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid,
+                    ev_uid,
                     _norm_enum(ev.get("source_kind"), VALID_EVIDENCE_KINDS, "deep_research"),
                     ev_title or ev_claim[:72],
                     ev_claim or ev_title,
                     _norm_enum(ev.get("verification"), VALID_VERIFICATIONS, "verified"),
                     redact_secrets(str(ev.get("citation") or "").strip()),
+                    now,
                     now,
                 ),
             )
@@ -749,14 +819,16 @@ def record_verdict(
             topic = redact_secrets(str(fl.get("topic") or "").strip())
             if not topic:
                 continue
+            fl_uid = str(fl.get("uid") or "").strip() or stable_child_uid("FL", sid, topic)
             conn.execute(
                 """
                 INSERT INTO fault_lines
-                    (session_id, topic, side_a_seats, side_a_position, side_b_seats, side_b_position, arbiter_ruling, severity, resolved)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (session_id, uid, topic, side_a_seats, side_a_position, side_b_seats, side_b_position, arbiter_ruling, severity, resolved, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid,
+                    fl_uid,
                     topic,
                     redact_secrets(str(fl.get("side_a_seats") or "").strip()),
                     redact_secrets(str(fl.get("side_a_position") or "").strip()),
@@ -765,6 +837,7 @@ def record_verdict(
                     redact_secrets(str(fl.get("arbiter_ruling") or "").strip()),
                     _norm_enum(fl.get("severity"), VALID_SEVERITIES, "high"),
                     1 if fl.get("resolved", True) else 0,
+                    now,
                 ),
             )
 
@@ -776,14 +849,17 @@ def record_verdict(
             cond = redact_secrets(str(kc.get("condition_text") or kc.get("condition") or "").strip())
             if not cond:
                 continue
+            kc_kind = _norm_enum(kc.get("kind"), VALID_GATE_KINDS, "kill_criterion")
+            kc_uid = str(kc.get("uid") or "").strip() or stable_child_uid("KC", sid, f"{kc_kind}|{cond}")
             conn.execute(
                 """
-                INSERT INTO kill_criteria (session_id, kind, owner_seat, condition_text, mitigation_text, status, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO kill_criteria (session_id, uid, kind, owner_seat, condition_text, mitigation_text, status, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid,
-                    _norm_enum(kc.get("kind"), VALID_GATE_KINDS, "kill_criterion"),
+                    kc_uid,
+                    kc_kind,
                     redact_secrets(str(kc.get("owner_seat") or "contrarian").strip().lower()),
                     cond,
                     redact_secrets(str(kc.get("mitigation_text") or kc.get("mitigation") or "").strip()),
@@ -804,10 +880,12 @@ def update_decision(
     status: Optional[str] = None,
     cortex_logged: Optional[bool] = None,
     cortex_memory_id: Optional[int] = None,
+    cortex_memory_uuid: Optional[str] = None,
     review_date: Optional[str] = None,
     outcome_notes: Optional[str] = None,
     artifact_path: Optional[str] = None,
     gate_id: Optional[int] = None,
+    gate_uid: Optional[str] = None,
     gate_status: Optional[str] = None,
 ) -> Dict[str, Any]:
     now = utc_now_str()
@@ -823,6 +901,10 @@ def update_decision(
     if cortex_memory_id is not None:
         updates["cortex_memory_id"] = int(cortex_memory_id)
         updates["cortex_logged"] = 1
+    if cortex_memory_uuid is not None:
+        updates["cortex_memory_uuid"] = redact_secrets(str(cortex_memory_uuid).strip())
+        if updates["cortex_memory_uuid"]:
+            updates["cortex_logged"] = 1
     if review_date is not None:
         updates["review_date"] = redact_secrets(str(review_date).strip())
     if outcome_notes is not None:
@@ -833,12 +915,18 @@ def update_decision(
     cols = ", ".join(f"{k} = ?" for k in updates.keys())
     conn.execute(f"UPDATE sessions SET {cols} WHERE id = ?", (*updates.values(), session_id))
 
-    if gate_id is not None and gate_status is not None:
+    if gate_status is not None:
         gs = _norm_enum(gate_status, VALID_GATE_STATUSES, "armed")
-        conn.execute(
-            "UPDATE kill_criteria SET status = ?, updated_at = ? WHERE id = ? AND session_id = ?",
-            (gs, now, int(gate_id), session_id),
-        )
+        if gate_uid and str(gate_uid).strip():
+            conn.execute(
+                "UPDATE kill_criteria SET status = ?, updated_at = ? WHERE uid = ? AND session_id = ?",
+                (gs, now, str(gate_uid).strip(), session_id),
+            )
+        elif gate_id is not None:
+            conn.execute(
+                "UPDATE kill_criteria SET status = ?, updated_at = ? WHERE id = ? AND session_id = ?",
+                (gs, now, int(gate_id), session_id),
+            )
 
     _sync_session_fts(conn, session_id)
     conn.commit()
@@ -974,8 +1062,14 @@ def query_sessions(
         where.append("lower(s.workspace) = lower(?)")
         params.append(workspace.strip())
     if status.strip():
-        where.append("lower(s.status) = lower(?)")
-        params.append(status.strip())
+        st_low = status.strip().lower()
+        if st_low == "revisit_due":
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            where.append("(lower(s.status) = 'revisit_due' OR (lower(s.status) = 'decided' AND s.review_date != '' AND s.review_date <= ?))")
+            params.append(today)
+        else:
+            where.append("lower(s.status) = lower(?)")
+            params.append(status.strip())
     if tier.strip():
         where.append("lower(s.tier) = lower(?)")
         params.append(tier.strip())

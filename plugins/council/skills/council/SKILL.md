@@ -85,4 +85,5 @@ Build a verified ground-truth Fact Pack before Round 1 starts:
 - **Explicitly offer to log this decision to Cortex Memory** (or note that the user can click **`Commit Decision to Cortex Memory`** directly inside the Decision Ledger HUD). Only once the user confirms:
   1. Call `memory_store(category="decision", memory_tier="project", importance=4, ...)`
   2. Call `artifact_upsert(file_path=<artifact_path>, doc_type="decision", ...)` if an artifact was written
-  3. Call `council_decision_update(session_id=<id>, cortex_logged=True, cortex_memory_id=<stored_id>)` and refresh `open_council_hub`.
+  3. Call `council_decision_update(session_id=<id>, cortex_logged=True, cortex_memory_id=<stored_id>, cortex_memory_uuid=<uuid>)` and refresh `open_council_hub`.
+  4. **Opt-In Sanitized Revisit Bridge (`type1_irreversible` or `hybrid` verdicts with a `review_date` only):** Offer to project a strictly sanitized Cortex Standing Intent (`intent_manage(action="add")`) containing ONLY `session_id`, a user-reviewed headline (`<=120` chars), `door_type`, and `review_date` — NEVER paste raw Phase 0 research prose or uncurated `kill_criteria` text into a Standing Intent.

@@ -29,7 +29,7 @@ Run this 5-step closeout procedure whenever the user invokes `/wrap` or asks to 
    - Register any major Markdown reports via `artifact_upsert` (with `link_entity` / `link_predicate`) or `artifact_scan`.
 
 3. **Dream Consolidation, Obsidian Vault Export & Bidirectional Peer Sync**:
-   - Call `cortex_dream(export_vault=true, sync_peers=true)` (or `cortex_sync` separately) so local transcripts are FTS5-indexed, the Obsidian Git Markdown Vault (`~/Documents/Cortex-Vault/`) commits a clean diff, and both `win-host` and `mac-host` immediately hold the unified `cortex.db` (schema v4) and profile docs.
+   - Call `cortex_dream(export_vault=true, sync_peers=true)` (or `cortex_sync` + `artifact_scan(mirror=true, sync_peers=true)` separately) so local transcripts are FTS5-indexed, the Obsidian Git Markdown Vault (`~/Documents/Cortex-Vault/`) commits a clean diff, and both `win-host` and `mac-host` immediately hold the unified `cortex.db` (schema v4), profile docs, and mirrored `Antigravity-Reports/` Markdown files (including Council Decision Artifacts and `source='workspace'` reports, bounded `<2.5 MiB` per file).
 
 4. **Archive Current Conversation in Antigravity**:
    - Run the cross-platform helper (`python "$HOME/.gemini/config/plugins/cortex-memory/scripts/archive_conversation.py"` on Windows PowerShell, or `python3 "$HOME/.gemini/config/plugins/cortex-memory/scripts/archive_conversation.py"` on macOS/Linux), which calls Antigravity's local `ConversationService/UpdateConversation` API with `annotations.archived = true` on `$ANTIGRAVITY_CONVERSATION_ID` so the chat clears out of the sidebar while keeping its full transcript intact (never call `DeleteConversation`).

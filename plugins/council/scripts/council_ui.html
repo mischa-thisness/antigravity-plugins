@@ -726,6 +726,23 @@ window.addEventListener("message", (ev) => {
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 }
+function sanitizePromptField(val, maxLen) {
+  const cleaned = String(val == null ? "" : val)
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")
+    .replace(/[`<>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return maxLen && cleaned.length > maxLen ? cleaned.slice(0, maxLen).trim() : cleaned;
+}
+function addDaysIso(baseDateStr, days) {
+  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(baseDateStr || ""))
+    ? new Date(`${baseDateStr}T00:00:00Z`)
+    : new Date();
+  const now = new Date();
+  const start = base > now ? base : now;
+  start.setUTCDate(start.getUTCDate() + Number(days || 14));
+  return start.toISOString().slice(0, 10);
+}
 let toastTimer = null;
 function toast(msg) {
   const el = document.getElementById("toastBar");
@@ -1158,8 +1175,8 @@ function renderTabCounts() {
   const nr = document.getElementById("navRight");
   const uncom = (bootState.stats && bootState.stats.uncommitted_cortex) || 0;
   nr.innerHTML = uncom > 0
-    ? `<span class="pill pill-warn" title="Decided verdicts waiting for your Cortex Memory approval">${uncom} UNCOMMITTED TO CORTEX</span>`
-    : `<span class="pill pill-ok">LEDGER SYNCED</span>`;
+    ? `<span class="pill pill-warn" title="Local single-host SQLite ledger: ${uncom} decided verdict(s) awaiting your approval to commit to Cortex Memory">LOCAL · ${uncom} UNLOGGED</span>`
+    : `<span class="pill pill-ok" title="Single-host local SQLite ledger; committed verdicts and mirrored Markdown artifacts sync across hosts via Cortex Memory">LOCAL LEDGER · COMMITTED</span>`;
 }
 
 /* ================= 1. CHAMBER VIEW ================= */
@@ -1318,13 +1335,25 @@ function renderChamber() {
   const stTone = stanceTone(s.verdict_stance);
   const dBadge = doorBadge(s.door_type);
 
+  const canProjectIntent = Boolean(
+    s.phase === "decided" &&
+    s.review_date &&
+    (s.door_type === "type1_irreversible" || s.door_type === "hybrid")
+  );
+  const intentBtn = canProjectIntent
+    ? `<button class="btn-sm btn-cyan" data-action="project-intent" title="Create a strictly sanitized Cortex Standing Intent (session_id, <=120-char headline, door_type, review_date) for cross-host daily brief">Project Revisit Intent</button>`
+    : "";
+
   const cortexBar = s.cortex_logged
     ? `<div class="cortex-bar committed">
          <div class="cortex-bar-txt">
            <span class="pill pill-ok">COMMITTED TO CORTEX</span>
            <span>Persisted to Cortex Memory${s.cortex_memory_id ? ` as <strong class="mono">M#${s.cortex_memory_id}</strong>` : ""}.</span>
          </div>
-         <button class="btn-sm" data-action="attach-verdict">Attach to Chat</button>
+         <div class="row-flex">
+           ${intentBtn}
+           <button class="btn-sm" data-action="attach-verdict">Attach to Chat</button>
+         </div>
        </div>`
     : (s.phase === "decided"
       ? `<div class="cortex-bar">
@@ -1334,6 +1363,7 @@ function renderChamber() {
            </div>
            <div class="row-flex">
              <button class="btn-sm btn-warn" data-action="commit-cortex">Commit Decision to Cortex Memory</button>
+             ${intentBtn}
              <button class="btn-sm" data-action="attach-verdict">Attach to Chat</button>
            </div>
          </div>`
@@ -1576,7 +1606,7 @@ function renderGates() {
     const statuses = ["armed", "passed", "mitigated", "triggered"];
     const btns = statuses.map(st => {
       const on = g.status === st ? `on-${st}` : "";
-      return `<button class="gate-btn ${on}" data-action="set-gate" data-gate-id="${g.id}" data-status="${st}" ${demoMode ? "disabled" : ""}>${st}</button>`;
+      return `<button class="gate-btn ${on}" data-action="set-gate" data-gate-id="${g.id}" data-gate-uid="${esc(g.uid || "")}" data-status="${st}" ${demoMode ? "disabled" : ""}>${st}</button>`;
     }).join("");
     return `
       <div class="gate-row st-${esc(g.status)}">
@@ -1612,7 +1642,12 @@ function renderGates() {
         </div>
         <div>
           <div class="ins-k">Revisit / Audit Date</div>
-          <input id="retReviewDate" type="date" value="${esc(s.review_date || "")}" />
+          <div class="row-flex" style="gap:4px;">
+            <input id="retReviewDate" type="date" value="${esc(s.review_date || "")}" />
+            <button class="btn-sm" data-action="snooze-revisit" data-days="14" ${demoMode ? "disabled" : ""} title="Snooze revisit date by 14 days">+14d</button>
+            <button class="btn-sm" data-action="snooze-revisit" data-days="30" ${demoMode ? "disabled" : ""} title="Snooze revisit date by 30 days">+30d</button>
+            <button class="btn-sm btn-ok" data-action="mark-reviewed" ${demoMode ? "disabled" : ""} title="Clear revisit due date and mark reviewed">Mark Reviewed</button>
+          </div>
         </div>
         <div style="flex:1;"></div>
         <button class="btn-primary" data-action="save-retrospective" ${demoMode ? "disabled" : ""}>Save Retrospective</button>
@@ -1910,8 +1945,59 @@ document.addEventListener("click", async (ev) => {
 
   if (act === "commit-cortex" && curBundle) {
     const s = curBundle.session;
-    const msg = `Log Council Decision ${s.id} ("${s.title}") into Cortex Memory (memory_store with category="decision", link artifact "${s.artifact_path || "none"}" via artifact_upsert if present) and mark it committed via council_decision_update(session_id="${s.id}", cortex_logged=true, cortex_memory_id=<stored_id>).`;
+    const safeId = sanitizePromptField(s.id, 40);
+    const safeTitle = sanitizePromptField(s.title, 120);
+    const safeArt = sanitizePromptField(s.artifact_path || "", 260);
+    const payload = JSON.stringify({ session_id: safeId, title: safeTitle, artifact_path: safeArt });
+    const msg = `Commit approved Council Decision to Cortex Memory (read structured record via council_ledger_query first; call memory_store with category="decision", artifact_upsert if artifact_path exists, and council_decision_update with cortex_logged=true + cortex_memory_id + cortex_memory_uuid): ${payload}`;
     await sendChatMessage(msg, false);
+    return;
+  }
+
+  if (act === "project-intent" && curBundle) {
+    const s = curBundle.session;
+    const safeMeta = JSON.stringify({
+      session_id: sanitizePromptField(s.id, 40),
+      headline: sanitizePromptField(s.title, 120),
+      door_type: sanitizePromptField(s.door_type, 32),
+      review_date: sanitizePromptField(s.review_date, 16),
+    });
+    const msg = `Create a strictly sanitized Cortex Standing Intent via intent_manage(action="add") for this Type 1/Hybrid Council revisit (use ONLY these structured fields — do NOT include raw Phase 0 prose or uncurated kill_criteria text): ${safeMeta}`;
+    await sendChatMessage(msg, false);
+    return;
+  }
+
+  if (act === "snooze-revisit" && curBundle && !demoMode) {
+    try {
+      const days = Number(el.dataset.days || 14);
+      const nextDate = addDaysIso(curBundle.session.review_date, days);
+      const res = await callTool("council_ui_mutate", {
+        action: "update_session",
+        session_id: curBundle.session.id,
+        status: "decided",
+        review_date: nextDate,
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderAll();
+      toast(`Snoozed revisit -> ${nextDate}`);
+    } catch (e) { toast("Snooze failed: " + e.message); }
+    return;
+  }
+
+  if (act === "mark-reviewed" && curBundle && !demoMode) {
+    try {
+      const res = await callTool("council_ui_mutate", {
+        action: "update_session",
+        session_id: curBundle.session.id,
+        status: "decided",
+        review_date: "",
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderAll();
+      toast("Marked decision reviewed");
+    } catch (e) { toast("Update failed: " + e.message); }
     return;
   }
 
@@ -1937,6 +2023,7 @@ document.addEventListener("click", async (ev) => {
         action: "update_gate",
         session_id: curBundle.session.id,
         gate_id: Number(el.dataset.gateId),
+        gate_uid: el.dataset.gateUid || undefined,
         gate_status: el.dataset.status,
       });
       if (res.bundle) curBundle = res.bundle;

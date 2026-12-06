@@ -959,5 +959,57 @@ class TestSyncHardeningAndRecallPrecision(unittest.TestCase):
         )
 
 
+class TestArtifactMirrorSyncHardening(unittest.TestCase):
+    def test_workspace_artifact_mirror_normalization_and_size_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp)
+            cdir = tpath / "cortex"
+            bdir = tpath / "brain"
+            mdir = tpath / "mirrors"
+            wdir = tpath / "workspace"
+            wdir.mkdir(parents=True, exist_ok=True)
+
+            fake_tok = "ghp_" + "1234567890abcdef1234567890abcdef"
+            ws_md = wdir / "architecture_decision.md"
+            ws_md.write_text(f"# Workspace Decision\nToken {fake_tok}.\n", encoding="utf-8")
+            big_md = wdir / "oversize_dump.md"
+            big_md.write_text("# Huge\n" + ("x" * (cortex_artifacts.MAX_MIRROR_TRANSFER_BYTES + 1024)), encoding="utf-8")
+
+            conn = cortex_artifacts.ensure_artifacts_db(cdir)
+            try:
+                # Seed a workspace artifact with a broken legacy absolute mirror_path + an oversized one
+                meta_ws = cortex_artifacts.parse_markdown_metadata(ws_md, host="test-host", source="workspace")
+                meta_ws["mirror_path"] = r"C:\Users\username\Documents\Antigravity-Reports\test-host\architecture_decision.md"
+                cortex_artifacts.upsert_artifact_row(conn, meta_ws)
+
+                meta_big = cortex_artifacts.parse_markdown_metadata(big_md, host="test-host", source="workspace")
+                cortex_artifacts.upsert_artifact_row(conn, meta_big)
+                conn.commit()
+            finally:
+                conn.close()
+
+            res = cortex_artifacts.scan_local_brain(cortex_dir=cdir, brain_dir=bdir, mirror_dir=mdir, host="test-host")
+            manifest_paths = {m["mirror_path"] for m in res["manifest"]}
+            self.assertEqual(len(manifest_paths), 1)
+            only_mp = next(iter(manifest_paths))
+            self.assertTrue(only_mp.startswith("test-host/") and only_mp.endswith("architecture_decision.md"))
+            mirrored_text = (mdir / only_mp).read_text(encoding="utf-8")
+            self.assertNotIn(fake_tok[:14], mirrored_text)
+            self.assertIn("[REDACTED", mirrored_text)
+
+            # Confirm DB mirror_path was repaired to clean POSIX relative path
+            conn = cortex_artifacts.ensure_artifacts_db(cdir)
+            try:
+                row = conn.execute("SELECT mirror_path FROM artifacts WHERE file_path = ?", (str(ws_md),)).fetchone()
+                self.assertEqual(row["mirror_path"], only_mp)
+            finally:
+                conn.close()
+
+            # Confirm CORTEX_NO_SYNC=1 isolates sync_mirrors_with_peers()
+            sync_res = cortex_artifacts.sync_mirrors_with_peers(cortex_dir=cdir, mirror_dir=mdir)
+            self.assertTrue(sync_res.get("ok"))
+            self.assertTrue(sync_res.get("skipped"))
+
+
 if __name__ == "__main__":
     unittest.main()

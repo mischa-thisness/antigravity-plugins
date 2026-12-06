@@ -69,6 +69,12 @@ class TestStaticInvariants(unittest.TestCase):
         self.assertIn("com.google.antigravity/toggle-aux-pane", html)
         # Zero inline event handlers (CSP hygiene)
         self.assertNotRegex(html, r"\son(?:click|change|input|submit|keydown)\s*=")
+        # Honest local-ledger wording + sanitized ui/message + 1-click snooze controls
+        self.assertNotIn("LEDGER SYNCED", html)
+        self.assertIn("LOCAL LEDGER", html)
+        self.assertIn("sanitizePromptField", html)
+        self.assertIn("snooze-revisit", html)
+        self.assertIn("mark-reviewed", html)
         # Validate inline <script> syntax via node --check when available
         m = re.search(r"<script>([\s\S]*?)</script>", html)
         self.assertIsNotNone(m)
@@ -81,6 +87,112 @@ class TestStaticInvariants(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, f"JS syntax error: {proc.stderr}")
             finally:
                 os.unlink(js_path)
+
+
+    def test_zero_network_and_zero_mesh_token_boundary(self) -> None:
+        """Enforce CNL-20261206-8228 Go-Gate: plugins/council stays strictly local, zero-network, zero-mesh-token."""
+        forbidden = [
+            "antigravity-mesh/token",
+            "PEER_MESH_TOKEN",
+            "/v1/exec",
+            "urllib.request",
+        ]
+        for fp in sorted((PLUGIN_ROOT / "scripts").glob("*.py")):
+            txt = fp.read_text(encoding="utf-8")
+            for pat in forbidden:
+                self.assertNotIn(pat, txt, f"{fp.name} must not contain {pat!r}")
+        for fp in sorted((PLUGIN_ROOT / "skills" / "council" / "scripts").glob("*.py")):
+            txt = fp.read_text(encoding="utf-8")
+            for pat in forbidden:
+                self.assertNotIn(pat, txt, f"{fp.name} must not contain {pat!r}")
+
+    def test_revisit_due_query_and_uid_hygiene(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = council_db.connect_db(Path(tmp) / "ledger.db")
+            try:
+                b = council_db.upsert_session(conn, title="Overdue Test Decision", tier="deep")
+                sid = b["session"]["id"]
+                self.assertTrue(bool(b["session"]["origin_host"]))
+                b2 = council_db.record_verdict(
+                    conn,
+                    session_id=sid,
+                    verdict_headline="Proceed carefully.",
+                    verdict_stance="APPROVE_WITH_GATES",
+                    confidence=85,
+                    review_date="2020-01-01",
+                    kill_criteria=[
+                        {
+                            "kind": "go_gate",
+                            "owner_seat": "security",
+                            "condition_text": "Path traversal test passes.",
+                            "mitigation_text": "Enforce safe_artifact_path().",
+                            "status": "armed",
+                        }
+                    ],
+                )
+                gate_uid = b2["kill_criteria"][0]["uid"]
+                self.assertTrue(gate_uid.startswith("KC-"))
+
+                # query_sessions(status='revisit_due') MUST find overdue 'decided' rows (matching stats)
+                due = council_db.query_sessions(conn, status="revisit_due")
+                self.assertEqual(due["total"], 1)
+                self.assertEqual(due["items"][0]["id"], sid)
+                self.assertEqual(council_db.get_calibration_stats(conn)["revisit_due"], 1)
+
+                # Update gate by stable uid + record cortex_memory_uuid
+                b3 = council_db.update_decision(
+                    conn,
+                    session_id=sid,
+                    gate_uid=gate_uid,
+                    gate_status="passed",
+                    cortex_memory_uuid="aaeee08a-a4d5-5e6e-a173-c3f8864b9f81",
+                )
+                self.assertEqual(b3["kill_criteria"][0]["status"], "passed")
+                self.assertEqual(b3["session"]["cortex_memory_uuid"], "aaeee08a-a4d5-5e6e-a173-c3f8864b9f81")
+                self.assertTrue(b3["session"]["cortex_logged"])
+            finally:
+                conn.close()
+
+    def test_artifact_reader_rejects_traversal_and_outside_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tpath = Path(tmp)
+            allowed_dir = tpath / "allowed"
+            outside_dir = tpath / "outside"
+            allowed_dir.mkdir()
+            outside_dir.mkdir()
+            good_md = allowed_dir / "ok.md"
+            good_md.write_text("# Safe Artifact\n", encoding="utf-8")
+            secret_md = outside_dir / "USER.md"
+            secret_md.write_text("# Private Profile\n", encoding="utf-8")
+
+            conn = council_db.connect_db(allowed_dir / "ledger.db")
+            try:
+                b = council_db.upsert_session(conn, title="Confinement Test")
+                sid = b["session"]["id"]
+
+                # 1. Explicit outside path -> rejected
+                council_db.record_verdict(
+                    conn, session_id=sid, verdict_headline="Test", verdict_stance="APPROVE", confidence=90,
+                    artifact_path=str(secret_md),
+                )
+                r1 = council_mcp.handle_tool("council_ui_read_artifact", {"session_id": sid}, conn, extra_artifact_roots=[allowed_dir])
+                self.assertFalse(r1["structuredContent"]["exists"])
+                self.assertTrue(r1["structuredContent"].get("rejected"))
+
+                # 2. Relative .. traversal -> rejected
+                trav = str(allowed_dir / ".." / "outside" / "USER.md")
+                council_db.update_decision(conn, session_id=sid, artifact_path=trav)
+                r2 = council_mcp.handle_tool("council_ui_read_artifact", {"session_id": sid}, conn, extra_artifact_roots=[allowed_dir])
+                self.assertFalse(r2["structuredContent"]["exists"])
+                self.assertTrue(r2["structuredContent"].get("rejected"))
+
+                # 3. Legitimate file inside allowed root -> succeeds
+                council_db.update_decision(conn, session_id=sid, artifact_path=str(good_md))
+                r3 = council_mcp.handle_tool("council_ui_read_artifact", {"session_id": sid}, conn, extra_artifact_roots=[allowed_dir])
+                self.assertTrue(r3["structuredContent"]["exists"])
+                self.assertIn("Safe Artifact", r3["structuredContent"]["content"])
+            finally:
+                conn.close()
 
 
 class TestCouncilLedgerDB(unittest.TestCase):
@@ -242,12 +354,22 @@ class TestCouncilMCPServerStdio(unittest.TestCase):
             art_path = Path(tmp) / "council_demo.md"
             art_path.write_text("# Sample Decision Artifact\nRuling verified.\n", encoding="utf-8")
 
+            iso_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+                "TEMP": tmp,
+                "TMP": tmp,
+                "HOME": tmp,
+                "USERPROFILE": tmp,
+                "COUNCIL_DIR": tmp,
+                "PYTHONUTF8": "1",
+            }
             proc = subprocess.Popen(
                 [sys.executable, "-X", "utf8", str(SCRIPTS_DIR / "council_mcp.py"), "--db", str(db_path)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                env={**os.environ, "PYTHONUTF8": "1"},
+                env=iso_env,
             )
             assert proc.stdin and proc.stdout
 

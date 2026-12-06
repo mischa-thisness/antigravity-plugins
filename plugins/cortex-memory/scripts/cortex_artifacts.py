@@ -33,9 +33,54 @@ if hasattr(sys.stderr, "reconfigure"):
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 BRAIN_DIR = Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR", os.path.expanduser("~/.gemini/antigravity/brain")))
 DEFAULT_MIRROR_DIR = Path(os.environ.get("ANTIGRAVITY_REPORTS_DIR", os.path.expanduser("~/Documents/Antigravity-Reports")))
-MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
+MESH_DIR = Path(os.environ.get("ANTIGRAVITY_MESH_DIR", str(Path.home() / ".config" / "antigravity-mesh")))
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
+MAX_MIRROR_TRANSFER_BYTES = int(2.5 * 1024 * 1024)  # 2.5 MiB hard ceiling (50% of Peer Mesh 5 MiB limit)
+
+
+def _mesh_paths() -> Tuple[Path, Path]:
+    env_dir = os.environ.get("ANTIGRAVITY_MESH_DIR", "").strip()
+    if env_dir:
+        mdir = Path(env_dir).expanduser()
+        return mdir / "peers.json", mdir / "token"
+    return PEERS_FILE, TOKEN_FILE
+
+
+def _is_mirror_sync_allowed(cortex_dir: Path) -> Tuple[bool, str]:
+    """Block test/tempdir sync contamination when CORTEX_NO_SYNC=1 or cortex_dir is non-canonical."""
+    if os.environ.get("CORTEX_NO_SYNC", "").strip().lower() in ("1", "true", "yes", "on"):
+        return False, "CORTEX_NO_SYNC=1"
+    if os.environ.get("CORTEX_ALLOW_CUSTOM_DIR_SYNC", "").strip().lower() in ("1", "true", "yes", "on"):
+        return True, ""
+    try:
+        canonical = (Path.home() / ".gemini" / "cortex").resolve()
+        if cortex_dir.resolve() != canonical:
+            return False, "non-canonical cortex_dir (set CORTEX_ALLOW_CUSTOM_DIR_SYNC=1 to override)"
+    except Exception:
+        pass
+    return True, ""
+
+
+def _normalize_mirror_rel_path(host_name: str, mirror_path: str, file_path: str, updated_at: str = "") -> str:
+    """Repair missing or legacy OS-absolute mirror_path values into safe POSIX `<host>/<YYYY-MM-DD>_<filename>`."""
+    safe_host = sanitize_host_segment(host_name)
+    raw = (mirror_path or "").strip().replace("\\", "/")
+    if raw and not raw.startswith("/") and not re.match(r"^[A-Za-z]:", raw):
+        parts = [p for p in raw.split("/") if p]
+        if len(parts) == 2 and parts[0] == safe_host and parts[1] not in (".", "..") and parts[1].lower().endswith((".md", ".markdown")):
+            return f"{parts[0]}/{parts[1]}"
+    fname = Path((raw or file_path or "").replace("\\", "/")).name
+    if not fname or fname in (".", "..") or not fname.lower().endswith((".md", ".markdown")):
+        return ""
+    if re.match(r"^\d{4}[-_]\d{2}[-_]\d{2}[-_]", fname):
+        mirror_fname = fname
+    else:
+        date_s = (updated_at or "").strip()[:10]
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_s):
+            date_s = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        mirror_fname = f"{date_s}_{fname}"
+    return f"{safe_host}/{mirror_fname}"
 
 PEM_BLOCK_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)",
@@ -158,8 +203,9 @@ def redact_secrets(text: str) -> str:
 
 def detect_host() -> str:
     try:
-        if PEERS_FILE.exists():
-            cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
+        peers_file, _ = _mesh_paths()
+        if peers_file.exists():
+            cfg = json.loads(peers_file.read_text(encoding="utf-8"))
             s = (cfg.get("self") or "").strip()
             if s:
                 return s
@@ -517,17 +563,79 @@ def scan_local_brain(
                                 except Exception:
                                     pass
                                 mirrored += 1
-                            mirrored_manifest.append(
-                                {
-                                    "host": host_name,
-                                    "mirror_path": meta["mirror_path"],
-                                    "full_mirror_path": str(dest),
-                                    "sha256": meta["sha256"],
-                                    "size_bytes": meta["size_bytes"],
-                                }
-                            )
+                            if len(redacted_bytes) <= MAX_MIRROR_TRANSFER_BYTES:
+                                mirrored_manifest.append(
+                                    {
+                                        "host": host_name,
+                                        "mirror_path": meta["mirror_path"],
+                                        "full_mirror_path": str(dest),
+                                        "sha256": redacted_sha,
+                                        "size_bytes": len(redacted_bytes),
+                                    }
+                                )
                     except Exception:
                         continue
+
+        # Also mirror non-brain artifacts owned by this host (e.g., source='workspace' / manually upserted reports)
+        # and repair any legacy OS-absolute mirror_path rows so peer mirror sync achieves full parity.
+        if mirror_dir is not None:
+            seen_mpaths = {m["mirror_path"] for m in mirrored_manifest}
+            extra_rows = conn.execute(
+                "SELECT id, file_path, mirror_path, updated_at, source FROM artifacts WHERE host = ?",
+                (host_name,),
+            ).fetchall()
+            for row in extra_rows:
+                try:
+                    raw_mp = str(row["mirror_path"] or "")
+                    norm_mp = _normalize_mirror_rel_path(host_name, raw_mp, str(row["file_path"] or ""), str(row["updated_at"] or ""))
+                    if not norm_mp or norm_mp in seen_mpaths:
+                        continue
+                    dest = safe_mirror_target(mirror_dir, norm_mp)
+                    if dest.suffix.lower() not in (".md", ".markdown"):
+                        continue
+                    src_fp = Path(os.path.expanduser(str(row["file_path"] or "")))
+                    if src_fp.is_file() and src_fp.suffix.lower() in (".md", ".markdown"):
+                        redacted_md = redact_secrets(src_fp.read_text(encoding="utf-8", errors="replace"))
+                        redacted_bytes = canonical_lf_bytes(redacted_md.encode("utf-8"))
+                        redacted_sha = hashlib.sha256(redacted_bytes).hexdigest()
+                        if len(redacted_bytes) > MAX_MIRROR_TRANSFER_BYTES:
+                            continue
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        if not dest.exists() or canonical_sha256_file(dest) != redacted_sha:
+                            st = src_fp.stat()
+                            dest.write_bytes(redacted_bytes)
+                            try:
+                                os.utime(dest, (st.st_atime, st.st_mtime))
+                            except Exception:
+                                pass
+                            mirrored += 1
+                    elif dest.is_file():
+                        redacted_md = redact_secrets(dest.read_text(encoding="utf-8", errors="replace"))
+                        redacted_bytes = canonical_lf_bytes(redacted_md.encode("utf-8"))
+                        redacted_sha = hashlib.sha256(redacted_bytes).hexdigest()
+                        if len(redacted_bytes) > MAX_MIRROR_TRANSFER_BYTES:
+                            continue
+                        if canonical_sha256_file(dest) != redacted_sha:
+                            dest.write_bytes(redacted_bytes)
+                            mirrored += 1
+                    else:
+                        continue
+
+                    if raw_mp != norm_mp:
+                        conn.execute("UPDATE artifacts SET mirror_path = ? WHERE id = ?", (norm_mp, row["id"]))
+                    seen_mpaths.add(norm_mp)
+                    mirrored_manifest.append(
+                        {
+                            "host": host_name,
+                            "mirror_path": norm_mp,
+                            "full_mirror_path": str(dest),
+                            "sha256": redacted_sha,
+                            "size_bytes": len(redacted_bytes),
+                        }
+                    )
+                except Exception:
+                    continue
+
         conn.commit()
         total_in_db = conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0]
         host_in_db = conn.execute("SELECT COUNT(*) FROM artifacts WHERE host = ?", (host_name,)).fetchone()[0]
@@ -603,10 +711,11 @@ def write_mirror_index(cortex_dir: Path = CORTEX_DIR, mirror_dir: Path = DEFAULT
 
 
 def _load_mesh() -> Tuple[Dict[str, Any], str]:
-    cfg = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
+    peers_file, token_file = _mesh_paths()
+    cfg = json.loads(peers_file.read_text(encoding="utf-8"))
     token = os.environ.get("PEER_MESH_TOKEN", "").strip()
     if not token:
-        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        token = token_file.read_text(encoding="utf-8").strip()
     return cfg, token
 
 
@@ -622,8 +731,9 @@ def _http_call(
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     self_peer = ""
     try:
-        if PEERS_FILE.exists():
-            self_peer = (json.loads(PEERS_FILE.read_text(encoding="utf-8")).get("self") or "").strip()
+        peers_file, _ = _mesh_paths()
+        if peers_file.exists():
+            self_peer = (json.loads(peers_file.read_text(encoding="utf-8")).get("self") or "").strip()
     except Exception:
         pass
     headers = {
@@ -684,10 +794,16 @@ def sync_mirrors_with_peers(
     mirror_dir: Path = DEFAULT_MIRROR_DIR,
     target_peer: Optional[str] = None,
     timeout: float = 25.0,
+    sync_db: bool = True,
 ) -> Dict[str, Any]:
-    """Scan local brain, scan remote peer brain(s), and bidirectionally mirror .md files."""
+    """Scan local brain + workspace artifacts, scan remote peer(s), and bidirectionally mirror .md files (<2.5 MiB cap)."""
+    allowed, block_reason = _is_mirror_sync_allowed(cortex_dir)
+    if not allowed:
+        return {"ok": True, "skipped": True, "reason": block_reason}
+
+    peers_file, token_file = _mesh_paths()
     env_token = os.environ.get("PEER_MESH_TOKEN", "").strip()
-    if not PEERS_FILE.exists() or (not env_token and not TOKEN_FILE.exists()):
+    if not peers_file.exists() or (not env_token and not token_file.exists()):
         return {"ok": False, "error": "Peer mesh config not found"}
 
     cfg, token = _load_mesh()
@@ -739,9 +855,13 @@ def sync_mirrors_with_peers(
 
             pulled = 0
             pushed = 0
+            skipped_oversize = 0
 
-            # 2. Pull remote peer's mirrored .md files into local mirror_dir (normalized LF, containment-verified)
+            # 2. Pull remote peer's mirrored .md files into local mirror_dir (normalized LF, redacted, containment-verified, <2.5 MiB)
             for mpath, rinfo in remote_manifest.items():
+                if int(rinfo.get("size_bytes") or 0) > MAX_MIRROR_TRANSFER_BYTES:
+                    skipped_oversize += 1
+                    continue
                 try:
                     local_dest = safe_mirror_target(mirror_dir, mpath)
                     if local_dest.suffix.lower() not in (".md", ".markdown"):
@@ -756,7 +876,11 @@ def sync_mirrors_with_peers(
                     meta, token, "POST", "/v1/file/read", {"path": rinfo["full_mirror_path"]}, timeout=timeout
                 )
                 if read_res.get("ok") and isinstance(read_res.get("content"), str):
-                    write_utf8_lf(local_dest, read_res["content"])
+                    safe_txt = canonical_lf_text(redact_secrets(read_res["content"]))
+                    if len(safe_txt.encode("utf-8")) > MAX_MIRROR_TRANSFER_BYTES:
+                        skipped_oversize += 1
+                        continue
+                    write_utf8_lf(local_dest, safe_txt)
                     pulled += 1
 
             # 3. Check which of our local mirrored files exist on remote with matching canonical sha256
@@ -777,9 +901,15 @@ def sync_mirrors_with_peers(
                     pass
 
             for mpath, linfo in local_manifest.items():
+                if int(linfo.get("size_bytes") or 0) > MAX_MIRROR_TRANSFER_BYTES:
+                    skipped_oversize += 1
+                    continue
                 if remote_existing_hashes.get(mpath) == linfo["sha256"]:
                     continue
-                content = canonical_lf_text(Path(linfo["full_mirror_path"]).read_text(encoding="utf-8", errors="replace"))
+                content = canonical_lf_text(redact_secrets(Path(linfo["full_mirror_path"]).read_text(encoding="utf-8", errors="replace")))
+                if len(content.encode("utf-8")) > MAX_MIRROR_TRANSFER_BYTES:
+                    skipped_oversize += 1
+                    continue
                 remote_dest = f"{remote_mirror}{sep}{mpath.replace('/', sep)}"
                 w_res = _http_call(
                     meta, token, "POST", "/v1/file/write", {"path": remote_dest, "content": content}, timeout=timeout
@@ -787,9 +917,11 @@ def sync_mirrors_with_peers(
                 if w_res.get("ok"):
                     pushed += 1
 
-            # 4. Sync cortex.db so both machines hold unified artifacts metadata, then refresh README.md on both
-            import cortex_sync
-            db_sync = cortex_sync.sync_with_peer(pname, meta, token, cortex_dir=cortex_dir, timeout=timeout)
+            # 4. Sync cortex.db (when requested) so both machines hold unified artifacts metadata, then refresh README.md on both
+            db_sync: Dict[str, Any] = {}
+            if sync_db:
+                import cortex_sync
+                db_sync = cortex_sync.sync_with_peer(pname, meta, token, cortex_dir=cortex_dir, timeout=timeout)
 
             write_mirror_index(cortex_dir=cortex_dir, mirror_dir=mirror_dir)
             idx_cmd = _remote_py_cmd(
@@ -806,6 +938,7 @@ def sync_mirrors_with_peers(
                     "peer": pname,
                     "pulled_files": pulled,
                     "pushed_files": pushed,
+                    "skipped_oversize": skipped_oversize,
                     "remote_scan_counts": {
                         "inserted": remote_scan.get("inserted", 0),
                         "updated": remote_scan.get("updated", 0),
@@ -815,7 +948,7 @@ def sync_mirrors_with_peers(
                 }
             )
         except Exception as exc:
-            results.append({"ok": False, "peer": pname, "error": str(exc)})
+            results.append({"ok": False, "peer": pname, "error": redact_secrets(str(exc))})
 
     if not results:
         if target_peer:

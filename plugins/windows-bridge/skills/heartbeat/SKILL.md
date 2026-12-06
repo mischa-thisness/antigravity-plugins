@@ -10,6 +10,7 @@ description: >-
 
 1. **On-Demand Heartbeat Run**:
    - Check active Standing Intents via `intent_manage(action="list")` and overdue/P0 Life OS items via `life_briefing`.
+   - Check overdue local Council decision revisits read-only via `council_ledger_query(status="revisit_due")` (stay strictly silent on Council if `total == 0`).
    - Check Windows host health (battery, RAM, disks, displays, AudioGuard) via `win_desktop_state`.
    - Deliver a concise executive delta summary (and trigger `win_notify(mode="hud")` or `mode="toast"` if running unattended and actionable items exist).
 2. **Recurring Background Schedule**:

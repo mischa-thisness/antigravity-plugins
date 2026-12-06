@@ -1144,6 +1144,15 @@ def run_dream(
             summary["peer_sync"] = cortex_sync.sync_with_peers(cortex_dir=cortex_dir, timeout=15.0)
         except Exception as exc:
             summary["peer_sync"] = {"ok": False, "error": cortex_engine.redact_secrets(str(exc))}
+        try:
+            summary["mirror_sync"] = cortex_artifacts.sync_mirrors_with_peers(
+                cortex_dir=cortex_dir,
+                mirror_dir=cortex_artifacts.DEFAULT_MIRROR_DIR,
+                sync_db=False,
+                timeout=25.0,
+            )
+        except Exception as exc:
+            summary["mirror_sync"] = {"ok": False, "error": cortex_engine.redact_secrets(str(exc))}
 
     try:
         import cortex_runtime
