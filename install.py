@@ -392,6 +392,7 @@ def cmd_install(args) -> int:
     gcfg.setdefault("plugins", {})
 
     installed = 0
+    gcfg_changed = False
     for pname in plugins:
         src = REPO_PLUGINS / pname
         if not src.is_dir():
@@ -399,22 +400,40 @@ def cmd_install(args) -> int:
             continue
         dst = target_dir / pname
         count = 0
+        written = 0
         for fp, rel in iter_plugin_files(src):
             raw = normalize_for_target(rel, fp.read_bytes(), target_os, pname, bins)
             if not args.dry_run:
                 out_fp = dst / Path(*rel.split("/"))
-                out_fp.parent.mkdir(parents=True, exist_ok=True)
-                out_fp.write_bytes(raw)
-                if os.name != "nt" and (os.access(fp, os.X_OK) or rel.endswith(".sh")):
+                needs_write = True
+                if out_fp.is_file():
+                    try:
+                        if out_fp.read_bytes() == raw:
+                            needs_write = False
+                    except OSError:
+                        needs_write = True
+                if needs_write:
+                    out_fp.parent.mkdir(parents=True, exist_ok=True)
+                    out_fp.write_bytes(raw)
+                    written += 1
+                if os.name != "nt" and (os.access(fp, os.X_OK) or rel.endswith(".sh")) and not os.access(out_fp, os.X_OK):
                     os.chmod(out_fp, 0o755)
             count += 1
         if enable_plugins:
-            gcfg["plugins"][pname] = {"enabled": True}
+            existing = gcfg["plugins"].get(pname)
+            if not (isinstance(existing, dict) and existing.get("enabled") is True):
+                merged_entry = dict(existing) if isinstance(existing, dict) else {}
+                merged_entry["enabled"] = True
+                gcfg["plugins"][pname] = merged_entry
+                gcfg_changed = True
         prefix = "[DRY-RUN] INSTALL" if args.dry_run else "INSTALL"
-        print(f"{prefix} {pname:24s} -> {count:3d} files ({target_os}) -> {dst}")
+        if args.dry_run:
+            print(f"{prefix} {pname:24s} -> {count:3d} files ({target_os}) -> {dst}")
+        else:
+            print(f"{prefix} {pname:24s} -> {written:3d} updated, {count - written:3d} unchanged ({target_os}) -> {dst}")
         installed += 1
 
-    if enable_plugins and not args.dry_run:
+    if enable_plugins and gcfg_changed and not args.dry_run:
         DEFAULT_GEMINI_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         tmp = DEFAULT_GEMINI_CONFIG.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(gcfg, indent=2) + "\n", encoding="utf-8")

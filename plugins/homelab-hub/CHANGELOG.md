@@ -4,6 +4,11 @@ All notable changes to **Homelab Stack (`homelab-hub`)** are documented in this 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Dual-Theme Pure Vector Icon (`assets/logo.svg`, `assets/icon.png`):** Replaced the 46.6 KB base64-wrapped dark raster PNG favicon with a crisp 1.3 KB pure geometric cyan-teal 3-layer isometric vector SVG (`viewBox="0 0 64 64"`) and 256×256 alpha-transparent `icon.png` for clear 18px sidebar and catalog legibility across Dark and Light themes.
+
 ## [2.2.0] - 2026-12-04
 
 ### Added
