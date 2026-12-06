@@ -1,0 +1,17 @@
+{
+  "name": "council",
+  "displayName": "Executive Council & Decision Ledger",
+  "version": "1.0.0",
+  "description": "Adversarial multi-agent Executive Council with 5 core seats + dynamic specialists, blind R1 to anonymized cross-examination R2, Deep Research grounding, Swarm War Room mode, and a tactical Decision Ledger MCP App UI.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Executive Council Decision Ledger dashboard",
+    "Convene a Deep Council with Deep Research to evaluate an architecture decision",
+    "Convene a Swarm War Room council for a high-stakes irreversible decision"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

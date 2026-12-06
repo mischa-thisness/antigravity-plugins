@@ -178,7 +178,7 @@ SKILL_ACTIVATION_CATALOG = [
     ("teamwork", "/teamwork", r"\b(?:do\s+the\s+|start\s+|run\s+|use\s+)teamwork\b", "Multi-milestone engineering team (client slash mode)"),
     ("goal", "/goal", r"\b(?:set|start|run)\s+a\s+goal\b", "Unstoppable verified goal loop (client slash mode)"),
     ("boost", "/boost", r"\b(?:run|use|enable)\s+boost\b", "Adversarial deep debugging (client slash mode)"),
-    ("council", "/council", r"\b(?:convene|run|call|ask)\s+(?:the\s+|an?\s+)?(?:executive\s+)?council\b", "3-agent adversarial council"),
+    ("council", "/council", r"\b(?:convene|run|call|ask)\s+(?:the\s+|an?\s+)?(?:executive\s+|deep\s+|swarm\s+)?council\b", "Adversarial Executive Council & Decision Ledger"),
     ("sync-repos", "/sync-repos", r"\b(?:sync|pull)\s+(?:all\s+)?(?:my\s+|our\s+)?(?:github\s+)?repos\b", "Sync all GitHub repos across win-host & mac-host"),
     ("browser", "/browser", r"\b(?:automate|open)\s+in\s+(?:your|the)\s+browser\b", "Live authenticated browser subagent"),
     ("life-os", "/life-os", r"\b(?:open\s+(?:my\s+)?life\s*os|life\s+briefing)\b", "Life OS real-life, Money & Privacy Command Center"),

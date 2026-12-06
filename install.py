@@ -31,6 +31,7 @@ PORTABLE_PLUGINS = [
     "colab-cloud-hub",
     "command-deck",
     "cortex-memory",
+    "council",
     "fastmail-bridge",
     "grokbot-bridge",
     "homelab-hub",

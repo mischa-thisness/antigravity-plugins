@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "ledger": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/council_mcp.py"
+      ],
+      "tools": {
+        "open_council_hub": {
+          "eager": true
+        },
+        "council_session_upsert": {
+          "eager": true
+        }
+      },
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

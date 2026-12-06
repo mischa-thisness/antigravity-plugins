@@ -187,15 +187,16 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
     {
         "id": "executive-council",
         "skill": "council",
-        "label": "3-Agent Adversarial Executive Council",
+        "label": "Adversarial Executive Council & Decision Ledger",
         "enabled": True,
         "max_prompt_chars": 400,
         "patterns": [
-            r"\b(?:convene|run|call)\s+(?:the\s+|an?\s+)?(?:executive\s+)?council\b",
-            r"\b3[- ]agent\s+(?:council|debate)\b",
+            r"\b(?:convene|run|call)\s+(?:the\s+|an?\s+)?(?:executive\s+|deep\s+|swarm\s+)?council\b",
+            r"\b(?:3|5)[- ]agent\s+(?:council|debate)\b",
+            r"\b(?:open|show)\s+(?:the\s+)?(?:council|decision)\s+ledger\b",
         ],
-        "examples": ["convene the council on this architecture", "run a council debate"],
-        "notes": "Launches the 3-agent adversarial council (Architect, Operator, Contrarian) via run_workflow.",
+        "examples": ["convene the council on this architecture", "run a swarm council", "open the decision ledger"],
+        "notes": "Launches the dedicated Executive Council (5 core + specialist seats, Blind R1 -> Cross-Exam R2, Deep Research, Swarm War Room) and opens the tactical Decision Ledger HUD.",
     },
     {
         "id": "proactive-heartbeat",

@@ -1,0 +1,2010 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Executive Council // Decision Ledger</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #070a10);
+    --surface: var(--color-background-secondary, #0d121d);
+    --surface2: var(--color-background-tertiary, #141c2c);
+    --surface3: #1d273b;
+    --fg: var(--color-text-primary, #eef2f8);
+    --muted: var(--color-text-secondary, #93a3b8);
+    --dim: #627289;
+    --border: var(--color-border-primary, rgba(148,163,184,0.17));
+    --border-strong: rgba(148,163,184,0.34);
+    --grid-line: rgba(148,163,184,0.06);
+    --cyan: #22d3ee;
+    --cyan-soft: rgba(34,211,238,0.14);
+    --cyan-fg: #67e8f9;
+    --accent: #6366f1;
+    --accent-soft: rgba(99,102,241,0.17);
+    --accent-fg: #a5b4fc;
+    --ok: #10b981;
+    --ok-soft: rgba(16,185,129,0.15);
+    --ok-fg: #34d399;
+    --warn: #f59e0b;
+    --warn-soft: rgba(245,158,11,0.16);
+    --warn-fg: #fbbf24;
+    --rose: #f43f5e;
+    --rose-soft: rgba(244,63,94,0.16);
+    --rose-fg: #fda4af;
+    --violet: #a855f7;
+    --violet-soft: rgba(168,85,247,0.16);
+    --violet-fg: #d8b4fe;
+    --canvas-bg: #05080e;
+    --shadow: 0 18px 44px rgba(0,0,0,0.52);
+    --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif);
+    --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  }
+  :root[data-theme="light"] {
+    --bg: var(--color-background-primary, #f4f6fa);
+    --surface: var(--color-background-secondary, #ffffff);
+    --surface2: var(--color-background-tertiary, #edf1f7);
+    --surface3: #dfe6f0;
+    --fg: var(--color-text-primary, #0f172a);
+    --muted: var(--color-text-secondary, #475569);
+    --dim: #64748b;
+    --border: var(--color-border-primary, rgba(15,23,42,0.13));
+    --border-strong: rgba(15,23,42,0.28);
+    --grid-line: rgba(15,23,42,0.05);
+    --cyan: #0891b2;
+    --cyan-soft: rgba(8,145,178,0.12);
+    --cyan-fg: #0e7490;
+    --accent: #4f46e5;
+    --accent-soft: rgba(79,70,229,0.11);
+    --accent-fg: #3730a3;
+    --ok: #059669;
+    --ok-soft: rgba(5,150,105,0.12);
+    --ok-fg: #047857;
+    --warn: #d97706;
+    --warn-soft: rgba(217,119,6,0.14);
+    --warn-fg: #92400e;
+    --rose: #e11d48;
+    --rose-soft: rgba(225,29,72,0.12);
+    --rose-fg: #9f1239;
+    --violet: #7c3aed;
+    --violet-soft: rgba(124,58,237,0.12);
+    --violet-fg: #5b21b6;
+    --canvas-bg: #eef2f8;
+    --shadow: 0 12px 32px rgba(15,23,42,0.12);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 12.5px;
+    line-height: 1.48;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Top Command Strip */
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 14px; border-bottom: 1px solid var(--border);
+    background: var(--surface); flex-shrink: 0; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-width: 0; }
+  .brand-emblem {
+    width: 24px; height: 24px; flex-shrink: 0; display: grid; place-items: center;
+  }
+  .brand-title {
+    font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    display: flex; align-items: center; gap: 7px;
+  }
+  .brand-sep { color: var(--dim); font-family: var(--mono); font-weight: 400; }
+  .session-select {
+    background: var(--surface2); color: var(--fg); border: 1px solid var(--border-strong);
+    border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 11px;
+    max-width: 300px; outline: none;
+  }
+  .session-select:focus { border-color: var(--cyan); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    text-transform: uppercase; background: var(--surface2); border: 1px solid var(--border); color: var(--muted);
+    white-space: nowrap;
+  }
+  .pill-cyan { background: var(--cyan-soft); color: var(--cyan-fg); border-color: rgba(34,211,238,0.28); }
+  .pill-accent { background: var(--accent-soft); color: var(--accent-fg); border-color: rgba(99,102,241,0.3); }
+  .pill-ok { background: var(--ok-soft); color: var(--ok-fg); border-color: rgba(16,185,129,0.3); }
+  .pill-warn { background: var(--warn-soft); color: var(--warn-fg); border-color: rgba(245,158,11,0.34); }
+  .pill-rose { background: var(--rose-soft); color: var(--rose-fg); border-color: rgba(244,63,94,0.34); }
+  .pill-violet { background: var(--violet-soft); color: var(--violet-fg); border-color: rgba(168,85,247,0.32); }
+
+  .actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  button {
+    font-family: inherit; font-size: 11.5px; font-weight: 600; border-radius: 6px; cursor: pointer;
+    padding: 5px 10px; border: 1px solid var(--border); background: var(--surface2); color: var(--fg);
+    display: inline-flex; align-items: center; gap: 5px; transition: border-color 0.12s, background 0.12s, transform 0.08s;
+    white-space: nowrap;
+  }
+  button:hover { border-color: var(--border-strong); background: var(--surface3); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: linear-gradient(135deg, var(--accent), #4f46e5); border-color: rgba(129,140,248,0.5); color: #fff; }
+  .btn-primary:hover { filter: brightness(1.08); background: linear-gradient(135deg, var(--accent), #4f46e5); }
+  .btn-cyan { background: var(--cyan-soft); border-color: rgba(34,211,238,0.4); color: var(--cyan-fg); }
+  .btn-warn { background: var(--warn-soft); border-color: rgba(245,158,11,0.45); color: var(--warn-fg); }
+  .btn-ok { background: var(--ok-soft); border-color: rgba(16,185,129,0.42); color: var(--ok-fg); }
+  .btn-danger { color: var(--rose-fg); border-color: rgba(244,63,94,0.38); }
+  .btn-sm { padding: 3px 8px; font-size: 10.5px; border-radius: 5px; }
+  .kbd {
+    font-family: var(--mono); font-size: 9.5px; padding: 1px 4px; border-radius: 3px;
+    border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted);
+  }
+
+  /* Live 5-Stage Telemetry Pipeline Strip */
+  .pipeline-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 14px; border-bottom: 1px solid var(--border);
+    background: var(--bg); flex-shrink: 0; overflow-x: auto;
+  }
+  .stages { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .stage {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    border: 1px solid var(--border); background: var(--surface); color: var(--dim);
+    white-space: nowrap;
+  }
+  .stage .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+  .stage.done { color: var(--ok-fg); border-color: rgba(16,185,129,0.32); background: var(--ok-soft); }
+  .stage.done .dot { background: var(--ok); }
+  .stage.active { color: var(--cyan-fg); border-color: rgba(34,211,238,0.55); background: var(--cyan-soft); box-shadow: 0 0 12px rgba(34,211,238,0.16); }
+  .stage.active .dot { background: var(--cyan); animation: pulse 1.4s ease-in-out infinite; }
+  .stage-arrow { color: var(--dim); font-family: var(--mono); font-size: 10px; opacity: 0.6; }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(1.35); } }
+  .pipe-meta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+  /* Tabs */
+  .nav {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 14px; border-bottom: 1px solid var(--border);
+    background: var(--surface); flex-shrink: 0; overflow-x: auto;
+  }
+  .tabs { display: flex; gap: 4px; }
+  .tab {
+    padding: 5px 10px; border-radius: 5px; border: 1px solid transparent; background: transparent;
+    color: var(--muted); font-family: var(--mono); font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+    text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .tab:hover { background: var(--surface2); color: var(--fg); }
+  .tab.active { background: var(--accent-soft); border-color: rgba(99,102,241,0.45); color: var(--accent-fg); }
+  .tab .cnt {
+    font-size: 10px; padding: 0 5px; border-radius: 3px; background: rgba(148,163,184,0.14);
+    color: inherit; font-weight: 700;
+  }
+
+  /* Main Layout */
+  .main { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .pane { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 13px 14px; gap: 12px; }
+  .pane.active { display: flex; flex-direction: column; }
+  .pane.nopad { padding: 0; overflow: hidden; gap: 0; }
+
+  /* Tactical Card with Precision Corner Brackets */
+  .card {
+    position: relative; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 14px;
+  }
+  .card-hero {
+    background: linear-gradient(160deg, var(--surface) 0%, var(--surface2) 100%);
+    border: 1px solid var(--border-strong);
+  }
+  .card-hero::before, .card-hero::after {
+    content: ""; position: absolute; width: 10px; height: 10px; pointer-events: none;
+  }
+  .card-hero::before { top: -1px; left: -1px; border-top: 2px solid var(--cyan); border-left: 2px solid var(--cyan); border-top-left-radius: 8px; }
+  .card-hero::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--accent); border-right: 2px solid var(--accent); border-bottom-right-radius: 8px; }
+
+  .sec-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    margin: 0 0 10px;
+  }
+  .sec-title {
+    font-family: var(--mono); font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 6px;
+  }
+  .sec-title::before {
+    content: ""; width: 3px; height: 11px; border-radius: 2px; background: var(--cyan); display: inline-block;
+  }
+
+  /* Demo Preview Banner */
+  .demo-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 6px 14px; background: var(--violet-soft); border-bottom: 1px solid rgba(168,85,247,0.35);
+    color: var(--violet-fg); font-family: var(--mono); font-size: 11px; flex-shrink: 0;
+  }
+  .demo-banner.show { display: flex; }
+
+  /* Hero Ruling Layout */
+  .hero-grid { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; }
+  @media (max-width: 720px) { .hero-grid { grid-template-columns: 1fr; } }
+  .hero-eyebrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .hero-title { font-size: 16px; font-weight: 800; letter-spacing: -0.02em; margin: 0 0 6px; line-height: 1.28; }
+  .hero-verdict {
+    font-size: 13px; color: var(--fg); padding: 8px 11px; border-radius: 6px;
+    background: var(--bg); border-left: 3px solid var(--cyan); margin: 0 0 9px;
+  }
+  .hero-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  .gauge-box {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 6px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+    min-width: 124px;
+  }
+  .gauge-lbl { font-family: var(--mono); font-size: 9.5px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; margin-top: 3px; }
+
+  /* Cortex Commit Bar */
+  .cortex-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-top: 10px; padding: 8px 11px; border-radius: 6px;
+    border: 1px solid rgba(245,158,11,0.38); background: var(--warn-soft);
+  }
+  .cortex-bar.committed {
+    border-color: rgba(16,185,129,0.35); background: var(--ok-soft);
+  }
+  .cortex-bar-txt { font-size: 11.5px; display: flex; align-items: center; gap: 7px; }
+
+  /* Chamber Topology + Seat Inspector Grid */
+  .chamber-split { display: grid; grid-template-columns: minmax(290px, 1.05fr) minmax(300px, 1.15fr); gap: 12px; }
+  @media (max-width: 820px) { .chamber-split { grid-template-columns: 1fr; } }
+
+  .topo-stage {
+    position: relative; background: var(--canvas-bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px; display: flex; flex-direction: column; min-height: 310px;
+    background-image:
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  .topo-svg { width: 100%; height: 278px; display: block; }
+  .seat-node { cursor: pointer; transition: opacity 0.14s; }
+  .seat-node:hover { opacity: 0.92; }
+  .topo-legend {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: 10px; color: var(--muted); padding-top: 6px; border-top: 1px solid var(--border);
+  }
+
+  .inspector-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-height: 310px;
+  }
+  .ins-row { padding: 7px 9px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); }
+  .ins-k { font-family: var(--mono); font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 3px; }
+  .ins-v { font-size: 12px; color: var(--fg); line-height: 1.46; }
+
+  /* Seat Scorecard Grid */
+  .seat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 9px; }
+  .seat-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 10px 11px;
+    cursor: pointer; transition: border-color 0.12s, background 0.12s; display: flex; flex-direction: column; gap: 6px;
+  }
+  .seat-card:hover { border-color: var(--border-strong); background: var(--surface2); }
+  .seat-card.selected { border-color: var(--cyan); background: var(--cyan-soft); }
+  .seat-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .seat-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .conf-bar-wrap { display: flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 10.5px; }
+  .conf-track { flex: 1; height: 5px; border-radius: 99px; background: var(--bg); overflow: hidden; position: relative; }
+  .conf-r1 { position: absolute; top: 0; bottom: 0; left: 0; opacity: 0.35; }
+  .conf-r2 { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 99px; }
+  .delta-up { color: var(--ok-fg); font-weight: 700; }
+  .delta-dn { color: var(--rose-fg); font-weight: 700; }
+  .delta-flat { color: var(--dim); }
+  .seat-thesis { font-size: 11.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* Dual Column Cards */
+  .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+
+  /* Fault-Line Clash Cards */
+  .fault-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .clash-grid { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; }
+  @media (max-width: 680px) { .clash-grid { grid-template-columns: 1fr; } }
+  .clash-side { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+  .clash-vs { display: grid; place-items: center; font-family: var(--mono); font-size: 10px; font-weight: 800; color: var(--warn-fg); padding: 0 2px; }
+  .ruling-box {
+    background: var(--accent-soft); border: 1px solid rgba(99,102,241,0.34);
+    border-radius: 6px; padding: 8px 10px; font-size: 12px;
+  }
+
+  /* Evidence Table / Cards */
+  .toolbar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0;
+  }
+  input, textarea, select {
+    background: var(--surface2); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 8px; font-family: inherit; font-size: 12px; outline: none;
+  }
+  input:focus, textarea:focus, select:focus { border-color: var(--cyan); }
+  .ev-row {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
+    padding: 9px 11px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .ev-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .ev-cite { font-family: var(--mono); font-size: 10.5px; color: var(--cyan-fg); word-break: break-all; }
+
+  /* Kill Criteria & Gates */
+  .gate-row {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .gate-row.st-triggered { border-color: rgba(244,63,94,0.55); background: var(--rose-soft); }
+  .gate-row.st-passed { border-color: rgba(16,185,129,0.42); }
+  .gate-btns { display: flex; gap: 4px; flex-wrap: wrap; }
+  .gate-btn { padding: 3px 7px; font-family: var(--mono); font-size: 10px; text-transform: uppercase; border-radius: 4px; }
+  .gate-btn.on-armed { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-fg); }
+  .gate-btn.on-passed { background: var(--ok-soft); border-color: var(--ok); color: var(--ok-fg); }
+  .gate-btn.on-mitigated { background: var(--cyan-soft); border-color: var(--cyan); color: var(--cyan-fg); }
+  .gate-btn.on-triggered { background: var(--rose-soft); border-color: var(--rose); color: var(--rose-fg); }
+
+  /* Ledger Master-Detail Split */
+  .split { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+  .split-left {
+    width: 40%; min-width: 260px; max-width: 460px; border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; min-height: 0; background: var(--bg);
+  }
+  .split-right { flex: 1; min-width: 0; overflow-y: auto; padding: 14px; background: var(--surface); }
+  .list-scroll { flex: 1; overflow-y: auto; padding: 8px; }
+  .ledger-row {
+    padding: 9px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface);
+    margin-bottom: 6px; cursor: pointer; transition: border-color 0.12s;
+  }
+  .ledger-row:hover { border-color: var(--border-strong); }
+  .ledger-row.selected { border-color: var(--cyan); background: var(--cyan-soft); }
+  .ledger-row-title { font-weight: 700; font-size: 12.5px; margin-bottom: 4px; display: flex; justify-content: space-between; gap: 6px; }
+  .ledger-row-sub { font-size: 11px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ledger-row-foot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
+
+  /* Calibration KPIs */
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 9px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; }
+  .kpi-lbl { font-family: var(--mono); font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .kpi-val { font-family: var(--mono); font-size: 22px; font-weight: 800; margin-top: 2px; letter-spacing: -0.02em; }
+  .kpi-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+
+  /* Markdown Body */
+  .md-body { font-size: 12.5px; line-height: 1.58; color: var(--fg); word-wrap: break-word; }
+  .md-body h1 { font-size: 16px; margin: 4px 0 9px; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
+  .md-body h2 { font-size: 13.5px; margin: 13px 0 6px; color: var(--cyan-fg); }
+  .md-body h3 { font-size: 12.5px; margin: 10px 0 5px; }
+  .md-body p { margin: 0 0 8px; }
+  .md-body ul, .md-body ol { margin: 4px 0 9px; padding-left: 19px; }
+  .md-body li { margin-bottom: 3px; }
+  .md-body code { font-family: var(--mono); font-size: 11px; background: var(--surface2); padding: 1px 4px; border-radius: 3px; }
+  .md-body pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 9px; overflow-x: auto; margin: 7px 0; }
+  .md-body pre code { background: transparent; padding: 0; }
+  .md-body blockquote { margin: 7px 0; padding: 5px 10px; border-left: 3px solid var(--cyan); background: var(--bg); color: var(--muted); }
+  .md-body table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 11.5px; }
+  .md-body th, .md-body td { border: 1px solid var(--border); padding: 5px 7px; text-align: left; }
+  .md-body th { background: var(--surface2); font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; }
+  .md-link { color: var(--cyan-fg); text-decoration: underline; cursor: pointer; }
+
+  /* Empty State */
+  .empty-chamber {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 28px 20px; gap: 12px;
+    border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--surface);
+  }
+  .empty-chamber h2 { margin: 0; font-size: 16px; }
+  .empty-chamber p { margin: 0; max-width: 520px; color: var(--muted); font-size: 12.5px; }
+
+  /* Modals */
+  .backdrop {
+    display: none; position: fixed; inset: 0; background: rgba(2,6,14,0.72); backdrop-filter: blur(4px);
+    z-index: 50; align-items: center; justify-content: center; padding: 16px;
+  }
+  .backdrop.open { display: flex; }
+  .modal {
+    width: 100%; max-width: 620px; max-height: 86vh; background: var(--surface);
+    border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface2);
+    font-family: var(--mono); font-size: 11.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase;
+  }
+  .modal-body { padding: 13px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .row-flex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .spec-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 6px; }
+  .check-card {
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--bg); font-size: 11.5px; cursor: pointer;
+  }
+
+  /* Toast */
+  .toast-bar {
+    position: fixed; bottom: 14px; right: 14px; z-index: 80;
+    padding: 8px 13px; border-radius: 7px; font-family: var(--mono); font-size: 11px; font-weight: 700;
+    background: var(--surface2); border: 1px solid var(--cyan); color: var(--fg); box-shadow: var(--shadow);
+    opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity 0.18s, transform 0.18s;
+  }
+  .toast-bar.show { opacity: 1; transform: translateY(0); }
+
+  table.data-tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  table.data-tbl th, table.data-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  table.data-tbl th { font-family: var(--mono); font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+  <!-- TOP COMMAND STRIP -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-emblem" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="24" height="24" fill="none">
+          <polygon points="20,6 44,6 58,20 58,44 44,58 20,58 6,44 6,20" fill="#0f172a" stroke="#22d3ee" stroke-width="3"/>
+          <circle cx="32" cy="15" r="4" fill="#22d3ee"/>
+          <circle cx="48" cy="27" r="4" fill="#10b981"/>
+          <circle cx="42" cy="46" r="4" fill="#f43f5e"/>
+          <circle cx="22" cy="46" r="4" fill="#f59e0b"/>
+          <circle cx="16" cy="27" r="4" fill="#a855f7"/>
+          <polygon points="32,23 40,32 32,41 24,32" fill="#6366f1" stroke="#f8fafc" stroke-width="2"/>
+        </svg>
+      </div>
+      <div class="brand-title">
+        <span>Executive Council</span>
+        <span class="brand-sep">//</span>
+        <span class="muted">Decision Ledger</span>
+      </div>
+      <select id="sessionSelect" class="session-select" title="Select Council Deliberation"></select>
+      <span id="hdrTierPill" class="pill pill-cyan">DEEP</span>
+      <span id="hdrDoorPill" class="pill">TYPE 2</span>
+      <span id="hdrModelPill" class="pill pill-accent">MODEL: INHERIT</span>
+    </div>
+    <div class="actions">
+      <button class="btn-primary" data-action="open-convene">+ Convene</button>
+      <button data-action="refresh" title="Refresh ledger from SQLite">Sync</button>
+      <button data-action="open-search" title="Quick Search (Ctrl+K)">Jump <span class="kbd">Ctrl+K</span></button>
+    </div>
+  </header>
+
+  <!-- DEMO PREVIEW BANNER (only when previewing synthetic data) -->
+  <div id="demoBanner" class="demo-banner">
+    <span>SYNTHETIC TELEMETRY PREVIEW — NOT WRITTEN TO LEDGER DB</span>
+    <button class="btn-sm" data-action="exit-demo">Exit Preview</button>
+  </div>
+
+  <!-- 5-STAGE DELIBERATION PIPELINE STEPPER -->
+  <div class="pipeline-bar">
+    <div class="stages" id="pipelineStages"></div>
+    <div class="pipe-meta" id="pipeMeta"></div>
+  </div>
+
+  <!-- NAVIGATION TABS -->
+  <nav class="nav">
+    <div class="tabs" id="tabBar">
+      <button class="tab active" data-tab="chamber">Chamber</button>
+      <button class="tab" data-tab="crossexam">Cross-Exam <span class="cnt" id="cntFaults">0</span></button>
+      <button class="tab" data-tab="evidence">Evidence <span class="cnt" id="cntEv">0</span></button>
+      <button class="tab" data-tab="gates">Gates &amp; Risk <span class="cnt" id="cntGates">0</span></button>
+      <button class="tab" data-tab="ledger">Ledger <span class="cnt" id="cntLedger">0</span></button>
+      <button class="tab" data-tab="calibration">Calibration</button>
+    </div>
+    <div id="navRight" class="row-flex"></div>
+  </nav>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="main">
+    <!-- 1. CHAMBER -->
+    <section id="pane-chamber" class="pane active"></section>
+
+    <!-- 2. CROSS-EXAM -->
+    <section id="pane-crossexam" class="pane"></section>
+
+    <!-- 3. EVIDENCE -->
+    <section id="pane-evidence" class="pane"></section>
+
+    <!-- 4. GATES & RISK -->
+    <section id="pane-gates" class="pane"></section>
+
+    <!-- 5. LEDGER ARCHIVE -->
+    <section id="pane-ledger" class="pane nopad">
+      <div class="split">
+        <div class="split-left">
+          <div class="toolbar">
+            <input id="ledQ" type="search" placeholder="FTS5 search rulings, questions, tags..." style="flex:1;min-width:140px;" />
+            <select id="ledTier">
+              <option value="">All Tiers</option>
+              <option value="deep">Deep</option>
+              <option value="swarm">Swarm</option>
+              <option value="quick">Quick</option>
+            </select>
+            <select id="ledDoor">
+              <option value="">All Doors</option>
+              <option value="type1_irreversible">Type 1</option>
+              <option value="type2_reversible">Type 2</option>
+              <option value="hybrid">Hybrid</option>
+            </select>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);">
+              <input type="checkbox" id="ledUncommitted" /> Uncommitted
+            </label>
+          </div>
+          <div id="ledMeta" style="padding:5px 10px;font-family:var(--mono);font-size:10px;color:var(--muted);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;">
+            <span id="ledCount">0 decisions</span>
+            <span id="ledWsNote"></span>
+          </div>
+          <div id="ledList" class="list-scroll"></div>
+        </div>
+        <div id="ledDetail" class="split-right"></div>
+      </div>
+    </section>
+
+    <!-- 6. CALIBRATION & ROSTER -->
+    <section id="pane-calibration" class="pane"></section>
+  </main>
+
+  <!-- MODAL: CONVENE COUNCIL -->
+  <div id="conveneModal" class="backdrop" data-backdrop="1">
+    <div class="modal">
+      <div class="modal-hdr">
+        <span>Convene Executive Council</span>
+        <button class="btn-sm" data-action="close-modals">Esc</button>
+      </div>
+      <div class="modal-body">
+        <label class="ins-k" for="cvQuestion">Decision Question / Proposal</label>
+        <textarea id="cvQuestion" rows="4" placeholder="Describe the architecture, strategy, product, or high-stakes decision to evaluate..."></textarea>
+        <div class="row-flex">
+          <div style="flex:1;min-width:150px;">
+            <div class="ins-k">Deliberation Tier</div>
+            <select id="cvTier" style="width:100%;">
+              <option value="deep" selected>Tier 2 — Deep Council (5+ seats, R1 -> Cross-Exam R2)</option>
+              <option value="swarm">Tier 3 — Swarm War Room (Live Shared Board + PoC Spikes)</option>
+              <option value="quick">Tier 1 — Quick Council (3 seats, fast audit)</option>
+            </select>
+          </div>
+          <div style="width:170px;">
+            <div class="ins-k">Door Classification</div>
+            <select id="cvDoor" style="width:100%;">
+              <option value="auto">Auto-classify</option>
+              <option value="type1_irreversible">Type 1 (Irreversible)</option>
+              <option value="type2_reversible">Type 2 (Reversible)</option>
+            </select>
+          </div>
+        </div>
+        <label class="check-card">
+          <input type="checkbox" id="cvResearch" checked />
+          <span><strong>Phase 0 Deep Research</strong> — ground in primary sources + Cortex memory before Round 1</span>
+        </label>
+        <div>
+          <div class="ins-k" style="margin-bottom:5px;">Dynamic Specialist Seats (Added to 5 Core Seats)</div>
+          <div class="spec-checks" id="cvSpecChecks"></div>
+        </div>
+        <div class="row-flex" style="justify-content:space-between;padding-top:4px;border-top:1px solid var(--border);">
+          <span class="pill pill-accent">Model Policy: Inherit (Selected Model)</span>
+          <div class="row-flex">
+            <button data-action="close-modals">Cancel</button>
+            <button class="btn-primary" data-action="launch-convene" id="btnLaunchConvene">Launch /council</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ARTIFACT READER -->
+  <div id="artifactModal" class="backdrop" data-backdrop="1">
+    <div class="modal" style="max-width:780px;">
+      <div class="modal-hdr">
+        <span id="artModalTitle">Decision Artifact</span>
+        <div class="row-flex">
+          <button class="btn-sm btn-cyan" id="btnArtOpenNative" data-action="open-artifact-native">Open in Side Pane</button>
+          <button class="btn-sm" data-action="close-modals">Close</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="artModalPath" class="mono muted" style="font-size:10.5px;word-break:break-all;"></div>
+        <div id="artModalBody" class="md-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: QUICK JUMP (Ctrl+K) -->
+  <div id="jumpModal" class="backdrop" data-backdrop="1">
+    <div class="modal" style="max-width:560px;">
+      <div class="modal-hdr">
+        <input id="jumpInput" type="search" placeholder="Jump to decision by ID, title, tag, or stance..." style="flex:1;border:none;background:transparent;padding:2px;" />
+        <span class="kbd">Esc</span>
+      </div>
+      <div id="jumpResults" class="modal-body" style="max-height:360px;"></div>
+    </div>
+  </div>
+
+  <div id="toastBar" class="toast-bar"></div>
+
+<script>
+/* ================= SEP-1865 MCP APP BRIDGE (ZERO INLINE HANDLERS) ================= */
+const VALID_TABS = new Set(["chamber", "crossexam", "evidence", "gates", "ledger", "calibration"]);
+const STAGES = [
+  { key: "phase0_evidence", code: "00", label: "EVIDENCE" },
+  { key: "round1_blind",    code: "01", label: "BLIND R1" },
+  { key: "tie_breaker",     code: "02", label: "TIE-BREAK" },
+  { key: "round2_crossexam",code: "03", label: "CROSS-EXAM R2" },
+  { key: "arbiter_synthesis",code: "04", label: "ARBITER RULING" },
+];
+const PHASE_RANK = {
+  convened: 0, phase0_evidence: 1, round1_blind: 2, tie_breaker: 3,
+  round2_crossexam: 4, arbiter_synthesis: 5, decided: 6, archived: 6
+};
+
+let rpcId = 1;
+const pending = new Map();
+let hostCaps = {};
+let activeTab = "chamber";
+let bootState = { stats: {}, recent_sessions: [], roster: [], active_bundle: null, workspace_context: "" };
+let curBundle = null;
+let selectedSeatKey = "";
+let ledgerItems = [];
+let selectedLedgerId = "";
+let evidenceFilter = "all";
+let demoMode = false;
+let lastArtifactMeta = null;
+
+function rpcSend(method, params) {
+  const id = rpcId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+    setTimeout(() => {
+      if (pending.has(id)) { pending.delete(id); reject(new Error("RPC timeout")); }
+    }, 30000);
+  });
+}
+function rpcNotify(method, params) {
+  window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+}
+async function callTool(name, args) {
+  const res = await rpcSend("tools/call", { name, arguments: args || {} });
+  if (res && res.isError) {
+    const txt = (res.content && res.content[0] && res.content[0].text) || "Tool error";
+    throw new Error(txt);
+  }
+  if (res && res.structuredContent) return res.structuredContent;
+  if (res && res.content && res.content[0] && res.content[0].text) {
+    try { return JSON.parse(res.content[0].text); } catch (e) { return { text: res.content[0].text }; }
+  }
+  return res || {};
+}
+
+function applyHostContext(ctx) {
+  if (!ctx) return;
+  if (ctx.theme === "light" || ctx.theme === "dark") {
+    document.documentElement.dataset.theme = ctx.theme;
+  }
+  const vars = ctx.styles && ctx.styles.variables;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      if (v) document.documentElement.style.setProperty(k, v);
+    }
+  }
+}
+
+window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent) return;
+  const msg = ev.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(msg.error); else resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
+    hydrateFromPayload(msg.params.structuredContent);
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    applyHostContext(msg.params);
+  }
+});
+
+/* ================= UTILITIES & SAFE MARKDOWN ================= */
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById("toastBar");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+function copyText(txt, label) {
+  const done = () => toast(label || "Copied to clipboard");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+  } else fallbackCopy(txt, done);
+}
+function fallbackCopy(txt, cb) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select(); document.execCommand("copy");
+    document.body.removeChild(ta); if (cb) cb();
+  } catch (e) {}
+}
+
+function stanceTone(stance) {
+  const s = String(stance || "").toUpperCase();
+  if (s === "APPROVE") return { cls: "pill-ok", color: "#10b981", label: "APPROVE" };
+  if (s === "APPROVE_WITH_GATES") return { cls: "pill-warn", color: "#f59e0b", label: "APPROVE W/ GATES" };
+  if (s === "REJECT") return { cls: "pill-rose", color: "#f43f5e", label: "REJECT" };
+  if (s === "PIVOT") return { cls: "pill-cyan", color: "#22d3ee", label: "PIVOT" };
+  if (s === "DEFER_FOR_TEST") return { cls: "pill-violet", color: "#a855f7", label: "DEFER FOR TEST" };
+  if (s === "SPLIT") return { cls: "pill-accent", color: "#6366f1", label: "SPLIT" };
+  return { cls: "pill-cyan", color: "#22d3ee", label: "IN PROGRESS" };
+}
+function doorBadge(door) {
+  if (door === "type1_irreversible") return { cls: "pill-rose", label: "TYPE 1 · IRREVERSIBLE" };
+  if (door === "hybrid") return { cls: "pill-warn", label: "HYBRID DOOR" };
+  return { cls: "pill-ok", label: "TYPE 2 · REVERSIBLE" };
+}
+function tierBadge(tier) {
+  const t = String(tier || "deep").toLowerCase();
+  if (t === "swarm") return { cls: "pill-violet", label: "TIER 3 · SWARM WAR ROOM" };
+  if (t === "quick") return { cls: "pill-cyan", label: "TIER 1 · QUICK" };
+  return { cls: "pill-accent", label: "TIER 2 · DEEP COUNCIL" };
+}
+function sevBadge(sev) {
+  const s = String(sev || "high").toLowerCase();
+  if (s === "critical") return "pill-rose";
+  if (s === "high") return "pill-warn";
+  if (s === "medium") return "pill-cyan";
+  return "pill";
+}
+
+function renderMarkdown(md) {
+  const src = String(md || "").replace(/\r\n/g, "\n");
+  const lines = src.split("\n");
+  const out = [];
+  let inCode = false, codeBuf = [], inUl = false, inOl = false;
+  const flushLists = () => {
+    if (inUl) { out.push("</ul>"); inUl = false; }
+    if (inOl) { out.push("</ol>"); inOl = false; }
+  };
+  const inline = (t) => {
+    const codes = [];
+    const masked = String(t).replace(/`([^`]+)`/g, (_, inner) => {
+      const idx = codes.push(`<code>${esc(inner)}</code>`) - 1;
+      return `\x00C${idx}\x00`;
+    });
+    let s = esc(masked);
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, l, u) =>
+      `<a href="#" class="md-link" data-action="open-url" data-url="${u}">${l}</a>`
+    );
+    s = s.replace(/\x00C(\d+)\x00/g, (_, i) => codes[Number(i)] || "");
+    return s;
+  };
+  for (const rawLine of lines) {
+    const t = rawLine.trim();
+    if (t.startsWith("```")) {
+      flushLists();
+      if (!inCode) { inCode = true; codeBuf = []; }
+      else { out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`); inCode = false; }
+      continue;
+    }
+    if (inCode) { codeBuf.push(rawLine); continue; }
+    if (!t) { flushLists(); continue; }
+    if (t.startsWith("### ")) { flushLists(); out.push(`<h3>${inline(t.slice(4))}</h3>`); continue; }
+    if (t.startsWith("## ")) { flushLists(); out.push(`<h2>${inline(t.slice(3))}</h2>`); continue; }
+    if (t.startsWith("# ")) { flushLists(); out.push(`<h1>${inline(t.slice(2))}</h1>`); continue; }
+    if (t.startsWith("> ")) { flushLists(); out.push(`<blockquote>${inline(t.slice(2))}</blockquote>`); continue; }
+    const ulMatch = t.match(/^[-*]\s+(.*)$/);
+    if (ulMatch) {
+      if (inOl) { out.push("</ol>"); inOl = false; }
+      if (!inUl) { out.push("<ul>"); inUl = true; }
+      out.push(`<li>${inline(ulMatch[1])}</li>`);
+      continue;
+    }
+    const olMatch = t.match(/^\d+\.\s+(.*)$/);
+    if (olMatch) {
+      if (inUl) { out.push("</ul>"); inUl = false; }
+      if (!inOl) { out.push("<ol>"); inOl = true; }
+      out.push(`<li>${inline(olMatch[1])}</li>`);
+      continue;
+    }
+    flushLists();
+    out.push(`<p>${inline(t)}</p>`);
+  }
+  flushLists();
+  if (inCode) out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`);
+  return out.join("\n");
+}
+
+/* ================= HOST ACTIONS ================= */
+async function sendChatMessage(text, isNew) {
+  if (!hostCaps || !hostCaps.message) {
+    copyText(text, "Copied prompt (sidebar has no active chat)");
+    return false;
+  }
+  try {
+    const params = { role: "user", content: { type: "text", text } };
+    if (isNew) params._meta = { "com.google.antigravity/message": { target: "new" } };
+    await rpcSend("ui/message", params);
+    toast(isNew ? "Started new conversation" : "Dispatched to conversation");
+    return true;
+  } catch (e) {
+    copyText(text, "Copied prompt to clipboard");
+    return false;
+  }
+}
+
+async function attachContext(title, body) {
+  const payload = `### Executive Council Context: ${title}\n${body}`;
+  if (!hostCaps || !hostCaps.updateModelContext) {
+    copyText(payload, "Copied council context to clipboard");
+    return;
+  }
+  try {
+    await rpcSend("ui/update-model-context", { content: [{ type: "text", text: payload }] });
+    toast(`Attached "${title}" to next chat message`);
+  } catch (e) {
+    copyText(payload, "Copied council context to clipboard");
+  }
+}
+
+async function openExternalUrl(url) {
+  if (!/^https?:\/\//i.test(url)) return;
+  try {
+    await rpcSend("ui/open-link", { url });
+  } catch (e) {
+    copyText(url, "Copied URL");
+  }
+}
+
+async function openFileInNativePane(fileUri, fallbackPath) {
+  if (!fileUri) {
+    if (fallbackPath) copyText(fallbackPath, "Copied path");
+    return false;
+  }
+  try {
+    const res = await rpcSend("com.google.antigravity/toggle-aux-pane", { tabType: "fileView", uri: fileUri });
+    if (res && res.isError) {
+      toast("Native pane unavailable here — opened inline preview");
+      return false;
+    }
+    toast("Opened Decision Artifact in side pane");
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* ================= SYNTHETIC PREVIEW DATA (EPHEMERAL ONLY) ================= */
+function makeDemoBundle() {
+  return {
+    session: {
+      id: "CNL-DEMO-0001",
+      title: "Migrate Core Telemetry Storage to Embedded WAL SQLite + Lazy R2 Shards",
+      question: "Should we replace monolithic JSON state files with local WAL SQLite + lazy content-hashed R2 shards for <20ms cold boot?",
+      workspace: "demo-workspace",
+      tier: "deep",
+      engine: "run_workflow",
+      phase: "decided",
+      status: "decided",
+      door_type: "type2_reversible",
+      model_policy: "inherit",
+      verdict_headline: "Approve hybrid WAL SQLite local index + lazy content-hashed R2 shards, gated behind a 5-file benchmark pilot and zero-growth cold-boot assertion.",
+      verdict_stance: "APPROVE_WITH_GATES",
+      confidence: 89,
+      consensus_ratio: "5/6",
+      runner_up_steelman: "Keeping a single flat JSON bundle has zero schema migration overhead and trivial git diffs. Rejected because cold-boot parse latency already hits 38ms and scales linearly O(N) past 1,500 records.",
+      execution_plan_md: "1. **Bench Baseline:** Capture current cold-boot & P99 query latency across 1,500 synthetic records.\n2. **Ship Local WAL + FTS5 Core:** Zero-dependency stdlib SQLite schema with automatic JSON migration.\n3. **Lazy Shard Fetcher:** Partition long prose dossiers into content-hashed lazy chunks fetched strictly on drawer open.\n4. **Go/No-Go Gate:** Confirm `<15ms` cold boot, `0` schema drift, and `100%` backward read compatibility before cutting over.",
+      artifact_path: "",
+      cortex_logged: false,
+      cortex_memory_id: null,
+      review_date: "2027-01-15",
+      tags: "architecture,storage,sqlite,latency,pilot",
+      outcome_notes: "",
+      created_at: "2026-12-06 18:45:00",
+      updated_at: "2026-12-06 18:49:12",
+    },
+    seats: [
+      {
+        seat_key: "architect", seat_label: "First-Principles Architect", short: "ARCHITECT", seat_kind: "core", color: "#22d3ee",
+        status: "r2_done", r1_stance: "APPROVE", r1_confidence: 84, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 91,
+        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 91, confidence_delta: 7, stance_shifted: true,
+        r1_thesis: "Separating hot indexed telemetry (SQLite WAL) from cold prose blobs (lazy content-hashed shards) gives O(log N) queries and invariant cold-boot time.",
+        r1_assumptions: ["Cold-boot budget must stay <20ms at 10x scale", "Read-heavy access pattern (>95% reads)"],
+        r1_premortem: "Dual-source cache staleness if shard hashes aren't derived directly from canonical record digests.",
+        r1_evidence: ["Cold-boot benchmark log", "Storage growth projection"],
+        r2_strongest_attack: "Flat JSON cannot preserve sub-20ms startup once records exceed 2,000 entries regardless of parser tuning.",
+        r2_concession: "Conceded to Operator & Contrarian that we must gate rollout on a 5-record pilot and keep an automated rollback exporter.",
+        r2_flip_condition: "If WAL + FTS5 adds >8ms startup overhead on Windows NTFS.",
+      },
+      {
+        seat_key: "operator", seat_label: "Pragmatic Operator", short: "OPERATOR", seat_kind: "core", color: "#10b981",
+        status: "r2_done", r1_stance: "DEFER_FOR_TEST", r1_confidence: 71, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 86,
+        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 86, confidence_delta: 15, stance_shifted: true,
+        r1_thesis: "Ship SQLite WAL locally first this week (stdlib, zero deps) before building remote R2 shard sync machinery.",
+        r1_assumptions: ["Python stdlib sqlite3 with FTS5 is available on all 3 OSes"],
+        r1_premortem: "Spending 2 weeks debugging distributed shard invalidation for a workload that runs locally 99% of the time.",
+        r1_evidence: ["Stdlib sqlite3 FTS5 check"],
+        r2_strongest_attack: "Building full remote CDN invalidation before measuring local WAL query speed is premature complexity.",
+        r2_concession: "Updated from Defer to Approve-with-Gates after Tie-Breaker confirmed zero-dependency stdlib FTS5 compiles cleanly on Win/Mac/Linux.",
+        r2_flip_condition: "If migration breaks existing scripts or requires >1 day of boilerplate.",
+      },
+      {
+        seat_key: "contrarian", seat_label: "Red-Team Contrarian", short: "RED-TEAM", seat_kind: "core", color: "#f43f5e",
+        status: "r2_done", r1_stance: "REJECT", r1_confidence: 76, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 82,
+        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 82, confidence_delta: 6, stance_shifted: true,
+        r1_thesis: "Binary SQLite blobs inside Git repos cause unmergeable conflicts, and stale sidecar shards silently serve outdated rulings.",
+        r1_assumptions: ["SQLite files must NEVER live inside Git worktrees"],
+        r1_premortem: "Six months from now, two machines overwrite each other's ledger.db or serve stale R2 shards with wrong hashes.",
+        r1_evidence: ["Prior WAL sync conflict postmortem"],
+        r2_strongest_attack: "Any unverified hash mismatch between index and shard destroys user trust in the entire ledger.",
+        r2_concession: "Moved to Approve-with-Gates once Architect enforced runtime `~/.config/` isolation (outside Git) and content-hash staleness badges.",
+        r2_flip_condition: "If any stale shard renders without an explicit STALE warning badge.",
+      },
+      {
+        seat_key: "auditor", seat_label: "Epistemic & Evidence Auditor", short: "EVIDENCE", seat_kind: "core", color: "#f59e0b",
+        status: "r2_done", r1_stance: "APPROVE_WITH_GATES", r1_confidence: 82, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 90,
+        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 90, confidence_delta: 8, stance_shifted: false,
+        r1_thesis: "Empirical cold-boot numbers strongly favor indexed storage, but cross-machine sync cost remains unmeasured.",
+        r1_assumptions: ["Verified 38ms JSON parse ceiling on 1,500 records"],
+        r1_premortem: "Unmeasured write-lock contention during concurrent MCP tool calls.",
+        r1_evidence: ["Bench trace #14", "SQLite busy_timeout docs"],
+        r2_strongest_attack: "Neither Architect nor Operator tested concurrent reader+writer locking under Windows WAL mode.",
+        r2_concession: "Raised confidence +8% after Tie-Breaker verified PRAGMA busy_timeout=10000 + WAL handles concurrent readers cleanly.",
+        r2_flip_condition: "If concurrent stress tests produce any SQLITE_BUSY error.",
+      },
+      {
+        seat_key: "advocate", seat_label: "Principal & Human Advocate", short: "ADVOCATE", seat_kind: "core", color: "#a855f7",
+        status: "r2_done", r1_stance: "APPROVE", r1_confidence: 88, r2_stance: "APPROVE", r2_confidence: 92,
+        has_r2: true, final_stance: "APPROVE", final_confidence: 92, confidence_delta: 4, stance_shifted: false,
+        r1_thesis: "Instant sub-5ms FTS5 search and clickable decision artifacts make past rulings effortlessly inspectable instead of lost in scrollback.",
+        r1_assumptions: ["Human-readable Markdown artifacts remain the canonical export format"],
+        r1_premortem: "Trapping decisions in opaque SQLite tables with no human-readable Markdown export.",
+        r1_evidence: ["User workflow audit"],
+        r2_strongest_attack: "An opaque binary DB without Markdown Decision Artifacts breaks human auditability.",
+        r2_concession: "Backed Contrarian's requirement to auto-write Markdown Decision Artifacts alongside every SQLite verdict.",
+        r2_flip_condition: "If opening a past decision requires more than 1 click.",
+      },
+      {
+        seat_key: "security", seat_label: "Security Threat Modeler", short: "SECURITY", seat_kind: "specialist", color: "#ef4444",
+        status: "r2_done", r1_stance: "APPROVE_WITH_GATES", r1_confidence: 79, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 88,
+        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 88, confidence_delta: 9, stance_shifted: false,
+        r1_thesis: "Mandatory regex secret redaction before SQLite writes + restricted artifact path reader prevents credential leakage into local DBs.",
+        r1_assumptions: ["Artifact reader must never read arbitrary host paths outside linked session artifacts"],
+        r1_premortem: "Unredacted API tokens pasted into council questions persist indefinitely in FTS5 indexes.",
+        r1_evidence: ["Secret redaction policy"],
+        r2_strongest_attack: "An unrestricted file-read app tool turns any MCP UI bug into local file disclosure.",
+        r2_concession: "Validated that scoping council_ui_read_artifact strictly to session-linked .md paths eliminates traversal risk.",
+        r2_flip_condition: "If secret redaction is bypassed on any write path.",
+      },
+    ],
+    evidence: [
+      { id: 1, source_kind: "local_code", title: "Monolithic JSON Parse Ceiling", claim: "Flat JSON deserialization reaches 38ms cold boot at 1,500 records and grows O(N).", verification: "verified", citation: "benchmark/cold_boot_trace.log" },
+      { id: 2, source_kind: "tie_breaker", title: "SQLite WAL + FTS5 Stdlib Parity", claim: "Python 3.9+ stdlib sqlite3 ships FTS5 + WAL + busy_timeout across Win11, macOS, and Linux with zero pip installs.", verification: "verified", citation: "python3 -c 'import sqlite3; ...'" },
+      { id: 3, source_kind: "cortex", title: "Runtime State Isolation Mandate", claim: "Runtime SQLite DBs must stay under ~/.config/<plugin>/ — never committed inside Git repositories.", verification: "verified", citation: "AGENTS.md // Zero-PII & Portability" },
+      { id: 4, source_kind: "deep_research", title: "Content-Hashed Lazy Shard Caching", claim: "SHA-256 content-addressed immutable shards eliminate cache invalidation races and enable explicit STALE badges.", verification: "verified", citation: "https://sqlite.org/wal.html" },
+    ],
+    fault_lines: [
+      {
+        id: 1, topic: "Local SQLite Only vs Immediate Remote R2 Shards", severity: "high", resolved: true,
+        side_a_seats: "Architect", side_a_position: "Design both local SQLite and remote R2 lazy shards up front.",
+        side_b_seats: "Operator, Contrarian", side_b_position: "Ship zero-dependency local WAL SQLite first; prove query/boot wins before remote shard complexity.",
+        arbiter_ruling: "Ruling: Ship local WAL SQLite + Markdown Artifacts in Phase 1 with a content-hash column reserved for Phase 2 R2 shards.",
+      },
+      {
+        id: 2, topic: "Human Auditability vs Structured Query Speed", severity: "medium", resolved: true,
+        side_a_seats: "Advocate, Contrarian", side_a_position: "Decisions must remain inspectable as plain Markdown files.",
+        side_b_seats: "Architect, Auditor", side_b_position: "Structured JSON/SQLite is required for belief-delta analytics, FTS5 search, and kill-criteria tracking.",
+        arbiter_ruling: "Ruling: Dual-emit on every Tier 2/3 verdict — structured SQLite ledger for live HUD/analytics + human-readable Markdown Decision Artifact.",
+      },
+    ],
+    kill_criteria: [
+      { id: 1, kind: "go_gate", owner_seat: "auditor", condition_text: "Cold-boot telemetry load stays < 15ms with 1,500 records and 0 SQLITE_BUSY errors under concurrent writes.", mitigation_text: "Enable WAL mode + 10s busy_timeout + indexed updated_at column.", status: "passed" },
+      { id: 2, kind: "kill_criterion", owner_seat: "contrarian", condition_text: "Any secret/token pattern passes unredacted into ledger.db or FTS5 index.", mitigation_text: "Enforce redact_secrets() on every write boundary + unit test coverage.", status: "armed" },
+      { id: 3, kind: "premortem", owner_seat: "security", condition_text: "App-only artifact reader allows reading arbitrary files outside recorded session artifact_path.", mitigation_text: "Resolve strictly via session_id DB lookup + .md/.txt allowlist.", status: "mitigated" },
+      { id: 4, kind: "dissent_trigger", owner_seat: "operator", condition_text: "If cross-machine DB divergence occurs more than twice in 30 days, switch to append-only JSONL CRDT sync.", mitigation_text: "Keep schema UUID/timestamp friendly for clean future CRDT merge.", status: "armed" },
+    ],
+    telemetry: {
+      seat_count: 6, core_count: 5, specialist_count: 1, evidence_count: 4, verified_evidence: 4,
+      fault_count: 2, gate_count: 4, armed_gates: 2, triggered_gates: 0, belief_shifts: 5, mean_seat_confidence: 88,
+    },
+  };
+}
+
+/* ================= HYDRATION & RENDERING ================= */
+function hydrateFromPayload(payload) {
+  if (!payload || typeof payload !== "object") return;
+  demoMode = false;
+  document.getElementById("demoBanner").classList.remove("show");
+  bootState = {
+    stats: payload.stats || bootState.stats || {},
+    recent_sessions: payload.recent_sessions || bootState.recent_sessions || [],
+    roster: payload.roster || bootState.roster || [],
+    workspace_context: payload.workspace_context || bootState.workspace_context || "",
+    active_bundle: payload.active_bundle !== undefined ? payload.active_bundle : bootState.active_bundle,
+  };
+  curBundle = bootState.active_bundle || null;
+  ledgerItems = bootState.recent_sessions || [];
+  if (curBundle && curBundle.seats && curBundle.seats.length) {
+    if (!curBundle.seats.some(s => s.seat_key === selectedSeatKey)) {
+      selectedSeatKey = curBundle.seats[0].seat_key;
+    }
+    selectedLedgerId = curBundle.session.id;
+  } else {
+    selectedSeatKey = "";
+  }
+  if (payload.initial_tab && VALID_TABS.has(payload.initial_tab)) {
+    activeTab = payload.initial_tab;
+  }
+  renderSpecialistCheckboxes();
+  renderAll();
+}
+
+function switchTab(tab) {
+  if (!VALID_TABS.has(tab)) return;
+  activeTab = tab;
+  document.querySelectorAll("#tabBar .tab").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.tab === tab);
+  });
+  document.querySelectorAll(".pane").forEach(p => {
+    p.classList.toggle("active", p.id === `pane-${tab}`);
+  });
+  if (tab === "ledger") loadLedgerSearch();
+}
+
+function renderAll() {
+  renderHeader();
+  renderPipeline();
+  renderTabCounts();
+  renderChamber();
+  renderCrossExam();
+  renderEvidence();
+  renderGates();
+  renderLedgerList();
+  renderLedgerDetail();
+  renderCalibration();
+  switchTab(activeTab);
+}
+
+function renderHeader() {
+  const sel = document.getElementById("sessionSelect");
+  const sessions = demoMode && curBundle ? [curBundle.session] : (bootState.recent_sessions || []);
+  if (!sessions.length) {
+    sel.innerHTML = `<option value="">No deliberations recorded</option>`;
+  } else {
+    sel.innerHTML = sessions.map(s => {
+      const selected = curBundle && curBundle.session.id === s.id ? "selected" : "";
+      const label = `${s.id} · ${String(s.title || "").slice(0, 42)}`;
+      return `<option value="${esc(s.id)}" ${selected}>${esc(label)}</option>`;
+    }).join("");
+  }
+  const s = curBundle && curBundle.session;
+  const tierEl = document.getElementById("hdrTierPill");
+  const doorEl = document.getElementById("hdrDoorPill");
+  const modelEl = document.getElementById("hdrModelPill");
+  if (s) {
+    const tb = tierBadge(s.tier);
+    const db = doorBadge(s.door_type);
+    tierEl.className = `pill ${tb.cls}`; tierEl.textContent = tb.label;
+    doorEl.className = `pill ${db.cls}`; doorEl.textContent = db.label;
+    modelEl.textContent = `MODEL: ${String(s.model_policy || "inherit").toUpperCase()}`;
+  } else {
+    tierEl.className = "pill pill-cyan"; tierEl.textContent = "STANDBY";
+    doorEl.className = "pill"; doorEl.textContent = "READY";
+    modelEl.textContent = "MODEL: INHERIT";
+  }
+}
+
+function renderPipeline() {
+  const s = curBundle && curBundle.session;
+  const t = curBundle && curBundle.telemetry;
+  const rank = s ? (PHASE_RANK[s.phase] ?? 0) : -1;
+  const html = STAGES.map((st, idx) => {
+    const stRank = PHASE_RANK[st.key];
+    let cls = "stage";
+    let mark = `<span class="dot"></span>`;
+    if (rank > stRank || (s && s.phase === "decided")) {
+      cls += " done";
+      mark = `<span>✓</span>`;
+    } else if (rank === stRank) {
+      cls += " active";
+    }
+    const arrow = idx < STAGES.length - 1 ? `<span class="stage-arrow">──▶</span>` : "";
+    return `<span class="${cls}">${mark}<span>${st.code} ${st.label}</span></span>${arrow}`;
+  }).join("");
+  document.getElementById("pipelineStages").innerHTML = html;
+
+  const meta = document.getElementById("pipeMeta");
+  if (s && t) {
+    const shiftPill = t.belief_shifts > 0
+      ? `<span class="pill pill-warn">Δ ${t.belief_shifts} BELIEF SHIFT${t.belief_shifts === 1 ? "" : "S"}</span>`
+      : `<span class="pill">Δ 0 SHIFTS</span>`;
+    const wsPill = s.workspace ? `<span class="pill">${esc(s.workspace)}</span>` : "";
+    meta.innerHTML = `${wsPill}<span class="pill pill-cyan">${t.seat_count} SEATS (${t.core_count}C+${t.specialist_count}S)</span>${shiftPill}`;
+  } else {
+    meta.innerHTML = `<span class="pill">5 CORE + 0–2 SPECIALIST SEATS</span>`;
+  }
+}
+
+function renderTabCounts() {
+  const t = curBundle && curBundle.telemetry;
+  document.getElementById("cntFaults").textContent = t ? t.fault_count : 0;
+  document.getElementById("cntEv").textContent = t ? t.evidence_count : 0;
+  document.getElementById("cntGates").textContent = t ? t.gate_count : 0;
+  document.getElementById("cntLedger").textContent = (bootState.stats && bootState.stats.total_sessions) || ledgerItems.length || 0;
+
+  const nr = document.getElementById("navRight");
+  const uncom = (bootState.stats && bootState.stats.uncommitted_cortex) || 0;
+  nr.innerHTML = uncom > 0
+    ? `<span class="pill pill-warn" title="Decided verdicts waiting for your Cortex Memory approval">${uncom} UNCOMMITTED TO CORTEX</span>`
+    : `<span class="pill pill-ok">LEDGER SYNCED</span>`;
+}
+
+/* ================= 1. CHAMBER VIEW ================= */
+function renderConfidenceGauge(conf, stance) {
+  const c = Math.max(0, Math.min(100, Number(conf) || 0));
+  const tone = stanceTone(stance);
+  const r = 36, circ = 2 * Math.PI * r;
+  const dashOffset = circ * (1 - c / 100);
+  return `
+    <div class="gauge-box">
+      <svg width="92" height="92" viewBox="0 0 92 92">
+        <circle cx="46" cy="46" r="${r}" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="6"/>
+        <circle cx="46" cy="46" r="${r}" fill="none" stroke="${tone.color}" stroke-width="6"
+                stroke-linecap="round" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}"
+                transform="rotate(-90 46 46)"/>
+        <text x="46" y="44" text-anchor="middle" fill="currentColor" font-family="var(--mono)" font-size="19" font-weight="800">${c}%</text>
+        <text x="46" y="58" text-anchor="middle" fill="var(--muted)" font-family="var(--mono)" font-size="8.5" font-weight="700">CONFIDENCE</text>
+      </svg>
+      <div class="gauge-lbl">${esc(tone.label)}</div>
+    </div>
+  `;
+}
+
+function renderTopologySvg(bundle) {
+  const seats = bundle.seats || [];
+  const s = bundle.session;
+  const cx = 190, cy = 138, maxR = 104;
+  if (!seats.length) {
+    return `<div style="flex:1;display:grid;place-items:center;color:var(--muted);font-family:var(--mono);font-size:11px;">AWAITING SEAT INITIALIZATION...</div>`;
+  }
+  const rings = [25, 50, 75, 100].map(pct => {
+    const r = (pct / 100) * maxR;
+    return `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="none" stroke="rgba(148,163,184,0.16)" stroke-dasharray="${pct === 100 ? "" : "2 3"}"/>
+            <text x="${cx + 4}" y="${(cy - r + 9).toFixed(1)}" fill="rgba(148,163,184,0.45)" font-family="var(--mono)" font-size="7.5">${pct}%</text>`;
+  }).join("");
+
+  const nodes = seats.map((seat, i) => {
+    const angle = (-Math.PI / 2) + (i * 2 * Math.PI / seats.length);
+    const r1c = Math.max(15, Number(seat.r1_confidence) || 50);
+    const r2c = seat.has_r2 && seat.r2_confidence > 0 ? Number(seat.r2_confidence) : r1c;
+    const r1 = (r1c / 100) * maxR;
+    const r2 = (r2c / 100) * maxR;
+    const x1 = cx + Math.cos(angle) * r1, y1 = cy + Math.sin(angle) * r1;
+    const x2 = cx + Math.cos(angle) * r2, y2 = cy + Math.sin(angle) * r2;
+    const lx = cx + Math.cos(angle) * (maxR + 22), ly = cy + Math.sin(angle) * (maxR + 18);
+    const col = seat.color || "#6366f1";
+    const isSel = seat.seat_key === selectedSeatKey;
+    const shifted = seat.has_r2 && (Math.abs(seat.confidence_delta) >= 3 || seat.stance_shifted);
+    const anchor = Math.cos(angle) > 0.25 ? "start" : (Math.cos(angle) < -0.25 ? "end" : "middle");
+    const tx = cx + Math.cos(angle) * (maxR + 13), ty = cy + Math.sin(angle) * (maxR + 13);
+    const deltaTxt = seat.has_r2 ? (seat.confidence_delta > 0 ? `+${seat.confidence_delta}` : `${seat.confidence_delta}`) : "";
+    return `
+      <g class="seat-node" data-action="select-seat" data-seat="${esc(seat.seat_key)}">
+        <line x1="${cx}" y1="${cy}" x2="${(cx + Math.cos(angle)*maxR).toFixed(1)}" y2="${(cy + Math.sin(angle)*maxR).toFixed(1)}"
+              stroke="rgba(148,163,184,0.14)" stroke-width="1"/>
+        ${shifted ? `
+          <circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="4.2" fill="none" stroke="${col}" stroke-opacity="0.55" stroke-width="1.4" stroke-dasharray="2 1.5"/>
+          <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/>
+        ` : ""}
+        ${isSel ? `<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="12" fill="none" stroke="${col}" stroke-opacity="0.55" stroke-width="1.5"/>` : ""}
+        <circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${seat.seat_kind === "specialist" ? 6.5 : 7.5}" fill="${col}" stroke="#070a10" stroke-width="1.8"/>
+        <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="${isSel ? "#ffffff" : "var(--fg)"}"
+              font-family="var(--mono)" font-size="8.8" font-weight="800">${esc(seat.short)}</text>
+        <text x="${tx.toFixed(1)}" y="${(ty + 10).toFixed(1)}" text-anchor="${anchor}" fill="${shifted ? "#fbbf24" : "var(--muted)"}"
+              font-family="var(--mono)" font-size="8">${r2c}%${deltaTxt ? ` (${deltaTxt})` : ""}</text>
+      </g>
+    `;
+  }).join("");
+
+  const arbCol = stanceTone(s.verdict_stance).color;
+  return `
+    <svg class="topo-svg" viewBox="0 0 380 278" role="img" aria-label="Council seat confidence and belief-delta radar">
+      ${rings}
+      ${nodes}
+      <polygon points="${cx},${cy-13} ${cx+13},${cy} ${cx},${cy+13} ${cx-13},${cy}" fill="${arbCol}" stroke="#f8fafc" stroke-width="1.8"/>
+      <text x="${cx}" y="${cy+3}" text-anchor="middle" fill="#070a10" font-family="var(--mono)" font-size="8" font-weight="900">${s.confidence || "—"}</text>
+    </svg>
+  `;
+}
+
+function renderSeatInspector(seat) {
+  if (!seat) {
+    return `<div class="muted" style="margin:auto;font-family:var(--mono);font-size:11px;">Click any counselor node to inspect its R1 → R2 dossier.</div>`;
+  }
+  const r1t = stanceTone(seat.r1_stance);
+  const r2t = stanceTone(seat.final_stance);
+  const d = seat.confidence_delta;
+  const dHtml = seat.has_r2
+    ? `<span class="${d > 0 ? "delta-up" : d < 0 ? "delta-dn" : "delta-flat"}">${d > 0 ? "+" : ""}${d}%</span>`
+    : `<span class="muted">R1 ONLY</span>`;
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:7px;">
+        <span class="seat-dot" style="background:${esc(seat.color)};width:10px;height:10px;"></span>
+        <strong style="font-size:13.5px;">${esc(seat.seat_label)}</strong>
+        <span class="pill">${esc(seat.seat_kind)}</span>
+      </div>
+      <div class="row-flex">
+        <span class="pill ${r1t.cls}">R1: ${esc(r1t.label)} ${seat.r1_confidence}%</span>
+        ${seat.has_r2 ? `<span class="muted mono">→</span><span class="pill ${r2t.cls}">R2: ${esc(r2t.label)} ${seat.r2_confidence}%</span>` : ""}
+        <span class="mono" style="font-size:11px;">${dHtml}</span>
+      </div>
+    </div>
+    <div class="ins-row">
+      <div class="ins-k">Core Thesis (Blind Round 1)</div>
+      <div class="ins-v">${esc(seat.r1_thesis || "Pending Round 1 brief...")}</div>
+    </div>
+    ${seat.r1_premortem ? `
+    <div class="ins-row" style="border-left:2px solid var(--rose);">
+      <div class="ins-k">Pre-Mortem Failure Mode</div>
+      <div class="ins-v">${esc(seat.r1_premortem)}</div>
+    </div>` : ""}
+    ${seat.r2_strongest_attack ? `
+    <div class="ins-row" style="border-left:2px solid var(--warn);">
+      <div class="ins-k">Cross-Exam R2 · Strongest Attack</div>
+      <div class="ins-v">${esc(seat.r2_strongest_attack)}</div>
+    </div>` : ""}
+    ${seat.r2_concession ? `
+    <div class="ins-row" style="border-left:2px solid var(--ok);">
+      <div class="ins-k">Cross-Exam R2 · Belief Update / Concession</div>
+      <div class="ins-v">${esc(seat.r2_concession)}</div>
+    </div>` : ""}
+    ${seat.r2_flip_condition ? `
+    <div class="ins-row">
+      <div class="ins-k">Falsifiable Flip Condition</div>
+      <div class="ins-v mono" style="font-size:11px;">${esc(seat.r2_flip_condition)}</div>
+    </div>` : ""}
+  `;
+}
+
+function renderChamber() {
+  const pane = document.getElementById("pane-chamber");
+  if (!curBundle) {
+    pane.innerHTML = `
+      <div class="empty-chamber">
+        <svg viewBox="0 0 64 64" width="52" height="52" fill="none">
+          <polygon points="20,6 44,6 58,20 58,44 44,58 20,58 6,44 6,20" fill="var(--surface2)" stroke="var(--cyan)" stroke-width="2.2"/>
+          <circle cx="32" cy="32" r="16" stroke="var(--border-strong)" stroke-dasharray="3 3"/>
+          <polygon points="32,22 41,32 32,42 23,32" fill="var(--accent)"/>
+        </svg>
+        <h2>Executive Council Chamber Standing By</h2>
+        <p>No council deliberations are recorded in your Decision Ledger yet. Convene a <strong>Deep Council</strong> (5 core seats + dynamic specialists, Blind R1 → Cross-Exam R2 + Deep Research) or <strong>Swarm War Room</strong> to populate live tactical telemetry.</p>
+        <div class="row-flex">
+          <button class="btn-primary" data-action="open-convene">+ Convene First Council</button>
+          <button class="btn-cyan" data-action="load-demo">Preview Tactical Telemetry (Demo)</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const s = curBundle.session;
+  const seats = curBundle.seats || [];
+  const t = curBundle.telemetry || {};
+  const selSeat = seats.find(x => x.seat_key === selectedSeatKey) || seats[0] || null;
+  const stTone = stanceTone(s.verdict_stance);
+  const dBadge = doorBadge(s.door_type);
+
+  const cortexBar = s.cortex_logged
+    ? `<div class="cortex-bar committed">
+         <div class="cortex-bar-txt">
+           <span class="pill pill-ok">COMMITTED TO CORTEX</span>
+           <span>Persisted to Cortex Memory${s.cortex_memory_id ? ` as <strong class="mono">M#${s.cortex_memory_id}</strong>` : ""}.</span>
+         </div>
+         <button class="btn-sm" data-action="attach-verdict">Attach to Chat</button>
+       </div>`
+    : (s.phase === "decided"
+      ? `<div class="cortex-bar">
+           <div class="cortex-bar-txt">
+             <span class="pill pill-warn">CORTEX LOG PENDING</span>
+             <span>Decision recorded in local Ledger${s.artifact_path ? " + Markdown Artifact" : ""}. Ready for your approval to commit to Cortex Memory &amp; Knowledge Graph.</span>
+           </div>
+           <div class="row-flex">
+             <button class="btn-sm btn-warn" data-action="commit-cortex">Commit Decision to Cortex Memory</button>
+             <button class="btn-sm" data-action="attach-verdict">Attach to Chat</button>
+           </div>
+         </div>`
+      : "");
+
+  const seatCards = seats.map(seat => {
+    const isSel = selSeat && seat.seat_key === selSeat.seat_key;
+    const ft = stanceTone(seat.final_stance);
+    const d = seat.confidence_delta;
+    const dStr = seat.has_r2 ? (d > 0 ? `+${d}%` : d < 0 ? `${d}%` : "0%") : "R1";
+    const dCls = seat.has_r2 ? (d > 0 ? "delta-up" : d < 0 ? "delta-dn" : "delta-flat") : "delta-flat";
+    return `
+      <div class="seat-card ${isSel ? "selected" : ""}" data-action="select-seat" data-seat="${esc(seat.seat_key)}">
+        <div class="seat-hdr">
+          <div class="seat-name">
+            <span class="seat-dot" style="background:${esc(seat.color)};"></span>
+            <span>${esc(seat.seat_label)}</span>
+          </div>
+          <span class="pill ${ft.cls}">${esc(ft.label)}</span>
+        </div>
+        <div class="conf-bar-wrap">
+          <span class="muted">${seat.r1_confidence}%</span>
+          <div class="conf-track">
+            <div class="conf-r1" style="width:${seat.r1_confidence}%;background:${esc(seat.color)};"></div>
+            <div class="conf-r2" style="width:${seat.final_confidence}%;background:${esc(seat.color)};"></div>
+          </div>
+          <strong>${seat.final_confidence}%</strong>
+          <span class="${dCls}">${dStr}</span>
+        </div>
+        <div class="seat-thesis">${esc(seat.r1_thesis || "Deliberating...")}</div>
+      </div>
+    `;
+  }).join("");
+
+  pane.innerHTML = `
+    <div class="card card-hero">
+      <div class="hero-grid">
+        <div>
+          <div class="hero-eyebrow">
+            <span class="pill mono">${esc(s.id)}</span>
+            <span class="pill ${stTone.cls}">${esc(stTone.label)}</span>
+            <span class="pill ${dBadge.cls}">${esc(dBadge.label)}</span>
+            ${s.consensus_ratio ? `<span class="pill pill-cyan">CONSENSUS ${esc(s.consensus_ratio)}</span>` : ""}
+            ${s.review_date ? `<span class="pill">REVISIT ${esc(s.review_date)}</span>` : ""}
+          </div>
+          <h1 class="hero-title">${esc(s.title)}</h1>
+          <div class="hero-verdict">${esc(s.verdict_headline || s.question || "Deliberation active — awaiting Arbiter ruling...")}</div>
+          <div class="hero-actions">
+            ${s.artifact_path ? `<button class="btn-sm btn-cyan" data-action="open-artifact">Open Decision Artifact</button>` : ""}
+            <button class="btn-sm" data-action="go-tab" data-tab="crossexam">Inspect ${t.fault_count || 0} Fault Lines</button>
+            <button class="btn-sm" data-action="go-tab" data-tab="gates">Gates &amp; Pre-Mortem (${t.armed_gates || 0} Armed)</button>
+            <button class="btn-sm" data-action="copy-adr">Copy Summary</button>
+          </div>
+        </div>
+        ${renderConfidenceGauge(s.confidence, s.verdict_stance)}
+      </div>
+      ${cortexBar}
+    </div>
+
+    <div class="chamber-split">
+      <div class="topo-stage">
+        <div class="sec-hdr" style="margin-bottom:4px;">
+          <div class="sec-title">Seat Topology &amp; R1 → R2 Belief Trajectory</div>
+          <span class="pill">${t.belief_shifts || 0} SHIFTED</span>
+        </div>
+        ${renderTopologySvg(curBundle)}
+        <div class="topo-legend">
+          <span>○ Dashed = Blind R1 · ● Solid = Final R2 · ◆ Center = Arbiter</span>
+          <span>Click any node to inspect</span>
+        </div>
+      </div>
+      <div class="inspector-box">
+        <div class="sec-hdr" style="margin-bottom:2px;">
+          <div class="sec-title">Tactical Seat Dossier</div>
+          <button class="btn-sm" data-action="go-tab" data-tab="crossexam">Full R1/R2 Diff</button>
+        </div>
+        ${renderSeatInspector(selSeat)}
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-hdr">
+        <div class="sec-title">Counselor Scorecard (${seats.length} Active Seats)</div>
+        <span class="mono muted" style="font-size:10.5px;">Mean Seat Confidence: <strong>${t.mean_seat_confidence || 0}%</strong></span>
+      </div>
+      <div class="seat-grid">${seatCards || `<div class="muted">No seats recorded yet.</div>`}</div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="sec-hdr"><div class="sec-title">Runner-Up Steelman &amp; Rejection Basis</div></div>
+        <div class="md-body">${s.runner_up_steelman ? renderMarkdown(s.runner_up_steelman) : `<p class="muted">No runner-up steelman logged yet.</p>`}</div>
+      </div>
+      <div class="card">
+        <div class="sec-hdr"><div class="sec-title">Recommended Pilot &amp; Execution Sequence</div></div>
+        <div class="md-body">${s.execution_plan_md ? renderMarkdown(s.execution_plan_md) : `<p class="muted">Awaiting Arbiter execution sequence.</p>`}</div>
+      </div>
+    </div>
+  `;
+}
+
+/* ================= 2. CROSS-EXAM VIEW ================= */
+function renderCrossExam() {
+  const pane = document.getElementById("pane-crossexam");
+  if (!curBundle) { pane.innerHTML = `<div class="muted">Select or convene a Council session first.</div>`; return; }
+  const faults = curBundle.fault_lines || [];
+  const seats = curBundle.seats || [];
+
+  const faultHtml = faults.length ? faults.map(fl => `
+    <div class="fault-card">
+      <div class="sec-hdr" style="margin:0;">
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+          <span class="pill ${sevBadge(fl.severity)}">${esc(fl.severity)}</span>
+          <strong>${esc(fl.topic)}</strong>
+        </div>
+        <span class="pill ${fl.resolved ? "pill-ok" : "pill-warn"}">${fl.resolved ? "RESOLVED" : "OPEN"}</span>
+      </div>
+      <div class="clash-grid">
+        <div class="clash-side">
+          <div class="ins-k">Side A · ${esc(fl.side_a_seats || "Camp A")}</div>
+          <div class="ins-v">${esc(fl.side_a_position || "—")}</div>
+        </div>
+        <div class="clash-vs">VS</div>
+        <div class="clash-side">
+          <div class="ins-k">Side B · ${esc(fl.side_b_seats || "Camp B")}</div>
+          <div class="ins-v">${esc(fl.side_b_position || "—")}</div>
+        </div>
+      </div>
+      <div class="ruling-box">
+        <div class="ins-k" style="color:var(--accent-fg);">Lead Arbiter Ruling</div>
+        <div>${esc(fl.arbiter_ruling)}</div>
+      </div>
+    </div>
+  `).join("") : `<div class="card muted">No explicit fault lines recorded for this session.</div>`;
+
+  const diffsHtml = seats.map(seat => {
+    const r1t = stanceTone(seat.r1_stance), r2t = stanceTone(seat.final_stance);
+    const d = seat.confidence_delta;
+    const assump = (seat.r1_assumptions || []).map(a => `<li>${esc(a)}</li>`).join("");
+    return `
+      <div class="card">
+        <div class="sec-hdr">
+          <div style="display:flex;align-items:center;gap:7px;">
+            <span class="seat-dot" style="background:${esc(seat.color)};"></span>
+            <strong>${esc(seat.seat_label)}</strong>
+            <span class="pill">${esc(seat.seat_kind)}</span>
+          </div>
+          <div class="row-flex">
+            <span class="pill ${r1t.cls}">R1 ${esc(r1t.label)} · ${seat.r1_confidence}%</span>
+            ${seat.has_r2 ? `<span class="mono muted">→</span><span class="pill ${r2t.cls}">R2 ${esc(r2t.label)} · ${seat.r2_confidence}% (${d >= 0 ? "+" : ""}${d}%)</span>` : ""}
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="ins-row">
+            <div class="ins-k">Blind Round 1 Position &amp; Assumptions</div>
+            <div class="ins-v">${esc(seat.r1_thesis || "—")}</div>
+            ${assump ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:11.5px;color:var(--muted);">${assump}</ul>` : ""}
+            ${seat.r1_brief_md ? `<details style="margin-top:7px;"><summary class="mono muted" style="cursor:pointer;font-size:10.5px;">Full R1 Brief</summary><div class="md-body" style="margin-top:6px;">${renderMarkdown(seat.r1_brief_md)}</div></details>` : ""}
+          </div>
+          <div class="ins-row">
+            <div class="ins-k">Anonymized Cross-Exam Round 2</div>
+            <p style="margin:0 0 6px;"><strong>Attack:</strong> ${esc(seat.r2_strongest_attack || "—")}</p>
+            <p style="margin:0 0 6px;"><strong>Concession / Update:</strong> ${esc(seat.r2_concession || "—")}</p>
+            <p style="margin:0;"><strong>Flip Condition:</strong> <span class="mono" style="font-size:11px;">${esc(seat.r2_flip_condition || "—")}</span></p>
+            ${seat.r2_brief_md ? `<details style="margin-top:7px;"><summary class="mono muted" style="cursor:pointer;font-size:10.5px;">Full R2 Rebuttal</summary><div class="md-body" style="margin-top:6px;">${renderMarkdown(seat.r2_brief_md)}</div></details>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  pane.innerHTML = `
+    <div class="sec-hdr"><div class="sec-title">Fault-Line Arbitration Matrix (${faults.length})</div></div>
+    ${faultHtml}
+    <div class="sec-hdr" style="margin-top:6px;"><div class="sec-title">Seat-by-Seat Blind R1 → Cross-Exam R2 Diff</div></div>
+    ${diffsHtml}
+  `;
+}
+
+/* ================= 3. EVIDENCE VIEW ================= */
+function renderEvidence() {
+  const pane = document.getElementById("pane-evidence");
+  if (!curBundle) { pane.innerHTML = `<div class="muted">No active session selected.</div>`; return; }
+  const all = curBundle.evidence || [];
+  const filtered = evidenceFilter === "all" ? all : all.filter(e => e.source_kind === evidenceFilter);
+  const kinds = ["all", "deep_research", "tie_breaker", "local_code", "cortex", "user_constraint"];
+  const kindLabel = k => ({ all: "ALL", deep_research: "DEEP RESEARCH", tie_breaker: "TIE-BREAKER", local_code: "LOCAL CODE", cortex: "CORTEX", user_constraint: "CONSTRAINT" }[k] || k);
+  const verCls = v => ({ verified: "pill-ok", partial: "pill-warn", contested: "pill-rose", unverified: "pill" }[v] || "pill");
+
+  const filterBar = kinds.map(k => {
+    const cnt = k === "all" ? all.length : all.filter(e => e.source_kind === k).length;
+    const active = evidenceFilter === k ? "btn-cyan" : "";
+    return `<button class="btn-sm ${active}" data-action="ev-filter" data-kind="${k}">${kindLabel(k)} (${cnt})</button>`;
+  }).join("");
+
+  const rows = filtered.length ? filtered.map(ev => {
+    const cite = ev.citation || "";
+    const isUrl = /^https?:\/\//i.test(cite);
+    return `
+      <div class="ev-row">
+        <div class="ev-top">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="pill pill-accent">${esc(kindLabel(ev.source_kind))}</span>
+            <strong>${esc(ev.title)}</strong>
+          </div>
+          <span class="pill ${verCls(ev.verification)}">${esc(ev.verification)}</span>
+        </div>
+        <div style="font-size:12px;">${esc(ev.claim)}</div>
+        ${cite ? (isUrl
+          ? `<a href="#" class="ev-cite md-link" data-action="open-url" data-url="${esc(cite)}">${esc(cite)}</a>`
+          : `<div class="ev-cite">${esc(cite)}</div>`) : ""}
+      </div>
+    `;
+  }).join("") : `<div class="card muted">No evidence records matching filter "${esc(evidenceFilter)}".</div>`;
+
+  pane.innerHTML = `
+    <div class="sec-hdr">
+      <div class="sec-title">Phase 0 Shared Evidence Dossier &amp; Mid-Debate Tie-Breakers</div>
+      <div class="row-flex">${filterBar}</div>
+    </div>
+    ${rows}
+  `;
+}
+
+/* ================= 4. GATES & RISK VIEW ================= */
+function renderGates() {
+  const pane = document.getElementById("pane-gates");
+  if (!curBundle) { pane.innerHTML = `<div class="muted">No active session selected.</div>`; return; }
+  const s = curBundle.session;
+  const gates = curBundle.kill_criteria || [];
+  const kindPill = k => ({
+    premortem: ["pill-rose", "PRE-MORTEM"],
+    kill_criterion: ["pill-warn", "KILL CRITERION"],
+    go_gate: ["pill-cyan", "GO / NO-GO GATE"],
+    dissent_trigger: ["pill-violet", "DISSENT TRIGGER"],
+  }[k] || ["pill", k]);
+
+  const rows = gates.length ? gates.map(g => {
+    const [kCls, kLbl] = kindPill(g.kind);
+    const statuses = ["armed", "passed", "mitigated", "triggered"];
+    const btns = statuses.map(st => {
+      const on = g.status === st ? `on-${st}` : "";
+      return `<button class="gate-btn ${on}" data-action="set-gate" data-gate-id="${g.id}" data-status="${st}" ${demoMode ? "disabled" : ""}>${st}</button>`;
+    }).join("");
+    return `
+      <div class="gate-row st-${esc(g.status)}">
+        <div style="flex:1;min-width:240px;">
+          <div class="row-flex" style="margin-bottom:5px;">
+            <span class="pill ${kCls}">${kLbl}</span>
+            <span class="pill">OWNER: ${esc(g.owner_seat)}</span>
+          </div>
+          <div style="font-weight:600;margin-bottom:4px;">${esc(g.condition_text)}</div>
+          ${g.mitigation_text ? `<div class="muted" style="font-size:11.5px;"><strong>Mitigation:</strong> ${esc(g.mitigation_text)}</div>` : ""}
+        </div>
+        <div class="gate-btns">${btns}</div>
+      </div>
+    `;
+  }).join("") : `<div class="card muted">No pre-mortem or kill-criteria gates recorded yet.</div>`;
+
+  pane.innerHTML = `
+    <div class="sec-hdr">
+      <div class="sec-title">Pre-Mortem Tripwires, Kill Criteria &amp; Go/No-Go Gates (${gates.length})</div>
+      <span class="muted mono" style="font-size:10.5px;">Click any gate state to persist live</span>
+    </div>
+    ${rows}
+    <div class="card" style="margin-top:6px;">
+      <div class="sec-hdr"><div class="sec-title">Retrospective Outcome &amp; Calibration Log</div></div>
+      <div class="row-flex" style="margin-bottom:8px;">
+        <div>
+          <div class="ins-k">Decision Status</div>
+          <select id="retStatus">
+            ${["active","decided","revisit_due","reversed","superseded","archived"].map(st =>
+              `<option value="${st}" ${s.status === st ? "selected" : ""}>${st}</option>`
+            ).join("")}
+          </select>
+        </div>
+        <div>
+          <div class="ins-k">Revisit / Audit Date</div>
+          <input id="retReviewDate" type="date" value="${esc(s.review_date || "")}" />
+        </div>
+        <div style="flex:1;"></div>
+        <button class="btn-primary" data-action="save-retrospective" ${demoMode ? "disabled" : ""}>Save Retrospective</button>
+      </div>
+      <div class="ins-k">Actual Outcome / Post-Decision Notes</div>
+      <textarea id="retNotes" rows="3" style="width:100%;" placeholder="Did the verdict hold up? Did any kill criterion trigger? Record real-world lessons...">${esc(s.outcome_notes || "")}</textarea>
+    </div>
+  `;
+}
+
+/* ================= 5. LEDGER ARCHIVE VIEW ================= */
+let ledgerDebounce = null;
+async function loadLedgerSearch() {
+  if (demoMode) {
+    ledgerItems = curBundle ? [curBundle.session] : [];
+    renderLedgerList();
+    renderLedgerDetail();
+    return;
+  }
+  try {
+    const res = await callTool("council_ui_search", {
+      query: document.getElementById("ledQ").value.trim(),
+      tier: document.getElementById("ledTier").value,
+      door_type: document.getElementById("ledDoor").value,
+      uncommitted_only: document.getElementById("ledUncommitted").checked,
+      limit: 80,
+    });
+    ledgerItems = res.items || [];
+    document.getElementById("ledCount").textContent = `${res.total || ledgerItems.length} decision${(res.total || 0) === 1 ? "" : "s"}`;
+    renderLedgerList();
+    renderLedgerDetail();
+  } catch (e) {
+    toast("Search failed: " + e.message);
+  }
+}
+
+function renderLedgerList() {
+  const box = document.getElementById("ledList");
+  document.getElementById("ledCount").textContent = `${ledgerItems.length} decision${ledgerItems.length === 1 ? "" : "s"}`;
+  if (!ledgerItems.length) {
+    box.innerHTML = `<div class="muted" style="padding:14px;text-align:center;">No matching deliberations in ledger.</div>`;
+    return;
+  }
+  box.innerHTML = ledgerItems.map(item => {
+    const sel = item.id === selectedLedgerId ? "selected" : "";
+    const st = stanceTone(item.verdict_stance);
+    const db = doorBadge(item.door_type);
+    return `
+      <div class="ledger-row ${sel}" data-action="pick-ledger" data-id="${esc(item.id)}">
+        <div class="ledger-row-title">
+          <span>${esc(item.title)}</span>
+          <span class="mono" style="font-size:10.5px;color:${st.color};">${item.confidence || 0}%</span>
+        </div>
+        <div class="ledger-row-sub">${esc(item.verdict_headline || item.question || "")}</div>
+        <div class="ledger-row-foot">
+          <span class="pill mono">${esc(item.id)}</span>
+          <span class="pill ${st.cls}">${esc(st.label)}</span>
+          <span class="pill ${db.cls}">${item.door_type === "type1_irreversible" ? "T1" : "T2"}</span>
+          ${item.cortex_logged ? `<span class="pill pill-ok">CORTEX</span>` : (item.status === "decided" ? `<span class="pill pill-warn">UNLOGGED</span>` : "")}
+          <span class="muted mono" style="font-size:10px;margin-left:auto;">${esc(String(item.updated_at || "").slice(0, 10))}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderLedgerDetail() {
+  const box = document.getElementById("ledDetail");
+  const item = ledgerItems.find(x => x.id === selectedLedgerId) || ledgerItems[0];
+  if (!item) {
+    box.innerHTML = `<div class="muted">Select a decision record on the left to inspect or load into the Chamber.</div>`;
+    return;
+  }
+  const st = stanceTone(item.verdict_stance);
+  const db = doorBadge(item.door_type);
+  const tb = tierBadge(item.tier);
+  box.innerHTML = `
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+      <div>
+        <div class="row-flex" style="margin-bottom:5px;">
+          <span class="pill mono">${esc(item.id)}</span>
+          <span class="pill ${tb.cls}">${esc(tb.label)}</span>
+          <span class="pill ${db.cls}">${esc(db.label)}</span>
+          <span class="pill ${st.cls}">${esc(st.label)} · ${item.confidence || 0}%</span>
+        </div>
+        <h2 style="margin:0;font-size:15.5px;">${esc(item.title)}</h2>
+      </div>
+      <div class="row-flex">
+        <button class="btn-primary btn-sm" data-action="load-into-chamber" data-id="${esc(item.id)}">Open in Chamber</button>
+        ${!demoMode ? `<button class="btn-danger btn-sm" data-action="delete-session" data-id="${esc(item.id)}">Delete</button>` : ""}
+      </div>
+    </div>
+    <div class="ins-row" style="margin-bottom:9px;">
+      <div class="ins-k">Bottom-Line Verdict</div>
+      <div class="ins-v">${esc(item.verdict_headline || "In progress...")}</div>
+    </div>
+    <div class="ins-row" style="margin-bottom:9px;">
+      <div class="ins-k">Original Framing</div>
+      <div class="ins-v">${esc(item.question || "—")}</div>
+    </div>
+    <div class="kpi-grid" style="margin-bottom:10px;">
+      <div class="kpi"><div class="kpi-lbl">Seats</div><div class="kpi-val">${item.seat_count ?? "—"}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Evidence</div><div class="kpi-val">${item.evidence_count ?? "—"}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Fault Lines</div><div class="kpi-val">${item.fault_count ?? "—"}</div></div>
+      <div class="kpi"><div class="kpi-lbl">Gates</div><div class="kpi-val">${item.gate_count ?? "—"}</div></div>
+    </div>
+    ${item.runner_up_steelman ? `<div class="ins-row" style="margin-bottom:9px;"><div class="ins-k">Runner-Up Steelman</div><div class="ins-v">${esc(item.runner_up_steelman)}</div></div>` : ""}
+    ${item.execution_plan_md ? `<div class="ins-row"><div class="ins-k">Execution Plan</div><div class="md-body">${renderMarkdown(item.execution_plan_md)}</div></div>` : ""}
+  `;
+}
+
+/* ================= 6. CALIBRATION & ROSTER VIEW ================= */
+function renderCalibration() {
+  const pane = document.getElementById("pane-calibration");
+  const st = bootState.stats || {};
+  const roster = bootState.roster || [];
+  const activity = st.seat_activity || [];
+
+  const actRows = activity.length ? activity.map(a => `
+    <tr>
+      <td><strong>${esc(a.seat_label)}</strong> <span class="mono muted">(${esc(a.seat_key)})</span></td>
+      <td class="mono">${a.runs}</td>
+      <td class="mono">${a.avg_conf}%</td>
+      <td class="mono ${a.avg_delta > 0 ? "delta-up" : a.avg_delta < 0 ? "delta-dn" : "muted"}">${a.avg_delta >= 0 ? "+" : ""}${a.avg_delta}%</td>
+    </tr>
+  `).join("") : `<tr><td colspan="4" class="muted">No cross-examined runs recorded yet.</td></tr>`;
+
+  const rosterCards = roster.map(r => `
+    <div class="card" style="padding:9px 11px;">
+      <div class="row-flex" style="justify-content:space-between;margin-bottom:4px;">
+        <div class="seat-name"><span class="seat-dot" style="background:${esc(r.color)};"></span>${esc(r.label)}</div>
+        <span class="pill ${r.kind === "core" ? "pill-cyan" : "pill-violet"}">${esc(r.kind)}</span>
+      </div>
+      <div class="muted" style="font-size:11.5px;margin-bottom:4px;">${esc(r.focus)}</div>
+      <div class="mono" style="font-size:10.5px;color:var(--accent-fg);">"${esc(r.question)}"</div>
+    </div>
+  `).join("");
+
+  pane.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-lbl">Total Decisions</div><div class="kpi-val">${st.total_sessions || 0}</div><div class="kpi-sub">${st.decided_sessions || 0} decided · ${st.active_sessions || 0} active</div></div>
+      <div class="kpi"><div class="kpi-lbl">Mean Confidence</div><div class="kpi-val">${st.avg_confidence || 0}%</div><div class="kpi-sub">Arbiter calibrated average</div></div>
+      <div class="kpi"><div class="kpi-lbl">Belief-Shift Rate</div><div class="kpi-val" style="color:var(--warn-fg);">${st.belief_shift_pct || 0}%</div><div class="kpi-sub">${st.r2_seats_shifted || 0}/${st.r2_seats_evaluated || 0} R2 seats updated</div></div>
+      <div class="kpi"><div class="kpi-lbl">Door Split</div><div class="kpi-val">${st.type1_count || 0} / ${st.type2_count || 0}</div><div class="kpi-sub">Type 1 Irreversible / Type 2</div></div>
+      <div class="kpi"><div class="kpi-lbl">Cortex Sync</div><div class="kpi-val" style="color:var(--ok-fg);">${st.cortex_logged || 0}</div><div class="kpi-sub">${st.uncommitted_cortex || 0} awaiting approval</div></div>
+      <div class="kpi"><div class="kpi-lbl">Revisit Due</div><div class="kpi-val" style="color:${(st.revisit_due || 0) > 0 ? "var(--rose-fg)" : "var(--fg)"};">${st.revisit_due || 0}</div><div class="kpi-sub">Scheduled retrospective checks</div></div>
+    </div>
+
+    <div class="card">
+      <div class="sec-hdr"><div class="sec-title">Seat Performance &amp; Belief-Update Telemetry</div></div>
+      <table class="data-tbl">
+        <thead><tr><th>Counselor Seat</th><th>Runs</th><th>Mean Confidence</th><th>Mean R1 → R2 Δ</th></tr></thead>
+        <tbody>${actRows}</tbody>
+      </table>
+    </div>
+
+    <div>
+      <div class="sec-hdr"><div class="sec-title">Executive Council Roster (5 Core + 5 Dynamic Specialist Seats · Always Selected Model)</div></div>
+      <div class="two-col">${rosterCards}</div>
+    </div>
+  `;
+}
+
+/* ================= MODALS & SPECIALISTS ================= */
+function renderSpecialistCheckboxes() {
+  const specs = (bootState.roster || []).filter(r => r.kind === "specialist");
+  document.getElementById("cvSpecChecks").innerHTML = specs.map(r => `
+    <label class="check-card">
+      <input type="checkbox" class="cv-spec" value="${esc(r.key)}" />
+      <span class="seat-dot" style="background:${esc(r.color)};"></span>
+      <span>${esc(r.short)}</span>
+    </label>
+  `).join("");
+}
+
+function openModal(id) { document.getElementById(id).classList.add("open"); }
+function closeModals() { document.querySelectorAll(".backdrop.open").forEach(el => el.classList.remove("open")); }
+
+async function loadSession(sessionId) {
+  if (!sessionId) return;
+  if (demoMode) return;
+  try {
+    const bundle = await callTool("council_ui_session", { session_id: sessionId });
+    curBundle = bundle;
+    selectedLedgerId = sessionId;
+    if (bundle.seats && bundle.seats.length) selectedSeatKey = bundle.seats[0].seat_key;
+    renderAll();
+  } catch (e) {
+    toast("Failed loading session: " + e.message);
+  }
+}
+
+async function refreshAll() {
+  try {
+    const keepId = (!demoMode && curBundle && curBundle.session && curBundle.session.id) || "";
+    const snap = await callTool("council_ui_bootstrap", { session_id: keepId });
+    hydrateFromPayload(snap);
+    toast("Decision Ledger synced");
+  } catch (e) {
+    toast("Sync failed: " + e.message);
+  }
+}
+
+async function openArtifactAction() {
+  if (!curBundle || !curBundle.session) return;
+  const s = curBundle.session;
+  if (s.artifact_uri) {
+    const opened = await openFileInNativePane(s.artifact_uri, s.artifact_path);
+    if (opened) return;
+  }
+  try {
+    const res = await callTool("council_ui_read_artifact", { session_id: s.id });
+    lastArtifactMeta = res;
+    document.getElementById("artModalTitle").textContent = `Decision Artifact · ${s.id}`;
+    document.getElementById("artModalPath").textContent = res.resolved_path || s.artifact_path || "";
+    document.getElementById("artModalBody").innerHTML = res.exists
+      ? renderMarkdown(res.content)
+      : `<p class="muted">Artifact file not found on local disk (${esc(res.resolved_path || s.artifact_path)}).</p>`;
+    openModal("artifactModal");
+  } catch (e) {
+    toast("Could not read artifact: " + e.message);
+  }
+}
+
+function renderJumpResults(q) {
+  const term = String(q || "").trim().toLowerCase();
+  const list = (bootState.recent_sessions || []).filter(s => {
+    if (!term) return true;
+    return `${s.id} ${s.title} ${s.verdict_headline} ${s.tags} ${s.workspace} ${s.verdict_stance}`.toLowerCase().includes(term);
+  }).slice(0, 15);
+  document.getElementById("jumpResults").innerHTML = list.length ? list.map(s => `
+    <div class="ledger-row" data-action="jump-pick" data-id="${esc(s.id)}">
+      <div class="ledger-row-title"><span>${esc(s.title)}</span><span class="pill mono">${esc(s.id)}</span></div>
+      <div class="ledger-row-sub">${esc(s.verdict_headline || s.question || "")}</div>
+    </div>
+  `).join("") : `<div class="muted">No matching decisions.</div>`;
+}
+
+/* ================= DELEGATED EVENT DISPATCH ================= */
+document.addEventListener("click", async (ev) => {
+  if (ev.target && ev.target.dataset && ev.target.dataset.backdrop) { closeModals(); return; }
+  const tabEl = ev.target.closest("#tabBar .tab");
+  if (tabEl) { switchTab(tabEl.dataset.tab); return; }
+
+  const el = ev.target.closest("[data-action]");
+  if (!el) return;
+  const act = el.dataset.action;
+
+  if (act === "open-url") { ev.preventDefault(); openExternalUrl(el.dataset.url || ""); return; }
+  if (act === "close-modals") { closeModals(); return; }
+  if (act === "refresh") { refreshAll(); return; }
+  if (act === "open-convene") { openModal("conveneModal"); document.getElementById("cvQuestion").focus(); return; }
+  if (act === "open-search") { openModal("jumpModal"); renderJumpResults(""); document.getElementById("jumpInput").focus(); return; }
+  if (act === "go-tab") { switchTab(el.dataset.tab); return; }
+  if (act === "select-seat") { selectedSeatKey = el.dataset.seat || ""; renderChamber(); return; }
+  if (act === "ev-filter") { evidenceFilter = el.dataset.kind || "all"; renderEvidence(); return; }
+  if (act === "open-artifact") { openArtifactAction(); return; }
+  if (act === "open-artifact-native" && lastArtifactMeta && lastArtifactMeta.file_uri) {
+    openFileInNativePane(lastArtifactMeta.file_uri, lastArtifactMeta.resolved_path);
+    return;
+  }
+  if (act === "load-demo") {
+    demoMode = true;
+    curBundle = makeDemoBundle();
+    selectedSeatKey = curBundle.seats[0].seat_key;
+    selectedLedgerId = curBundle.session.id;
+    ledgerItems = [curBundle.session];
+    document.getElementById("demoBanner").classList.add("show");
+    renderAll();
+    return;
+  }
+  if (act === "exit-demo") {
+    demoMode = false;
+    document.getElementById("demoBanner").classList.remove("show");
+    refreshAll();
+    return;
+  }
+  if (act === "pick-ledger") { selectedLedgerId = el.dataset.id; renderLedgerList(); renderLedgerDetail(); return; }
+  if (act === "load-into-chamber") { await loadSession(el.dataset.id); switchTab("chamber"); return; }
+  if (act === "jump-pick") { closeModals(); await loadSession(el.dataset.id); switchTab("chamber"); return; }
+
+  if (act === "copy-adr" && curBundle) {
+    const s = curBundle.session;
+    const md = `# ${s.title} (${s.id})\n- **Verdict:** ${s.verdict_stance} (${s.confidence}% · Consensus ${s.consensus_ratio || "n/a"} · ${s.door_type})\n- **Ruling:** ${s.verdict_headline}\n\n## Runner-Up Steelman\n${s.runner_up_steelman || "n/a"}\n\n## Execution Plan\n${s.execution_plan_md || "n/a"}`;
+    copyText(md, "Copied Decision Summary");
+    return;
+  }
+
+  if (act === "attach-verdict" && curBundle) {
+    const s = curBundle.session;
+    const gatesTxt = (curBundle.kill_criteria || []).map(g => `- [${g.status.toUpperCase()}] (${g.kind}) ${g.condition_text}`).join("\n");
+    attachContext(`${s.id}: ${s.title}`, `Verdict: ${s.verdict_stance} (${s.confidence}%, ${s.door_type})\nRuling: ${s.verdict_headline}\nGates:\n${gatesTxt}`);
+    return;
+  }
+
+  if (act === "commit-cortex" && curBundle) {
+    const s = curBundle.session;
+    const msg = `Log Council Decision ${s.id} ("${s.title}") into Cortex Memory (memory_store with category="decision", link artifact "${s.artifact_path || "none"}" via artifact_upsert if present) and mark it committed via council_decision_update(session_id="${s.id}", cortex_logged=true, cortex_memory_id=<stored_id>).`;
+    await sendChatMessage(msg, false);
+    return;
+  }
+
+  if (act === "launch-convene") {
+    const q = document.getElementById("cvQuestion").value.trim();
+    if (!q) { toast("Enter a decision question first"); return; }
+    const tier = document.getElementById("cvTier").value;
+    const door = document.getElementById("cvDoor").value;
+    const research = document.getElementById("cvResearch").checked;
+    const specs = Array.from(document.querySelectorAll(".cv-spec:checked")).map(x => x.value);
+    const flags = [`tier=${tier}`, `deep_research=${research ? "on" : "off"}`];
+    if (door !== "auto") flags.push(`door=${door}`);
+    if (specs.length) flags.push(`specialists=${specs.join(",")}`);
+    const prompt = `/council [${flags.join(" | ")}] ${q}`;
+    closeModals();
+    await sendChatMessage(prompt, false);
+    return;
+  }
+
+  if (act === "set-gate" && curBundle && !demoMode) {
+    try {
+      const res = await callTool("council_ui_mutate", {
+        action: "update_gate",
+        session_id: curBundle.session.id,
+        gate_id: Number(el.dataset.gateId),
+        gate_status: el.dataset.status,
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderGates(); renderTabCounts(); renderCalibration();
+      toast(`Gate updated -> ${el.dataset.status.toUpperCase()}`);
+    } catch (e) { toast("Gate update failed: " + e.message); }
+    return;
+  }
+
+  if (act === "save-retrospective" && curBundle && !demoMode) {
+    try {
+      const res = await callTool("council_ui_mutate", {
+        action: "update_session",
+        session_id: curBundle.session.id,
+        status: document.getElementById("retStatus").value,
+        review_date: document.getElementById("retReviewDate").value,
+        outcome_notes: document.getElementById("retNotes").value.trim(),
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderAll();
+      toast("Retrospective saved");
+    } catch (e) { toast("Save failed: " + e.message); }
+    return;
+  }
+
+  if (act === "delete-session" && !demoMode) {
+    const sid = el.dataset.id;
+    if (!sid) return;
+    try {
+      await callTool("council_ui_mutate", { action: "delete_session", session_id: sid });
+      if (curBundle && curBundle.session.id === sid) curBundle = null;
+      toast(`Deleted ${sid}`);
+      await refreshAll();
+    } catch (e) { toast("Delete failed: " + e.message); }
+  }
+});
+
+document.getElementById("sessionSelect").addEventListener("change", (e) => {
+  if (e.target.value) loadSession(e.target.value);
+});
+document.getElementById("ledQ").addEventListener("input", () => {
+  clearTimeout(ledgerDebounce);
+  ledgerDebounce = setTimeout(loadLedgerSearch, 200);
+});
+document.getElementById("ledTier").addEventListener("change", loadLedgerSearch);
+document.getElementById("ledDoor").addEventListener("change", loadLedgerSearch);
+document.getElementById("ledUncommitted").addEventListener("change", loadLedgerSearch);
+document.getElementById("jumpInput").addEventListener("input", (e) => renderJumpResults(e.target.value));
+
+document.addEventListener("keydown", (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+    ev.preventDefault(); openModal("jumpModal"); renderJumpResults(""); document.getElementById("jumpInput").focus();
+  } else if (ev.key === "Escape") {
+    closeModals();
+  } else if (!["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement && document.activeElement.tagName) || "")) {
+    if (ev.key === "/") { ev.preventDefault(); openModal("jumpModal"); renderJumpResults(""); document.getElementById("jumpInput").focus(); }
+    const map = { "1": "chamber", "2": "crossexam", "3": "evidence", "4": "gates", "5": "ledger", "6": "calibration" };
+    if (map[ev.key]) switchTab(map[ev.key]);
+  }
+});
+
+/* ================= STARTUP HANDSHAKE ================= */
+(async () => {
+  try {
+    const init = await rpcSend("ui/initialize", {
+      protocolVersion: "2026-01-26",
+      appInfo: { name: "Executive Council & Decision Ledger", version: "1.0.0" },
+      appCapabilities: {},
+    });
+    if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
+    if (init && init.hostContext) applyHostContext(init.hostContext);
+    rpcNotify("ui/notifications/initialized", {});
+    const snap = await callTool("council_ui_bootstrap", {});
+    hydrateFromPayload(snap);
+  } catch (e) {
+    renderAll();
+  }
+})();
+</script>
+</body>
+</html>

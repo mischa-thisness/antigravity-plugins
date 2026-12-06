@@ -284,9 +284,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/agy" --version
 
-      - name: Validate cortex-memory strictly and run Mock-Gemini E2E
+      - name: Validate cortex-memory & council strictly and run Mock-Gemini E2E
         shell: bash
         run: |
           set -euo pipefail
           agy plugin validate --strict plugins/cortex-memory
+          agy plugin validate --strict plugins/council
           python3 plugins/cortex-memory/tests/e2e_agy_mock.py

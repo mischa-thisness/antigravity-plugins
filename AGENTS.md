@@ -4,8 +4,8 @@ Read `README.md`, `CHANGELOG.md`, `mcp/README.md`, and `CONTRIBUTING.md` for arc
 
 ## Quick Orientation
 - **Public Repo (MIT):** `https://github.com/mischa-thisness/antigravity-plugins`
-- **Plugin Catalog (`plugins/`, 12 consolidated plugins total):**
-  - **Portable (10 — macOS / Windows 11 / Linux):** `beeper-bridge`, `colab-cloud-hub`, `command-deck`, `cortex-memory`, `fastmail-bridge`, `grokbot-bridge`, `homelab-hub`, `life-os`, `pixel-bridge`, `sonos-bridge`.
+- **Plugin Catalog (`plugins/`, 13 consolidated plugins total):**
+  - **Portable (11 — macOS / Windows 11 / Linux):** `beeper-bridge`, `colab-cloud-hub`, `command-deck`, `cortex-memory`, `council`, `fastmail-bridge`, `grokbot-bridge`, `homelab-hub`, `life-os`, `pixel-bridge`, `sonos-bridge`.
   - **macOS Native (1):** `macos-bridge` *(includes macOS computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
   - **Windows 11 Native (1):** `windows-bridge` *(includes Windows 11 computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
 - **Cross-Platform Installer (`install.py`):** Lists, installs, checks SHA-256 sync status, and uninstalls plugins into `~/.gemini/config/plugins`, rewriting `mcp_config.json` and `hooks.json` with host-resolved `python3`/`node`/`npx` and `$HOME` paths while preserving canonical placeholders in Git.
