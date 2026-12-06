@@ -4,6 +4,11 @@ All notable changes to **Homelab Stack (`homelab-hub`)** are documented in this 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **OLED × Google Neon Visual Suite & Copy Polish (`assets/`, `plugin.json`, `README.md`, `skills/homelab-hub/SKILL.md`):** Regenerated pure-vector `#000000` OLED Signal Emerald (`#00FF94`) `logo.svg`, `icon.png`, `hero-banner.png`, `social-preview.png`, `architecture.png`, `screenshot.png`, and `showcase-tabs.png`, and focused plugin metadata on concrete Proxmox/OpenWrt/Smart Home/Peer Mesh/Tailscale capabilities.
+
 ## [2.3.0] - 2026-12-05
 
 ### Added

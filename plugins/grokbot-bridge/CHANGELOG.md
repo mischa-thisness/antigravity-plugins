@@ -2,6 +2,11 @@
 
 All notable changes to `grokbot-bridge` will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **OLED × Google Neon Visual Suite & Copy Polish (`assets/`, `plugin.json`, `README.md`, `SECURITY.md`, `skills/`):** Upgraded `logo.svg` to pure scalable `#000000` OLED Plasma Magenta (`#FF2E93`) vector geometry, regenerated 512px `icon.png` and OLED-framed `screenshot.png`, and removed buzzword phrasing across manifests, docs, and skills.
+
 ## [2.1.0] - 2026-12-05
 
 ### Added
