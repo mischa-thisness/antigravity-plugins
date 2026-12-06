@@ -10,7 +10,7 @@ description: >-
 
 # Homelab Stack, Smart Home, Peer Mesh & Tailscale (`homelab-hub` v2.3.0)
 
-Config-driven sovereign NOC dashboard, Home Assistant Smart Home cockpit, Peer Mesh Live Monitor, packet examiner, threat hunter, Tailscale control plane, and live tuning workbench powered by `~/.config/homelab/config.json`:
+Config-driven multi-host NOC dashboard, Home Assistant Smart Home cockpit, Peer Mesh Live Monitor, packet examiner, threat hunter, Tailscale control plane, and live tuning workbench powered by `~/.config/homelab/config.json`:
 
 - **Smart Home (`smart_home` — Home Assistant REST + WebSocket):** Full Home Assistant-level visibility and configuration for smart bulbs, light groups, and power-monitoring smart plugs — live brightness/Kelvin/RGB/transition/scene presets, 24h power sparklines, 15A circuit headroom, Safety Locks & Auto-Off timers (synced via `~/.config/homelab/lights_prefs.json`), 5s power-cycle, Vampire-Off sweep, per-device ESPHome hardware config (Boot State, Power-On State, Button Config, Default Fade, LED Config/Brightness), 1-click enable/disable of hidden HA diagnostic/calibration entities, inline device rename & Area assignment, full HA Entity Explorer & Logbook, and cross-correlated Wi-Fi RSSI + zero-WAN local-only verification.
 - **Proxmox VE Hypervisor (`nodes.hypervisor`)**: Auto-discovered physical NIC matrix with live RX/TX Mbps/pps & optional per-die thermal probes, storage pool & SMART wear monitoring, eMMC/SSD flash guardrails, VM/LXC hardware configs, and 1-click snapshots.

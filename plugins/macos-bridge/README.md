@@ -1,13 +1,13 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="macOS Bridge icon" /></td>
   <td><strong>macOS Bridge</strong> &nbsp;·&nbsp; <code>Native OS</code><br/><sub>Native macOS telemetry, window snapping, CoreAudio & HUD alerts</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
 # macOS Native Bridge & Messaging Gateway (`macos-bridge`)
 
-Sovereign native macOS OS MCP bridge for Antigravity on `mac-host` (mirroring `win-host`'s `windows-bridge` capabilities) built with pure Python 3.9+ stdlib + parameterized JXA + Hammerspoon IPC.
+Native macOS AppKit/CoreAudio OS MCP bridge for Antigravity on `mac-host` (mirroring `win-host`'s `windows-bridge` capabilities) built with pure Python 3.9+ stdlib + parameterized JXA + Hammerspoon IPC.
 
 ## MCP Tools (`macos-bridge_os`)
 - **`macos_system_status`**: Live macOS host health, frontmost app & focused window, monitors (names, resolution/bounds, refresh rate), CoreAudio playback/capture/volume & Bluetooth A2DP status, battery, disk free space, load averages, and IANA timezone.

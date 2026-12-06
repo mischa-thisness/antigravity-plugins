@@ -39,7 +39,7 @@ Every `cortex_dream` run deterministically projects `cortex.db` into an Obsidian
    - Any Markdown note placed in `Inbox/*.md` — or any non-generated note with `cortex_ingest: true` in YAML frontmatter — is automatically parsed and upserted into `cortex.db` (`memories`) on the next `cortex_dream` run, then stamped `cortex_ingest: synced` + `cortex_id: <id>` so it never double-ingests.
    - User-authored notes without `generated_by: cortex-dream` are **never** overwritten or deleted by the exporter.
 3. **Cross-Device Sync Options for Obsidian Mobile (Pixel 10 Pro XL)**:
-   - **Option A (Zero-Cloud Tailscale Git)**: Bare Git remote on `homelab-host` / `mac-host` over Tailscale (`your-tailnet.ts.net`), pulled/pushed via Obsidian Git plugin or Termux `git pull --rebase` + `git push` on Pixel 10 Pro XL.
+   - **Option A (Direct Tailscale Bare Git)**: Bare Git remote on `homelab-host` / `mac-host` over Tailscale (`your-tailnet.ts.net`), pulled/pushed via Obsidian Git plugin or Termux `git pull --rebase` + `git push` on Pixel 10 Pro XL.
    - **Option B (Syncthing over Tailscale LAN/WAN)**: Sync `~/Documents/Cortex-Vault` directly between `win-host`, `mac-host`, and `/sdcard/Documents/Cortex-Vault` on Pixel 10 Pro XL (exclude `.git/` on mobile if using Syncthing to avoid index locks, keeping Git history authoritative on desktops).
    - **Option C (Obsidian Sync)**: Open `~/Documents/Cortex-Vault` directly as a local vault synced via Obsidian's E2EE sync.
 

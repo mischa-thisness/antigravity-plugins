@@ -1,9 +1,9 @@
 {
   "name": "homelab-hub",
-  "displayName": "Homelab Stack, Smart Home, Peer Mesh & Tailscale",
+  "displayName": "Homelab Stack NOC & Peer Mesh",
   "version": "2.3.0",
   "license": "MIT",
-  "description": "Config-driven sovereign Homelab Stack, Home Assistant Smart Home, Peer Mesh Live Monitor & Tailscale Control Plane MCP App plugin: live telemetry, full smart bulb & power-monitoring smart plug control/configuration/24h energy analytics, RAM-only packet capture & L7 dissection, Antigravity AI threat hunting & Snapshot-Guarded tuning across Proxmox VE, OpenWrt + AdGuard Home, GL.iNet Wi-Fi APs, Sipeed NanoKVM-Pro OOB KVM, Home Assistant, and multi-host Tailscale Peer Mesh.",
+  "description": "Config-driven 46-tool MCP App unifying Proxmox VE, OpenWrt + AdGuard Home, GL.iNet Wi-Fi 7 AP, Home Assistant smart bulbs & power-monitoring plugs, Sipeed NanoKVM-Pro OOB KVM, RAM-only stdout tcpdump L7 dissection & AI threat hunting, Tailscale Control Plane API v2, and Peer Mesh live job/SSH monitoring.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open Homelab Stack to inspect my homelab topology, AdGuard DNS, and live Peer Mesh activity",

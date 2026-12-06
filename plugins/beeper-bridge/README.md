@@ -1,11 +1,11 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Beeper Bridge icon" /></td>
   <td><strong>Beeper Bridge</strong> &nbsp;·&nbsp; <code>Messaging</code><br/><sub>Unified Matrix, RCS/SMS, WhatsApp, Signal, Telegram & iMessage</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
-# Beeper Sovereign Messaging (`beeper-bridge`)
+# Beeper Messaging Bridge (`beeper-bridge`)
 
 Cross-platform Antigravity MCP plugin unifying messaging across Beeper Matrix, Google Messages (RCS/SMS), WhatsApp, Signal, Telegram, and macOS iMessage on **macOS (`mac-host`)**, **Windows (`win-host`)**, and **Linux (`linux-host`)**.
 

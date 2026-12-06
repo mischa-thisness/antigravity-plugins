@@ -2,7 +2,7 @@
   "name": "command-deck",
   "displayName": "Command Deck & Capability Atlas",
   "version": "2.2.0",
-  "description": "Live searchable Command Deck aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, and hook — with cross-peer Usage Analytics, Hex Dictation & Prompt Audit + Parity Sync, unused-plugin context budget pruning, and a natural-language PreInvocation Auto-Skill Router.",
+  "description": "Searchable Capability Atlas & SEP-1865 MCP App aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, and hook — with cross-host usage analytics, context-budget pruning, and NL PreInvocation auto-routing.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Command Deck analytics tab to show which skills and commands I actually use",

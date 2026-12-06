@@ -1,8 +1,8 @@
 {
   "name": "grokbot-bridge",
-  "displayName": "Grok Bot <-> Antigravity Bridge & Monitor",
+  "displayName": "Grok Bot <-> Antigravity Bridge",
   "version": "2.1.0",
-  "description": "Bidirectional Grok Bot <-> Antigravity Sovereign Bridge with an interactive Live Monitor MCP App (side pane + sidebar): inspect live Grok Bot MCP calls, running/recent async Deep Research jobs, webhook pushes, and message Grok Bots directly across Windows and macOS.",
+  "description": "Bidirectional Grok Bot <-> Antigravity MCP & webhook bridge (`127.0.0.1:18791`, Tailscale Funnel + Cloudflare Worker ingress) with an interactive Live Monitor MCP App for live MCP calls, async Deep Research jobs, Bearer/HMAC webhook routines, and grokbot:// handoffs.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Grok Bot Bridge Monitor to see what Antigravity is doing for Grok Bot right now",

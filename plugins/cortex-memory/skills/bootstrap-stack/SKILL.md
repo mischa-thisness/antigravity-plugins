@@ -1,13 +1,13 @@
 ---
 name: bootstrap-stack
 description: >-
-  Audit and optionally install the full sovereign agent developer toolchain on macOS (Homebrew),
+  Audit and optionally install the full cross-platform agent developer toolchain on macOS (Homebrew),
   Windows (WinGet), or Linux (pacman/yay/apt): uv, Node.js LTS, GitHub CLI gh, Antigravity CLI agy,
   Playwright/Chromium, ripgrep, fd, jq, ffmpeg, and Python/Git. Use when setting up a fresh Mac,
   Windows, or Linux workstation or unlocking local Node/Python MCP servers and CLI power tools.
 ---
 
-# Sovereign Agent Toolchain Bootstrap (`/bootstrap-stack`)
+# Cross-Platform Agent Toolchain Bootstrap (`/bootstrap-stack`)
 
 1. **Non-Destructive Audit First**:
    - **macOS (`mac-host`)**: Run a single read-only check across `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, and `PATH` for `brew`, `uv`, `node`, `npm`, `npx`, `gh`, `agy`, `rg`, `fd`, `jq`, `ffmpeg`, `python3`, `sqlite3`, and `git`.

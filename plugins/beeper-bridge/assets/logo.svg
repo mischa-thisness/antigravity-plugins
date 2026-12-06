@@ -1,12 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="bb-g" x1="8" y1="8" x2="56" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#3B82F6"/>
+    <radialGradient id="bg-beeperbridge" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0088FF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-beeperbridge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C4FAFF" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#00E5FF" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#00E5FF" stop-opacity="0.52"/>
     </linearGradient>
+    <filter id="glow-beeperbridge" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
   </defs>
-  <path d="M32 8C17.6 8 6 18.1 6 30.5C6 36.8 9 42.5 13.9 46.5L10.5 57L22.2 51.8C25.3 52.6 28.6 53 32 53C46.4 53 58 42.9 58 30.5C58 18.1 46.4 8 32 8Z" fill="url(#bb-g)"/>
-  <circle cx="21" cy="30.5" r="4" fill="#FFFFFF"/>
-  <circle cx="32" cy="30.5" r="4" fill="#FFFFFF"/>
-  <circle cx="43" cy="30.5" r="4" fill="#FFFFFF"/>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-beeperbridge)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-beeperbridge)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#00E5FF" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-beeperbridge)">
+    
+        <path d="M30 40 C30 32 36 28 44 28 H84 C92 28 98 32 98 40 V72 C98 80 92 84 84 84 H56 L36 100 V84 C32 82 30 78 30 72 Z" stroke-width="4.8"/>
+        <path d="M48 56 H80" stroke-width="4.8"/>
+        <path d="M48 44 H70" stroke-width="4.8"/>
+        <path d="M48 68 H66" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#C4FAFF" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <path d="M30 40 C30 32 36 28 44 28 H84 C92 28 98 32 98 40 V72 C98 80 92 84 84 84 H56 L36 100 V84 C32 82 30 78 30 72 Z" stroke-width="1.75"/>
+        <path d="M48 56 H80" stroke-width="1.75"/>
+        <path d="M48 44 H70" stroke-width="1.75"/>
+        <path d="M48 68 H66" stroke-width="1.75"/>
+        
+  </g>
 </svg>

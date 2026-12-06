@@ -1,9 +1,9 @@
 ---
 name: sonos
-description: Local sovereign control of your Sonos Beam Gen 2 (Wi-Fi 192.168.1.50 or direct Ethernet en8 10.99.42.2) and any LAN Sonos speakers natively across Windows, macOS, and Linux via sonos-bridge MCP (pure-stdlib UPnP/SOAP port 1400), optionally enhanced by BeamWin (Windows), sonos-beam / Beam.app (macOS), and sonoscli. Use when controlling speaker volume, EQ presets, Night Sound, Speech Enhancement, optical SPDIF routing, Sonos Favorites, playback, TTS announcements, chime, or multi-room groups.
+description: Direct UPnP/SOAP (:1400) control of your Sonos Beam Gen 2 (Wi-Fi 192.168.1.50 or direct Ethernet en8 10.99.42.2) and any LAN Sonos speakers natively across Windows, macOS, and Linux via sonos-bridge MCP (pure-stdlib UPnP/SOAP port 1400), optionally enhanced by BeamWin (Windows), sonos-beam / Beam.app (macOS), and sonoscli. Use when controlling speaker volume, EQ presets, Night Sound, Speech Enhancement, optical SPDIF routing, Sonos Favorites, playback, TTS announcements, chime, or multi-room groups.
 ---
 
-# Sonos Sovereign Playbook (`mac-host`, `win-host` & Linux)
+# Sonos UPnP/SOAP Control Playbook (`mac-host`, `win-host` & Linux)
 
 ## Hardware & Network
 - **Speaker:** Sonos Beam (Gen 2), room `beam`, model `S31`, firmware `98.0-82170`, UDN `RINCON_<your-speaker-udn>`.

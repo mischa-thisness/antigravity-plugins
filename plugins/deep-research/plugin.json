@@ -2,7 +2,7 @@
   "name": "deep-research",
   "displayName": "Deep Research & Evidence Ledger",
   "version": "2.0.0",
-  "description": "Subscription-only multi-agent Deep Research engine with 3 adaptive tiers (Quick, Deep, Swarm Research Room), primary-source tool routing (web, browser, repo, free academic APIs), mandatory counter-evidence & citation-laundering audit, and a live Research Ledger MCP App HUD.",
+  "description": "3-tier multi-agent Deep Research engine (Quick, Deep, Swarm Research Room) with primary-source tool routing (web, browser, repo, free academic APIs), mandatory Disconfirmation Skeptic, anti-laundering claim audit, freshness dating, and a 6-tab SQLite Evidence Ledger MCP App.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Deep Research Evidence Ledger dashboard",

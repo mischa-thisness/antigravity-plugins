@@ -2,7 +2,7 @@
 name: life-os
 description: >-
   Open, sync, audit, search, and maintain your cross-platform Life OS real-life,
-  Money Manager, and Sovereign Privacy Command Center (open to-dos, deadlines, emails,
+  Money Manager, and 7-Pillar Privacy Command Center (open to-dos, deadlines, emails,
   texts, Drive docs, calendar, Plaid portfolio, 155+ broker umbrellas, CCPA/DROP cases,
   1Password & passkey hygiene, account deletion queue, OSINT diff, debt defense, and
   Life Vault synced across mac-host and win-host). Use when asked for a life briefing,
@@ -15,10 +15,10 @@ description: >-
 ## Core Tools (`life-os_hub`)
 - `open_life_hub`: Open the interactive 10-view Life OS dashboard in the side pane or sidebar (`tab`: `briefing`, `actions`, `calendar`, `inbox`, `money`, `privacy`, `agents`, `drive`, `vault`, `search`; optional `subtab` for `privacy`: `overview`, `passwords`, `accounts`, `brokers`, `sharing`, `osint`, `debt`). (`open_privacy_hub` is also available as a backward-compatible alias that opens `open_life_hub(tab="privacy")`.)
 - `life_briefing`: Return structured urgent deadlines, P0/P1 action items, untriaged signals, calendar, Net Worth/upcoming bills summary, Privacy/CCPA/1Password/Debt rollups, and sync health.
-- **Sovereign Money Manager (`💰 Money`)**:
+- **Money Manager (`💰 Money`)**:
   - `life_finance_summary` / `life_finance_portfolio` / `life_finance_transactions`: Inspect live Net Worth, liquid cash (Robinhood Banking, Chime, Venmo, PayPal), full Robinhood Investing holdings/cost basis/unrealized & intraday P&L/dividends/trades, recurring subscriptions, credit card due dates & utilization, and transaction search/recategorization.
   - `life_finance_configure` / `life_finance_search_institutions` / `life_finance_link_start` / `life_finance_sync` / `life_finance_manage`: Save & live-verify Plaid Production/Trial/Sandbox keys strictly in local `~/.config/life-os/plaid_secrets.json`, run free pre-flight institution checks (0 Trial slots used), launch localhost (`127.0.0.1`) Plaid Link OAuth (with Update Mode re-auth preserving the 10-item Trial cap), sync accounts & live quotes, manage manual accounts/budgets, and import CSVs.
-- **Sovereign Privacy Command Center (`🛡️ Privacy` — also see `/privacy-sweep` skill & `statutory-counsel` subagent)**:
+- **7-Pillar Privacy Command Center (`🛡️ Privacy` — also see `/privacy-sweep` skill & `statutory-counsel` subagent)**:
   - `privacy_dashboard_summary` / `ccpa_action_queue` / `ccpa_upsert_case` / `ccpa_list_cases` / `privacy_case_history`: 7-pillar telemetry and statutory 10bd/45d/90d CCPA/CPRA/DROP case tracking.
   - `sync_1password_audit` / `account_update_security` / `account_upsert` / `account_list` / `account_select_for_deletion`: Zero-secret 1Password metadata audit, P0/P1 password rotation queue, Passkey readiness, ToS;DR grades, and human-approved account deletion queue.
   - `broker_registry_query` / `broker_registry_update`: 155+ people-search, B2B, ad-tech, specialty CRA, facial-rec, telematics & carrier CPNI registry with 1-click parent-umbrella cascade (`cascade_umbrella=true`).

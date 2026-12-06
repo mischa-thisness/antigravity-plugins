@@ -1,7 +1,7 @@
 ---
 name: privacy-sweep
 description: >-
-  Full-spectrum sovereign privacy suite (v3.0) across 6 pillars powered by model-native semantic
+  Full-spectrum 7-pillar privacy & statutory defense suite (v3.1) powered by model-native semantic
   reasoning: (1) wiping yourself off the internet across 145+ people-search, B2B, ad-tech, specialty
   CRA, facial-rec, telematics & carrier CPNI umbrellas (CA DROP, PeopleConnect, LTVCO, InfoPay,
   Whitepages, Spokeo, Enformion) + guided HITL browser portal runner; (2) safe RFC 8058 DKIM+SSRF
@@ -14,7 +14,7 @@ description: >-
   CA Rosenthal/CCRAA).
 ---
 
-# Life OS — Sovereign Privacy Command Center (`/privacy-sweep` v3.1)
+# Life OS — 7-Pillar Privacy & Statutory Defense Suite (`/privacy-sweep` v3.1)
 
 > **Model-Native Semantic Intelligence Doctrine (Never Just Regex!)**:
 > Scripts collect raw, structured evidence; **you (the reasoning model) perform the semantic intelligence**. Never rely on brittle keyword regex to judge whether a broker actually deleted data or whether a debt collector broke the law. Always read full thread context and reason deeply about:

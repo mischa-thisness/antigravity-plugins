@@ -1,26 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="cnl-ind" x1="12" y1="8" x2="52" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#4338CA"/>
+    <radialGradient id="bg-council" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#FF5E1A" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#FF2E00" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-council" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD0B5" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#FF5E1A" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FF5E1A" stop-opacity="0.52"/>
     </linearGradient>
-    <linearGradient id="cnl-gld" x1="8" y1="24" x2="56" y2="48" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FBBF24"/>
-      <stop offset="100%" stop-color="#D97706"/>
-    </linearGradient>
+    <filter id="glow-council" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
   </defs>
-  <!-- Central deliberation pillar & sculpted ledger base -->
-  <path d="M32 16.5V54" stroke="url(#cnl-ind)" stroke-width="6.8" stroke-linecap="round"/>
-  <path d="M17.5 55.5H46.5" stroke="url(#cnl-ind)" stroke-width="6.8" stroke-linecap="round"/>
-  <!-- Balanced arbitration beam -->
-  <path d="M12.5 20.5H51.5" stroke="url(#cnl-ind)" stroke-width="5.8" stroke-linecap="round"/>
-  <!-- Precision suspension yokes -->
-  <path d="M14 21.5L8 34.5H20L14 21.5Z" stroke="#6366F1" stroke-width="3.6" stroke-linejoin="round"/>
-  <path d="M50 21.5L44 34.5H56L50 21.5Z" stroke="#6366F1" stroke-width="3.6" stroke-linejoin="round"/>
-  <!-- Warm Amber-Gold weighted deliberation pans -->
-  <path d="M5 34.5H23C23 41.2 19 45.2 14 45.2C9 45.2 5 41.2 5 34.5Z" fill="url(#cnl-gld)"/>
-  <path d="M41 34.5H59C59 41.2 55 45.2 50 45.2C45 45.2 41 41.2 41 34.5Z" fill="url(#cnl-gld)"/>
-  <!-- Faceted Lead Arbiter diamond apex -->
-  <polygon points="32,5.5 41,14.5 32,23.5 23,14.5" fill="url(#cnl-gld)"/>
-  <polygon points="32,10.2 36.3,14.5 32,18.8 27.7,14.5" fill="#FFFFFF"/>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-council)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-council)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#FF5E1A" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-council)">
+    
+        <line x1="64" y1="28" x2="64" y2="96" stroke-width="4.8"/>
+        <line x1="42" y1="96" x2="86" y2="96" stroke-width="4.8"/>
+        <line x1="32" y1="44" x2="96" y2="44" stroke-width="4.8"/>
+        <path d="M24 68 L34 44 L44 68 C44 74 24 74 24 68 Z" stroke-width="4.8"/>
+        <path d="M84 68 L94 44 L104 68 C104 74 84 74 84 68 Z" stroke-width="4.8"/>
+        <circle cx="64" cy="30" r="5" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#FFD0B5" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <line x1="64" y1="28" x2="64" y2="96" stroke-width="1.75"/>
+        <line x1="42" y1="96" x2="86" y2="96" stroke-width="1.75"/>
+        <line x1="32" y1="44" x2="96" y2="44" stroke-width="1.75"/>
+        <path d="M24 68 L34 44 L44 68 C44 74 24 74 24 68 Z" stroke-width="1.75"/>
+        <path d="M84 68 L94 44 L104 68 C104 74 84 74 84 68 Z" stroke-width="1.75"/>
+        <circle cx="64" cy="30" r="5" stroke-width="1.75"/>
+        
+  </g>
 </svg>

@@ -1,8 +1,8 @@
 {
   "name": "macos-bridge",
-  "displayName": "macOS Native Bridge & Maximal Control",
+  "displayName": "macOS Native Bridge & Safety Suite",
   "version": "2.1.0",
-  "description": "Sovereign native macOS integration (Desktop/Display/Audio Telemetry, Multi-Monitor Window Management, Floating Agent HUD & Notifications, Bluetooth A2DP AudioGuard, Spotlight/Content Search, Multi-Monitor/Window Screen Capture, Clipboard, Reminders, Notes, Shortcuts), Heartbeat playbooks, and Telegram-to-Antigravity gateway.",
+  "description": "Native macOS AppKit/CoreAudio MCP bridge (desktop/display/audio telemetry, multi-monitor window snapping, non-activating HUD banners, Bluetooth A2DP AudioGuard, Spotlight/rg search, headless screenshots, clipboard, Reminders, Notes, Shortcuts), deterministic PreToolUse circuit breakers, Heartbeat audits, and Telegram gateway.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Check my live macOS desktop state, monitors, focused window, battery, and audio routing",

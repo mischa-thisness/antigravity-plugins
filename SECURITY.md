@@ -12,7 +12,7 @@ If you discover a security vulnerability, credential-handling bug, or accidental
 1. **Zero Secrets in Repository:**
    - No API keys, OAuth tokens, private keys, cookies, or runtime SQLite databases are ever committed.
    - `.gitignore`, `.githooks/pre-commit`, and GitHub Actions CI automatically reject secret patterns, private keys, `.env` files, and hardcoded user paths or private Tailscale domains.
-2. **Local-First Credential Model:**
+2. **Zero-Secret Configuration Model:**
    - Plugins read credentials from environment variables first, optional owner-only (`0600`) local config files under `~/.config/<plugin>/`, or optional in-memory 1Password CLI (`op read`) lookups without writing secrets to disk.
 3. **Deterministic `PreToolUse` Guardrails:**
    - `agency-engine`, `beeper-bridge`, `macos-control`, and `windows-control` ship `PreToolUse` hooks that deterministically deny catastrophic root/home wipes, destructive disk commands, and unsafe mutations.

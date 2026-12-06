@@ -1,4 +1,4 @@
-# Under-\$50/Year Sovereign OSINT & Data-Broker Discovery Stack (2026)
+# Under-\$50/Year Self-Hosted OSINT & Data-Broker Discovery Stack (2026)
 
 Most commercial privacy removal subscriptions (DeleteMe \$129/yr, Incogni \$90/yr, Aura \$144+/yr) lock you into recurring fees without giving you raw OSINT visibility or handling edge-case accounts, WHOIS leaks, or credit disputes. Because **`life-os` Privacy Command Center** already runs open-source local OSINT (`maigret`, `user-scanner`, `gitleaks`, `whois`, `XposedOrNot`, `Hudson Rock`, `ToS;DR`, `JustDeleteMe`), you can pair it with a surgical **under-\$50/year paid stack** that outperforms \$200/yr suites!
 

@@ -1,8 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <!-- Top right-pointing chunky arrow (Vivid Magenta-Rose) -->
-  <path d="M8 19H46" stroke="#DB2777" stroke-width="7.5" stroke-linecap="round"/>
-  <path d="M39 8.5L54 19L39 29.5" stroke="#DB2777" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Bottom left-pointing chunky arrow (Vivid Amber-Gold) -->
-  <path d="M56 45H18" stroke="#F59E0B" stroke-width="7.5" stroke-linecap="round"/>
-  <path d="M25 34.5L10 45L25 55.5" stroke="#F59E0B" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <radialGradient id="bg-grokbotbridge" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#FF2E93" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#C026D3" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-grokbotbridge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFC2DF" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#FF2E93" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FF2E93" stop-opacity="0.52"/>
+    </linearGradient>
+    <filter id="glow-grokbotbridge" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
+  </defs>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-grokbotbridge)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-grokbotbridge)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#FF2E93" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-grokbotbridge)">
+    
+        <path d="M30 50 H92 L76 34" stroke-width="4.8"/>
+        <path d="M98 78 H36 L52 94" stroke-width="4.8"/>
+        <circle cx="30" cy="50" r="5" stroke-width="4.8"/>
+        <circle cx="98" cy="78" r="5" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#FFC2DF" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <path d="M30 50 H92 L76 34" stroke-width="1.75"/>
+        <path d="M98 78 H36 L52 94" stroke-width="1.75"/>
+        <circle cx="30" cy="50" r="5" stroke-width="1.75"/>
+        <circle cx="98" cy="78" r="5" stroke-width="1.75"/>
+        
+  </g>
 </svg>

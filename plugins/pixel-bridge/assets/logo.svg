@@ -1,14 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="px-g" x1="13" y1="5" x2="51" y2="59" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10B981"/>
-      <stop offset="100%" stop-color="#059669"/>
+    <radialGradient id="bg-pixelbridge" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#00F5D4" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0D9488" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-pixelbridge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C2FFF6" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#00F5D4" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#00F5D4" stop-opacity="0.52"/>
     </linearGradient>
+    <filter id="glow-pixelbridge" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
   </defs>
-  <rect x="13" y="5" width="38" height="54" rx="9" fill="url(#px-g)"/>
-  <!-- Iconic Pixel full-width camera visor -->
-  <rect x="13" y="14" width="38" height="12" rx="2.5" fill="#064E3B"/>
-  <circle cx="24" cy="20" r="3.8" fill="#FFFFFF"/>
-  <circle cx="36.5" cy="20" r="3" fill="#34D399"/>
-  <rect x="24" y="49" width="16" height="4" rx="2" fill="#FFFFFF"/>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-pixelbridge)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-pixelbridge)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#00F5D4" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-pixelbridge)">
+    
+        <rect x="42" y="24" width="44" height="80" rx="11" stroke-width="4.8"/>
+        <rect x="46" y="40" width="36" height="12" rx="6" stroke-width="4.8"/>
+        <path d="M94 50 C102 58 102 70 94 78" stroke-width="4.8"/>
+        <path d="M34 50 C26 58 26 70 34 78" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#C2FFF6" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <rect x="42" y="24" width="44" height="80" rx="11" stroke-width="1.75"/>
+        <rect x="46" y="40" width="36" height="12" rx="6" stroke-width="1.75"/>
+        <path d="M94 50 C102 58 102 70 94 78" stroke-width="1.75"/>
+        <path d="M34 50 C26 58 26 70 34 78" stroke-width="1.75"/>
+        
+  </g>
 </svg>

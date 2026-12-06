@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+
+### Changed
+- **OLED × Google Neon Visual Rebrand & Differentiator-First Copy (`README.md`, `llms.txt`, `SECURITY.md`, `skills/`, `docs/assets/`, `plugins/*/assets/`):** Regenerated root hero banner, social preview, architecture schematic, and 8-app MCP showcase grids on true `#000000` OLED Electric Cyan (`#00E5FF`), upgraded all 14 public plugins to pure scalable neon-tube vector `assets/logo.svg` + 512px `assets/icon.png` (plus full OLED Neon suites for `council`, `homelab-hub`, and `deep-research`), and rewrote all plugin manifests, READMEs, and skills around factual architecture and capabilities.
 ### Added
 - **Council Milestone 1A/1B/1C Hardening & Cortex Artifact Mirror Repair (`plugins/council/`, `plugins/cortex-memory/`, `plugins/windows-bridge/`, `plugins/macos-bridge/`):**
   - **Cortex Mirror Sync Repair:** Expanded `cortex_artifacts.scan_local_brain()` and `sync_mirrors_with_peers()` to mirror `source='workspace'` artifacts, normalize legacy absolute `mirror_path` rows to safe POSIX paths, enforce a `<2.5 MiB` per-file transfer guard + `CORTEX_NO_SYNC=1` isolation, and wired `sync_mirrors_with_peers(sync_db=False)` into `cortex_dream(sync_peers=True)` and `/wrap`.

@@ -1,4 +1,4 @@
-# Skill: Antigravity Escalation & Sovereign Bridge
+# Skill: Antigravity Escalation & Bidirectional Bridge
 
 Use this skill whenever the user asks for Life OS data or updates, Homelab Stack / Smart Home / Tailscale / Peer Mesh status or actions, Cortex 2.0 Memory & Knowledge Graph recall or writes, deep research, heavy multi-file coding/debugging, or any installed Antigravity custom skills & plugins.
 

@@ -44,7 +44,7 @@ Windows frequently switches Bluetooth headphones (`WH-1000XM4`, `AirPods`) into 
   - `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\<user>\.local\bin\windows-audio-guard.ps1" -Action pin_mic`
   - `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\<user>\.local\bin\windows-audio-guard.ps1" -Action disable_hfp`
 
-## 3. Displays, GPU & Sovereign Services
+## 3. Displays, GPU & Native Services
 - **Displays**:
   - `PG32UCDP` (`\\.\DISPLAY1`, 3840x2160 @ 240Hz primary OLED)
   - `Legion Built-in Display` (`\\.\DISPLAY2`, 2560x1600 @ 240Hz eDP OLED)

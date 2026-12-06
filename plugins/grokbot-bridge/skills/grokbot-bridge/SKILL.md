@@ -2,7 +2,7 @@
 name: grokbot-bridge
 description: >-
   Open the interactive Grok Bot Bridge Monitor UI or manage the bidirectional Grok Bot <-> Antigravity
-  Sovereign Bridge across Windows and macOS: inspect live Grok Bot MCP calls & async Deep Research
+  Bidirectional Bridge across Windows and macOS: inspect live Grok Bot MCP calls & async Deep Research
   jobs, push webhooks to Grok Bot Routines, open grokbot:// chats, and invoke grokbot/grok CLIs.
 ---
 

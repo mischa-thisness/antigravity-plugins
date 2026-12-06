@@ -1,8 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <path d="M18.5 30.5C22.2 25.5 26.8 23 32 23C37.2 23 41.8 25.5 45.5 30.5" stroke="#F59E0B" stroke-width="6.5" stroke-linecap="round"/>
-  <path d="M9.5 19.5C15.5 11.5 23.5 8 32 8C40.5 8 48.5 11.5 54.5 19.5" stroke="#EA580C" stroke-width="6.5" stroke-linecap="round"/>
-  <rect x="5" y="38" width="54" height="19" rx="9.5" fill="#EA580C"/>
-  <circle cx="32" cy="47.5" r="3.4" fill="#FFFFFF"/>
-  <circle cx="19" cy="47.5" r="2.5" fill="#FED7AA"/>
-  <circle cx="45" cy="47.5" r="2.5" fill="#FED7AA"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <radialGradient id="bg-sonosbridge" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#FF7A00" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#FF4500" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-sonosbridge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD9A8" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#FF7A00" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FF7A00" stop-opacity="0.52"/>
+    </linearGradient>
+    <filter id="glow-sonosbridge" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
+  </defs>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-sonosbridge)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-sonosbridge)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#FF7A00" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-sonosbridge)">
+    
+        <rect x="24" y="54" width="80" height="22" rx="11" stroke-width="4.8"/>
+        <path d="M44 42 C54 34 74 34 84 42" stroke-width="4.8"/>
+        <path d="M34 32 C50 20 78 20 94 32" stroke-width="4.8"/>
+        <path d="M44 88 C54 96 74 96 84 88" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#FFD9A8" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <rect x="24" y="54" width="80" height="22" rx="11" stroke-width="1.75"/>
+        <path d="M44 42 C54 34 74 34 84 42" stroke-width="1.75"/>
+        <path d="M34 32 C50 20 78 20 94 32" stroke-width="1.75"/>
+        <path d="M44 88 C54 96 74 96 84 88" stroke-width="1.75"/>
+        
+  </g>
 </svg>

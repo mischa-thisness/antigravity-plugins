@@ -1,6 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="6" y="6" width="24" height="24" rx="4.5" fill="#0EA5E9"/>
-  <rect x="34" y="6" width="24" height="24" rx="4.5" fill="#0284C7"/>
-  <rect x="6" y="34" width="24" height="24" rx="4.5" fill="#0284C7"/>
-  <rect x="34" y="34" width="24" height="24" rx="4.5" fill="#0369A1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <radialGradient id="bg-windowsbridge" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#00E5FF" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0088FF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-windowsbridge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C4FAFF" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#00E5FF" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#00E5FF" stop-opacity="0.52"/>
+    </linearGradient>
+    <filter id="glow-windowsbridge" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
+  </defs>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-windowsbridge)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-windowsbridge)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#00E5FF" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-windowsbridge)">
+    
+        <rect x="28" y="28" width="32" height="32" rx="6" stroke-width="4.8"/>
+        <rect x="68" y="28" width="32" height="32" rx="6" stroke-width="4.8"/>
+        <rect x="28" y="68" width="32" height="32" rx="6" stroke-width="4.8"/>
+        <rect x="68" y="68" width="32" height="32" rx="6" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#C4FAFF" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <rect x="28" y="28" width="32" height="32" rx="6" stroke-width="1.75"/>
+        <rect x="68" y="28" width="32" height="32" rx="6" stroke-width="1.75"/>
+        <rect x="28" y="68" width="32" height="32" rx="6" stroke-width="1.75"/>
+        <rect x="68" y="68" width="32" height="32" rx="6" stroke-width="1.75"/>
+        
+  </g>
 </svg>

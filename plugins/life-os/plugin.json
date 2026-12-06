@@ -1,8 +1,8 @@
 {
   "name": "life-os",
-  "displayName": "Life OS — Real-Life, Money & Privacy Command Center",
+  "displayName": "Life OS — Tasks, Money & Privacy",
   "version": "3.0.0",
-  "description": "Cross-platform (macOS + Windows) personal Life OS unifying Real-Life Tasks & Deadlines, Sovereign Money Manager (Plaid Production/Trial + Robinhood Investing/Banking/Gold Card, Chime, Venmo, PayPal), Sovereign Privacy Command Center (155+ broker umbrellas, CCPA/DROP, 1Password & Passkey hygiene, account deletion, OSINT diff, RFC 8058 spam & FDCPA/FCRA debt defense), Autonomous Agent Runners, Multi-Channel Inbox Zero Auto-Cleaner, FTS5 Search, Life Vault, and lossless Mac <-> Windows CRDT sync.",
+  "description": "Cross-platform (macOS + Windows) CRDT-synced SQLite personal operations hub & 10-view MCP App unifying Tasks & Deadlines, Plaid Money Manager (Robinhood, Chime, Venmo, PayPal), 7-Pillar Privacy & Debt Defense Command Center (155+ brokers, CCPA/DROP, 1Password metadata audit, RFC 8058 spam, FDCPA/FCRA), multi-inbox FTS5 search, and autonomous runners.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open my Life OS Command Center and give me a full briefing across urgent tasks, net worth, and privacy alerts",

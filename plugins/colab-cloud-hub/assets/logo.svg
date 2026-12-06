@@ -1,18 +1,51 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="cch-o" x1="6" y1="16" x2="50" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F59E0B"/>
-      <stop offset="100%" stop-color="#EA580C"/>
+    <radialGradient id="bg-colabcloudhub" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#FF5E1A" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#FF2E00" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-colabcloudhub" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFD0B5" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#FF5E1A" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FF5E1A" stop-opacity="0.52"/>
     </linearGradient>
-    <linearGradient id="cch-b" x1="26" y1="8" x2="60" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#2563EB"/>
-    </linearGradient>
+    <filter id="glow-colabcloudhub" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
   </defs>
-  <!-- GCloud vivid blue upper-right cloud layer -->
-  <path d="M30 42H52C57 42 61 38 61 33C61 28.5 57.7 24.8 53.3 24.1C52.1 17 46 11.5 38.5 11.5C30.4 11.5 23.8 18 23.5 26L30 42Z" fill="url(#cch-b)"/>
-  <!-- Colab bold amber-orange main foreground cloud -->
-  <path d="M16 54H45C51.6 54 57 48.8 57 42.3C57 36.4 52.6 31.6 46.9 30.8C45.1 22.5 37.8 16.5 29 16.5C19.2 16.5 11.2 24.2 10.7 33.9C6.8 35.6 4 39.4 4 43.9C4 49.5 8.6 54 14.3 54H16Z" fill="url(#cch-o)"/>
-  <!-- Chunky white GPU/TPU compute lightning bolt -->
-  <path d="M33.5 23.5L21 39.5H30L27.5 49.5L40.5 33.5H31.5L33.5 23.5Z" fill="#FFFFFF"/>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-colabcloudhub)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-colabcloudhub)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#FF5E1A" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-colabcloudhub)">
+    
+        <path d="M56 45 C47 38 33 41 28 52 C23 63 28 77 39 82 C48 86 58 82 63 74" stroke-width="4.8"/>
+        <path d="M72 83 C81 90 95 87 100 76 C105 65 100 51 89 46 C80 42 70 46 65 54" stroke-width="4.8"/>
+        <circle cx="46" cy="64" r="6" stroke-width="4.8"/>
+        <circle cx="82" cy="64" r="6" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#FFD0B5" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <path d="M56 45 C47 38 33 41 28 52 C23 63 28 77 39 82 C48 86 58 82 63 74" stroke-width="1.75"/>
+        <path d="M72 83 C81 90 95 87 100 76 C105 65 100 51 89 46 C80 42 70 46 65 54" stroke-width="1.75"/>
+        <circle cx="46" cy="64" r="6" stroke-width="1.75"/>
+        <circle cx="82" cy="64" r="6" stroke-width="1.75"/>
+        
+  </g>
 </svg>

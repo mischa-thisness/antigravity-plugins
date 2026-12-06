@@ -1,11 +1,11 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Pixel Bridge icon" /></td>
   <td><strong>Pixel Bridge</strong> &nbsp;·&nbsp; <code>Hardware</code><br/><sub>Cross-OS ADB, scrcpy, SMS, notifications & Termux Android control</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
-# Pixel 10 Pro XL Sovereign Bridge
+# Pixel 10 Pro XL & DeskPresence Bridge
 
 Cross-platform (macOS, Windows, and Linux) remote control MCP bridge for Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN, built with pure Python 3.9+ stdlib.
 

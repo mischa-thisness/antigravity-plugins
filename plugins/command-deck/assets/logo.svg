@@ -1,14 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="cd-b" x1="6" y1="6" x2="54" y2="54" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3B82F6"/>
-      <stop offset="100%" stop-color="#2563EB"/>
+    <radialGradient id="bg-commanddeck" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0284C7" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-commanddeck" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CCEEFF" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#38BDF8" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.52"/>
     </linearGradient>
+    <filter id="glow-commanddeck" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
   </defs>
-  <rect x="6" y="6" width="23" height="23" rx="6" fill="url(#cd-b)"/>
-  <rect x="35" y="6" width="23" height="23" rx="6" fill="url(#cd-b)"/>
-  <rect x="6" y="35" width="23" height="23" rx="6" fill="url(#cd-b)"/>
-  <!-- Bottom-right Compass / Atlas Target -->
-  <circle cx="46.5" cy="46.5" r="12.5" fill="#0891B2"/>
-  <path d="M46.5 37L49.8 43.2L56 46.5L49.8 49.8L46.5 56L43.2 49.8L37 46.5L43.2 43.2Z" fill="#FFFFFF"/>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-commanddeck)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-commanddeck)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#38BDF8" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-commanddeck)">
+    
+        <circle cx="64" cy="64" r="36" stroke-width="4.8"/>
+        <polygon points="64,34 74,64 64,94 54,64" stroke-width="4.8"/>
+        <line x1="28" y1="64" x2="40" y2="64" stroke-width="4.8"/>
+        <line x1="88" y1="64" x2="100" y2="64" stroke-width="4.8"/>
+        <circle cx="64" cy="64" r="4" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#CCEEFF" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <circle cx="64" cy="64" r="36" stroke-width="1.75"/>
+        <polygon points="64,34 74,64 64,94 54,64" stroke-width="1.75"/>
+        <line x1="28" y1="64" x2="40" y2="64" stroke-width="1.75"/>
+        <line x1="88" y1="64" x2="100" y2="64" stroke-width="1.75"/>
+        <circle cx="64" cy="64" r="4" stroke-width="1.75"/>
+        
+  </g>
 </svg>

@@ -1,15 +1,15 @@
-<!-- sovereign-studio:hero:start -->
+<!-- oled-neon:hero:start -->
 <p align="center">
-  <img src="assets/hero-banner.png" alt="Homelab Stack — SOVEREIGN NOC · PEER MESH · TAILSCALE" width="100%" />
+  <img src="assets/hero-banner.png" alt="Homelab Stack — Config-Driven NOC · Peer Mesh · Tailscale" width="100%" />
 </p>
-<!-- sovereign-studio:hero:end -->
+<!-- oled-neon:hero:end -->
 
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Homelab Stack icon" /></td>
-  <td><strong>Homelab Stack (<code>homelab-hub</code>)</strong> &nbsp;·&nbsp; <code>Sovereign NOC · Smart Home · Peer Mesh · Tailscale</code><br/><sub>Config-driven Antigravity plugin &amp; 9-tab SEP-1865 MCP App uniting Proxmox VE, OpenWrt + AdGuard Home, Wi-Fi 7 AP, NanoKVM-Pro OOB, Home Assistant Smart Bulbs &amp; Plugs, RAM-only packet dissection, Antigravity Peer Mesh &amp; Tailscale Control Plane — 100% Python 3.10+ stdlib</sub></td>
+  <td><strong>Homelab Stack (<code>homelab-hub</code>)</strong> &nbsp;·&nbsp; <code>Config-Driven NOC · Smart Home · Peer Mesh · Tailscale</code><br/><sub>Config-driven Antigravity plugin &amp; 9-tab SEP-1865 MCP App uniting Proxmox VE, OpenWrt + AdGuard Home, Wi-Fi 7 AP, NanoKVM-Pro OOB, Home Assistant Smart Bulbs &amp; Plugs, RAM-only packet dissection, Antigravity Peer Mesh &amp; Tailscale Control Plane — 100% Python 3.10+ stdlib</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Zero--Pip%20Stdlib-06B6D4?style=flat-square)](#quick-start)

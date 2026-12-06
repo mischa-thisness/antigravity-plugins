@@ -1,8 +1,8 @@
 {
   "name": "beeper-bridge",
-  "displayName": "Beeper Sovereign Messaging",
+  "displayName": "Beeper Messaging Bridge",
   "version": "1.0.0",
-  "description": "Maximally autonomous unified messaging across Beeper Matrix, Google Messages (RCS/SMS), WhatsApp, Signal, Telegram, and macOS iMessage via Beeper Desktop API (:23373), beeper CLI v0.6.4, 1Password op-bot, and offline SQLite FTS5.",
+  "description": "Unified cross-network messaging across Beeper Matrix, Google Messages (RCS/SMS), WhatsApp, Signal, Telegram, and macOS iMessage via Beeper Desktop API (:23373), beeper CLI v0.6.4, silent draft staging, and sub-5ms offline SQLite FTS5.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Check my recent unread Beeper and Google Messages threads",

@@ -1,13 +1,13 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Sonos Bridge icon" /></td>
-  <td><strong>Sonos Bridge</strong> &nbsp;·&nbsp; <code>Hardware</code><br/><sub>Zero-cloud pure-stdlib local UPnP/SOAP Sonos speaker control</sub></td>
+  <td><strong>Sonos Bridge</strong> &nbsp;·&nbsp; <code>Hardware</code><br/><sub>Pure-stdlib UPnP/SOAP (:1400) Sonos speaker & DSP control</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
-# Sonos Sovereign Controller
+# Sonos UPnP/SOAP Controller
 
-Zero-cloud local Sonos MCP bridge with 100% native Windows, macOS, and Linux parity using a pure Python 3 standard-library UPnP/SOAP client (`http://<ip>:1400`) — zero external CLI dependencies required for core control.
+Pure-stdlib UPnP/SOAP Sonos MCP bridge with 100% native Windows, macOS, and Linux parity using a pure Python 3 standard-library UPnP/SOAP client (`http://<ip>:1400`) — zero external CLI dependencies required for core control.
 
 ## Native UPnP/SOAP Services
 - **RenderingControl:** Volume get/set/relative (`+5`/`-5`), smooth `RampToVolume`, Mute/Toggle, Bass, Treble, Loudness, Night Mode (`NightMode`), Speech Enhancement (`DialogLevel`), Dialog Sync (`AudioDelay`), Height (`HeightChannelLevel`), Sub (`SubEnable`/`SubGain`).

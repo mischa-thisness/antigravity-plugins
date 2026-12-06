@@ -1,13 +1,13 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Windows Bridge icon" /></td>
   <td><strong>Windows Bridge</strong> &nbsp;·&nbsp; <code>Native OS</code><br/><sub>Native Win32 desktop state, multi-monitor snap, AudioGuard & HUD</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
 # Windows Native Bridge & Messaging Gateway (`windows-bridge`)
 
-Sovereign native Windows 11 OS MCP bridge for Antigravity on `win-host` (mirroring `mac-host`'s `macos-bridge` capabilities) built with pure Python 3.13 stdlib + Win32 `ctypes` + CoreAudio COM (zero third-party `pip` dependencies).
+Native Windows 11 Win32/CoreAudio OS MCP bridge for Antigravity on `win-host` (mirroring `mac-host`'s `macos-bridge` capabilities) built with pure Python 3.13 stdlib + Win32 `ctypes` + CoreAudio COM (zero third-party `pip` dependencies).
 
 ## MCP Tools (`windows-bridge_win`)
 - **`win_desktop_state`**: Frontmost process/app, active window geometry, all monitors (`QueryDisplayConfig` EDID names, resolution, refresh rate, DPI scale, bounds & work area), default CoreAudio playback/capture endpoints + volume/mute, battery, RAM/CPU, timezone, and all fixed logical drives.

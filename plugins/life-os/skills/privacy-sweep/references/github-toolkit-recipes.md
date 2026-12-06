@@ -1,6 +1,6 @@
 # Curated Cross-Platform Privacy GitHub Toolkit Recipes (Live-Verified Nov 2026)
 
-All tools below were live-verified on GitHub (Nov 2026) and selected for cross-platform macOS (`uv`/`uvx`, `brew`, `go`, `npx`) and Windows 11 (`uv`/`uvx`, `winget`, `go`, `npx`) — **zero Docker required**, **zero cloud inbox SaaS middlemen**.
+All tools below were live-verified on GitHub (Nov 2026) and selected for cross-platform macOS (`uv`/`uvx`, `brew`, `go`, `npx`) and Windows 11 (`uv`/`uvx`, `winget`, `go`, `npx`) — **zero Docker required**, **direct CLI/API execution with no third-party SaaS middlemen**.
 
 ---
 

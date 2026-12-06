@@ -1,9 +1,9 @@
 ---
 name: pixel-control
-description: Sovereign full remote control of your Google Pixel 10 Pro XL (Android 17, serial <device-serial>) over USB, Home Wi-Fi, and Tailscale WAN from mac-host (macOS), win-host (Windows), and Linux using the 3-tier execution ladder (DeskBeacon Tailscale HTTP :1822 / Termux SSH :8022 / auto-healing Wireless ADB -> Mobilerun Portal HTTP :8080 / android-cli / mobile-mcp -> Set-of-Mark vision & scrcpy v5.0.1 H.264 flicker-free on macOS or AV1 D3D11/NVDEC on Windows). For 3-node BLE proximity lock/unlock and Bedtime Sleep Mode, also see `desk-presence`.
+description: Full remote control of your Google Pixel 10 Pro XL (Android 17, serial <device-serial>) over USB, Home Wi-Fi, and Tailscale WAN from mac-host (macOS), win-host (Windows), and Linux using the 3-tier execution ladder (DeskBeacon Tailscale HTTP :1822 / Termux SSH :8022 / auto-healing Wireless ADB -> Mobilerun Portal HTTP :8080 / android-cli / mobile-mcp -> Set-of-Mark vision & scrcpy v5.0.1 H.264 flicker-free on macOS or AV1 D3D11/NVDEC on Windows). For 3-node BLE proximity lock/unlock and Bedtime Sleep Mode, also see `desk-presence`.
 ---
 
-# Pixel 10 Pro XL Sovereign Control Playbook
+# Pixel 10 Pro XL Remote Control Playbook
 
 ## 3-Tier Execution Ladder (Always Escalate Lowest-Latency First)
 

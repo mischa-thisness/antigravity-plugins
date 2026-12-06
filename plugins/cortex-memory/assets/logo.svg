@@ -1,15 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="cm-g" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#9333EA"/>
-      <stop offset="100%" stop-color="#6D28D9"/>
+    <radialGradient id="bg-cortexmemory" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#A855F7" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#6D28D9" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-cortexmemory" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E9D5FF" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#A855F7" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.52"/>
     </linearGradient>
+    <filter id="glow-cortexmemory" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
   </defs>
-  <!-- Sculpted left brain hemisphere -->
-  <path d="M30 10C23 8.5 16 12.2 14.5 18.8C9 20.5 5.5 25.8 6.8 31.8C5.2 38 9 44.5 15 46.2C16.5 52.2 23 55.5 30 53.5V10Z" fill="url(#cm-g)"/>
-  <!-- Sculpted right brain hemisphere -->
-  <path d="M34 10C41 8.5 48 12.2 49.5 18.8C55 20.5 58.5 25.8 57.2 31.8C58.8 38 55 44.5 49 46.2C47.5 52.2 41 55.5 34 53.5V10Z" fill="url(#cm-g)"/>
-  <!-- Organic brain gyri / curved neural folds -->
-  <path d="M23.5 20C18.5 20 15.5 24 16.5 28.5C17.5 32.5 22 33 23.5 37C24.8 40.5 22 44.5 18.5 44.5" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
-  <path d="M40.5 20C45.5 20 48.5 24 47.5 28.5C46.5 32.5 42 33 40.5 37C39.2 40.5 42 44.5 45.5 44.5" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-cortexmemory)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-cortexmemory)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#A855F7" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-cortexmemory)">
+    
+        <circle cx="64" cy="64" r="14" stroke-width="4.8"/>
+        <circle cx="64" cy="28" r="6" stroke-width="4.8"/>
+        <circle cx="96" cy="46" r="6" stroke-width="4.8"/>
+        <circle cx="96" cy="82" r="6" stroke-width="4.8"/>
+        <circle cx="64" cy="100" r="6" stroke-width="4.8"/>
+        <circle cx="32" cy="82" r="6" stroke-width="4.8"/>
+        <circle cx="32" cy="46" r="6" stroke-width="4.8"/>
+        <line x1="64" y1="34" x2="64" y2="50" stroke-width="4.8"/>
+        <line x1="64" y1="78" x2="64" y2="94" stroke-width="4.8"/>
+        <line x1="38" y1="49" x2="52" y2="57" stroke-width="4.8"/>
+        <line x1="76" y1="71" x2="90" y2="79" stroke-width="4.8"/>
+        <line x1="90" y1="49" x2="76" y2="57" stroke-width="4.8"/>
+        <line x1="52" y1="71" x2="38" y2="79" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#E9D5FF" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <circle cx="64" cy="64" r="14" stroke-width="1.75"/>
+        <circle cx="64" cy="28" r="6" stroke-width="1.75"/>
+        <circle cx="96" cy="46" r="6" stroke-width="1.75"/>
+        <circle cx="96" cy="82" r="6" stroke-width="1.75"/>
+        <circle cx="64" cy="100" r="6" stroke-width="1.75"/>
+        <circle cx="32" cy="82" r="6" stroke-width="1.75"/>
+        <circle cx="32" cy="46" r="6" stroke-width="1.75"/>
+        <line x1="64" y1="34" x2="64" y2="50" stroke-width="1.75"/>
+        <line x1="64" y1="78" x2="64" y2="94" stroke-width="1.75"/>
+        <line x1="38" y1="49" x2="52" y2="57" stroke-width="1.75"/>
+        <line x1="76" y1="71" x2="90" y2="79" stroke-width="1.75"/>
+        <line x1="90" y1="49" x2="76" y2="57" stroke-width="1.75"/>
+        <line x1="52" y1="71" x2="38" y2="79" stroke-width="1.75"/>
+        
+  </g>
 </svg>

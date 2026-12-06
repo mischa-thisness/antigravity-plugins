@@ -1,8 +1,8 @@
 {
   "name": "cortex-memory",
-  "displayName": "Cortex 2.0 Memory, Routines & Agency",
+  "displayName": "Cortex Memory 2.2",
   "version": "2.2.0",
-  "description": "Cortex 2.0 sovereign memory engine: workspace-aware SessionStart + PreInvocation Active Recall, non-blocking Stop transcript indexer, bi-temporal hybrid RRF + HippoRAG PPR Knowledge Graph, Cortex Hub 2.0 Studio UI, FTS5 transcripts, Dots, Nightly Dreaming consolidation, and Obsidian Git Markdown Vault.",
+  "description": "Bicameral persistent memory engine with hybrid RRF retrieval (SQLite FTS5 BM25 + semantic sketch + HippoRAG 2-hop KG Personalized PageRank), workspace-aware SessionStart + PreInvocation Active Recall, non-blocking transcript indexing, Nightly Dreaming, Standing Intents, and Obsidian Git Markdown Vault.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Cortex 2.0 Hub and show my Knowledge Graph Network",

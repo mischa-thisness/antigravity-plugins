@@ -1,13 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="lo-g" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10B981"/>
-      <stop offset="100%" stop-color="#059669"/>
+    <radialGradient id="bg-lifeos" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#00FF94" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#059669" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-lifeos" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C2FFE5" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#00FF94" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#00FF94" stop-opacity="0.52"/>
     </linearGradient>
+    <filter id="glow-lifeos" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
   </defs>
-  <circle cx="32" cy="32" r="26" fill="url(#lo-g)"/>
-  <circle cx="32" cy="32" r="20" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="2.5"/>
-  <polygon points="46,18 36.5,36.5 27.5,27.5" fill="#FFFFFF"/>
-  <polygon points="18,46 27.5,27.5 36.5,36.5" fill="#A7F3D0"/>
-  <circle cx="32" cy="32" r="3" fill="#059669"/>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-lifeos)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-lifeos)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#00FF94" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-lifeos)">
+    
+        <circle cx="64" cy="64" r="36" stroke-width="4.8"/>
+        <polyline points="38,66 52,66 59,46 69,82 76,58 90,58" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#C2FFE5" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <circle cx="64" cy="64" r="36" stroke-width="1.75"/>
+        <polyline points="38,66 52,66 59,46 69,82 76,58 90,58" stroke-width="1.75"/>
+        
+  </g>
 </svg>

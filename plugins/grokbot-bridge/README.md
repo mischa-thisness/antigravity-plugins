@@ -1,4 +1,4 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Grok Bot Bridge icon" /></td>
   <td><strong>Grok Bot Bridge</strong> &nbsp;·&nbsp; <code>Multi-Agent</code><br/><sub>Bidirectional Tailscale Funnel & webhook bridge with live monitor UI</sub></td>
@@ -7,9 +7,9 @@
 <p align="center">
   <img src="assets/screenshot.png" alt="Grok Bot Bridge Interactive MCP App Dashboard" width="100%" />
 </p>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
-# Grok Bot ↔ Antigravity Sovereign Bridge (`grokbot-bridge` v2.0.0)
+# Grok Bot ↔ Antigravity Bidirectional Bridge (`grokbot-bridge` v2.1.0)
 
 Bidirectional interoperability plugin uniting **xAI Grok Bot** (fast front-desk UI & 24/7 cloud teammate) with **Google Antigravity** (subscription-backed deep compute, multi-agent `/deep-research`, custom skills, installed plugins, shared Cortex Memory / Life OS, and multi-machine Peer Mesh across Windows and macOS).
 

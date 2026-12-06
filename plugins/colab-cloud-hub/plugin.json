@@ -1,8 +1,8 @@
 {
   "name": "colab-cloud-hub",
-  "displayName": "Colab & GCloud Mission Control",
+  "displayName": "Colab & GCloud Hub",
   "version": "1.1.0",
-  "description": "Real-time Google Colab and Google Cloud (gcloud) live feed, project run progress tracker, remote log tail viewer, and unified Colab Compute Units + GCloud credit treasury across win-host and mac-host.",
+  "description": "Real-time Google Colab GPU/CPU and Google Cloud (gcloud) mission control across win-host and mac-host: live session feed, parsed run progress bars, remote log tailing, idle VM teardown, and unified Colab Compute Units + GCP credit runway.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Colab & GCloud Mission Control dashboard to watch active runs live",

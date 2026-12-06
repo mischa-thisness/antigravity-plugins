@@ -3,7 +3,7 @@ name: beeper
 description: Search, read, triage, react, stage silent drafts, and send messages across all connected networks in your Beeper account (@you:beeper.com — Matrix, Google Messages RCS/SMS, WhatsApp, Signal, Telegram, iMessage) via the `beeper-bridge_beeper` MCP server, official `beeper` CLI (v0.6.4), and sub-5ms offline SQLite FTS5 (`BeeperTexts/index.db`) across macOS, Windows, and Linux. Use whenever working with Beeper, SMS/RCS texts, 2FA/OTP codes in messages, or cross-network chat threads.
 ---
 
-# Beeper Sovereign Messaging Skill (macOS / Windows / Linux)
+# Beeper Cross-Network Messaging Skill (macOS / Windows / Linux)
 
 ## 1. Architecture & 3-Tier Execution Ladder
 

@@ -1,9 +1,9 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Fastmail Bridge icon" /></td>
   <td><strong>Fastmail Bridge</strong> &nbsp;·&nbsp; <code>Messaging</code><br/><sub>RFC 8620/8621 JMAP email search, thread read & draft staging</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
 # Fastmail JMAP Mail (`fastmail-bridge`)
 

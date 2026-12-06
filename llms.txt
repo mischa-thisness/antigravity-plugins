@@ -1,6 +1,6 @@
-# Antigravity Plugins (14 Consolidated Local-First Plugins + AI-Native MCP Manager)
+# Antigravity Plugins (14 Consolidated Cross-Platform Plugins + Stdlib MCP Manager)
 
-> 14 local-first, cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 230+ MCP tools, 32 skills, 14 specialist subagents, 8 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
+> 14 cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 230+ MCP tools, 32 skills, 14 specialist subagents, 8 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
 
 ## Quick AI Agent Connection
 

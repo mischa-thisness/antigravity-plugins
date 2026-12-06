@@ -1,15 +1,15 @@
-<!-- sovereign-studio:hero:start -->
+<!-- oled-neon:hero:start -->
 <p align="center">
   <img src="assets/hero-banner.png" alt="Executive Council — ADVERSARIAL MULTI-AGENT DELIBERATION" width="100%" />
 </p>
-<!-- sovereign-studio:hero:end -->
+<!-- oled-neon:hero:end -->
 
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Executive Council icon" /></td>
   <td><strong>Executive Council &amp; Decision Ledger (<code>council</code>)</strong> &nbsp;·&nbsp; <code>Adversarial Multi-Agent Deliberation &amp; Tactical HUD</code><br/><sub>Evidence-first multi-round Executive Council plugin &amp; 6-tab SEP-1865 MCP App for Google Antigravity — 5 core counselor seats + 5 dynamic domain specialists, Blind R1 → Empirical Tie-Breaker → Anonymized Cross-Exam R2 → Lead Arbiter, Tier 3 Swarm War Room, and pure-stdlib SQLite WAL + FTS5 ledger</sub></td>
 </tr></table>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.9%2B%20Zero--Pip%20Stdlib-6366F1?style=flat-square)](#quick-start)

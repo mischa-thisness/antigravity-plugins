@@ -1,4 +1,4 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Cortex Memory icon" /></td>
   <td><strong>Cortex Memory</strong> &nbsp;·&nbsp; <code>Memory & KG</code><br/><sub>Bicameral SQLite FTS5 vault, knowledge graph & cross-peer sync</sub></td>
@@ -7,7 +7,7 @@
 <p align="center">
   <img src="assets/screenshot.png" alt="Cortex Memory Interactive MCP App Dashboard" width="100%" />
 </p>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
 # Cortex Memory, Reports Registry & Standing Intents
 

@@ -1,10 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="5" y="8" width="54" height="48" rx="10" fill="#6366F1"/>
-  <!-- Prominent macOS traffic lights -->
-  <circle cx="15" cy="17.5" r="3.6" fill="#FB7185"/>
-  <circle cx="25" cy="17.5" r="3.6" fill="#FBBF24"/>
-  <circle cx="35" cy="17.5" r="3.6" fill="#34D399"/>
-  <!-- Crisp split panes -->
-  <rect x="11" y="26" width="16" height="24" rx="4" fill="#FFFFFF"/>
-  <rect x="31" y="26" width="22" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.82"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <radialGradient id="bg-macosbridge" cx="50%" cy="48%" r="54%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#0284C7" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-macosbridge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CCEEFF" stop-opacity="0.72"/>
+      <stop offset="35%" stop-color="#38BDF8" stop-opacity="0.40"/>
+      <stop offset="70%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.52"/>
+    </linearGradient>
+    <filter id="glow-macosbridge" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="6.2" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    
+  </defs>
+  <!-- True OLED black squircle -->
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="#000000"/>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg-macosbridge)"/>
+  <!-- Luminous specular hairline rim -->
+  <rect x="3.75" y="3.75" width="120.5" height="120.5" rx="27.25" stroke="url(#rim-macosbridge)" stroke-width="1.5"/>
+  <!-- Subtle dark inner optical bezel -->
+  <rect x="9" y="9" width="110" height="110" rx="22" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="1"/>
+  
+  <!-- Stage 1: Saturated neon gas halo + glow -->
+  <g stroke="#38BDF8" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow-macosbridge)">
+    
+        <rect x="48" y="48" width="32" height="32" stroke-width="4.8"/>
+        <path d="M48 48 H37 C30 48 30 34 39 34 C45 34 48 38 48 44 V48 Z" stroke-width="4.8"/>
+        <path d="M80 48 H91 C98 48 98 34 89 34 C83 34 80 38 80 44 V48 Z" stroke-width="4.8"/>
+        <path d="M48 80 H37 C30 80 30 94 39 94 C45 94 48 90 48 84 V80 Z" stroke-width="4.8"/>
+        <path d="M80 80 H91 C98 80 98 94 89 94 C83 94 80 90 80 84 V80 Z" stroke-width="4.8"/>
+        
+  </g>
+  <!-- Stage 2: White-hot inner neon filament core -->
+  <g stroke="#CCEEFF" stroke-linecap="round" stroke-linejoin="round" opacity="0.88">
+    
+        <rect x="48" y="48" width="32" height="32" stroke-width="1.75"/>
+        <path d="M48 48 H37 C30 48 30 34 39 34 C45 34 48 38 48 44 V48 Z" stroke-width="1.75"/>
+        <path d="M80 48 H91 C98 48 98 34 89 34 C83 34 80 38 80 44 V48 Z" stroke-width="1.75"/>
+        <path d="M48 80 H37 C30 80 30 94 39 94 C45 94 48 90 48 84 V80 Z" stroke-width="1.75"/>
+        <path d="M80 80 H91 C98 80 98 94 89 94 C83 94 80 90 80 84 V80 Z" stroke-width="1.75"/>
+        
+  </g>
 </svg>

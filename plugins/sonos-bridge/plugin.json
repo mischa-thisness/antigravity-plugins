@@ -1,8 +1,8 @@
 {
   "name": "sonos-bridge",
-  "displayName": "Sonos Sovereign Controller",
+  "displayName": "Sonos UPnP/SOAP Controller",
   "version": "2.0.0",
-  "description": "Local zero-cloud Sonos control natively across Windows, macOS, and Linux via pure-stdlib UPnP/SOAP (volume/ramp, EQ/Night/Speech/Sub/LED, Optical SPDIF, Favorites, multi-room grouping, announcements) with optional BeamWin (Windows), sonos-beam (macOS), and sonoscli enhancers.",
+  "description": "Pure-stdlib UPnP/SOAP (:1400) Sonos controller with native Windows, macOS, and Linux parity (volume/ramp, EQ presets, Night Sound, Speech Enhancement, Sub/LED, Optical SPDIF routing, Favorites, multi-room grouping, TTS/chime announcements) plus optional BeamWin, Beam.app, and sonoscli enhancers.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Check my Sonos Beam status, volume, EQ, and optical SPDIF link",

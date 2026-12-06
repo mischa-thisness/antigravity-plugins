@@ -1,26 +1,26 @@
-<!-- sovereign-studio:plugin-header:start -->
+<!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Life OS icon" /></td>
-  <td><strong>Life OS</strong> &nbsp;·&nbsp; <code>Personal Ops, Money &amp; Privacy</code><br/><sub>Cross-platform real-life command center, Plaid Money Manager &amp; portfolio hub, 7-pillar Sovereign Privacy Command Center, inbox cleaner &amp; autonomous runners</sub></td>
+  <td><strong>Life OS</strong> &nbsp;·&nbsp; <code>Personal Ops, Money &amp; Privacy</code><br/><sub>Cross-platform real-life command center, Plaid Money Manager &amp; portfolio hub, 7-pillar 7-Pillar Privacy Command Center, inbox cleaner &amp; autonomous runners</sub></td>
 </tr></table>
 
 <p align="center">
   <img src="assets/screenshot.png" alt="Life OS Interactive MCP App Dashboard" width="100%" />
 </p>
-<!-- sovereign-studio:plugin-header:end -->
+<!-- oled-neon:plugin-header:end -->
 
-# Life OS — Real-Life, Money & Sovereign Privacy Command Center (`life-os` v3.0.0)
+# Life OS — Real-Life, Money & 7-Pillar Privacy Command Center (`life-os` v3.0.0)
 
-Cross-platform (macOS `mac-host` + Windows `win-host`) Antigravity plugin & interactive **10-view** sidebar/side-pane SEP-1865 MCP App (`v3.0.0`, 100% Python 3 stdlib — zero external pip dependencies) unifying real-life operations, personal finances, investments, the full **Sovereign Privacy Command Center**, inbox triage, and autonomous task execution:
+Cross-platform (macOS `mac-host` + Windows `win-host`) Antigravity plugin & interactive **10-view** sidebar/side-pane SEP-1865 MCP App (`v3.0.0`, 100% Python 3 stdlib — zero external pip dependencies) unifying real-life operations, personal finances, investments, the full **7-Pillar Privacy Command Center**, inbox triage, and autonomous task execution:
 
 ## Core Capabilities
 
-- **Sovereign Money Manager & Portfolio Hub (`💰 Money` Tab — `life_finance.py` + `life_plaid_link.py`)**:
+- **Money Manager & Portfolio Hub (`💰 Money` Tab — `life_finance.py` + `life_plaid_link.py`)**:
   - **Plaid Production / Free Trial & Sandbox Engine**: Native stdlib client for `/institutions/search` (free pre-flight support check), `/link/token/create` (multi-product consent + **Update Mode** re-auth that preserves Plaid Free Trial's 10-item lifetime cap), `/accounts/balance/get`, `/transactions/sync` (incremental cursor, 24-month history), `/transactions/recurring/get`, `/investments/holdings/get`, `/investments/transactions/get` (24-month buys, sells, dividends, options, crypto, fees), `/liabilities/get`, and `/investments/refresh`.
   - **Localhost Plaid Link OAuth Bridge (`127.0.0.1`)**: Session-authenticated local browser flow so bank/brokerage OAuth runs in your desktop browser with native passkeys, 1Password autofill, and zero CSP/iframe friction.
   - **Full Brokerage & Portfolio Analytics**: Equity, ETF, crypto, option, and cash sweep holdings with average cost, cost basis, unrealized P&L (`$` & `%`), asset-class & sector allocation, YTD/12M dividend tracking, and optional live intraday Yahoo Finance quotes.
   - **Zero-Secret Ledger Architecture**: Plaid `client_id`, API secrets, and item `access_token`s stay strictly in local owner-only `~/.config/life-os/plaid_secrets.json` (with optional 1Password `Bot` vault backup).
-- **Sovereign Privacy Command Center (`🛡️ Privacy` Tab + `/privacy-sweep` Skill + `statutory-counsel` Subagent)**:
+- **7-Pillar Privacy Command Center (`🛡️ Privacy` Tab + `/privacy-sweep` Skill + `statutory-counsel` Subagent)**:
   - **7 Interactive Sub-Views**: **Overview**, **Passwords & 1P** (metadata-only 1Password audit, P0/P1 rotation queue, Passkey readiness, TOTP/SSO), **Accounts** (800+ discovered accounts, ToS;DR grades, JustDeleteMe difficulty, Keep vs Queue Delete), **Brokers** (155+ people-search, B2B, ad-tech, specialty CRA, facial-rec, telematics & carrier CPNI registry with 1-click parent-umbrella cascade), **Data Leaks & Spam** (WHOIS `.us` leaks, OAuth/Plaid exposure edges, RFC 8058 + CAN-SPAM 10bd sender enforcement), **OSINT Diff** (weekly `maigret`/`XposedOrNot`/`WHOIS` diff & reappeared alerts), and **Debt Cases** (FDCPA, Reg F, FCRA `§ 1681s-2(b)`/`§ 1681n`, NM UPA, CA Rosenthal/CCRAA statutory ledger).
   - **Deep Cross-Tab Integration**: Statutory 45-day CCPA & FDCPA/CRA deadlines surface on the Unified Calendar; Universal Search (`⌘K`) indexes privacy accounts, brokers, CCPA cases & debt cases; any privacy item promotes to an autonomous Life OS Task in 1 click.
 - **SQLite FTS5 & Privacy Ledgers (`~/.gemini/cortex/life_os.db` + `privacy_cases.db`)**:

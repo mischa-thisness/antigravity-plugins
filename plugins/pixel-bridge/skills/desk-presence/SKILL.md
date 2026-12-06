@@ -3,7 +3,7 @@ name: desk-presence
 description: Inspect and control DeskPresence 3-node signed-HMAC BLE proximity automation, Bedtime Sleep Mode (mute audio + keep displays dark across Mac, Windows, and Pixel), timed pause/resume, RSSI hysteresis calibration, BLE packet cryptographic verification, and gated workstation lock/display/wake actions via the `pixel-bridge_desk_presence` MCP server (:18431/mcp + standalone fallback), REST/SSE, or CLI.
 ---
 
-# DeskPresence — Sovereign 3-Node BLE Proximity & Bedtime Sleep Skill
+# DeskPresence — 3-Node Signed-HMAC BLE Proximity & Bedtime Sleep Skill
 
 Use this skill whenever working with desk proximity auto-lock/wake/unlock, Bedtime Sleep Mode (muting audio + keeping displays dark across `mac-host`, `win-host`, and `android-phone`), temporary walk-away lock pause/resume, BLE RSSI hysteresis tuning, signed BLE packet verification, or BLE/Credential Provider/Keychain diagnostics.
 
