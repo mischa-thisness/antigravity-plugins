@@ -1257,7 +1257,7 @@ def main() -> int:
     parser.add_argument("--sync", action="store_true", help="Bidirectionally sync with configured Cortex peer(s)")
     parser.add_argument("--peer", help="Optional specific peer name (e.g. mac-host or win-host)")
     parser.add_argument("--timeout", type=float, default=12.0)
-    parser.add_argument("--allow-doc-shrink", action="store_true", help="Allow >50% or <400-char SOUL.md/USER.md replacement")
+    parser.add_argument("--allow-doc-shrink", action="store_true", help="Allow >50%% shrink or <400-char SOUL.md/USER.md replacement")
     parser.add_argument("--allow-tiny-peer", action="store_true", help="Allow merging a <10-memory snapshot into a >=50-memory vault")
     parser.add_argument("--status", action="store_true", help="Print local Cortex counts and last sync timestamp")
     args = parser.parse_args()
