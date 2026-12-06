@@ -887,7 +887,7 @@ class TestSyncHardeningAndRecallPrecision(unittest.TestCase):
             cdir = Path(os.path.realpath(td)) / "cortex"
             cdir.mkdir(parents=True)
             good_soul = "# SOUL.md\n" + ("Verify everything live with rigorous engineering discipline.\n" * 16)
-            (cdir / "SOUL.md").write_text(good_soul, encoding="utf-8", newline="\n")
+            (cdir / "SOUL.md").write_bytes(good_soul.encode("utf-8"))
             conn = cortex_engine.init_cortex_db(cdir)
             try:
                 for i in range(55):
