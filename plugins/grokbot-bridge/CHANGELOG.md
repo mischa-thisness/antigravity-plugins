@@ -2,6 +2,12 @@
 
 All notable changes to `grokbot-bridge` will be documented in this file.
 
+## [2.3.0] - 2026-12-08
+
+### Added
+- **Sovereign X Research Vault (`scripts/x_research.py`, `skills/x-research/SKILL.md`):** Local SQLite FTS5 (`~/.gemini/cortex/x_research.db`) + emoji/priority signal parser + auto-topic tagger + free concurrent `api.fxtwitter.com` full-context hydrator (hydrating quoted posts, parent reply chains up to 2 hops, X Articles, link cards, and expanded URLs) + Obsidian/Cortex-Vault Markdown mirror (`~/Documents/Cortex-Vault/X-Research/`) + official X Data Archive (`tweets.js`/`like.js`) importer.
+- **Bidirectional X Research MCP Tools:** Mounted `x_research_sync_state`, `x_research_ingest`, `x_research_search`, `x_research_get`, `x_research_triage`, `x_research_stats`, and `x_research_hydrate` on `antigravity-mcp` (`:18791`) so Grok Bot can backfill and live-sync Posts, Quote-Posts, Replies, Bookmarks (+ Folders), and Likes directly over the bridge, plus `x_research_search`, `x_research_get`, `x_research_stats`, `x_research_triage`, and `x_research_sync` on `grokbot-bridge_grokbot` for Antigravity.
+
 ## [Unreleased]
 
 ### Changed

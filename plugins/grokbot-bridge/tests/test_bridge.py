@@ -21,6 +21,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import agy_bridge  # noqa: E402
 import antigravity_mcp  # noqa: E402
+import x_research  # noqa: E402
 
 
 class BridgeUnitTests(unittest.TestCase):
@@ -85,7 +86,7 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertGreaterEqual(len(tools), 17)
         self.assertIn("agy_ask", tools)
         self.assertIn("agy_deep_research", tools)
-        for expected in ("life_action_upsert", "life_action_complete", "life_obligation_upsert", "life_log_run"):
+        for expected in ("life_action_upsert", "life_action_complete", "life_obligation_upsert", "life_log_run", "x_research_sync_state", "x_research_ingest", "x_research_search", "x_research_triage", "x_research_stats"):
             self.assertIn(expected, tools)
         # When sibling plugins are installed, dynamic discovery mounts Life OS, Homelab Stack, and Cortex Hub tools
         if agy_bridge._resolve_plugin_scripts_dir("life-os", "life_mcp.py"):
@@ -129,6 +130,8 @@ class BridgeUnitTests(unittest.TestCase):
         self.assertEqual(len(resps), 4)
         tmap = {t["name"]: t for t in resps[1]["result"]["tools"]}
         self.assertIn("open_grokbot_bridge", tmap)
+        for xr_tool in ("x_research_search", "x_research_get", "x_research_stats", "x_research_triage", "x_research_sync"):
+            self.assertIn(xr_tool, tmap)
         self.assertEqual(tmap["open_grokbot_bridge"]["_meta"]["ui"]["resourceUri"], "ui://grokbot-bridge/monitor.html")
         eps = [e["type"] for e in tmap["open_grokbot_bridge"]["_meta"]["com.google.antigravity/ui"]["entrypoints"]]
         self.assertEqual(eps, ["aux_pane", "global"])
@@ -361,6 +364,149 @@ class BridgeUnitTests(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", env=cli_env, check=True,
             )
             self.assertTrue(json.loads(p.stdout)["ok"])
+
+    def test_x_research_vault_fts_emoji_raw_v2_triage_and_export(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "x_research.db"
+            vault_dir = Path(td) / "X-Research"
+
+            # 1. Raw X API v2 quote-post + reply ingestion with note_tweet & includes
+            raw_v2 = {
+                "data": [
+                    {
+                        "id": "2000000000000000101",
+                        "author_id": "999001",
+                        "created_at": "2026-12-08T17:00:00.000Z",
+                        "text": "👍👍",
+                        "referenced_tweets": [{"type": "quoted", "id": "2000000000000000050"}],
+                    },
+                    {
+                        "id": "2000000000000000102",
+                        "author_id": "999001",
+                        "created_at": "2026-12-08T18:00:00.000Z",
+                        "text": "🔥 check WebGPU shader compiler",
+                        "referenced_tweets": [{"type": "replied_to", "id": "2000000000000000051"}],
+                    },
+                ],
+                "includes": {
+                    "users": [
+                        {"id": "999001", "username": "researcher_me", "name": "Researcher"},
+                        {"id": "999002", "username": "ai_lab", "name": "AI Lab"},
+                        {"id": "999003", "username": "gpu_dev", "name": "GPU Dev"},
+                    ],
+                    "tweets": [
+                        {
+                            "id": "2000000000000000050",
+                            "author_id": "999002",
+                            "text": "Short",
+                            "note_tweet": {
+                                "text": "Launching Invariant Earth: autonomous agent API for physical world telemetry https://github.com/example/invariant",
+                                "entities": {"urls": [{"expanded_url": "https://github.com/example/invariant"}]},
+                            },
+                        },
+                        {
+                            "id": "2000000000000000051",
+                            "author_id": "999003",
+                            "text": "WebGPU makes every legacy engine redundant for WGSL compute shaders",
+                        },
+                    ],
+                },
+                "meta": {"newest_id": "2000000000000000102", "oldest_id": "2000000000000000101"},
+            }
+            r1 = x_research.ingest_batch(
+                stream="posts",
+                raw_x_response=raw_v2,
+                owner_handle="researcher_me",
+                hydrate="none",
+                db_override=db_path,
+                vault_override=vault_dir,
+            )
+            self.assertTrue(r1["ok"])
+            self.assertEqual(r1["inserted"], 2)
+            self.assertEqual(r1["totals"]["posts"], 1)
+            self.assertEqual(r1["totals"]["replies"], 1)
+
+            # 2. Bookmark + Like stream merge on existing item preserves flags & adds folder
+            r2 = x_research.ingest_batch(
+                stream="bookmarks",
+                items=[{"tweet_id": "2000000000000000101"}],
+                bookmark_folder="AI Agents",
+                owner_handle="researcher_me",
+                hydrate="none",
+                db_override=db_path,
+                vault_override=vault_dir,
+            )
+            self.assertTrue(r2["ok"])
+            self.assertEqual(r2["updated"], 1)
+
+            # 3. Exact emoji repeat filter ('👍👍') + FTS5 quoted text search
+            s1 = x_research.search_items(query="Invariant Earth", emoji="👍👍", db_override=db_path)
+            self.assertEqual(s1["total_matches"], 1)
+            card = s1["results"][0]
+            self.assertEqual(card["tweet_id"], "2000000000000000101")
+            self.assertEqual(card["my_emojis"], "👍👍")
+            self.assertIn("bookmarks", card["streams"])
+            self.assertIn("AI Agents", card["bookmark_folders"])
+            self.assertIn("github", card["auto_tags"])
+            self.assertIn("ai-agents", card["auto_tags"])
+
+            # 4. Parent reply context search + has_note filter
+            s2 = x_research.search_items(query="WGSL", stream="replies", has_note=True, db_override=db_path)
+            self.assertEqual(s2["total_matches"], 1)
+            self.assertEqual(s2["results"][0]["reply_to"]["author"], "gpu_dev")
+
+            # 5. Triage + re-ingest MUST preserve triage state
+            tr = x_research.triage_items(
+                tweet_ids=["2000000000000000101"],
+                action_status="triaged",
+                action_priority="P1",
+                action_notes="Evaluate API for local robotics",
+                linked_project="homelab",
+                add_tags=["robotics-eval"],
+                db_override=db_path,
+                vault_override=vault_dir,
+            )
+            self.assertEqual(tr["updated"], ["2000000000000000101"])
+            x_research.ingest_batch(
+                stream="likes",
+                tweet_ids=["2000000000000000101"],
+                owner_handle="researcher_me",
+                hydrate="none",
+                db_override=db_path,
+                vault_override=vault_dir,
+            )
+            got = x_research.get_item("2000000000000000101", db_override=db_path)
+            self.assertEqual(got["item"]["action_status"], "triaged")
+            self.assertEqual(got["item"]["action_priority"], "P1")
+            self.assertIn("likes", got["item"]["streams"])
+
+            # 6. Markdown vault export & sync_state watermarks
+            exp = x_research.export_vault(db_override=db_path, vault_override=vault_dir)
+            self.assertTrue(exp["ok"])
+            self.assertTrue((vault_dir / "README.md").exists())
+            self.assertTrue((vault_dir / "Inbox.md").exists())
+            self.assertTrue((vault_dir / "Monthly" / "2026-12.md").exists())
+
+            st = x_research.get_sync_state(db_override=db_path)
+            self.assertEqual(st["streams"]["posts"]["since_id"], "2000000000000000102")
+            self.assertIn("2000000000000000101", st["recent_bookmark_ids"])
+            self.assertIn("2000000000000000101", st["recent_like_ids"])
+
+            # 7. Fast-path dispatch via agy_run_skill(skill_name='x-research', prompt='{"op": ...}')
+            orig_env_db = os.environ.get("X_RESEARCH_DB")
+            os.environ["X_RESEARCH_DB"] = str(db_path)
+            try:
+                fp = antigravity_mcp._dispatch_tool(
+                    "agy_run_skill",
+                    {"skill_name": "x-research", "prompt": json.dumps({"op": "search", "query": "Invariant", "emoji": "👍👍"})},
+                )
+                self.assertTrue(fp["ok"])
+                self.assertEqual(fp["total_matches"], 1)
+            finally:
+                if orig_env_db is None:
+                    os.environ.pop("X_RESEARCH_DB", None)
+                else:
+                    os.environ["X_RESEARCH_DB"] = orig_env_db
 
 
 if __name__ == "__main__":

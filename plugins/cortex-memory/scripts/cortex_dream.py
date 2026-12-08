@@ -968,6 +968,7 @@ def export_obsidian_vault(
             "- Drop any Markdown note into `Inbox/` (or add `cortex_ingest: true` to frontmatter) and run **Cortex Dream** to ingest it straight into `cortex.db` across both `win-host` and `mac-host`.",
             "- Browse [[INDEX|All Indexed Reports & Audits]].",
         ]
+        + (["- Browse [[X-Research/README|X Research Vault]] (auto-synced X posts, quotes, replies, bookmarks & likes)."] if (vault_dir / "X-Research" / "README.md").exists() else [])
     )
     p_moc = vault_dir / "README.md"
     expected_generated.add(p_moc)

@@ -41,9 +41,10 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import agy_bridge  # noqa: E402
+import x_research  # noqa: E402
 
 SERVER_NAME = "grokbot-bridge_grokbot"
-SERVER_VERSION = "2.1.0"
+SERVER_VERSION = "2.3.0"
 APP_URI = "ui://grokbot-bridge/monitor.html"
 UI_HTML_PATH = SCRIPT_DIR / "bridge_monitor_ui.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -216,6 +217,87 @@ TOOLS: List[Dict[str, Any]] = [
                 "action": {"type": "string", "enum": ["list", "status", "cancel"], "description": "Action (default 'list')."},
                 "job_id": {"type": "string", "description": "Job ID (required for status/cancel)."},
                 "limit": {"type": "integer", "description": "Max jobs for list (default 20)."},
+            },
+        },
+        "_meta": MODEL_AND_APP,
+    },
+    {
+        "name": "x_research_search",
+        "description": (
+            "Instant SQLite FTS5 + emoji + stream search across the synced local X Research Vault (posts, quote-posts, replies with parent chains, "
+            "bookmarks + folders, and likes). Filter by keyword, exact emoji ('👍', '👍👍', '🔥', '😆'), stream, author, domain, auto-tag, action_status, or date."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Full-text keywords (emojis included here are auto-parsed)."},
+                "emoji": {"type": "string", "description": "Exact emoji or repeat filter (e.g. '👍', '👍👍', '😆')."},
+                "stream": {"type": "string", "enum": ["all", "posts", "quotes", "replies", "likes", "bookmarks"]},
+                "author": {"type": "string"},
+                "domain": {"type": "string"},
+                "tag": {"type": "string"},
+                "bookmark_folder": {"type": "string"},
+                "action_status": {"type": "string", "enum": ["all", "inbox", "triaged", "actioned", "archived", "dismissed"]},
+                "min_signal": {"type": "integer"},
+                "has_note": {"type": "boolean"},
+                "since_date": {"type": "string"},
+                "until_date": {"type": "string"},
+                "sort": {"type": "string", "enum": ["relevance", "newest", "oldest", "signal"]},
+                "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
+            },
+        },
+        "_meta": MODEL_AND_APP,
+    },
+    {
+        "name": "x_research_get",
+        "description": "Retrieve full hydrated record, quoted post, parent reply chain, links, and triage notes for a single tweet ID.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tweet_id": {"type": "string", "description": "Tweet ID or status URL."},
+            },
+            "required": ["tweet_id"],
+        },
+        "_meta": MODEL_AND_APP,
+    },
+    {
+        "name": "x_research_stats",
+        "description": "Return X Research Vault KPIs: counts by stream, hydration progress, top emojis, top technical tags, top domains, top quoted authors, and sync freshness.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "_meta": MODEL_AND_APP,
+    },
+    {
+        "name": "x_research_triage",
+        "description": "Update action_status, action_priority, action_notes, linked_project, or tags on one or more X Research Vault items and refresh Obsidian Markdown views.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tweet_ids": {"type": "array", "items": {"type": "string"}},
+                "action_status": {"type": "string", "enum": ["inbox", "triaged", "actioned", "archived", "dismissed"]},
+                "action_priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3", ""]},
+                "action_notes": {"type": "string"},
+                "linked_project": {"type": "string"},
+                "add_tags": {"type": "array", "items": {"type": "string"}},
+                "life_os_slug": {"type": "string"},
+                "cortex_memory_id": {"type": "integer"},
+            },
+            "required": ["tweet_ids"],
+        },
+        "_meta": MODEL_AND_APP,
+    },
+    {
+        "name": "x_research_sync",
+        "description": (
+            "Check sync watermarks ('state'), run free FxTwitter hydration on pending stubs ('hydrate'), regenerate Obsidian Markdown ('export'), "
+            "or ask Grok Bot to run an incremental X sync right now ('trigger_grokbot')."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["state", "hydrate", "export", "trigger_grokbot"], "description": "Action (default 'state')."},
+                "agent": {"type": "string", "description": "Grok Bot agent name for trigger_grokbot (default 'Grok')."},
+                "limit": {"type": "integer", "description": "Hydration batch limit (default 200)."},
             },
         },
         "_meta": MODEL_AND_APP,
@@ -573,6 +655,71 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             agy_bridge.log_bridge_event("antigravity->grokbot", "bridge-monitor", "job_cancel", "ok" if res.get("ok") else "error", actor=agy_bridge.self_host(), summary=f"Cancelled {jid}", detail=res)
         else:
             res = {"ok": False, "error": f"Unknown action: {act}"}
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "isError": res.get("ok") is False}
+
+    if name == "x_research_search":
+        res = x_research.search_items(
+            query=str(args.get("query") or ""),
+            emoji=str(args.get("emoji") or ""),
+            stream=str(args.get("stream") or "all"),
+            author=str(args.get("author") or ""),
+            domain=str(args.get("domain") or ""),
+            tag=str(args.get("tag") or ""),
+            bookmark_folder=str(args.get("bookmark_folder") or ""),
+            action_status=str(args.get("action_status") or "all"),
+            min_signal=int(args.get("min_signal") or 0),
+            has_note=bool(args.get("has_note", False)),
+            since_date=str(args.get("since_date") or ""),
+            until_date=str(args.get("until_date") or ""),
+            sort=str(args.get("sort") or "relevance"),
+            limit=int(args.get("limit") or 25),
+            offset=int(args.get("offset") or 0),
+        )
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "structuredContent": res}
+
+    if name == "x_research_get":
+        res = x_research.get_item(str(args.get("tweet_id") or ""))
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "isError": res.get("ok") is False}
+
+    if name == "x_research_stats":
+        res = x_research.get_stats()
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "structuredContent": res}
+
+    if name == "x_research_triage":
+        cm_raw = args.get("cortex_memory_id")
+        res = x_research.triage_items(
+            tweet_ids=args.get("tweet_ids") if isinstance(args.get("tweet_ids"), list) else [],
+            action_status=args.get("action_status"),
+            action_priority=args.get("action_priority"),
+            action_notes=args.get("action_notes"),
+            linked_project=args.get("linked_project"),
+            add_tags=args.get("add_tags") if isinstance(args.get("add_tags"), list) else None,
+            life_os_slug=args.get("life_os_slug"),
+            cortex_memory_id=int(cm_raw) if cm_raw not in (None, "") else None,
+        )
+        return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "isError": res.get("ok") is False}
+
+    if name == "x_research_sync":
+        act = str(args.get("action") or "state").strip().lower()
+        if act == "state":
+            res = x_research.get_sync_state()
+        elif act == "hydrate":
+            res = x_research.hydrate_pending(limit=int(args.get("limit") or 200))
+        elif act == "export":
+            res = x_research.export_vault()
+        elif act == "trigger_grokbot":
+            agent = str(args.get("agent") or "Grok").strip()
+            sync_prompt = (
+                "Run an incremental X Research Vault sync now: "
+                "1) Call x_research_sync_state on Antigravity MCP to get owner_user_id, posts since_id, recent_like_ids, recent_bookmark_ids, and fallback_needed_ids. "
+                "2) Fetch new posts/quotes/replies since since_id via x.get_users_posts(exclude='retweets'), new bookmarks via user-X.get_users_bookmarks (stopping at recent_bookmark_ids), "
+                "and new likes via user-X.get_users_liked_posts (stopping at recent_like_ids). "
+                "3) Push new IDs (plus inline metadata for any protected/fallback_needed_ids) into x_research_ingest with hydrate='auto'. "
+                "4) Return a brief count summary."
+            )
+            res = _run_grok_cli(["grokbot", "ask", "--agent", agent, "--now", sync_prompt, "--timeout", "180"], timeout=195)
+        else:
+            res = {"ok": False, "error": f"Unknown x_research_sync action: {act}"}
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "isError": res.get("ok") is False}
 
     raise ValueError(f"Unknown tool: {name}")

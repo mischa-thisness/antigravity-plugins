@@ -286,6 +286,7 @@
     .graph-inspector { width: 100%; max-width: none; height: 42%; border-left: none; border-top: 1px solid var(--border); }
   }
 </style>
+<!-- CORTEX_EXT:X_RESEARCH_STYLE -->
 </head>
 <body>
 
@@ -309,6 +310,7 @@
   <button class="tab" data-action="switch-tab" data-tab="memories">Semantic Vault <span class="cnt" id="cnt-mem">0</span></button>
   <button class="tab" data-action="switch-tab" data-tab="reports">Reports <span class="cnt" id="cnt-rep">0</span></button>
   <button class="tab" data-action="switch-tab" data-tab="transcripts">Chats FTS5 <span class="cnt" id="cnt-tx">0</span></button>
+  <button class="tab" data-action="switch-tab" data-tab="x_research">X Research <span class="cnt" id="cnt-xr">0</span></button>
   <button class="tab" data-action="switch-tab" data-tab="intents">Dots &amp; Routines <span class="cnt" id="cnt-dot">0</span></button>
   <button class="tab" data-action="switch-tab" data-tab="docs">Profile &amp; Dreams</button>
 </div>
@@ -501,6 +503,7 @@
       </div>
     </div>
   </div>
+  <!-- CORTEX_EXT:X_RESEARCH_PANE -->
 </div>
 
 <!-- MODALS -->
@@ -610,7 +613,7 @@
 
 <script>
 /* ---------------- SEP-1865 MCP App Bridge (Zero Inline Event Handlers) ---------------- */
-const VALID_TABS = new Set(["overview", "graph", "memories", "reports", "transcripts", "intents", "docs"]);
+const VALID_TABS = new Set(["overview", "graph", "memories", "reports", "transcripts", "x_research", "intents", "docs"]);
 let rpcId = 1;
 const pending = new Map();
 let hostCaps = {};
@@ -816,7 +819,7 @@ async function openFileInPane(fileUri, fallbackPath) {
 }
 
 /* ---------------- Tab Switching & Boot Hydration ---------------- */
-const tabLoaded = { graph: false, memories: false, reports: false, transcripts: false };
+const tabLoaded = { graph: false, memories: false, reports: false, transcripts: false, x_research: false };
 function switchTab(name) {
   if (!VALID_TABS.has(name)) return;
   activeTab = name;
@@ -837,6 +840,8 @@ function switchTab(name) {
     tabLoaded.reports = true; loadReports(0);
   } else if (name === "transcripts" && !tabLoaded.transcripts) {
     tabLoaded.transcripts = true; loadTranscripts(0, false);
+  } else if (name === "x_research" && !tabLoaded.x_research) {
+    tabLoaded.x_research = true; if (typeof loadXResearch === "function") loadXResearch(0);
   }
 }
 
@@ -855,6 +860,9 @@ function hydrateBoot(data) {
   document.getElementById("cnt-mem").textContent = String(c.memories_active || 0);
   document.getElementById("cnt-rep").textContent = String(c.artifacts || 0);
   document.getElementById("cnt-tx").textContent = String(c.transcripts_indexed || 0);
+  const xrMeta = data.x_research || {};
+  const xrCntEl = document.getElementById("cnt-xr");
+  if (xrCntEl) xrCntEl.textContent = xrMeta.available ? String(xrMeta.total || 0) : "—";
   document.getElementById("cnt-dot").textContent = `${c.intents_active || 0}+${c.routines || 0}`;
 
   renderOverview(s, data);
@@ -863,20 +871,29 @@ function hydrateBoot(data) {
   renderDreamRuns(data.dream_runs || []);
 
   if (data.initial_focus) {
-    document.getElementById("gFocusInput").value = String(data.initial_focus);
+    if (data.initial_tab === "x_research" && document.getElementById("xrQ")) {
+      document.getElementById("xrQ").value = String(data.initial_focus);
+    } else {
+      document.getElementById("gFocusInput").value = String(data.initial_focus);
+    }
   }
   if (data.initial_tab && VALID_TABS.has(data.initial_tab) && data.initial_tab !== activeTab) {
     switchTab(data.initial_tab);
   }
 }
 
-function renderOverview(s) {
+function renderOverview(s, data) {
   const c = s.counts || {};
+  const xr = (data && data.x_research) || {};
+  const xrKpi = xr.available
+    ? `<div class="kpi" data-action="switch-tab" data-tab="x_research"><div class="kpi-label">X Research Vault</div><div class="kpi-val">${xr.total || 0}</div><div class="kpi-sub">${xr.posts || 0} posts · ${xr.bookmarks || 0} bkmk · ${xr.likes || 0} likes · ${xr.triaged || 0} triaged</div></div>`
+    : "";
   document.getElementById("kpiGrid").innerHTML = `
     <div class="kpi" data-action="switch-tab" data-tab="memories"><div class="kpi-label">Active Memories</div><div class="kpi-val">${c.memories_active || 0}</div><div class="kpi-sub">${c.memories_core || 0} core · ${c.memories_pinned || 0} pinned · ${c.memories_superseded || 0} hist</div></div>
     <div class="kpi" data-action="switch-tab" data-tab="graph"><div class="kpi-label">Knowledge Graph</div><div class="kpi-val">${c.entities || 0}</div><div class="kpi-sub">${c.relations_active || 0} active edges · ${c.relations_historical || 0} hist</div></div>
     <div class="kpi" data-action="switch-tab" data-tab="reports"><div class="kpi-label">Reports &amp; Audits</div><div class="kpi-val">${c.artifacts || 0}</div><div class="kpi-sub">Cross-peer FTS5 &amp; mirrored</div></div>
     <div class="kpi" data-action="switch-tab" data-tab="transcripts"><div class="kpi-label">Chats Indexed</div><div class="kpi-val">${c.transcripts_indexed || 0}</div><div class="kpi-sub">Full-history SQLite FTS5</div></div>
+    ${xrKpi}
     <div class="kpi" data-action="switch-tab" data-tab="intents"><div class="kpi-label">Active Dots</div><div class="kpi-val">${c.intents_active || 0}</div><div class="kpi-sub">${c.routines || 0} Agency Engine routines</div></div>
     <div class="kpi" data-action="switch-tab" data-tab="memories"><div class="kpi-label">Semantic Vectors</div><div class="kpi-val">${c.memory_vectors || 0}</div><div class="kpi-sub">Hybrid RRF + PPR (${s.numpy_accel ? "numpy" : "stdlib"})</div></div>
   `;
@@ -2001,6 +2018,7 @@ async function refreshAll() {
   if (tabLoaded.memories) loadMemories(memState.offset);
   if (tabLoaded.reports) loadReports(repState.offset);
   if (tabLoaded.transcripts) loadTranscripts(txState.offset, false);
+  if (tabLoaded.x_research && typeof loadXResearch === "function") loadXResearch(xrState.offset);
 }
 async function syncPeers() {
   const btn = document.getElementById("syncBtn");
@@ -2138,6 +2156,11 @@ async function runOmnibox() {
       `<div class="omni-item" data-action="omni-intent"><span>#${Number(i.id)} ${esc(i.title)}</span><span class="chip chip-ok">${esc(i.status)}</span></div>`
     ).join(""));
   }
+  if ((r.x_research || []).length) {
+    parts.push('<div class="omni-group">X Research Vault</div>' + r.x_research.map(x =>
+      `<div class="omni-item" data-action="omni-xr" data-id="${esc(x.tweet_id)}"><span>${x.my_emojis ? esc(x.my_emojis) + " " : ""}${esc(x.headline)}</span><span class="chip">${esc((x.streams || []).join("+") || x.created_at)}</span></div>`
+    ).join(""));
+  }
   document.getElementById("omniResults").innerHTML = parts.join("") || '<div class="empty">No results across Cortex.</div>';
 }
 
@@ -2150,6 +2173,7 @@ document.addEventListener("click", (ev) => {
   if (!el) return;
   const act = el.dataset.action;
   if (el.tagName === "A") ev.preventDefault();
+  if (typeof handleXrAction === "function" && handleXrAction(act, el)) return;
 
   switch (act) {
     case "open-omnibox": openOmnibox(); break;
@@ -2334,6 +2358,9 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
+</script>
+<!-- CORTEX_EXT:X_RESEARCH_SCRIPT -->
+<script>
 /* ---------------- Startup Handshake ---------------- */
 (async () => {
   try {

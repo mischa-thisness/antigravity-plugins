@@ -34,9 +34,10 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import agy_bridge  # noqa: E402
+import x_research  # noqa: E402
 
 SERVER_NAME = "antigravity-mcp"
-SERVER_VERSION = "2.1.0"
+SERVER_VERSION = "2.3.0"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
 ALLOWED_CORE_LIFE_TOOLS = {
@@ -500,6 +501,115 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["action_slug", "note", "idempotency_key"],
         },
     },
+    {
+        "name": "x_research_sync_state",
+        "description": (
+            "Fetch current X Research Vault sync watermarks (`since_id`, `oldest_id`, `next_pagination_token`, `backfill_complete`), "
+            "owner handle/user_id, `recent_like_ids` / `recent_bookmark_ids` (for incremental diff stops), `fallback_needed_ids`, and totals. "
+            "Call this FIRST before every backfill or recurring live sync pass."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "x_research_ingest",
+        "description": (
+            "Ingest X (Twitter) posts, quote-posts, replies, likes, or bookmarks into the local SQLite FTS5 X Research Vault (`x_research.db`) "
+            "and Obsidian/Cortex-Vault Markdown mirror. Accepts lightweight `tweet_ids` (recommended for large backfills — auto-hydrated free via FxTwitter "
+            "with quoted posts & parent thread chains), compact normalized `items`, or raw X API v2 `raw_x_response` (`{data, includes, meta}`)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "stream": {"type": "string", "enum": ["posts", "replies", "likes", "bookmarks"], "description": "Target stream (default 'posts'; replies inside 'posts' auto-classify into replies)."},
+                "tweet_ids": {"type": "array", "items": {"type": "string"}, "description": "Lightweight list of tweet IDs or status URLs to ingest & hydrate."},
+                "items": {"type": "array", "items": {"type": "object"}, "description": "Optional normalized item objects (id, text, author_handle, created_at, quoted_*, reply_to_*, bookmark_folder, urls)."},
+                "raw_x_response": {"type": "object", "description": "Optional raw X API v2 response object `{data, includes, meta}`."},
+                "owner_handle": {"type": "string", "description": "Optional owner X handle (without @) to persist in config."},
+                "owner_user_id": {"type": "string", "description": "Optional owner numeric X user ID to persist in config."},
+                "bookmark_folder": {"type": "string", "description": "Optional X Bookmark folder name for items in this batch."},
+                "since_id": {"type": "string", "description": "Optional newest tweet ID watermark."},
+                "oldest_id": {"type": "string", "description": "Optional oldest tweet ID watermark."},
+                "next_pagination_token": {"type": "string", "description": "Optional X API next_token for resumable backfill (pass '' when finished)."},
+                "backfill_complete": {"type": "boolean", "description": "Set true once full historical pagination for this stream finishes."},
+                "hydrate": {"type": "string", "enum": ["auto", "sync", "background", "none"], "description": "Hydration mode (default 'auto': sync for <=20 stubs, detached background worker for large batches)."},
+            },
+            "required": ["stream"],
+        },
+    },
+    {
+        "name": "x_research_search",
+        "description": (
+            "Search the local X Research Vault across all posts, quote-posts, replies, bookmarks, and likes using SQLite FTS5 BM25 + "
+            "exact emoji filtering (e.g. '👍', '👍👍', '😆'), stream, author (own/quoted/replied-to), domain, auto-tag, bookmark folder, "
+            "action_status, signal_score, and date range."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Full-text keywords (emojis included here are auto-extracted as emoji filters)."},
+                "emoji": {"type": "string", "description": "Exact emoji or repeat filter (e.g. '👍', '👍👍', '🔥', '😆')."},
+                "stream": {"type": "string", "enum": ["all", "posts", "quotes", "replies", "likes", "bookmarks"], "description": "Stream filter (default 'all')."},
+                "author": {"type": "string", "description": "Filter by author handle (matches own, quoted, or replied-to author)."},
+                "domain": {"type": "string", "description": "Filter by linked domain (e.g. 'github.com', 'arxiv.org')."},
+                "tag": {"type": "string", "description": "Filter by auto-tag or hashtag (e.g. 'ai-agents', 'webgpu', 'lean-formal')."},
+                "bookmark_folder": {"type": "string", "description": "Filter by X Bookmark folder name."},
+                "action_status": {"type": "string", "enum": ["all", "inbox", "triaged", "actioned", "archived", "dismissed"], "description": "Action status filter (default 'all')."},
+                "min_signal": {"type": "integer", "description": "Minimum computed signal_score (0-100)."},
+                "has_note": {"type": "boolean", "description": "Only return items where the owner wrote text beyond emojis."},
+                "since_date": {"type": "string", "description": "ISO date lower bound (YYYY-MM-DD)."},
+                "until_date": {"type": "string", "description": "ISO date upper bound (YYYY-MM-DD)."},
+                "sort": {"type": "string", "enum": ["relevance", "newest", "oldest", "signal"], "description": "Sort order (default 'relevance')."},
+                "limit": {"type": "integer", "description": "Max results (default 25, max 100)."},
+                "offset": {"type": "integer", "description": "Pagination offset (default 0)."},
+            },
+        },
+    },
+    {
+        "name": "x_research_get",
+        "description": "Retrieve full hydrated record, quoted context, parent thread chain, and links for a single tweet ID.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tweet_id": {"type": "string", "description": "Tweet ID or status URL."},
+            },
+            "required": ["tweet_id"],
+        },
+    },
+    {
+        "name": "x_research_triage",
+        "description": "Update action_status, action_priority, action_notes, linked_project, or tags on one or more X Research Vault items.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tweet_ids": {"type": "array", "items": {"type": "string"}, "description": "Tweet IDs to update."},
+                "action_status": {"type": "string", "enum": ["inbox", "triaged", "actioned", "archived", "dismissed"]},
+                "action_priority": {"type": "string", "enum": ["P0", "P1", "P2", "P3", ""]},
+                "action_notes": {"type": "string"},
+                "linked_project": {"type": "string"},
+                "add_tags": {"type": "array", "items": {"type": "string"}},
+                "life_os_slug": {"type": "string"},
+                "cortex_memory_id": {"type": "integer"},
+            },
+            "required": ["tweet_ids"],
+        },
+    },
+    {
+        "name": "x_research_stats",
+        "description": "Return X Research Vault KPIs: totals by stream, hydration progress, top emojis, top technical tags, top domains, top quoted authors, bookmark folders, and sync freshness.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "x_research_hydrate",
+        "description": "Hydrate pending unhydrated tweet stubs via free FxTwitter API (including quoted posts and parent reply chains) and refresh Obsidian/Cortex-Vault Markdown.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tweet_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional specific tweet IDs to hydrate."},
+                "limit": {"type": "integer", "description": "Max pending items to hydrate in this call (default 100)."},
+                "background": {"type": "boolean", "description": "If true, spawn detached background hydrator for all remaining stubs."},
+            },
+        },
+    },
 ]
 
 
@@ -661,6 +771,27 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         prompt = str(args.get("prompt") or "").strip()
         if not skill or not prompt:
             return {"ok": False, "error": "skill_name and prompt are required"}
+        if skill.lower() in ("x-research", "x_research") and prompt.startswith("{"):
+            try:
+                cmd_obj = json.loads(prompt)
+            except Exception:
+                cmd_obj = None
+            if isinstance(cmd_obj, dict) and str(cmd_obj.get("op") or "").strip():
+                op = str(cmd_obj.pop("op")).strip().lower()
+                op_map = {
+                    "sync_state": "x_research_sync_state",
+                    "state": "x_research_sync_state",
+                    "ingest": "x_research_ingest",
+                    "search": "x_research_search",
+                    "get": "x_research_get",
+                    "triage": "x_research_triage",
+                    "stats": "x_research_stats",
+                    "hydrate": "x_research_hydrate",
+                }
+                mapped = op_map.get(op)
+                if not mapped:
+                    return {"ok": False, "error": f"Unknown x-research op: {op}"}
+                return _dispatch_tool(mapped, cmd_obj)
         if args.get("is_async"):
             eff_routine = _default_notify_routine(args)
             jid = agy_bridge.job_create(
@@ -844,6 +975,73 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name in ALLOWED_HOMELAB_TOOLS:
         return agy_bridge.homelab_dispatch(name, args)
 
+    if name == "x_research_sync_state":
+        return x_research.get_sync_state()
+
+    if name == "x_research_ingest":
+        return x_research.ingest_batch(
+            stream=str(args.get("stream") or "posts"),
+            tweet_ids=args.get("tweet_ids") if isinstance(args.get("tweet_ids"), list) else None,
+            items=args.get("items") if isinstance(args.get("items"), list) else None,
+            raw_x_response=args.get("raw_x_response") if isinstance(args.get("raw_x_response"), dict) else None,
+            owner_handle=str(args.get("owner_handle") or ""),
+            owner_user_id=str(args.get("owner_user_id") or ""),
+            bookmark_folder=str(args.get("bookmark_folder") or ""),
+            since_id=str(args.get("since_id") or ""),
+            oldest_id=str(args.get("oldest_id") or ""),
+            next_pagination_token=args.get("next_pagination_token") if "next_pagination_token" in args else None,
+            backfill_complete=bool(args["backfill_complete"]) if "backfill_complete" in args and args["backfill_complete"] is not None else None,
+            hydrate=str(args.get("hydrate") or "auto"),
+            source="grokbot",
+        )
+
+    if name == "x_research_search":
+        return x_research.search_items(
+            query=str(args.get("query") or ""),
+            emoji=str(args.get("emoji") or ""),
+            stream=str(args.get("stream") or "all"),
+            author=str(args.get("author") or ""),
+            domain=str(args.get("domain") or ""),
+            tag=str(args.get("tag") or ""),
+            bookmark_folder=str(args.get("bookmark_folder") or ""),
+            action_status=str(args.get("action_status") or "all"),
+            min_signal=int(args.get("min_signal") or 0),
+            has_note=bool(args.get("has_note", False)),
+            since_date=str(args.get("since_date") or ""),
+            until_date=str(args.get("until_date") or ""),
+            sort=str(args.get("sort") or "relevance"),
+            limit=int(args.get("limit") or 25),
+            offset=int(args.get("offset") or 0),
+        )
+
+    if name == "x_research_get":
+        return x_research.get_item(str(args.get("tweet_id") or ""))
+
+    if name == "x_research_triage":
+        cm_raw = args.get("cortex_memory_id")
+        return x_research.triage_items(
+            tweet_ids=args.get("tweet_ids") if isinstance(args.get("tweet_ids"), list) else [],
+            action_status=args.get("action_status"),
+            action_priority=args.get("action_priority"),
+            action_notes=args.get("action_notes"),
+            linked_project=args.get("linked_project"),
+            add_tags=args.get("add_tags") if isinstance(args.get("add_tags"), list) else None,
+            life_os_slug=args.get("life_os_slug"),
+            cortex_memory_id=int(cm_raw) if cm_raw not in (None, "") else None,
+        )
+
+    if name == "x_research_stats":
+        return x_research.get_stats()
+
+    if name == "x_research_hydrate":
+        if args.get("background"):
+            spawned = x_research._spawn_background_hydrator()
+            return {"ok": spawned, "background_hydrator_spawned": spawned}
+        return x_research.hydrate_pending(
+            tweet_ids=args.get("tweet_ids") if isinstance(args.get("tweet_ids"), list) else None,
+            limit=int(args.get("limit") or 100),
+        )
+
     return {"ok": False, "error": f"Unknown tool: {name}"}
 
 
@@ -866,7 +1064,7 @@ def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dic
             "id": req_id,
             "result": {
                 "protocolVersion": proto,
-                "capabilities": {"tools": {"listChanged": False}},
+                "capabilities": {"tools": {"listChanged": True}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
                     "Antigravity Sovereign MCP Bridge v2.2.0 — full bidirectional interoperability for Antigravity workstations: "

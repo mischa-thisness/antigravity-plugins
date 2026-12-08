@@ -26,6 +26,7 @@ import cortex_dream
 import cortex_engine
 import cortex_runtime
 import agency_mcp
+import cortex_x_research_ext
 
 APP_URI = "ui://cortex/hub.html"
 UI_HTML_PATH = Path(os.environ.get("CORTEX_HUB_UI_HTML", str(SCRIPT_DIR / "cortex_hub_ui.html")))
@@ -89,7 +90,8 @@ def trigger_background_sync(cortex_dir: Path) -> None:
 
 def load_hub_html() -> str:
     if UI_HTML_PATH.exists():
-        return UI_HTML_PATH.read_text(encoding="utf-8", errors="replace")
+        base = UI_HTML_PATH.read_text(encoding="utf-8", errors="replace")
+        return cortex_x_research_ext.inject_into_hub_html(base)
     return "<!doctype html><html><body><h3>cortex_hub_ui.html missing</h3></body></html>"
 
 
@@ -138,6 +140,7 @@ def build_bootstrap_snapshot(cortex_dir: Path, conn: sqlite3.Connection) -> Dict
         "dream_runs": dream_runs,
         "docs": docs,
         "doc_etags": doc_etags,
+        "x_research": cortex_x_research_ext.get_bootstrap_summary(cortex_dir),
     }
 
 
@@ -374,11 +377,11 @@ TOOLS = [
     },
     {
         "name": "open_cortex_hub",
-        "description": "Open the interactive Cortex 2.0 Hub (Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, Dots & Routines, Profile & Dream Log).",
+        "description": "Open the interactive Cortex 2.0 Hub (Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, X Research Vault, Dots & Routines, Profile & Dream Log).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "tab": {"type": "string", "enum": ["overview", "graph", "memories", "reports", "transcripts", "intents", "docs"]},
+                "tab": {"type": "string", "enum": ["overview", "graph", "memories", "reports", "transcripts", "x_research", "intents", "docs"]},
                 "focus": {"type": "string", "description": "Optional initial entity or query to focus."},
             },
         },
@@ -519,9 +522,10 @@ TOOLS = [
         },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
-] + agency_mcp.TOOLS
+] + agency_mcp.TOOLS + cortex_x_research_ext.TOOLS
 
 AGENCY_TOOL_NAMES = {t["name"] for t in agency_mcp.TOOLS}
+X_RESEARCH_TOOL_NAMES = cortex_x_research_ext.TOOL_NAMES
 
 
 def _json_result(payload: Any, structured: bool = False) -> Dict[str, Any]:
@@ -1044,10 +1048,12 @@ def handle_tool(
         if args.get("focus"):
             snap["initial_focus"] = str(args["focus"])
         c = snap["stats"]["counts"]
+        xr = snap.get("x_research") or {}
+        xr_bit = f", {xr['total']} X Research items ({xr.get('triaged', 0)} triaged)" if xr.get("available") else ""
         summary = (
             f"Cortex Hub 2.0 opened: {c['memories_active']} active memories ({c['memories_core']} core), "
             f"{c['entities']} KG entities / {c['relations_active']} edges, {c['artifacts']} reports, "
-            f"{c['transcripts_indexed']} indexed transcripts, {c['intents_active']} active Dots, {c['routines']} routines."
+            f"{c['transcripts_indexed']} indexed transcripts, {c['intents_active']} active Dots, {c['routines']} routines{xr_bit}."
         )
         return {
             "content": [{"type": "text", "text": summary}],
@@ -1334,7 +1340,12 @@ def handle_tool(
             ).fetchall()
         ] if q else []
         rec["intents"] = intents
+        rec["x_research"] = cortex_x_research_ext.omnibox_search(cortex_dir, q, limit=5)
         return _json_result(rec, structured=True)
+
+    if name in X_RESEARCH_TOOL_NAMES:
+        res = cortex_x_research_ext.handle_tool(name, args, cortex_dir, conn, trigger_background_sync)
+        return _json_result(res, structured=True)
 
     if name in AGENCY_TOOL_NAMES:
         res = agency_mcp.handle_tool(name, args, conn)

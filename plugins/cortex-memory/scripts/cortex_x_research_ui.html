@@ -1,0 +1,502 @@
+<!-- Separate Modular Cortex Hub Extension UI: X Research Vault -->
+
+<!-- XR_STYLE_START -->
+<style>
+  .xr-strip {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--surface);
+  }
+  .xr-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 8px; border-radius: 999px; font-size: 11.5px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface2); color: var(--fg);
+    transition: border-color .15s, background .15s;
+  }
+  .xr-pill:hover { border-color: var(--accent); }
+  .xr-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .xr-pill .xr-cnt { opacity: .75; font-size: 10.5px; font-family: var(--mono); }
+  .xr-card-em { font-size: 15px; line-height: 1; margin-right: 4px; }
+  .xr-quote-box {
+    margin: 10px 0; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--border); border-left: 3px solid var(--accent);
+    background: var(--surface2); font-size: 12.5px; white-space: pre-wrap; word-break: break-word;
+  }
+  .xr-reply-box {
+    margin: 8px 0; padding: 9px 12px; border-radius: 8px;
+    border: 1px solid var(--border); border-left: 3px solid var(--cyan, #22d3ee);
+    background: var(--surface2); font-size: 12px; white-space: pre-wrap; word-break: break-word;
+  }
+  .xr-triage-box {
+    margin-top: 14px; padding: 12px; border-radius: 9px;
+    border: 1px solid var(--border); background: var(--surface);
+  }
+  .xr-status-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .xr-status-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .xr-link-list { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
+  .xr-link-item {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+    color: var(--accent); text-decoration: none; word-break: break-all;
+  }
+  .xr-link-item:hover { text-decoration: underline; }
+</style>
+<!-- XR_STYLE_END -->
+
+<!-- XR_PANE_START -->
+  <!-- 8. X RESEARCH VAULT EXTENSION MODULE -->
+  <div id="pane-x_research" class="pane nopad">
+    <div class="xr-strip" id="xrEmojiStrip">
+      <span style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;">Signals</span>
+      <span class="chip">Loading X Research Vault...</span>
+    </div>
+    <div class="xr-strip" id="xrTagStrip" style="padding-top:5px;padding-bottom:6px;background:var(--bg);">
+      <span style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;">Topics</span>
+    </div>
+    <div class="split" style="height:calc(100% - 76px);">
+      <div class="split-left">
+        <div class="toolbar">
+          <input id="xrQ" type="search" placeholder="FTS5 search posts, quotes, replies, domains, or paste emoji..." />
+          <select id="xrStream" title="Stream">
+            <option value="all">All Streams</option>
+            <option value="posts">Posts &amp; Quotes</option>
+            <option value="replies">Replies</option>
+            <option value="bookmarks">Bookmarks</option>
+            <option value="likes">Likes</option>
+          </select>
+          <select id="xrStatus" title="Action Status">
+            <option value="all">All Status</option>
+            <option value="inbox">Inbox</option>
+            <option value="triaged">Triaged</option>
+            <option value="actioned">Actioned</option>
+            <option value="archived">Archived</option>
+            <option value="dismissed">Dismissed</option>
+          </select>
+          <select id="xrSort" title="Sort Order">
+            <option value="newest">Newest</option>
+            <option value="signal">Highest Signal</option>
+            <option value="relevance">Relevance</option>
+            <option value="oldest">Oldest</option>
+          </select>
+          <label class="check-lbl" title="Only items where you wrote prose beyond emojis"><input type="checkbox" id="xrNotesOnly" /> Notes</label>
+          <button class="btn-sm" id="xrClearBtn" data-action="xr-clear-filters" title="Clear active filters">Clear</button>
+          <button class="btn-sm" id="xrExportBtn" data-action="xr-export-vault" title="Refresh Obsidian Cortex-Vault/X-Research Markdown">Export MD</button>
+        </div>
+        <div class="list-meta">
+          <span id="xrMetaText">Loading...</span>
+          <div class="row-flex">
+            <button class="btn-sm" id="xrPrevBtn" data-action="xr-page" data-dir="-1">Prev</button>
+            <button class="btn-sm" id="xrNextBtn" data-action="xr-page" data-dir="1">Next</button>
+          </div>
+        </div>
+        <div class="list-scroll" id="xrList"></div>
+      </div>
+      <div class="split-right" id="xrDetail">
+        <div class="empty">Select any X discovery on the left to inspect its full hydrated quote/parent thread, open links, triage priority/project, promote into Cortex Memory, or launch an investigation chat.</div>
+      </div>
+    </div>
+  </div>
+<!-- XR_PANE_END -->
+
+<!-- XR_SCRIPT_START -->
+<script>
+/* ---------------- Modular Extension: X Research Vault ---------------- */
+const xrState = {
+  offset: 0,
+  limit: 40,
+  matched: 0,
+  items: [],
+  stats: null,
+  emoji: "",
+  tag: "",
+  curId: "",
+  curItem: null,
+  timer: null,
+};
+
+function debouncedLoadXResearch() {
+  clearTimeout(xrState.timer);
+  xrState.timer = setTimeout(() => loadXResearch(0), 170);
+}
+
+function renderXrFilterStrips() {
+  const st = xrState.stats;
+  const emStrip = document.getElementById("xrEmojiStrip");
+  const tgStrip = document.getElementById("xrTagStrip");
+  if (!st || !st.available) {
+    emStrip.innerHTML = '<span class="chip">X Research Vault not initialized</span>';
+    tgStrip.innerHTML = "";
+    return;
+  }
+  const t = st.totals || {};
+  const syncAge = st.last_sync_at ? `synced ${esc(st.last_sync_at.slice(0, 16).replace("T", " "))}Z` : "not synced";
+  const emPills = (st.top_emojis || []).slice(0, 12).map(e => {
+    const active = xrState.emoji === e.emoji ? " active" : "";
+    return `<button class="xr-pill${active}" data-action="xr-filter-emoji" data-emoji="${esc(e.emoji)}"><span>${esc(e.emoji)}</span><span class="xr-cnt">${Number(e.count)}</span></button>`;
+  }).join("");
+  emStrip.innerHTML = `
+    <span style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;">Signals</span>
+    ${emPills}
+    <span style="margin-left:auto;display:inline-flex;gap:6px;align-items:center;">
+      <span class="chip chip-ok">${t.triaged || 0} triaged</span>
+      <span class="chip chip-cyan">${t.actioned || 0} actioned</span>
+      <span class="chip" title="Latest Grok Bot live sync">${syncAge}</span>
+    </span>
+  `;
+
+  const tgPills = (st.top_tags || []).slice(0, 16).map(g => {
+    const active = xrState.tag === g.tag ? " active" : "";
+    return `<button class="xr-pill${active}" data-action="xr-filter-tag" data-tag="${esc(g.tag)}"><span>#${esc(g.tag)}</span><span class="xr-cnt">${Number(g.count)}</span></button>`;
+  }).join("");
+  tgStrip.innerHTML = `
+    <span style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;">Topics</span>
+    ${tgPills || '<span style="font-size:11px;color:var(--muted);">No tags yet</span>'}
+  `;
+}
+
+async function loadXResearch(offset) {
+  xrState.offset = Math.max(0, Number(offset || 0));
+  const q = (document.getElementById("xrQ").value || "").trim();
+  const stream = document.getElementById("xrStream").value;
+  const action_status = document.getElementById("xrStatus").value;
+  const sort = document.getElementById("xrSort").value;
+  const has_note = document.getElementById("xrNotesOnly").checked;
+  try {
+    const res = await callTool("cortex_ui_x_research", {
+      query: q,
+      emoji: xrState.emoji,
+      tag: xrState.tag,
+      stream,
+      action_status,
+      has_note,
+      sort,
+      limit: xrState.limit,
+      offset: xrState.offset,
+      include_stats: true,
+    });
+    if (!res || !res.available) {
+      document.getElementById("xrMetaText").textContent = "Not initialized";
+      document.getElementById("xrList").innerHTML = `<div class="empty">${esc((res && res.message) || "X Research Vault DB not found.")}</div>`;
+      renderXrFilterStrips();
+      return;
+    }
+    xrState.stats = res.stats || xrState.stats;
+    xrState.matched = Number(res.matched || 0);
+    xrState.items = res.items || [];
+    if (xrState.stats && xrState.stats.totals) {
+      const cntEl = document.getElementById("cnt-xr");
+      if (cntEl) cntEl.textContent = String(xrState.stats.totals.total || 0);
+    }
+    renderXrFilterStrips();
+    renderXrList();
+  } catch (e) {
+    document.getElementById("xrList").innerHTML = `<div class="empty">Failed to load X Research Vault: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderXrList() {
+  const start = xrState.matched ? xrState.offset + 1 : 0;
+  const end = Math.min(xrState.offset + xrState.items.length, xrState.matched);
+  const filters = [];
+  if (xrState.emoji) filters.push(`emoji ${xrState.emoji}`);
+  if (xrState.tag) filters.push(`#${xrState.tag}`);
+  document.getElementById("xrMetaText").textContent =
+    `Showing ${start}-${end} of ${xrState.matched}` + (filters.length ? ` (${filters.join(" · ")})` : "");
+  document.getElementById("xrPrevBtn").disabled = xrState.offset <= 0;
+  document.getElementById("xrNextBtn").disabled = (xrState.offset + xrState.limit) >= xrState.matched;
+
+  const listEl = document.getElementById("xrList");
+  if (!xrState.items.length) {
+    listEl.innerHTML = '<div class="empty">No matching X discoveries for current filters.</div>';
+    return;
+  }
+  listEl.innerHTML = xrState.items.map(it => {
+    const active = it.tweet_id === xrState.curId ? " active" : "";
+    const q = it.quoted || {};
+    const rep = it.reply_to || {};
+    const art = it.article || {};
+    const primary = it.my_note
+      ? it.my_note
+      : (art.title ? art.title : (q.text ? `@${q.author}: ${q.text}` : (rep.text ? `Re @${rep.author}: ${rep.text}` : it.text)));
+    const statusCls = it.action_status === "actioned" ? "chip-ok" : (it.action_status === "triaged" ? "chip-cyan" : "");
+    return `
+      <div class="list-item${active}" data-action="xr-open-item" data-id="${esc(it.tweet_id)}">
+        <div class="row-flex" style="justify-content:space-between;margin-bottom:4px;">
+          <div class="row-flex" style="gap:5px;">
+            ${it.my_emojis ? `<span class="xr-card-em">${esc(it.my_emojis)}</span>` : ""}
+            <span class="chip">${esc((it.streams || []).join("+") || it.kind)}</span>
+            ${it.action_priority ? `<span class="chip chip-warn">${esc(it.action_priority)}</span>` : ""}
+            ${it.action_status && it.action_status !== "inbox" ? `<span class="chip ${statusCls}">${esc(it.action_status)}</span>` : ""}
+            ${it.linked_project ? `<span class="chip chip-accent">${esc(it.linked_project)}</span>` : ""}
+          </div>
+          <span style="font-size:10.5px;color:var(--muted);font-family:var(--mono);">${esc((it.created_at || "").slice(0, 10))} · s${Number(it.signal_score || 0)}</span>
+        </div>
+        <div style="font-size:12.5px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${esc(primary || it.tweet_id)}</div>
+        ${(it.auto_tags || []).length ? `<div class="row-flex" style="margin-top:5px;gap:4px;">${it.auto_tags.slice(0, 5).map(t => `<span class="chip" style="font-size:10px;padding:1px 6px;">#${esc(t)}</span>`).join("")}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+async function openXrDetail(tweetId) {
+  xrState.curId = String(tweetId || "");
+  renderXrList();
+  const det = document.getElementById("xrDetail");
+  det.innerHTML = '<div class="empty">Loading full hydrated context...</div>';
+  try {
+    const res = await callTool("cortex_ui_x_research", { tweet_id: xrState.curId });
+    if (!res || !res.ok || !res.item) {
+      det.innerHTML = `<div class="empty">${esc((res && res.error) || "Item not found")}</div>`;
+      return;
+    }
+    xrState.curItem = res.item;
+    renderXrDetail();
+  } catch (e) {
+    det.innerHTML = `<div class="empty">Failed to load item: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderXrDetail() {
+  const it = xrState.curItem;
+  const det = document.getElementById("xrDetail");
+  if (!it) {
+    det.innerHTML = '<div class="empty">Select an X discovery on the left.</div>';
+    return;
+  }
+  const q = it.quoted || null;
+  const rep = it.reply_to || null;
+  const art = it.article || null;
+  const card = it.link_card || null;
+  const extUrls = (it.expanded_urls || []).filter(u => !/https?:\/\/(?:www\.)?(?:x|twitter)\.com\//i.test(u));
+  const statuses = ["inbox", "triaged", "actioned", "archived", "dismissed"];
+
+  det.innerHTML = `
+    <div style="padding:14px 16px;">
+      <div class="row-flex" style="justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
+        <div>
+          <div style="font-size:15px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${it.my_emojis ? `<span style="font-size:20px;">${esc(it.my_emojis)}</span>` : ""}
+            <span>@${esc(it.author_handle || "x")}</span>
+            <span class="chip">${esc((it.streams || []).join(" · ") || it.kind)}</span>
+            <span class="chip chip-accent">Signal ${Number(it.signal_score || 0)}</span>
+            ${it.cortex_memory_id ? `<span class="chip chip-ok" data-action="jump-memory" data-id="${Number(it.cortex_memory_id)}" style="cursor:pointer;">Cortex M#${Number(it.cortex_memory_id)}</span>` : ""}
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:3px;font-family:var(--mono);">
+            ${esc(it.created_at || "")} · id:${esc(it.tweet_id)}
+          </div>
+        </div>
+        <div class="row-flex" style="gap:6px;flex-wrap:wrap;">
+          ${it.url ? `<button class="btn-sm" data-action="open-url" data-url="${esc(it.url)}">Open on X</button>` : ""}
+          <button class="btn-sm" data-action="xr-attach-cur">Attach to Chat</button>
+          <button class="btn-sm" data-action="xr-investigate-cur">Investigate</button>
+          <button class="btn-sm btn-primary" data-action="xr-promote-cur" ${it.cortex_memory_id ? "disabled" : ""}>${it.cortex_memory_id ? "Promoted ✓" : "Promote to Cortex"}</button>
+        </div>
+      </div>
+
+      ${it.my_note ? `<div class="card" style="margin-bottom:10px;padding:10px 12px;"><div style="font-size:11px;color:var(--muted);font-weight:600;margin-bottom:4px;">MY NOTE / COMMENT</div><div style="font-size:13px;white-space:pre-wrap;">${esc(it.my_note)}</div></div>` : ""}
+      ${(!it.my_note && it.text && it.kind === "external") ? `<div class="card" style="margin-bottom:10px;padding:10px 12px;font-size:13px;white-space:pre-wrap;word-break:break-word;">${esc(it.text)}</div>` : ""}
+
+      ${q && q.text ? `
+        <div class="xr-quote-box">
+          <div class="row-flex" style="justify-content:space-between;margin-bottom:6px;">
+            <strong>Quoted @${esc(q.author || "unknown")}${q.author_name ? ` (${esc(q.author_name)})` : ""}</strong>
+            ${q.url ? `<button class="btn-sm" data-action="open-url" data-url="${esc(q.url)}">Open Quoted</button>` : ""}
+          </div>
+          <div>${esc(q.text)}</div>
+        </div>` : ""}
+
+      ${rep && rep.text ? `
+        <div class="xr-reply-box">
+          <div style="font-weight:600;margin-bottom:5px;">Replying to @${esc(rep.author || "parent")}</div>
+          <div>${esc(rep.text)}</div>
+          ${(rep.parent_chain || []).slice(1).map(p => `<div style="margin-top:8px;padding-top:6px;border-top:1px dashed var(--border);color:var(--muted);"><strong>Earlier @${esc(p.author_handle || "")}:</strong> ${esc(p.text || "")}</div>`).join("")}
+        </div>` : ""}
+
+      ${art && (art.title || art.text) ? `
+        <div class="card" style="margin:10px 0;padding:10px 12px;">
+          <div style="font-size:11px;color:var(--muted);font-weight:600;margin-bottom:4px;">X ARTICLE</div>
+          ${art.title ? `<div style="font-weight:700;margin-bottom:6px;">${esc(art.title)}</div>` : ""}
+          <div style="font-size:12.5px;white-space:pre-wrap;">${esc(art.text || "")}</div>
+        </div>` : ""}
+
+      ${card && card.title ? `
+        <div class="card" style="margin:10px 0;padding:10px 12px;">
+          <div style="font-size:11px;color:var(--muted);font-weight:600;">LINK CARD · ${esc(card.domain || "")}</div>
+          <div style="font-weight:600;margin-top:2px;">${esc(card.title)}</div>
+          ${card.description ? `<div style="font-size:12px;color:var(--muted);margin-top:3px;">${esc(card.description)}</div>` : ""}
+        </div>` : ""}
+
+      ${extUrls.length ? `
+        <div style="margin:10px 0;">
+          <div style="font-size:11px;color:var(--muted);font-weight:600;margin-bottom:4px;">EXTRACTED LINKS</div>
+          <div class="xr-link-list">
+            ${extUrls.map(u => `<a href="#" class="xr-link-item" data-action="open-url" data-url="${esc(u)}">${esc(u)}</a>`).join("")}
+          </div>
+        </div>` : ""}
+
+      <div class="row-flex" style="margin:10px 0;gap:5px;flex-wrap:wrap;">
+        ${(it.auto_tags || []).map(t => `<button class="xr-pill" data-action="xr-filter-tag" data-tag="${esc(t)}">#${esc(t)}</button>`).join("")}
+      </div>
+
+      <div class="xr-triage-box">
+        <div style="font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">Triage &amp; Project Routing</div>
+        <div class="xr-status-row">
+          ${statuses.map(s => `<button class="btn-sm xr-status-btn${it.action_status === s ? " active" : ""}" data-action="xr-quick-status" data-status="${s}">${s}</button>`).join("")}
+        </div>
+        <div class="row-flex" style="gap:8px;margin-bottom:8px;">
+          <select id="xrEdPrio" style="width:92px;">
+            ${["", "P0", "P1", "P2", "P3"].map(p => `<option value="${p}"${it.action_priority === p ? " selected" : ""}>${p || "Priority"}</option>`).join("")}
+          </select>
+          <input id="xrEdProj" style="flex:1;" value="${esc(it.linked_project || "")}" placeholder="Linked project (e.g. physproof-system, everything-port-townsend)" />
+          <input id="xrEdAddTag" style="width:140px;" placeholder="+ tag (optional)" />
+        </div>
+        <textarea id="xrEdNotes" rows="3" style="width:100%;margin-bottom:8px;" placeholder="Actionable evaluation notes, repo fit, or next steps...">${esc(it.action_notes || "")}</textarea>
+        <div class="row-flex" style="justify-content:flex-end;">
+          <button class="btn-sm btn-primary" data-action="xr-save-triage">Save Triage</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function saveXrTriage(quickStatus) {
+  if (!xrState.curItem) return;
+  const tid = xrState.curItem.tweet_id;
+  const payload = { action: "triage", tweet_id: tid };
+  if (quickStatus) {
+    payload.action_status = quickStatus;
+  } else {
+    payload.action_priority = document.getElementById("xrEdPrio").value;
+    payload.linked_project = document.getElementById("xrEdProj").value.trim();
+    payload.action_notes = document.getElementById("xrEdNotes").value.trim();
+    const extraTag = document.getElementById("xrEdAddTag").value.trim();
+    if (extraTag) payload.add_tags = extraTag.split(",").map(s => s.trim()).filter(Boolean);
+  }
+  try {
+    const res = await callTool("cortex_ui_x_research_mutate", payload);
+    if (res && res.ok) {
+      if (res.item) xrState.curItem = res.item;
+      renderXrDetail();
+      toast(quickStatus ? `Status -> ${quickStatus}` : "Triage saved");
+      loadXResearch(xrState.offset);
+      refreshBootStatsOnly();
+    } else {
+      toast((res && res.error) || "Triage update failed");
+    }
+  } catch (e) { toast("Triage error: " + e.message); }
+}
+
+async function promoteXrToMemory() {
+  if (!xrState.curItem) return;
+  try {
+    const res = await callTool("cortex_ui_x_research_mutate", {
+      action: "promote_memory",
+      tweet_id: xrState.curItem.tweet_id,
+    });
+    if (res && res.ok) {
+      if (res.item) xrState.curItem = res.item;
+      renderXrDetail();
+      toast(`Promoted to Cortex Memory M#${res.memory_id}`);
+      loadXResearch(xrState.offset);
+      refreshBootStatsOnly();
+    } else {
+      toast((res && res.error) || "Promote failed");
+    }
+  } catch (e) { toast("Promote error: " + e.message); }
+}
+
+function jumpToXResearch(tweetId, queryText) {
+  if (queryText !== undefined) document.getElementById("xrQ").value = queryText;
+  switchTab("x_research");
+  loadXResearch(0).then(() => {
+    if (tweetId) openXrDetail(tweetId);
+  });
+}
+
+function handleXrAction(act, el) {
+  switch (act) {
+    case "xr-filter-emoji": {
+      const em = el.dataset.emoji || "";
+      xrState.emoji = xrState.emoji === em ? "" : em;
+      loadXResearch(0);
+      return true;
+    }
+    case "xr-filter-tag": {
+      const tg = el.dataset.tag || "";
+      xrState.tag = xrState.tag === tg ? "" : tg;
+      loadXResearch(0);
+      return true;
+    }
+    case "xr-clear-filters": {
+      xrState.emoji = "";
+      xrState.tag = "";
+      document.getElementById("xrQ").value = "";
+      document.getElementById("xrStream").value = "all";
+      document.getElementById("xrStatus").value = "all";
+      document.getElementById("xrNotesOnly").checked = false;
+      loadXResearch(0);
+      return true;
+    }
+    case "xr-page":
+      loadXResearch(xrState.offset + Number(el.dataset.dir) * xrState.limit);
+      return true;
+    case "xr-open-item":
+      openXrDetail(el.dataset.id || "");
+      return true;
+    case "xr-quick-status":
+      saveXrTriage(el.dataset.status || "");
+      return true;
+    case "xr-save-triage":
+      saveXrTriage("");
+      return true;
+    case "xr-promote-cur":
+      promoteXrToMemory();
+      return true;
+    case "xr-export-vault": {
+      const btn = document.getElementById("xrExportBtn");
+      btn.disabled = true; btn.textContent = "Exporting...";
+      callTool("cortex_ui_x_research_mutate", { action: "export_vault" })
+        .then(r => toast(r && r.ok ? `Exported ${r.monthly_files || 0} monthly MD files` : "Export failed"))
+        .catch(() => toast("Export failed"))
+        .finally(() => { btn.disabled = false; btn.textContent = "Export MD"; });
+      return true;
+    }
+    case "xr-attach-cur": {
+      const it = xrState.curItem;
+      if (!it) return true;
+      const q = it.quoted || {};
+      const r = it.reply_to || {};
+      const lines = [
+        `URL: ${it.url}`,
+        it.my_emojis ? `Signal: ${it.my_emojis}` : "",
+        it.my_note ? `My note: ${it.my_note}` : "",
+        q.text ? `Quoted @${q.author} (${q.url}):\n${q.text}` : "",
+        r.text ? `Replying to @${r.author}:\n${r.text}` : "",
+        (!q.text && !r.text && it.text) ? it.text : "",
+        (it.expanded_urls || []).length ? `Links: ${it.expanded_urls.join(", ")}` : "",
+      ].filter(Boolean).join("\n\n");
+      attachToChat(`X ${it.my_emojis || ""} @${q.author || it.author_handle}`, lines);
+      return true;
+    }
+    case "xr-investigate-cur": {
+      const it = xrState.curItem;
+      if (!it) return true;
+      const q = it.quoted || {};
+      const label = q.author ? `@${q.author}'s post (${it.tweet_id})` : `X post ${it.tweet_id}`;
+      startNewChat(`Inspect X Research Vault item ${it.tweet_id} (${label}, ${it.url}) and evaluate how it fits our active projects, with concrete next steps.`);
+      return true;
+    }
+    case "omni-xr":
+      closeModals();
+      jumpToXResearch(el.dataset.id || "", "");
+      return true;
+    default:
+      return false;
+  }
+}
+
+document.getElementById("xrQ").addEventListener("input", debouncedLoadXResearch);
+document.getElementById("xrStream").addEventListener("change", () => loadXResearch(0));
+document.getElementById("xrStatus").addEventListener("change", () => loadXResearch(0));
+document.getElementById("xrSort").addEventListener("change", () => loadXResearch(0));
+document.getElementById("xrNotesOnly").addEventListener("change", () => loadXResearch(0));
+</script>
+<!-- XR_SCRIPT_END -->

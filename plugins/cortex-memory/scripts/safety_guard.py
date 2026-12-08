@@ -38,6 +38,7 @@ CORTEX_READ_ONLY_TOOLS = {
     "cortex_ui_read_artifact",
     "cortex_ui_transcripts",
     "cortex_ui_omnibox",
+    "cortex_ui_x_research",
 }
 _CORTEX_SERVER_RE = re.compile(r"^(?:cortex[-_]memory[-_])?vault$", re.IGNORECASE)
 _CORTEX_EAGER_RE = re.compile(r"^mcp_(?:cortex[-_]memory[-_])?vault_(.+)$", re.IGNORECASE)

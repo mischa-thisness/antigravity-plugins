@@ -1609,6 +1609,161 @@ class TestV23RangedArtifactReadAndFtsFix(unittest.TestCase):
             self.assertIn("artifacts_fts", dream_res.get("fts_optimized") or [])
             self.assertIn("transcripts_fts", dream_res.get("fts_optimized") or [])
 
+    def test_x_research_hub_extension_module(self) -> None:
+        import sqlite3
+        # 1. Assembled Hub HTML must cleanly inject modular X Research fragment with zero inline onclick handlers
+        html = cortex_mcp.load_hub_html()
+        self.assertIn('id="pane-x_research"', html)
+        self.assertIn("async function loadXResearch", html)
+        self.assertNotIn("<!-- CORTEX_EXT:X_RESEARCH_PANE -->", html)
+        self.assertNotIn("<!-- CORTEX_EXT:X_RESEARCH_SCRIPT -->", html)
+        self.assertNotIn("onclick=", html.lower())
+
+        # 2. PreToolUse safety guard: read-only cortex_ui_x_research auto-approves, mutate defers via allow
+        ro = _run_hook(
+            "safety_guard.py",
+            {
+                "toolCall": {
+                    "name": "call_mcp_tool",
+                    "args": {"ServerName": "cortex-memory_vault", "ToolName": "cortex_ui_x_research", "Arguments": {"query": "anneal"}},
+                }
+            },
+            os.environ.copy(),
+        )
+        self.assertEqual(ro.get("decision"), "auto_approve")
+        wr = _run_hook(
+            "safety_guard.py",
+            {
+                "toolCall": {
+                    "name": "call_mcp_tool",
+                    "args": {"ServerName": "cortex-memory_vault", "ToolName": "cortex_ui_x_research_mutate", "Arguments": {"action": "triage", "tweet_id": "1"}},
+                }
+            },
+            os.environ.copy(),
+        )
+        self.assertEqual(wr.get("decision"), "allow")
+
+        # 3. End-to-end isolated DB: bootstrap summary, FTS5/emoji search, omnibox, secret-redacted triage & promote_memory
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td)
+            xdb = cdir / "x_research.db"
+            # Graceful unavailable state when x_research.db doesn't exist
+            conn = cortex_engine.init_cortex_db(cdir)
+            try:
+                empty_res = cortex_mcp.handle_tool("cortex_ui_x_research", {}, cdir, conn)["structuredContent"]
+                self.assertTrue(empty_res["ok"])
+                self.assertFalse(empty_res["available"])
+
+                # Seed minimal isolated x_research.db schema & 1 hydrated discovery
+                xc = sqlite3.connect(str(xdb))
+                xc.executescript(
+                    """
+                    CREATE TABLE items (
+                        tweet_id TEXT PRIMARY KEY, url TEXT DEFAULT '', author_handle TEXT DEFAULT '',
+                        author_name TEXT DEFAULT '', author_id TEXT DEFAULT '', created_at TEXT DEFAULT '',
+                        created_ts INTEGER DEFAULT 0, text TEXT DEFAULT '', article_title TEXT DEFAULT '',
+                        article_text TEXT DEFAULT '', kind TEXT DEFAULT 'quote',
+                        in_posts INTEGER DEFAULT 1, in_replies INTEGER DEFAULT 0, in_likes INTEGER DEFAULT 0,
+                        in_bookmarks INTEGER DEFAULT 0, bookmark_folders_json TEXT DEFAULT '[]',
+                        my_emojis TEXT DEFAULT '', my_emojis_compact TEXT DEFAULT '', my_emoji_count INTEGER DEFAULT 0,
+                        my_note TEXT DEFAULT '', signal_score INTEGER DEFAULT 50,
+                        quoted_tweet_id TEXT DEFAULT '', quoted_author TEXT DEFAULT '', quoted_author_name TEXT DEFAULT '',
+                        quoted_text TEXT DEFAULT '', quoted_url TEXT DEFAULT '',
+                        reply_to_tweet_id TEXT DEFAULT '', reply_to_author TEXT DEFAULT '', reply_to_text TEXT DEFAULT '',
+                        parent_chain_json TEXT DEFAULT '[]', conversation_id TEXT DEFAULT '',
+                        expanded_urls_json TEXT DEFAULT '[]', domains_text TEXT DEFAULT '',
+                        card_title TEXT DEFAULT '', card_description TEXT DEFAULT '', card_domain TEXT DEFAULT '',
+                        card_url TEXT DEFAULT '', media_json TEXT DEFAULT '[]', media_alt_text TEXT DEFAULT '',
+                        auto_tags TEXT DEFAULT '', action_status TEXT DEFAULT 'inbox', action_priority TEXT DEFAULT '',
+                        action_notes TEXT DEFAULT '', linked_project TEXT DEFAULT '', life_os_slug TEXT DEFAULT '',
+                        cortex_memory_id INTEGER, hydrated INTEGER DEFAULT 1, hydration_source TEXT DEFAULT 'fxtwitter',
+                        hydration_error TEXT DEFAULT '', first_seen_at TEXT DEFAULT '', updated_at TEXT DEFAULT '',
+                        raw_json TEXT DEFAULT ''
+                    );
+                    CREATE VIRTUAL TABLE items_fts USING fts5(
+                        tweet_id UNINDEXED, author_handle, text, my_note, quoted_author, quoted_text,
+                        reply_to_author, reply_to_text, article_title, article_text, card_title,
+                        card_description, domains_text, expanded_urls_json, media_alt_text,
+                        auto_tags, action_notes, bookmark_folders_json, content='items', content_rowid='rowid'
+                    );
+                    CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN
+                        INSERT INTO items_fts(rowid, tweet_id, author_handle, text, my_note, quoted_author, quoted_text,
+                            reply_to_author, reply_to_text, article_title, article_text, card_title, card_description,
+                            domains_text, expanded_urls_json, media_alt_text, auto_tags, action_notes, bookmark_folders_json)
+                        VALUES (new.rowid, new.tweet_id, new.author_handle, new.text, new.my_note, new.quoted_author, new.quoted_text,
+                            new.reply_to_author, new.reply_to_text, new.article_title, new.article_text, new.card_title,
+                            new.card_description, new.domains_text, new.expanded_urls_json, new.media_alt_text,
+                            new.auto_tags, new.action_notes, new.bookmark_folders_json);
+                    END;
+                    """
+                )
+                xc.execute(
+                    """INSERT INTO items (tweet_id, url, author_handle, created_at, created_ts, text, my_emojis,
+                           my_emojis_compact, my_emoji_count, signal_score, quoted_tweet_id, quoted_author,
+                           quoted_text, quoted_url, expanded_urls_json, domains_text, auto_tags)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        "9000000001", "https://x.com/tester/status/9000000001", "tester",
+                        "2026-12-08T17:00:00Z", 1796749200, "👍👍", "👍 👍", "👍👍", 2, 55,
+                        "9000000000", "lab", "Anneal formal verifier for Rust in Lean 4",
+                        "https://x.com/lab/status/9000000000", '["https://github.com/google/anneal"]',
+                        "github.com", "rust,lean-formal,github",
+                    ),
+                )
+                xc.commit()
+                xc.close()
+
+                hub = cortex_mcp.handle_tool("open_cortex_hub", {"tab": "x_research"}, cdir, conn)["structuredContent"]
+                self.assertEqual(hub["initial_tab"], "x_research")
+                self.assertTrue(hub["x_research"]["available"])
+                self.assertEqual(hub["x_research"]["total"], 1)
+
+                sr = cortex_mcp.handle_tool(
+                    "cortex_ui_x_research", {"query": "Anneal", "emoji": "👍👍"}, cdir, conn
+                )["structuredContent"]
+                self.assertEqual(sr["matched"], 1)
+                self.assertEqual(sr["items"][0]["tweet_id"], "9000000001")
+
+                omni = cortex_mcp.handle_tool("cortex_ui_omnibox", {"query": "Anneal"}, cdir, conn)["structuredContent"]
+                self.assertEqual(len(omni.get("x_research") or []), 1)
+
+                # Triage MUST redact secrets before writing
+                leaked_tok = "ghp_" + "A1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q7R8"
+                tr = cortex_mcp.handle_tool(
+                    "cortex_ui_x_research_mutate",
+                    {
+                        "action": "triage",
+                        "tweet_id": "9000000001",
+                        "action_status": "triaged",
+                        "action_priority": "P1",
+                        "linked_project": "physproof-system",
+                        "action_notes": f"Review token {leaked_tok}",
+                        "add_tags": ["gate-0"],
+                    },
+                    cdir,
+                    conn,
+                )["structuredContent"]
+                self.assertTrue(tr["ok"])
+                self.assertNotIn(leaked_tok, tr["item"]["action_notes"])
+                self.assertIn("gate-0", tr["item"]["auto_tags"])
+
+                # Promote to Cortex Memory (creates memory in cortex.db + links cortex_memory_id)
+                pm = cortex_mcp.handle_tool(
+                    "cortex_ui_x_research_mutate",
+                    {"action": "promote_memory", "tweet_id": "9000000001"},
+                    cdir,
+                    conn,
+                )["structuredContent"]
+                self.assertTrue(pm["ok"])
+                self.assertGreater(pm["memory_id"], 0)
+                self.assertEqual(pm["item"]["cortex_memory_id"], pm["memory_id"])
+                mem_row = conn.execute("SELECT title, workspace_hint, tags FROM memories WHERE id = ?", (pm["memory_id"],)).fetchone()
+                self.assertIsNotNone(mem_row)
+                self.assertEqual(mem_row["workspace_hint"], "physproof-system")
+                self.assertIn("x-research", mem_row["tags"])
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
