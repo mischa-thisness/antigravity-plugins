@@ -1,13 +1,21 @@
 ---
 name: wrap
-description: End-of-session closeout trigger (/wrap). Evaluates touched Git repos, updates any applicable changelogs (CHANGELOG.md), and commits/pushes session work when needed, distills durable facts, architectural decisions, preferences, file paths, and lessons learned into Cortex 2.0 Memory and Knowledge Graph, indexes reports & transcripts, updates the Git-tracked Obsidian Markdown Vault, bidirectionally syncs win-host <-> mac-host, and archives the conversation out of the Antigravity sidebar.
+description: End-of-session closeout trigger (/wrap). Discovers, scrubs (zero-PII/zero-local-paths/verified links), and publishes session research, council, audit, and blueprint docs to their associated repo docs/ folders, audits touched Git repos, updates changelogs (CHANGELOG.md), commits and pushes session work when needed, distills durable facts, architectural decisions, preferences, file paths, and lessons learned into Cortex 2.0 Memory and Knowledge Graph, indexes reports & transcripts, updates the Git-tracked Obsidian Markdown Vault, bidirectionally syncs win-host <-> mac-host, and archives the conversation out of the Antigravity sidebar.
 ---
 
 # Session Closeout, Git Sync, Shared Cortex Sync & Archive (`/wrap`)
 
 Run this 5-step closeout procedure whenever the user invokes `/wrap` or asks to wrap up / archive a session:
 
-1. **Audit Touched Git Repositories — Update Changelogs, Commit & Push Accordingly**:
+1. **Publish Sanitized Session Docs, Audit Touched Git Repositories — Update Changelogs, Commit & Push Accordingly**:
+   - **Publish session documentation to associated repo `docs/` (Zero-PII Hygiene Gate)** *(before changelog & commit/push)*:
+     - Run `python "$HOME/.gemini/config/plugins/cortex-memory/scripts/publish_session_docs.py" discover` (or `python3` on macOS/Linux) to list any publishable Markdown artifacts created in this session (Executive Council decision records, Deep Research dossiers, pre-ledger research surveys, benchmark dossiers, architecture blueprints, execution plans, and live/performance audits — automatically skipping ephemeral `task.md`, `implementation_plan.md`, `walkthrough.md`, and `scratch/`).
+     - **Scope filter:** Publish ONLY project-relevant technical documentation into its associated project repository's `docs/<council|research|audits|blueprints>/` folder. Never publish personal/private life, legal, financial, medical, privacy-sweep, or homelab-credential docs into public repositories.
+     - **Scrub & verify (mandatory):** For each publishable artifact, run:
+       `python "$HOME/.gemini/config/plugins/cortex-memory/scripts/publish_session_docs.py" scrub --src <artifact_md> --repo <repo_dir> --dest docs/<category>/<filename>.md --write`
+       This rewrites local `file:///` links to repo-relative / GitHub URLs, strips `conversation://` links, local home paths, Cortex memory IDs (`M#...`), raw session UUIDs (preserving published DOI UUIDs), non-allowlisted emails, private/tailnet IPs, tokens/keys, and applies the local redaction overlay (`~/.config/cortex/public_doc_redact.json`, if present).
+     - Inspect the scrubbed output for any contextual leaks an automated regex cannot know (live visitor session IDs, operator timezone/colo, personal hardware/peripheral model fingerprints, live webhook/account IDs, personal billing figures, or dangling local scratch filenames), then re-run `publish_session_docs.py audit --repo <repo_dir> --paths <new_docs...>` **plus** any repository-specific privacy/hygiene scanner (`privacy_scan.py`, `audit_repo_hygiene.py`, `check_lean_hygiene.py`) until **0 privacy findings and 0 broken relative links**.
+     - Update `<repo>/docs/README.md` (creating it if absent) with the newly published entries and ensure root `README.md` links `docs/README.md`. If the target repo's main checkout has unrelated dirty WIP, publish via a clean detached worktree branched from `origin/<branch>` so unrelated WIP is never disturbed.
    - Inspect the active workspace repo and any other Git repositories modified or committed to during the session (`git status -sb`, `git diff --stat`, recent session commits via `git log -n 5 --stat`, and ahead/behind tracking status). If installed Antigravity plugins under `~/.gemini/config/plugins/` were edited in this session, also check the plugins repo (e.g., `sync.py status` / `sync.py export --plugins <changed>`).
    - **Update applicable changelogs** *(before committing/pushing — including when session work was already committed earlier without a changelog entry)*:
      - Check every touched repo for a root `CHANGELOG.md` as well as any relevant nested/component changelogs for modified subpackages or plugins (e.g., `plugins/<name>/CHANGELOG.md`, `docs/CHANGELOG.md`).

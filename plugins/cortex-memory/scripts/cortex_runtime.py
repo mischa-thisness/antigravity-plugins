@@ -384,8 +384,8 @@ def file_lock(lock_path: Path, wait_sec: float = 25.0, stale_sec: float = 60.0) 
                 os.close(fd)
             acquired = True
             break
-        except FileExistsError:
-            if _lock_is_stale(lock_path, stale_sec):
+        except (FileExistsError, PermissionError) as exc:
+            if isinstance(exc, FileExistsError) and _lock_is_stale(lock_path, stale_sec):
                 try:
                     lock_path.unlink(missing_ok=True)
                 except Exception:
@@ -401,12 +401,16 @@ def file_lock(lock_path: Path, wait_sec: float = 25.0, stale_sec: float = 60.0) 
         yield acquired
     finally:
         if acquired:
-            try:
-                cur = lock_path.read_text(encoding="utf-8", errors="replace").strip()
-                if cur == owner:
-                    lock_path.unlink(missing_ok=True)
-            except Exception:
-                pass
+            for _ in range(5):
+                try:
+                    cur = lock_path.read_text(encoding="utf-8", errors="replace").strip()
+                    if cur == owner:
+                        lock_path.unlink(missing_ok=True)
+                    break
+                except PermissionError:
+                    time.sleep(0.01)
+                except Exception:
+                    break
 
 
 def decode_path_candidate(raw: str) -> str:
