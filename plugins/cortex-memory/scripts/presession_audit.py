@@ -28,6 +28,12 @@ try:
 except Exception:
     pass
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import cortex_runtime
+
 HOME = Path.home()
 GEMINI_DIR = HOME / ".gemini"
 CONFIG_DIR = GEMINI_DIR / "config"
@@ -104,14 +110,7 @@ def _audit_plugin_rules(cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _load_cortex_settings() -> Dict[str, Any]:
-    sp = CORTEX_DIR / "settings.json"
-    if not sp.is_file():
-        return {}
-    try:
-        data = json.loads(sp.read_text(encoding="utf-8", errors="replace"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return cortex_runtime.load_settings(CORTEX_DIR)
 
 
 def _audit_profile_docs(settings: Dict[str, Any]) -> Dict[str, Any]:
@@ -133,7 +132,9 @@ def _audit_profile_docs(settings: Dict[str, Any]) -> Dict[str, Any]:
             flags.append(f"Missing constitutional doc: {name}")
             continue
         txt = p.read_text(encoding="utf-8", errors="replace")
-        chars = len(txt.strip())
+        chars = len(cortex_runtime.canonical_lf_text(txt).strip())
+        _, will_trim, omitted = cortex_runtime.trim_head_tail_75_25(txt, cap, doc_name=name)
+        pct_full = round((chars / max(1, cap)) * 100.0, 1)
         stale_hits = [tok for tok in RETIRED_TOKENS if tok.lower() in txt.lower()]
         docs[name] = {
             "exists": True,
@@ -141,18 +142,28 @@ def _audit_profile_docs(settings: Dict[str, Any]) -> Dict[str, Any]:
             "est_tokens": chars // 4,
             "min_floor": floor,
             "cap": cap,
+            "pct_full": pct_full,
+            "will_trim": will_trim,
+            "omitted_if_trimmed": omitted,
+            "etag": cortex_runtime.compute_etag(txt),
             "sha256": _sha256(txt.replace("\r\n", "\n")),
             "stale_refs": stale_hits,
         }
         if chars < floor:
             flags.append(f"{name} below min floor ({chars}/{floor} chars) — possible test wipe or truncation!")
         if chars > cap:
-            flags.append(f"{name} exceeds cap ({chars}/{cap} chars)")
+            flags.append(f"{name} exceeds cap ({chars}/{cap} chars — 75/25 head+tail trim active)")
+        elif pct_full >= 90.0:
+            flags.append(f"{name} near cap ({chars}/{cap} chars, {pct_full}%)")
         if stale_hits:
             flags.append(f"{name} contains stale/retired references: {', '.join(stale_hits)}")
     if (CORTEX_DIR / "HEARTBEAT.md").exists():
         flags.append("Retired HEARTBEAT.md reappeared in ~/.gemini/cortex/")
-    return {"docs": docs, "flags": flags}
+    return {
+        "docs": docs,
+        "session_boot_max_chars": int(settings.get("session_boot_max_chars", 12000)),
+        "flags": flags,
+    }
 
 
 def _audit_cortex_db(prune_safe: bool, tier0_cap: int = 5) -> Dict[str, Any]:

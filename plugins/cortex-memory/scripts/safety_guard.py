@@ -25,6 +25,7 @@ CORTEX_READ_ONLY_TOOLS = {
     "cortex_recall",
     "memory_search",
     "artifact_search",
+    "artifact_read",
     "transcript_search",
     "kg_query_entity",
     "routine_list",

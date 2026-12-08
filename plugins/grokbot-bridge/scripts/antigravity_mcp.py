@@ -122,6 +122,7 @@ ALLOWED_EXTRA_CORTEX_TOOLS = {
     "kg_query_entity",
     "kg_upsert_relation",
     "intent_manage",
+    "artifact_read",
     "artifact_upsert",
     "transcript_search",
     "routine_list",
@@ -868,7 +869,7 @@ def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dic
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Antigravity Sovereign MCP Bridge v2.1.0 — full bidirectional interoperability for Antigravity workstations: "
+                    "Antigravity Sovereign MCP Bridge v2.2.0 — full bidirectional interoperability for Antigravity workstations: "
                     "(1) Life OS: direct read/write access to life_briefing, life_search, life_action_list, life_action_upsert, "
                     "life_action_complete, life_obligation_upsert, life_log_run (always supply a unique idempotency_key on those 4 audited writes), "
                     "life_correspondence_triage, life_sync_local/peers, Money Manager (life_finance_summary/transactions/portfolio/sync/manage), "
@@ -877,7 +878,8 @@ def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dic
                     "netops_threat_hunt, netops_adguard_control, netops_zima_tune, netops_slate_tune, netops_nano_control, "
                     "Smart Home (smarthome_*), Peer Mesh (peer_list/status/activity/handoff/displays/mobile_*), and Tailscale (ts_*). "
                     "(3) Cortex 2.0 Hub: cortex_recall (hybrid + KG + artifacts + transcripts + routines), cortex_search, cortex_store, "
-                    "kg_query_entity, kg_upsert_relation, intent_manage, artifact_upsert, transcript_search, routine_list/get/save, cortex_sync. "
+                    "kg_query_entity, kg_upsert_relation, intent_manage, artifact_read (ranged #Lstart-Lend redacted report reader), "
+                    "artifact_upsert, transcript_search, routine_list/get/save, cortex_sync. "
                     "(4) Antigravity Agent: agy_ask, agy_run_skill, agy_deep_research (async by default), agy_open_conversation, agy_jobs_*."
                 ),
             },

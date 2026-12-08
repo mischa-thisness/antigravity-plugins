@@ -481,6 +481,14 @@
             <button class="btn-sm btn-primary" data-action="save-doc">Save Markdown</button>
           </div>
         </div>
+        <div id="docConflictBanner" style="display:none;margin-bottom:8px;padding:8px 10px;border-radius:8px;background:rgba(244,63,94,.12);border:1px solid rgba(244,63,94,.38);font-size:11.5px;">
+          <div id="docConflictMsg" style="margin-bottom:6px;color:var(--rose-fg);font-weight:600;"></div>
+          <div class="row-flex">
+            <button class="btn-sm" data-action="doc-reload-latest">Reload Latest</button>
+            <button class="btn-sm" data-action="doc-copy-reload">Copy Mine &amp; Reload</button>
+            <button class="btn-sm btn-primary" data-action="doc-force-save">Force Overwrite (.bak)</button>
+          </div>
+        </div>
         <textarea id="docEditor" style="width:100%;min-height:340px;font-family:var(--mono);font-size:12px;"></textarea>
         <div id="docPreview" class="md-body" style="display:none;min-height:340px;padding:8px;"></div>
       </div>
@@ -873,21 +881,35 @@ function renderOverview(s) {
     <div class="kpi" data-action="switch-tab" data-tab="memories"><div class="kpi-label">Semantic Vectors</div><div class="kpi-val">${c.memory_vectors || 0}</div><div class="kpi-sub">Hybrid RRF + PPR (${s.numpy_accel ? "numpy" : "stdlib"})</div></div>
   `;
 
-  const caps = s.boot_caps || { "SOUL.md": 1800, "USER.md": 2500 };
+  const caps = s.boot_caps || {};
   const dch = s.docs_chars || {};
+  const dmeta = s.docs_meta || {};
+  const t0Cap = Number(s.tier0_cap || 0);
+  const t0Pct = t0Cap > 0 ? Math.min(100, Math.round(((c.memories_core || 0) / t0Cap) * 100)) : 0;
+  const visDef = s.visibility_default || "restricted";
+  const bootMax = Number(s.session_boot_max_chars || 0);
   document.getElementById("budgetBars").innerHTML = Object.entries(caps).map(([doc, cap]) => {
-    const val = dch[doc] || 0;
-    const pct = Math.min(100, Math.round((val / cap) * 100));
-    const cls = pct >= 95 ? "danger" : (pct >= 80 ? "warn" : "");
+    const dm = dmeta[doc] || {};
+    const val = dm.chars != null ? dm.chars : (dch[doc] || 0);
+    const pct = cap > 0 ? Math.round((val / cap) * 100) : 0;
+    const barW = Math.min(100, pct);
+    const cls = dm.will_trim || pct > 100 ? "danger" : (dm.near_cap || pct >= 90 ? "warn" : "");
+    const badge = dm.will_trim
+      ? '<span class="chip chip-rose" style="margin-left:6px;font-size:10px;">75/25 trim active</span>'
+      : (dm.near_cap ? '<span class="chip chip-warn" style="margin-left:6px;font-size:10px;">&ge;90% near cap</span>' : "");
     return `
       <div class="bar-row">
-        <div class="bar-lbl"><strong>${esc(doc)}</strong><span>${val.toLocaleString()} / ${cap.toLocaleString()} chars (${pct}%)</span></div>
-        <div class="bar-track"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div>
+        <div class="bar-lbl"><strong>${esc(doc)}${badge}</strong><span>${val.toLocaleString()} / ${cap.toLocaleString()} chars (${pct}%)</span></div>
+        <div class="bar-track"><div class="bar-fill ${cls}" style="width:${barW}%"></div></div>
       </div>`;
   }).join("") + `
     <div class="bar-row" style="margin-top:8px;">
-      <div class="bar-lbl"><strong>Tier-0 Core Guardrails</strong><span>${c.memories_core || 0} / 8 max in SessionStart (zero truncation)</span></div>
-      <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, Math.round(((c.memories_core || 0) / 8) * 100))}%"></div></div>
+      <div class="bar-lbl"><strong>Tier-0 Core Guardrails</strong><span>${c.memories_core || 0} / ${t0Cap} max in SessionStart (non-droppable)</span></div>
+      <div class="bar-track"><div class="bar-fill ${t0Cap > 0 && (c.memories_core || 0) > t0Cap ? "warn" : ""}" style="width:${t0Pct}%"></div></div>
+    </div>
+    <div class="row-flex" style="margin-top:8px;font-size:11px;">
+      ${bootMax > 0 ? `<span class="chip">Boot ceiling: ${bootMax.toLocaleString()}c</span>` : ""}
+      <span class="chip chip-cyan">Unknown repos: ${esc(visDef)}</span>
     </div>`;
 
   document.getElementById("topHubsChips").innerHTML = (s.top_hubs || []).map(h => `
@@ -1835,20 +1857,65 @@ async function logIntentEvent(id) {
 
 /* ---------------- Profile Docs & Dream Runs ---------------- */
 let docPreviewMode = false;
-function renderDocEditor() {
+const docState = { baseText: {}, etags: {}, dirty: false, activeDoc: "SOUL.md", latestConflict: null };
+
+function hideDocConflict() {
+  docState.latestConflict = null;
+  const b = document.getElementById("docConflictBanner");
+  if (b) b.style.display = "none";
+}
+function showDocConflict(msg, latestText, latestEtag) {
+  docState.latestConflict = { text: latestText, etag: latestEtag };
+  const b = document.getElementById("docConflictBanner");
+  const m = document.getElementById("docConflictMsg");
+  if (m) m.textContent = msg;
+  if (b) b.style.display = "block";
+}
+function renderDocEditor(forceReload) {
+  const sel = document.getElementById("docSelect");
+  const ed = document.getElementById("docEditor");
+  const name = sel.value;
+  const srvTxt = (bootData && bootData.docs && bootData.docs[name]) || "";
+  const srvEtag = (bootData && bootData.doc_etags && bootData.doc_etags[name]) || "";
+  const switching = docState.activeDoc !== name;
+
+  if (!forceReload && !switching && docState.dirty) {
+    if (srvEtag && docState.etags[name] && srvEtag !== docState.etags[name]) {
+      showDocConflict(`${name} changed on disk/peer while you had unsaved edits.`, srvTxt, srvEtag);
+    }
+    updateDocBudget();
+    return;
+  }
+
+  docState.activeDoc = name;
+  docState.baseText[name] = srvTxt;
+  docState.etags[name] = srvEtag;
+  docState.dirty = false;
+  hideDocConflict();
+  ed.value = srvTxt;
+  document.getElementById("docPreview").innerHTML = renderMarkdown(srvTxt);
+  updateDocBudget();
+}
+function onDocEditorInput() {
   const name = document.getElementById("docSelect").value;
-  const txt = (bootData && bootData.docs && bootData.docs[name]) || "";
-  document.getElementById("docEditor").value = txt;
-  document.getElementById("docPreview").innerHTML = renderMarkdown(txt);
+  const val = document.getElementById("docEditor").value;
+  docState.dirty = val !== (docState.baseText[name] || "");
   updateDocBudget();
 }
 function updateDocBudget() {
   const name = document.getElementById("docSelect").value;
-  const len = document.getElementById("docEditor").value.length;
-  const cap = (bootData && bootData.stats && bootData.stats.boot_caps && bootData.stats.boot_caps[name]) || 4000;
+  const val = document.getElementById("docEditor").value;
+  const len = val.replace(/\r\n/g, "\n").trim().length;
+  const cap = Number((bootData && bootData.stats && bootData.stats.boot_caps && bootData.stats.boot_caps[name]) || 0);
   const chip = document.getElementById("docBudgetChip");
-  chip.textContent = `${len.toLocaleString()} / ${cap.toLocaleString()} chars`;
-  chip.className = len > cap ? "chip chip-rose" : (len > cap * 0.85 ? "chip chip-warn" : "chip chip-ok");
+  if (cap > 0) {
+    const pct = Math.round((len / cap) * 100);
+    chip.textContent = `${len.toLocaleString()} / ${cap.toLocaleString()} chars (${pct}%)${docState.dirty ? " · unsaved" : ""}`;
+    chip.className = len > cap ? "chip chip-rose" : (pct >= 90 ? "chip chip-warn" : "chip chip-ok");
+  } else {
+    chip.textContent = `${len.toLocaleString()} chars${docState.dirty ? " · unsaved" : ""}`;
+    chip.className = "chip";
+  }
 }
 function toggleDocPreview() {
   docPreviewMode = !docPreviewMode;
@@ -1857,12 +1924,44 @@ function toggleDocPreview() {
   document.getElementById("docPrevToggle").textContent = docPreviewMode ? "Edit Raw" : "Preview";
   if (docPreviewMode) document.getElementById("docPreview").innerHTML = renderMarkdown(document.getElementById("docEditor").value);
 }
-async function saveDoc() {
+async function saveDoc(forceSave) {
   const doc_name = document.getElementById("docSelect").value;
   const content = document.getElementById("docEditor").value;
+  const payload = { action: "write", doc_name, content };
+  if (forceSave) {
+    payload.allow_shrink = true;
+  } else if (docState.etags[doc_name]) {
+    payload.if_match = docState.etags[doc_name];
+  }
   try {
-    await callTool("profile_doc", { action: "write", doc_name, content });
-    toast(`Saved ${doc_name} & triggered peer sync`);
+    const res = await callTool("profile_doc", payload);
+    if (res && res.ok === false) {
+      if (res.error_code === "ETAG_MISMATCH") {
+        showDocConflict(
+          `Conflict saving ${doc_name}: modified concurrently (server ${res.current_chars}c). Choose how to resolve:`,
+          res.current_content != null ? res.current_content : "",
+          res.current_etag || ""
+        );
+        toast("Conflict detected — draft preserved");
+        return;
+      }
+      if (res.error_code === "SHRINK_GUARD_BLOCKED") {
+        showDocConflict(
+          `Shrink guard blocked ${doc_name} (${res.current_chars}c -> ${res.incoming_chars}c; min floor ${res.min_floor}c). Use Force Overwrite (.bak) if intentional.`,
+          docState.baseText[doc_name] || "",
+          res.current_etag || docState.etags[doc_name] || ""
+        );
+        toast("Shrink guard blocked save");
+        return;
+      }
+      toast(res.error || "Save blocked");
+      return;
+    }
+    docState.dirty = false;
+    if (res && res.etag) docState.etags[doc_name] = res.etag;
+    docState.baseText[doc_name] = content;
+    hideDocConflict();
+    toast(`Saved ${doc_name}${res && res.pct_full != null ? " (" + res.pct_full + "% full)" : ""} & synced`);
     await refreshAll();
   } catch (e) { toast("Save failed"); }
 }
@@ -2076,7 +2175,28 @@ document.addEventListener("click", (ev) => {
     case "reindex-transcripts": loadTranscripts(0, true); break;
     case "scan-artifacts": scanArtifacts(el.dataset.sync === "1"); break;
     case "toggle-doc-preview": toggleDocPreview(); break;
-    case "save-doc": saveDoc(); break;
+    case "save-doc": saveDoc(false); break;
+    case "doc-reload-latest": {
+      const nm = document.getElementById("docSelect").value;
+      if (docState.latestConflict && bootData && bootData.docs) {
+        bootData.docs[nm] = docState.latestConflict.text;
+        if (bootData.doc_etags) bootData.doc_etags[nm] = docState.latestConflict.etag;
+      }
+      renderDocEditor(true);
+      toast(`Reloaded latest ${nm}`);
+      break;
+    }
+    case "doc-copy-reload": {
+      const nm = document.getElementById("docSelect").value;
+      copyText(document.getElementById("docEditor").value, "Copied your draft to clipboard");
+      if (docState.latestConflict && bootData && bootData.docs) {
+        bootData.docs[nm] = docState.latestConflict.text;
+        if (bootData.doc_etags) bootData.doc_etags[nm] = docState.latestConflict.etag;
+      }
+      renderDocEditor(true);
+      break;
+    }
+    case "doc-force-save": saveDoc(true); break;
     case "open-url": openExternalUrl(el.dataset.url || ""); break;
     case "attach-dossier": {
       const d = graphState.curDossier;
@@ -2196,8 +2316,8 @@ document.getElementById("repHost").addEventListener("change", () => loadReports(
 document.getElementById("repType").addEventListener("change", () => loadReports(0));
 
 document.getElementById("txQ").addEventListener("input", debouncedLoadTranscripts);
-document.getElementById("docSelect").addEventListener("change", renderDocEditor);
-document.getElementById("docEditor").addEventListener("input", updateDocBudget);
+document.getElementById("docSelect").addEventListener("change", () => renderDocEditor(false));
+document.getElementById("docEditor").addEventListener("input", onDocEditorInput);
 document.getElementById("omniInput").addEventListener("input", debouncedOmnibox);
 
 document.addEventListener("keydown", (ev) => {

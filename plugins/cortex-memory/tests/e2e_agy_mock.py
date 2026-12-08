@@ -45,6 +45,7 @@ class MockGeminiState:
         self.lock = threading.Lock()
         self.requests: List[Dict[str, Any]] = []
         self.script: List[Dict[str, Any]] = []
+        self.unexpected_agent_calls: int = 0
 
     def next_turn(self, body: Dict[str, Any], path: str) -> Dict[str, Any]:
         is_agent = bool(body.get("tools"))
@@ -56,6 +57,7 @@ class MockGeminiState:
                 return {"text": "Mock title"}
             if self.script:
                 return self.script.pop(0)
+            self.unexpected_agent_calls += 1
             return {"text": "Done."}
 
 
@@ -327,9 +329,13 @@ def run_e2e() -> int:
             assert snap_count == 1, f"Expected 1 snapshot, got {snap_count}"
             # Assert user-only notice did NOT leak into model prompt text
             assert not any("mandates +" in t for t in first_texts), "User-only notice leaked into model prompt!"
-            # Assert eager tools loaded
+            # Assert eager tools loaded and lazy artifact_read stays deferred from Turn-0 schema
             assert "mcp_cortex-memory_vault_cortex_recall" in tools, f"Missing eager cortex_recall in {tools}"
             assert "mcp_cortex-memory_vault_memory_search" in tools, f"Missing eager memory_search in {tools}"
+            assert "mcp_cortex-memory_vault_artifact_read" not in tools, "Lazy artifact_read leaked into Turn-0 eager tools!"
+            # Assert strict single-serve mock-script consumption (no leftover turns, zero unexpected agent turns)
+            assert len(state.script) == 0, f"Unconsumed mock script steps remaining: {state.script}"
+            assert state.unexpected_agent_calls == 0, f"Unexpected extra agent calls: {state.unexpected_agent_calls}"
             # Assert active recall injected quasar telemetry once and tool loop didn't duplicate it
             rec_count_1 = sum(t.count("<cortex_active_recall>") for t in first_texts)
             rec_count_2 = sum(t.count("<cortex_active_recall>") for t in second_texts)

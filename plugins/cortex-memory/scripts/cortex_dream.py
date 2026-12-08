@@ -1100,6 +1100,16 @@ def run_dream(
         graph_hygiene = consolidate_graph_hygiene(conn)
         memory_health = audit_memory_health(conn, demote_stale_pins=demote_stale_pins)
 
+        fts_optimized: List[str] = []
+        for fts_tbl in ("memories_fts", "artifacts_fts", "transcripts_fts"):
+            try:
+                conn.execute(f"INSERT INTO {fts_tbl}({fts_tbl}) VALUES('optimize')")
+                fts_optimized.append(fts_tbl)
+            except Exception:
+                pass
+        if fts_optimized:
+            conn.commit()
+
         summary: Dict[str, Any] = {
             "host": host,
             "started_at": started_at,
@@ -1113,6 +1123,7 @@ def run_dream(
             "sketches_updated": sketches_updated,
             "graph_hygiene": graph_hygiene,
             "memory_health": memory_health,
+            "fts_optimized": fts_optimized,
         }
 
         vault_res = {"skipped": True}

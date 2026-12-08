@@ -34,6 +34,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_engine
+import cortex_runtime
 
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 MESH_DIR = Path(os.environ.get("ANTIGRAVITY_MESH_DIR", str(Path.home() / ".config" / "antigravity-mesh")))
@@ -56,16 +57,8 @@ def _mesh_paths() -> Tuple[Path, Path]:
 
 
 def _write_rotating_bak(cortex_dir: Path, doc_name: str, content: str, keep_history: int = 3) -> None:
-    """Write .bak plus a timestamped rotating backup so a second bad sync can never wipe recovery."""
-    (cortex_dir / f"{doc_name}.bak").write_text(content, encoding="utf-8", newline="\n")
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    (cortex_dir / f"{doc_name}.bak.{ts}").write_text(content, encoding="utf-8", newline="\n")
-    hist = sorted(cortex_dir.glob(f"{doc_name}.bak.20*"), key=lambda p: p.name, reverse=True)
-    for old in hist[keep_history:]:
-        try:
-            old.unlink(missing_ok=True)
-        except Exception:
-            pass
+    """Delegate rotating atomic .bak writes to shared cortex_runtime helper."""
+    cortex_runtime.write_rotating_bak(cortex_dir, doc_name, content, keep_history=keep_history)
 
 ROUTINES_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS routines (
@@ -983,7 +976,7 @@ def merge_snapshot(
     finally:
         conn.close()
 
-    # 7. Merge constitutional markdown docs (newest mtime wins; shrink-guard + rotating .bak; LF-normalized)
+    # 7. Merge constitutional markdown docs (shared file_lock + atomic_write_text + rotating .bak + shrink-guard)
     for doc_name, meta in (incoming.get("docs") or {}).items():
         if doc_name not in PROFILE_DOCS or not isinstance(meta, dict):
             continue
@@ -995,34 +988,38 @@ def merge_snapshot(
         inc_len = len(inc_norm.strip())
         min_floor = MIN_PROFILE_DOC_CHARS.get(doc_name, 400)
         fp = cortex_dir / doc_name
-        if not fp.exists():
-            fp.write_text(inc_norm, encoding="utf-8", newline="\n")
-            os.utime(fp, (inc_mtime or time.time(), inc_mtime or time.time()))
-            stats["docs_updated"].append(doc_name)
-        else:
-            cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
-            cur_len = len(cur_norm.strip())
-            cur_mtime = fp.stat().st_mtime
-            if cur_norm != inc_norm and inc_mtime > cur_mtime + 1.0:
-                if not allow_doc_shrink and cur_len >= min_floor and (
-                    inc_len < min_floor or inc_len < int(cur_len * MAX_PROFILE_SHRINK_RATIO)
-                ):
-                    stats["docs_rejected"].append(
-                        {
-                            "doc": doc_name,
-                            "reason": "shrink_guard",
-                            "current_chars": cur_len,
-                            "incoming_chars": inc_len,
-                            "min_floor": min_floor,
-                        }
-                    )
-                    continue
-                _write_rotating_bak(cortex_dir, doc_name, cur_norm)
-                fp.write_text(inc_norm, encoding="utf-8", newline="\n")
-                os.utime(fp, (inc_mtime, inc_mtime))
+        with cortex_runtime.file_lock(cortex_dir / f".{doc_name}.lock", wait_sec=10.0) as locked:
+            if not locked:
+                stats["docs_rejected"].append({"doc": doc_name, "reason": "lock_timeout"})
+                continue
+            if not fp.exists():
+                cortex_runtime.atomic_write_text(fp, inc_norm)
+                os.utime(fp, (inc_mtime or time.time(), inc_mtime or time.time()))
                 stats["docs_updated"].append(doc_name)
+            else:
+                cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
+                cur_len = len(cur_norm.strip())
+                cur_mtime = fp.stat().st_mtime
+                if cur_norm != inc_norm and inc_mtime > cur_mtime + 1.0:
+                    if not allow_doc_shrink and cur_len >= min_floor and (
+                        inc_len < min_floor or inc_len < int(cur_len * MAX_PROFILE_SHRINK_RATIO)
+                    ):
+                        stats["docs_rejected"].append(
+                            {
+                                "doc": doc_name,
+                                "reason": "shrink_guard",
+                                "current_chars": cur_len,
+                                "incoming_chars": inc_len,
+                                "min_floor": min_floor,
+                            }
+                        )
+                        continue
+                    _write_rotating_bak(cortex_dir, doc_name, cur_norm)
+                    cortex_runtime.atomic_write_text(fp, inc_norm)
+                    os.utime(fp, (inc_mtime, inc_mtime))
+                    stats["docs_updated"].append(doc_name)
 
-    # 8. Merge synced JSON config docs (e.g. settings.json; strictly validated JSON dict; newest mtime wins)
+    # 8. Merge synced JSON config docs (e.g. settings.json; shared lock + atomic write + rotating .bak)
     for cfg_name, meta in (incoming.get("config_docs") or {}).items():
         if cfg_name not in SYNCED_CONFIG_DOCS or not isinstance(meta, dict):
             continue
@@ -1038,18 +1035,21 @@ def merge_snapshot(
             continue
         inc_norm = _canonical_lf(inc_txt)
         fp = cortex_dir / cfg_name
-        if not fp.exists():
-            fp.write_text(inc_norm, encoding="utf-8", newline="\n")
-            os.utime(fp, (inc_mtime or time.time(), inc_mtime or time.time()))
-            stats["config_docs_updated"].append(cfg_name)
-        else:
-            cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
-            cur_mtime = fp.stat().st_mtime
-            if cur_norm != inc_norm and inc_mtime > cur_mtime + 1.0:
-                _write_rotating_bak(cortex_dir, cfg_name, cur_norm)
-                fp.write_text(inc_norm, encoding="utf-8", newline="\n")
-                os.utime(fp, (inc_mtime, inc_mtime))
+        with cortex_runtime.file_lock(cortex_dir / f".{cfg_name}.lock", wait_sec=10.0) as locked:
+            if not locked:
+                continue
+            if not fp.exists():
+                cortex_runtime.atomic_write_text(fp, inc_norm)
+                os.utime(fp, (inc_mtime or time.time(), inc_mtime or time.time()))
                 stats["config_docs_updated"].append(cfg_name)
+            else:
+                cur_norm = _canonical_lf(fp.read_text(encoding="utf-8", errors="replace"))
+                cur_mtime = fp.stat().st_mtime
+                if cur_norm != inc_norm and inc_mtime > cur_mtime + 1.0:
+                    _write_rotating_bak(cortex_dir, cfg_name, cur_norm)
+                    cortex_runtime.atomic_write_text(fp, inc_norm)
+                    os.utime(fp, (inc_mtime, inc_mtime))
+                    stats["config_docs_updated"].append(cfg_name)
 
     stats["totals"] = totals
     return stats

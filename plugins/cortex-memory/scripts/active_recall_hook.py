@@ -39,25 +39,30 @@ _SENTENCE_END_RE = re.compile(r"[.!?](?=\s|$)")
 
 # Generic engineering/conversation words that frequently cause false-positive BM25/artifact hits
 _GENERIC_PROMPT_WORDS: Set[str] = {
-    "actually", "add", "agent", "anything", "app", "around", "audit", "auto", "basically", "better",
-    "bit", "bug", "build", "call", "change", "changes", "check", "clean", "cleanup", "code", "command",
-    "commands", "comprehensive", "config", "configure", "context", "council", "create", "current", "data",
-    "debug", "default", "delete", "deploy", "design", "detail", "detailed", "diff", "dir", "doc", "docs",
-    "document", "documents", "edit", "enable", "disable", "error", "errors", "everything", "execute",
-    "file", "files", "find", "fits", "fix", "folder", "full", "general", "goal", "goals", "grill",
-    "help", "hook", "hooks", "improve", "info", "inspect", "install", "issue", "issues", "item", "items",
-    "job", "jobs", "keep", "latest", "line", "lines", "list", "little", "load", "local", "log", "logs",
-    "looking", "manage", "maybe", "mode", "modify", "mostly", "move", "new", "note", "notes", "old",
-    "open", "optimize", "optimizing", "option", "options", "output", "overall", "page", "path", "plan",
+    "actually", "add", "agent", "agents", "anything", "app", "around", "audit", "audited", "auditing",
+    "auto", "basically", "better", "bit", "bug", "build", "call", "change", "changes", "changing",
+    "check", "checked", "checking", "clean", "cleanup", "code", "coherent", "command", "commands",
+    "comprehensive", "concerned", "config", "configure", "context", "council", "course", "create",
+    "current", "data", "debug", "deep", "default", "delete", "deploy", "design", "detail", "detailed",
+    "diff", "dir", "doc", "docs", "document", "documents", "doing", "edit", "eight", "enable", "disable",
+    "error", "errors", "everything", "execute", "executing", "file", "files", "find", "fits", "five",
+    "fix", "folder", "four", "full", "general", "goal", "goals", "grill", "help", "hidden", "hook",
+    "hooks", "however", "improve", "info", "injected", "injecting", "inspect", "install", "intelligent",
+    "issue", "issues", "item", "items", "job", "jobs", "keep", "latest", "less", "line", "lines", "list",
+    "little", "load", "local", "log", "logs", "looking", "make", "making", "manage", "maybe", "mode",
+    "modify", "more", "mostly", "move", "new", "nine", "note", "notes", "old", "ones", "open", "optimize",
+    "optimized", "optimizing", "option", "options", "output", "overall", "page", "parts", "path", "plan",
     "post", "pre", "pre-hooks", "pre-session", "pretty", "print", "problem", "project", "projects",
-    "prompt", "prompts", "pull", "push", "query", "quick", "quite", "read", "really", "recent",
-    "refactor", "refresh", "remove", "rename", "replace", "repo", "repos", "report", "reports", "reset",
-    "restart", "review", "rule", "rules", "run", "running", "save", "scan", "script", "scripts", "search",
-    "send", "server", "service", "session", "sessions", "set", "setting", "settings", "setup", "show",
-    "simple", "sole", "something", "sparse", "specific", "start", "startup", "state", "status", "step",
-    "steps", "stop", "stuff", "summary", "switch", "sync", "system", "take", "task", "tasks", "test",
-    "tests", "text", "time", "today", "tool", "tools", "trim", "turn", "update", "updated", "upgrade",
-    "useful", "user", "verify", "version", "view", "watch", "wondering", "workflow", "workspace", "write",
+    "prompt", "prompting", "prompts", "pull", "push", "query", "quick", "quite", "read", "really",
+    "recent", "refactor", "refresh", "remove", "rename", "replace", "repo", "repos", "report", "reports",
+    "reset", "restart", "review", "rule", "rules", "run", "running", "safety", "save", "scan", "script",
+    "scripts", "search", "send", "server", "service", "session", "sessions", "set", "setting", "settings",
+    "setup", "seven", "should", "show", "simple", "since", "six", "sole", "something", "sparse",
+    "specific", "start", "startup", "state", "status", "step", "steps", "stop", "stuff", "summary",
+    "sure", "switch", "sync", "system", "take", "task", "tasks", "ten", "test", "tests", "text", "three",
+    "time", "today", "tool", "tools", "trim", "turn", "two", "update", "updated", "upgrade", "useful",
+    "user", "using", "verify", "version", "view", "want", "watch", "whatever", "which", "wondering",
+    "workflow", "workspace", "would", "write", "yeah", "zero",
 }
 
 # Explicit technical short acronyms allowed to pass the <=3-char noise floor
@@ -155,13 +160,14 @@ def main() -> int:
         cortex_dir = cortex_runtime.get_cortex_dir()
         ws_info = cortex_runtime.resolve_workspace(payload, plugin_dir=SCRIPT_DIR.parent)
         anchor = ws_info.git_root or ws_info.path
-        settings = cortex_runtime.load_settings(cortex_dir, anchor)
+        settings = cortex_runtime.load_settings(cortex_dir, anchor, ws_info=ws_info)
         if str(settings.get("recall_mode") or "direct").lower() == "off":
             cortex_runtime.write_hook_json({})
             return 0
 
         raw_ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
         ws_name = cortex_runtime.normalize_workspace_name(raw_ws_name, settings.get("workspace_aliases"))
+        visibility = str(settings.get("visibility") or "restricted")
         conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
 
         raw_input = str(payload.get("lastUserInput") or payload.get("last_user_input") or "")
@@ -233,8 +239,12 @@ def main() -> int:
             )
 
             picked_mems: List[Dict[str, Any]] = []
+            ws_aliases = settings.get("workspace_aliases") or {}
+            ws_root_family = ws_name.split("-", 1)[0] if ws_name else ""
             for m in res.get("memories") or []:
                 mid = int(m["id"])
+                if not cortex_runtime.is_memory_allowed_for_visibility(m, visibility, ws_name):
+                    continue
                 if mid in already_mems:
                     skipped_already += 1
                     continue
@@ -248,6 +258,22 @@ def main() -> int:
                 m_hay = f"{m.get('title', '')} {m.get('tags', '')} {m.get('content', '')}"
                 spec_hits = _count_term_hits(spec_terms, m_hay)
                 title_hits = _count_term_hits(spec_terms, f"{m.get('title', '')} {m.get('tags', '')}")
+
+                # Prevent unrelated cross-repo memories (e.g. Life OS during a PhysProof session)
+                # from firing on weak lexical overlap unless the prompt explicitly matches title/tags strongly.
+                m_ws = cortex_runtime.normalize_workspace_name(str(m.get("workspace_hint") or ""), ws_aliases)
+                m_family = m_ws.split("-", 1)[0] if m_ws else ""
+                is_cross_domain = bool(
+                    ws_name
+                    and m_ws
+                    and m_ws != ws_name
+                    and not (ws_root_family and len(ws_root_family) >= 4 and ws_root_family == m_family)
+                )
+                if is_cross_domain:
+                    if title_hits < 1 or spec_hits < 2:
+                        continue
+                    if (bm_raw is None or bm_raw > -8.5) and sem_cos < 0.44:
+                        continue
 
                 if spec_hits == 0 and sem_cos < 0.38 and g_boost < 0.045:
                     continue
@@ -268,6 +294,8 @@ def main() -> int:
             picked_arts: List[Dict[str, Any]] = []
             for a in res.get("artifacts") or []:
                 aid = int(a["id"])
+                if not cortex_runtime.is_memory_allowed_for_visibility(a, visibility, ws_name):
+                    continue
                 if aid in already_arts:
                     continue
                 if len(picked_arts) >= art_cap:
@@ -284,6 +312,8 @@ def main() -> int:
             picked_edges: List[Dict[str, Any]] = []
             for e in res.get("relations") or []:
                 eid = int(e["id"])
+                if not cortex_runtime.is_memory_allowed_for_visibility(e, visibility, ws_name):
+                    continue
                 if eid in already_edges:
                     continue
                 if len(picked_edges) >= edge_cap:
@@ -331,20 +361,26 @@ def main() -> int:
         if picked_mems:
             lines.append("Auto-recalled Cortex memories relevant to this prompt (`cortex_recall` for deeper search):")
             for m in picked_mems:
+                stitle = cortex_runtime.sanitize_injected_label(str(m["title"]))
+                scontent = cortex_runtime.sanitize_injected_text(clean_snippet(m["content"], 240))
                 lines.append(
-                    f"- [M#{m['id']} {m['category']}/{m.get('memory_tier', 'project')}] **{m['title']}**: "
-                    f"{clean_snippet(m['content'], 240)}"
+                    f"- [M#{m['id']} {m['category']}/{m.get('memory_tier', 'project')}] **{stitle}**: "
+                    f"{scontent}"
                 )
         if picked_arts:
             lines.append("Relevant indexed report:")
             for a in picked_arts:
-                loc = a.get("mirror_path") or a.get("file_path")
-                lines.append(f"- [{a['doc_type']} @ {a['host']}] **{a['title']}** (`{loc}`)")
+                loc = cortex_runtime.sanitize_injected_label(str(a.get("mirror_path") or a.get("file_path") or ""))
+                stitle = cortex_runtime.sanitize_injected_label(str(a["title"]))
+                lines.append(f"- [{a['doc_type']} @ {a['host']}] **{stitle}** (`{loc}`)")
         if picked_edges:
             lines.append("Relevant Knowledge Graph links:")
             for e in picked_edges:
-                note = f" — {clean_snippet(e['notes'], 90)}" if e.get("notes") else ""
-                lines.append(f"- `{e['subject']}` —[{e['predicate']}]→ `{e['object']}`{note}")
+                ssub = cortex_runtime.sanitize_injected_label(str(e["subject"]))
+                spred = cortex_runtime.sanitize_injected_label(str(e["predicate"]))
+                sobj = cortex_runtime.sanitize_injected_label(str(e["object"]))
+                note = f" — {cortex_runtime.sanitize_injected_text(clean_snippet(e['notes'], 90))}" if e.get("notes") else ""
+                lines.append(f"- `{ssub}` —[{spred}]→ `{sobj}`{note}")
         lines.append("</cortex_active_recall>")
 
         recall_text = "\n".join(lines)

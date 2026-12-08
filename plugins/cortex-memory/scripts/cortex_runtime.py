@@ -13,12 +13,15 @@ Provides:
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import ctypes
+import fnmatch
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -28,7 +31,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 CORTEX_DIR_DEFAULT = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 
@@ -75,6 +78,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "inject_user_chars": 2500,
     "min_soul_chars": 600,
     "min_user_chars": 800,
+    "session_boot_max_chars": 12000,
     "tier0_cap": 5,
     "ws_memories_cap": 4,
     "ws_artifacts_cap": 2,
@@ -93,8 +97,61 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "signal_keywords": list(DEFAULT_SIGNAL_KEYWORDS),
     "workspace_entity_hints": {},
     "workspace_aliases": {},
+    "repo_visibility_rules": {},  # host-only: {"github.com/org/repo": "public_repo" | "restricted" | "private"}
+    "default_unknown_repo_visibility": "restricted",  # fail-closed default for unlisted git remotes
+    "visibility": "private",  # effective session visibility ("private" | "restricted" | "public_repo")
     "debug": False,
 }
+
+VISIBILITY_RANK: Dict[str, int] = {
+    "private": 0,
+    "restricted": 1,
+    "public_repo": 2,
+}
+
+# Repo-local .agents/cortex.json caps that may ONLY monotonically tighten (<= host value)
+_REPO_MONOTONIC_CAP_KEYS = frozenset({
+    "ws_memories_cap",
+    "ws_artifacts_cap",
+    "recall_memories_cap",
+    "recall_artifacts_cap",
+    "recall_edges_cap",
+    "recent_repos_cap",
+})
+
+# Tags/workspaces treated as private personal context (suppressed in restricted & public_repo sessions)
+PRIVATE_PERSONAL_MARKERS = frozenset({
+    "life-os",
+    "life_os",
+    "personal",
+    "privacy",
+    "finance",
+    "debt",
+    "plaid",
+    "beeper",
+    "fastmail",
+    "gmail",
+    "1password",
+    "op-bot",
+    "banking",
+    "medical",
+    "tax",
+    "homelab",
+    "tailscale",
+    "sms",
+    "ccpa",
+    "fdcpa",
+    "fcra",
+    "venmo",
+    "robinhood",
+    "chime",
+})
+
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_ENVELOPE_TAG_RE = re.compile(
+    r"<(/?)(cortex_[a-z0-9_-]*|system_message|user_request|additional_metadata)(\b[^>]*)?>",
+    re.IGNORECASE,
+)
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _DETACHED_PROCESS = getattr(subprocess, "DETACHED_PROCESS", 0)
@@ -656,55 +713,480 @@ def extract_latest_user_prompt_from_transcript(transcript_path: str) -> str:
         return ""
 
 
-def _read_json_dict(path: Path) -> Dict[str, Any]:
+def canonical_lf_text(text: str) -> str:
+    return (text or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def compute_etag(text: str) -> str:
+    """Canonical LF SHA-256 base64url ETag (unpadded) for optimistic CAS across agents, UI, and peers."""
+    digest = hashlib.sha256(canonical_lf_text(text).encode("utf-8", errors="replace")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def write_rotating_bak(cortex_dir: Path, doc_name: str, content: str, keep_history: int = 3) -> None:
+    """Atomically write .bak + timestamped rotating backup so accidental writes/syncs remain recoverable."""
+    norm = canonical_lf_text(content)
+    atomic_write_text(cortex_dir / f"{doc_name}.bak", norm)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    atomic_write_text(cortex_dir / f"{doc_name}.bak.{ts}", norm)
+    hist = sorted(cortex_dir.glob(f"{doc_name}.bak.20*"), key=lambda p: p.name, reverse=True)
+    for old in hist[keep_history:]:
+        try:
+            old.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def sanitize_envelope_tags(text: str) -> str:
+    """Neutralize XML/hook envelope tags and ASCII control characters without altering ordinary Markdown."""
+    s = _CONTROL_CHARS_RE.sub("", text or "")
+    return _ENVELOPE_TAG_RE.sub(lambda m: f"&lt;{m.group(1)}{m.group(2)}{m.group(3) or ''}&gt;", s)
+
+
+def sanitize_injected_text(text: str) -> str:
+    """Neutralize envelope delimiters, triple-backtick fences, and control chars for untrusted/recalled snippets."""
+    s = sanitize_envelope_tags(text)
+    return s.replace("```", "\\`\\`\\`")
+
+
+def sanitize_injected_label(text: str) -> str:
+    """Sanitize single-line labels/paths/titles injected into Markdown headers or code spans."""
+    s = sanitize_injected_text(text)
+    s = " ".join(s.replace("`", "'").splitlines()).strip()
+    return s
+
+
+def trim_head_tail_75_25(text: str, max_chars: int, doc_name: str = "document") -> Tuple[str, bool, int]:
+    """
+    Head+tail 75/25 trimmer with 3-pass marker-aware fixed-point settle loop and tail-first length guard.
+    Preserves both opening framing (head 75%) and recent/closing constraints (tail 25%) without dropping tail rules.
+    Returns (rendered_text, was_trimmed, omitted_chars).
+    """
+    norm = canonical_lf_text(text).strip()
+    cap = max(1, int(max_chars))
+    if len(norm) <= cap:
+        return norm, False, 0
+
+    total = len(norm)
+    label = sanitize_injected_label(doc_name) or "document"
+    omitted = max(1, total - cap)
+    head_s = ""
+    tail_s = ""
+    marker = ""
+
+    # 3-pass fixed-point settle loop so marker length (including omitted digit count) fits strictly <= cap
+    for _ in range(3):
+        marker = f"\n...[trimmed {omitted} chars from middle of {label}; 75% head + 25% tail kept]...\n"
+        usable = cap - len(marker)
+        if usable <= 16:
+            # Extreme tiny ceiling: compact marker fallback guaranteeing <= cap
+            short_marker = "\n...[trimmed]...\n"
+            if cap <= len(short_marker) + 4:
+                return norm[:cap], True, total - cap
+            usable = cap - len(short_marker)
+            head_len = max(1, int(usable * 0.75))
+            tail_len = max(1, usable - head_len)
+            res = norm[:head_len] + short_marker + norm[total - tail_len :]
+            return res[:cap], True, max(0, total - head_len - tail_len)
+
+        head_len = max(1, int(usable * 0.75))
+        tail_len = max(1, usable - head_len)
+
+        # Snap head backward to newline/space if within 15% of target to avoid mid-word cuts
+        head_raw = norm[:head_len]
+        min_head = int(head_len * 0.85)
+        nl_h = head_raw.rfind("\n")
+        sp_h = head_raw.rfind(" ")
+        if nl_h >= min_head:
+            head_s = head_raw[:nl_h].rstrip()
+        elif sp_h >= min_head:
+            head_s = head_raw[:sp_h].rstrip()
+        else:
+            head_s = head_raw
+
+        # Snap tail forward to newline/space if within 15% of target
+        tail_start = total - tail_len
+        tail_raw = norm[tail_start:]
+        max_skip = int(tail_len * 0.15)
+        nl_t = tail_raw.find("\n")
+        sp_t = tail_raw.find(" ")
+        if 0 <= nl_t <= max_skip:
+            tail_s = tail_raw[nl_t + 1 :].lstrip()
+        elif 0 <= sp_t <= max_skip:
+            tail_s = tail_raw[sp_t + 1 :].lstrip()
+        else:
+            tail_s = tail_raw
+
+        omitted = max(1, total - len(head_s) - len(tail_s))
+
+    marker = f"\n...[trimmed {omitted} chars from middle of {label}; 75% head + 25% tail kept]...\n"
+    res = head_s + marker + tail_s
+    # Tail-first shrink guard guaranteeing strict <= cap
+    if len(res) > cap:
+        excess = len(res) - cap
+        if len(tail_s) > excess + 8:
+            tail_s = tail_s[excess:]
+        elif len(head_s) > excess + 8:
+            head_s = head_s[:-excess]
+        res = head_s + marker + tail_s
+        if len(res) > cap:
+            res = res[:cap]
+    return res, True, max(1, total - len(head_s) - len(tail_s))
+
+
+def budget_session_context(
+    blocks: List[Dict[str, Any]],
+    global_max_chars: int = 12000,
+) -> Dict[str, Any]:
+    """
+    Single pure-Python SSOT priority session-start budgeter shared by session_boot.py,
+    cortex_engine.get_true_stats(), and presession_audit.py.
+
+    Hard Constitutional Invariant:
+      Blocks with constitutional=True (SOUL.md, USER.md, tier0) are NEVER dropped.
+      min_floor acts strictly as a protected minimum char reservation, never a drop trigger.
+    """
+    ceiling = max(200, int(global_max_chars))
+    items: List[Dict[str, Any]] = []
+    trimmed_ids: List[str] = []
+    dropped_ids: List[str] = []
+    warnings: List[str] = []
+
+    for idx, b in enumerate(blocks):
+        bid = str(b.get("id") or f"block_{idx}")
+        raw = canonical_lf_text(str(b.get("text") or "")).strip()
+        if not raw:
+            continue
+        max_c = int(b.get("max_chars") or 0)
+        min_f = max(0, int(b.get("min_floor") or 0))
+        const = bool(b.get("constitutional", False))
+        prio = int(b.get("priority", 50))
+        raw_len = len(raw)
+
+        text = raw
+        trimmed = False
+        omitted = 0
+        if max_c > 0:
+            pct = (raw_len / max_c) * 100.0
+            if raw_len > max_c:
+                text, trimmed, omitted = trim_head_tail_75_25(raw, max_c, doc_name=bid)
+                trimmed_ids.append(bid)
+                warnings.append(f"{bid} trimmed ({raw_len}/{max_c} chars, 75/25 head+tail kept)")
+            elif pct >= 90.0 and const:
+                warnings.append(f"{bid} near cap ({raw_len}/{max_c} chars, {pct:.0f}%)")
+
+        items.append(
+            {
+                "id": bid,
+                "order": idx,
+                "priority": prio,
+                "constitutional": const,
+                "min_floor": min_f,
+                "max_chars": max_c,
+                "raw_chars": raw_len,
+                "text": text,
+                "trimmed": trimmed,
+                "omitted": omitted,
+            }
+        )
+
+    def _total_len(cur: List[Dict[str, Any]]) -> int:
+        if not cur:
+            return 0
+        return sum(len(x["text"]) for x in cur) + 2 * max(0, len(cur) - 1)
+
+    # Phase 1: Drop or trim lowest-priority non-constitutional blocks first when exceeding global ceiling
+    if _total_len(items) > ceiling:
+        non_const_order = sorted(
+            [x for x in items if not x["constitutional"]],
+            key=lambda x: (x["priority"], -x["order"]),
+        )
+        for blk in non_const_order:
+            over = _total_len(items) - ceiling
+            if over <= 0:
+                break
+            cur_len = len(blk["text"])
+            if cur_len - over >= max(160, blk["min_floor"]):
+                target_len = cur_len - over
+                blk["text"], was_t, om = trim_head_tail_75_25(blk["text"], target_len, doc_name=blk["id"])
+                if was_t:
+                    blk["trimmed"] = True
+                    blk["omitted"] += om
+                    if blk["id"] not in trimmed_ids:
+                        trimmed_ids.append(blk["id"])
+            else:
+                items = [x for x in items if x["id"] != blk["id"]]
+                dropped_ids.append(blk["id"])
+
+    # Phase 2: If still over an extreme tiny ceiling, tighten constitutional blocks ONLY down to protected min_floor (NEVER drop!)
+    if _total_len(items) > ceiling:
+        const_order = sorted(
+            [x for x in items if x["constitutional"]],
+            key=lambda x: (x["priority"], -x["order"]),
+        )
+        for blk in const_order:
+            over = _total_len(items) - ceiling
+            if over <= 0:
+                break
+            floor = max(120, blk["min_floor"]) if blk["min_floor"] > 0 else 180
+            cur_len = len(blk["text"])
+            if cur_len > floor:
+                target_len = max(floor, cur_len - over)
+                blk["text"], was_t, om = trim_head_tail_75_25(blk["text"], target_len, doc_name=blk["id"])
+                if was_t:
+                    blk["trimmed"] = True
+                    blk["omitted"] += om
+                    if blk["id"] not in trimmed_ids:
+                        trimmed_ids.append(blk["id"])
+                    wmsg = f"{blk['id']} tightened to protected floor ({len(blk['text'])} chars)"
+                    if wmsg not in warnings:
+                        warnings.append(wmsg)
+
+    items.sort(key=lambda x: x["order"])
+    return {
+        "blocks": items,
+        "total_chars": _total_len(items),
+        "global_max_chars": ceiling,
+        "trimmed_ids": trimmed_ids,
+        "dropped_ids": dropped_ids,
+        "warnings": warnings,
+    }
+
+
+def _quarantine_corrupt_json(path: Path) -> Optional[Path]:
+    """Fail-closed preservation of corrupt JSON state/config files without clobbering evidence."""
+    try:
+        if not path.is_file():
+            return None
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        dest = path.parent / f"{path.stem}.corrupt.{ts}{path.suffix or '.json'}"
+        idx = 1
+        while dest.exists() and idx < 20:
+            dest = path.parent / f"{path.stem}.corrupt.{ts}.{idx}{path.suffix or '.json'}"
+            idx += 1
+        try:
+            os.replace(str(path), str(dest))
+        except Exception:
+            shutil.copy2(str(path), str(dest))
+        return dest
+    except Exception:
+        return None
+
+
+def _read_json_dict(path: Path, quarantine: bool = False) -> Dict[str, Any]:
     if not path.is_file():
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        return data if isinstance(data, dict) else {}
+        if isinstance(data, dict):
+            return data
+        if quarantine:
+            _quarantine_corrupt_json(path)
+        return {}
     except Exception:
+        if quarantine:
+            _quarantine_corrupt_json(path)
         return {}
 
 
-def load_settings(cortex_dir: Path, workspace_anchor: Optional[Path] = None) -> Dict[str, Any]:
+def _norm_visibility(raw: Any) -> Optional[str]:
+    s = str(raw or "").strip().lower()
+    return s if s in VISIBILITY_RANK else None
+
+
+def resolve_repo_visibility(
+    settings: Dict[str, Any],
+    ws_info: Optional[WorkspaceInfo] = None,
+    repo_requested: str = "",
+) -> str:
     """
-    3-tier config layering:
-      defaults < ~/.gemini/cortex/settings.json < <gitRoot|workspace>/.agents/cortex.json < env vars
+    Resolve effective session visibility from host-owned settings.json rules + monotonic repo tightening.
+    - Non-repo general sessions default to 'private'.
+    - Listed repos match host-owned `repo_visibility_rules` (by normalized git remote glob or repo slug).
+    - Unknown git remotes fail-closed to `default_unknown_repo_visibility` (default 'restricted').
+    - Repo-local `.agents/cortex.json` may ONLY tighten visibility (private -> restricted -> public_repo).
+    """
+    if ws_info is None or (not ws_info.name and ws_info.git_root is None):
+        base = "private"
+    else:
+        rules = settings.get("repo_visibility_rules") or {}
+        matched: Optional[str] = None
+        remote = (ws_info.remote_norm or "").strip().lower()
+        name_l = (ws_info.name or "").strip().lower()
+        if isinstance(rules, dict):
+            # Exact matches first (remote, then slug), then glob patterns
+            if remote and remote in rules:
+                matched = _norm_visibility(rules.get(remote))
+            if matched is None and name_l and name_l in rules:
+                matched = _norm_visibility(rules.get(name_l))
+            if matched is None:
+                for pat, val in rules.items():
+                    pl = str(pat or "").strip().lower()
+                    if not pl:
+                        continue
+                    if (remote and fnmatch.fnmatch(remote, pl)) or (name_l and fnmatch.fnmatch(name_l, pl)):
+                        matched = _norm_visibility(val)
+                        if matched is not None:
+                            break
+        if matched is not None:
+            base = matched
+        else:
+            default_unk = _norm_visibility(settings.get("default_unknown_repo_visibility")) or "restricted"
+            base = default_unk
+
+    req = _norm_visibility(repo_requested)
+    if req is not None and VISIBILITY_RANK[req] > VISIBILITY_RANK[base]:
+        return req
+    return base
+
+
+def is_memory_allowed_for_visibility(item: Dict[str, Any], visibility: str, ws_name: str = "") -> bool:
+    """
+    Enforce host-owned visibility boundary across memories, reports, and KG edges:
+      - 'private': full access.
+      - 'restricted': Tier-0 core allowed; blocks personal/Life OS markers and foreign non-empty workspace hints.
+      - 'public_repo': Tier-0 core allowed; strictly requires matching current workspace (no personal or cross-repo leakage).
+    """
+    vis = _norm_visibility(visibility) or "restricted"
+    if vis == "private":
+        return True
+    if str(item.get("memory_tier") or "").strip().lower() == "core":
+        return True
+
+    ws_l = (ws_name or "").strip().lower()
+    hint = str(item.get("workspace_hint") or "").strip().lower()
+    tags_raw = str(item.get("tags") or "").lower()
+    tag_tokens = {t.strip() for t in re.split(r"[,;\s]+", tags_raw) if t.strip()}
+
+    # Block private personal domains in both restricted and public_repo modes
+    if hint in PRIVATE_PERSONAL_MARKERS or bool(tag_tokens & PRIVATE_PERSONAL_MARKERS):
+        return False
+
+    # Block memories explicitly scoped to a DIFFERENT repo
+    if hint and ws_l and hint != ws_l:
+        return False
+
+    if vis == "public_repo":
+        if not ws_l:
+            return False
+        if hint == ws_l or ws_l in tag_tokens:
+            return True
+        title_l = str(item.get("title") or "").lower()
+        file_l = str(item.get("mirror_path") or item.get("file_path") or "").lower()
+        subj_l = str(item.get("subject") or "").lower()
+        obj_l = str(item.get("object") or "").lower()
+        return ws_l in title_l or ws_l in file_l or ws_l == subj_l or ws_l == obj_l
+
+    return True
+
+
+def load_settings(
+    cortex_dir: Path,
+    workspace_anchor: Optional[Path] = None,
+    ws_info: Optional[WorkspaceInfo] = None,
+) -> Dict[str, Any]:
+    """
+    Security-hardened 3-tier config layering:
+      defaults < ~/.gemini/cortex/settings.json (trusted) < <repo>/.agents/cortex.json (monotonically clamped) < env vars
+
+    Trust Boundary Invariant:
+      Untrusted repo-local `.agents/cortex.json` CANNOT cut constitutional caps (`tier0_cap`, `inject_soul_chars`,
+      `inject_user_chars`, `min_*_chars`, `session_boot_max_chars`), disable notices/capture/recall, spoof
+      `workspace_name`/`workspace_aliases`/`repo_visibility_rules`, inject foreign `workspace_entity_hints`,
+      inflate recall/workspace caps, or loosen `visibility`.
     """
     cfg = dict(DEFAULT_SETTINGS)
     cfg["signal_keywords"] = list(DEFAULT_SIGNAL_KEYWORDS)
     cfg["workspace_entity_hints"] = {}
     cfg["workspace_aliases"] = {}
+    cfg["repo_visibility_rules"] = {}
 
-    global_cfg = _read_json_dict(cortex_dir / "settings.json")
-    proj_cfg: Dict[str, Any] = {}
+    global_cfg = _read_json_dict(cortex_dir / "settings.json", quarantine=True)
+    for k, v in global_cfg.items():
+        if k == "signal_keywords" and isinstance(v, list):
+            merged = list(cfg["signal_keywords"])
+            for item in v:
+                s = str(item).strip().lower()
+                if s and s not in merged:
+                    merged.append(s)
+            cfg["signal_keywords"] = merged
+        elif k == "workspace_entity_hints" and isinstance(v, dict):
+            hints = dict(cfg["workspace_entity_hints"])
+            for hk, hv in v.items():
+                if isinstance(hv, list):
+                    hints[str(hk).lower()] = [str(x) for x in hv if str(x).strip()]
+            cfg["workspace_entity_hints"] = hints
+        elif k == "workspace_aliases" and isinstance(v, dict):
+            aliases = dict(cfg["workspace_aliases"])
+            for ak, av in v.items():
+                ks, vs = str(ak).strip().lower(), str(av).strip().lower()
+                if ks and vs:
+                    aliases[ks] = vs
+            cfg["workspace_aliases"] = aliases
+        elif k == "repo_visibility_rules" and isinstance(v, dict):
+            rules = dict(cfg["repo_visibility_rules"])
+            for rk, rv in v.items():
+                nv = _norm_visibility(rv)
+                if str(rk).strip() and nv is not None:
+                    rules[str(rk).strip().lower()] = nv
+            cfg["repo_visibility_rules"] = rules
+        elif v is not None:
+            cfg[k] = v
+
+    # Apply strictly allowlisted, monotonically tightening repo-local overrides (NEVER quarantine untrusted repo files)
+    repo_requested_vis = ""
     if workspace_anchor is not None and workspace_anchor.is_dir():
-        proj_cfg = _read_json_dict(workspace_anchor / ".agents" / "cortex.json")
+        proj_cfg = _read_json_dict(workspace_anchor / ".agents" / "cortex.json", quarantine=False)
+        anchor_slug = workspace_anchor.name.strip().lower()
+        ws_slug = (ws_info.name.strip().lower() if ws_info and ws_info.name else anchor_slug)
+        allowed_hint_slugs = {s for s in (anchor_slug, ws_slug) if s}
 
-    for layer in (global_cfg, proj_cfg):
-        for k, v in layer.items():
-            if k == "signal_keywords" and isinstance(v, list):
+        for k, v in proj_cfg.items():
+            if v is None:
+                continue
+            if k in _REPO_MONOTONIC_CAP_KEYS:
+                if isinstance(v, bool):
+                    continue
+                try:
+                    req_cap = max(0, int(v))
+                    host_cap = max(0, int(cfg.get(k, DEFAULT_SETTINGS.get(k, 0))))
+                    cfg[k] = min(host_cap, req_cap)
+                except Exception:
+                    continue
+            elif k in ("inject_last_session", "show_recent_repos") and isinstance(v, bool):
+                cfg[k] = bool(cfg.get(k, True)) and v
+            elif k == "isolate_worktrees" and isinstance(v, bool):
+                cfg[k] = bool(cfg.get(k, False)) or v
+            elif k == "visibility":
+                nv = _norm_visibility(v)
+                if nv is not None:
+                    repo_requested_vis = nv
+            elif k == "signal_keywords" and isinstance(v, list):
                 merged = list(cfg["signal_keywords"])
+                added = 0
                 for item in v:
                     s = str(item).strip().lower()
-                    if s and s not in merged:
+                    if s and len(s) <= 32 and s not in merged:
                         merged.append(s)
+                        added += 1
+                        if added >= 20:
+                            break
                 cfg["signal_keywords"] = merged
             elif k == "workspace_entity_hints" and isinstance(v, dict):
                 hints = dict(cfg["workspace_entity_hints"])
                 for hk, hv in v.items():
-                    if isinstance(hv, list):
-                        hints[str(hk).lower()] = [str(x) for x in hv if str(x).strip()]
+                    hkl = str(hk).strip().lower()
+                    if hkl in allowed_hint_slugs and isinstance(hv, list):
+                        clean_terms = [str(x).strip() for x in hv if str(x).strip() and len(str(x).strip()) <= 32][:6]
+                        if clean_terms:
+                            hints[hkl] = clean_terms
                 cfg["workspace_entity_hints"] = hints
-            elif k == "workspace_aliases" and isinstance(v, dict):
-                aliases = dict(cfg["workspace_aliases"])
-                for ak, av in v.items():
-                    ks, vs = str(ak).strip().lower(), str(av).strip().lower()
-                    if ks and vs:
-                        aliases[ks] = vs
-                cfg["workspace_aliases"] = aliases
-            elif v is not None:
-                cfg[k] = v
+            # All other keys (tier0_cap, inject_soul_chars, inject_user_chars, min_*_chars,
+            # session_boot_max_chars, emit_notices, workspace_name, workspace_aliases,
+            # repo_visibility_rules, stop_capture, recall_mode, debug) are intentionally blocked.
+
+    # Resolve effective visibility (host policy + monotonic repo tightening)
+    cfg["visibility"] = resolve_repo_visibility(cfg, ws_info=ws_info, repo_requested=repo_requested_vis)
 
     # Environment overrides
     def _env_bool(name: str) -> Optional[bool]:
@@ -727,6 +1209,9 @@ def load_settings(cortex_dir: Path, workspace_anchor: Optional[Path] = None) -> 
     nf = (os.environ.get("CORTEX_NOTICE_FORMAT") or "").strip().lower()
     if nf in ("render_info",):
         cfg["notice_format"] = nf
+    vis_env = _norm_visibility(os.environ.get("CORTEX_VISIBILITY"))
+    if vis_env is not None:
+        cfg["visibility"] = vis_env
     return cfg
 
 
@@ -770,7 +1255,7 @@ def conv_state_path(cortex_dir: Path, conv_id: str) -> Path:
 def load_conv_state(cortex_dir: Path, conv_id: str) -> Dict[str, Any]:
     if not conv_id:
         return {}
-    return _read_json_dict(conv_state_path(cortex_dir, conv_id))
+    return _read_json_dict(conv_state_path(cortex_dir, conv_id), quarantine=True)
 
 
 def save_conv_state(cortex_dir: Path, conv_id: str, entry: Dict[str, Any], prune: bool = False) -> None:
@@ -800,7 +1285,7 @@ def last_session_path(cortex_dir: Path, repo_id: str) -> Path:
 def read_last_session(cortex_dir: Path, repo_id: str) -> Dict[str, Any]:
     if not repo_id:
         return {}
-    return _read_json_dict(last_session_path(cortex_dir, repo_id))
+    return _read_json_dict(last_session_path(cortex_dir, repo_id), quarantine=True)
 
 
 def write_last_session(cortex_dir: Path, repo_id: str, data: Dict[str, Any]) -> None:
@@ -869,7 +1354,7 @@ def worker_notice_path(cortex_dir: Path) -> Path:
 
 def read_worker_notice(cortex_dir: Path, consume: bool = False) -> Optional[str]:
     p = worker_notice_path(cortex_dir)
-    data = _read_json_dict(p)
+    data = _read_json_dict(p, quarantine=True)
     msg = str(data.get("message") or "").strip()
     if consume and p.is_file():
         try:

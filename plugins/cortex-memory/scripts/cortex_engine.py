@@ -604,6 +604,14 @@ def extract_terms(raw: str, keep_short: bool = False) -> List[str]:
     return out
 
 
+def _fts_token(term: str) -> str:
+    """Disable FTS5 prefix '*' wildcard on <=4-char tokens to prevent 6x-12x short-acronym blowup."""
+    t = term.replace('"', "").strip()
+    if not t:
+        return ""
+    return f'"{t}"*' if len(t) >= 5 else f'"{t}"'
+
+
 def build_smart_fts_queries(raw: str) -> List[str]:
     """Return ordered list of FTS5 queries from strict (AND) to broad (weighted OR)."""
     terms = extract_terms(raw)
@@ -612,7 +620,7 @@ def build_smart_fts_queries(raw: str) -> List[str]:
         raw_toks = [t.replace('"', "").strip("._-") for t in re.findall(r"[^\W_]+", raw or "") if t]
         if not raw_toks:
             return []
-        return [" OR ".join(f'"{t}"*' for t in raw_toks[:8])]
+        return [" OR ".join(_fts_token(t) for t in raw_toks[:8] if _fts_token(t))]
 
     # Sort distinctive terms FIRST (longest / rarest proxies) before slicing so long prompts keep key entities
     ranked = sorted([t.replace('"', "") for t in terms], key=lambda s: (-len(s), s))
@@ -620,8 +628,8 @@ def build_smart_fts_queries(raw: str) -> List[str]:
     queries: List[str] = []
     if len(safe) >= 2:
         top_and = safe[:5]
-        queries.append(" AND ".join(f'"{t}"*' for t in top_and))
-    queries.append(" OR ".join(f'"{t}"*' for t in safe))
+        queries.append(" AND ".join(_fts_token(t) for t in top_and))
+    queries.append(" OR ".join(_fts_token(t) for t in safe))
     return queries
 
 
@@ -1347,10 +1355,41 @@ def get_true_stats(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]
     tx_cnt = conn.execute("SELECT COUNT(*) FROM transcripts_index").fetchone()[0]
     vec_cnt = conn.execute("SELECT COUNT(*) FROM memory_vectors").fetchone()[0]
 
-    docs_chars = {}
+    import cortex_runtime as _rt
+
+    live_settings = _rt.load_settings(cortex_dir)
+    soul_cap = max(200, int(live_settings.get("inject_soul_chars", 1800)))
+    user_cap = max(200, int(live_settings.get("inject_user_chars", 2500)))
+    min_soul = max(120, int(live_settings.get("min_soul_chars", 600)))
+    min_user = max(120, int(live_settings.get("min_user_chars", 800)))
+    tier0_cap = max(0, int(live_settings.get("tier0_cap", 5)))
+    boot_max = max(500, int(live_settings.get("session_boot_max_chars", 12000)))
+    boot_caps = {"SOUL.md": soul_cap, "USER.md": user_cap}
+    boot_floors = {"SOUL.md": min_soul, "USER.md": min_user}
+
+    docs_chars: Dict[str, int] = {}
+    docs_meta: Dict[str, Dict[str, Any]] = {}
     for d in ("SOUL.md", "USER.md"):
         p = cortex_dir / d
-        docs_chars[d] = len(p.read_text(encoding="utf-8", errors="replace")) if p.exists() else 0
+        raw_txt = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+        stripped = _rt.canonical_lf_text(raw_txt).strip()
+        dlen = len(stripped)
+        cap = boot_caps[d]
+        floor = boot_floors[d]
+        _, will_trim, omitted = _rt.trim_head_tail_75_25(raw_txt, cap, doc_name=d) if stripped else ("", False, 0)
+        pct = round((dlen / max(1, cap)) * 100.0, 1)
+        docs_chars[d] = dlen
+        docs_meta[d] = {
+            "chars": dlen,
+            "raw_chars": len(raw_txt),
+            "cap": cap,
+            "floor": floor,
+            "pct": pct,
+            "near_cap": pct >= 90.0 and not will_trim,
+            "will_trim": will_trim,
+            "omitted_if_trimmed": omitted,
+            "etag": _rt.compute_etag(raw_txt),
+        }
 
     sync_state = {}
     ss = cortex_dir / "sync_state.json"
@@ -1381,6 +1420,7 @@ def get_true_stats(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]
     }
     vault_dir = DEFAULT_VAULT_DIR
     vault_ready = (vault_dir / ".git").exists()
+    vis_rules = live_settings.get("repo_visibility_rules") or {}
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -1407,7 +1447,13 @@ def get_true_stats(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]
         "tier_counts": tier_counts,
         "category_counts": cat_counts,
         "docs_chars": docs_chars,
-        "boot_caps": {"SOUL.md": 1800, "USER.md": 2500},
+        "docs_meta": docs_meta,
+        "boot_caps": boot_caps,
+        "boot_floors": boot_floors,
+        "tier0_cap": tier0_cap,
+        "session_boot_max_chars": boot_max,
+        "visibility_default": str(live_settings.get("default_unknown_repo_visibility") or "restricted"),
+        "visibility_rules_count": len(vis_rules) if isinstance(vis_rules, dict) else 0,
         "top_hubs": top_hubs,
         "sync_state": sync_state,
         "last_dream": dict(last_dream) if last_dream else None,
@@ -1566,11 +1612,77 @@ def get_entity_dossier(conn: sqlite3.Connection, entity_name: str) -> Dict[str, 
     }
 
 
+def slice_lines_bounded(
+    text: str,
+    from_line: int = 1,
+    lines: int = 120,
+    max_chars: int = 12000,
+) -> Dict[str, Any]:
+    """
+    1-indexed whole-line prefix-sum slicer with >=1-line forward-progress guarantee and next_from cursor.
+    Always expects caller to have already applied full-file redact_secrets() before slicing.
+    """
+    norm = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    all_lines = norm.split("\n")
+    total_lines = len(all_lines) if norm else 0
+    start = max(1, int(from_line))
+    line_limit = max(1, min(500, int(lines)))
+    char_limit = max(256, min(120000, int(max_chars)))
+
+    if total_lines == 0 or start > total_lines:
+        return {
+            "content": "",
+            "from_line": start,
+            "to_line": start - 1,
+            "total_lines": total_lines,
+            "lines_returned": 0,
+            "chars": 0,
+            "truncated": False,
+            "next_from": None,
+            "citation_suffix": "",
+        }
+
+    picked: List[str] = []
+    acc_chars = 0
+    idx = start - 1
+    end_idx = min(total_lines, idx + line_limit)
+
+    while idx < end_idx:
+        ln = all_lines[idx]
+        add_len = len(ln) + (1 if picked else 0)
+        if picked and acc_chars + add_len > char_limit:
+            break
+        if not picked and len(ln) > char_limit:
+            # >=1-line forward progress guarantee: clip pathological single line rather than returning 0 lines
+            ln = ln[:char_limit]
+            add_len = len(ln)
+        picked.append(ln)
+        acc_chars += add_len
+        idx += 1
+
+    to_line = start + len(picked) - 1
+    truncated = to_line < total_lines
+    next_from = (to_line + 1) if truncated else None
+    return {
+        "content": "\n".join(picked),
+        "from_line": start,
+        "to_line": to_line,
+        "total_lines": total_lines,
+        "lines_returned": len(picked),
+        "chars": len("\n".join(picked)),
+        "truncated": truncated,
+        "next_from": next_from,
+        "citation_suffix": f"#L{start}-L{to_line}",
+    }
+
+
 def read_artifact_content(
     conn: sqlite3.Connection,
     artifact_id: int,
     max_chars: int = 120000,
     cortex_dir: Path = CORTEX_DIR,
+    from_line: Optional[int] = None,
+    lines: Optional[int] = None,
 ) -> Dict[str, Any]:
     row = conn.execute("SELECT * FROM artifacts WHERE id = ?", (artifact_id,)).fetchone()
     if not row:
@@ -1587,13 +1699,34 @@ def read_artifact_content(
             candidates.append(safe_f)
     for p in candidates:
         if p.exists() and p.is_file():
-            txt = redact_secrets(p.read_text(encoding="utf-8", errors="replace"))
+            # Security invariant: ALWAYS redact & strip <private>/PEM blocks across the FULL raw file BEFORE slicing!
+            raw_txt = p.read_text(encoding="utf-8", errors="replace")
+            txt = redact_secrets(raw_txt)
+            loc = str(a.get("mirror_path") or p.name)
+            if from_line is not None or lines is not None:
+                sliced = slice_lines_bounded(
+                    txt,
+                    from_line=1 if from_line is None else int(from_line),
+                    lines=120 if lines is None else int(lines),
+                    max_chars=max_chars,
+                )
+                return {
+                    "ok": True,
+                    "artifact": a,
+                    "resolved_path": str(p),
+                    "file_uri": p.resolve().as_uri(),
+                    "citation": f"{loc}{sliced['citation_suffix']}" if sliced["citation_suffix"] else loc,
+                    **sliced,
+                }
             truncated = len(txt) > max_chars
+            total_lines = len(txt.replace("\r\n", "\n").replace("\r", "\n").split("\n")) if txt else 0
             return {
                 "ok": True,
                 "artifact": a,
                 "resolved_path": str(p),
                 "file_uri": p.resolve().as_uri(),
+                "citation": loc,
+                "total_lines": total_lines,
                 "content": txt[:max_chars],
                 "truncated": truncated,
             }

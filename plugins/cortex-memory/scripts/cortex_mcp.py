@@ -124,9 +124,12 @@ def build_bootstrap_snapshot(cortex_dir: Path, conn: sqlite3.Connection) -> Dict
         for r in conn.execute("SELECT * FROM dream_runs ORDER BY id DESC LIMIT 12").fetchall()
     ]
     docs = {}
+    doc_etags = {}
     for d in ("SOUL.md", "USER.md"):
         p = cortex_dir / d
-        docs[d] = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+        txt = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+        docs[d] = txt
+        doc_etags[d] = cortex_runtime.compute_etag(txt)
 
     return {
         "stats": stats,
@@ -134,6 +137,7 @@ def build_bootstrap_snapshot(cortex_dir: Path, conn: sqlite3.Connection) -> Dict
         "routines": routines,
         "dream_runs": dream_runs,
         "docs": docs,
+        "doc_etags": doc_etags,
     }
 
 
@@ -211,6 +215,21 @@ TOOLS = [
                 "doc_type": {"type": "string", "description": "Optional doc_type filter."},
                 "limit": {"type": "integer", "default": 20},
             },
+        },
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
+    },
+    {
+        "name": "artifact_read",
+        "description": "Read a line-bounded, redacted slice of an indexed Markdown report/audit/blueprint by artifact_id (returns content, #Lstart-Lend citation, total_lines, truncated, and next_from pagination cursor). Runs full-file secret & <private> redaction before slicing.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "artifact_id": {"type": "integer", "description": "Indexed artifact ID from artifact_search or cortex_recall."},
+                "from_line": {"type": "integer", "default": 1, "description": "1-indexed starting line number."},
+                "lines": {"type": "integer", "default": 120, "description": "Maximum whole lines to return (1-500)."},
+                "max_chars": {"type": "integer", "default": 12000, "description": "Maximum characters per page (256-32000, whole-line bounded with >=1 line progress)."},
+            },
+            "required": ["artifact_id"],
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
@@ -315,13 +334,15 @@ TOOLS = [
     },
     {
         "name": "profile_doc",
-        "description": "Read or update constitutional Markdown files in ~/.gemini/cortex/ (SOUL.md, USER.md).",
+        "description": "Read or update constitutional Markdown files in ~/.gemini/cortex/ (SOUL.md, USER.md). Returns canonical LF SHA-256 etag and % full budget metadata; supports optional optimistic if_match CAS and rotating .bak + shrink-guard protection.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["read", "write", "append"]},
                 "doc_name": {"type": "string", "enum": ["SOUL.md", "USER.md"]},
                 "content": {"type": "string"},
+                "if_match": {"type": "string", "description": "Optional SHA-256 base64url etag from prior read for optimistic CAS."},
+                "allow_shrink": {"type": "boolean", "default": False, "description": "Explicitly bypass >50% / min_floor shrink guard (still writes rotating .bak)."},
             },
             "required": ["action", "doc_name"],
         },
@@ -638,6 +659,21 @@ def handle_tool(
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
         return _json_result(rows)
 
+    if name == "artifact_read":
+        aid = int(args["artifact_id"])
+        from_line = max(1, int(args.get("from_line", 1)))
+        lines = max(1, min(500, int(args.get("lines", 120))))
+        max_chars = max(256, min(32000, int(args.get("max_chars", 12000))))
+        res = cortex_engine.read_artifact_content(
+            conn,
+            aid,
+            max_chars=max_chars,
+            cortex_dir=cortex_dir,
+            from_line=from_line,
+            lines=lines,
+        )
+        return _json_result(res, structured=True)
+
     if name == "artifact_upsert":
         fp_str = str(args["file_path"]).strip()
         host = cortex_artifacts.sanitize_host_segment(str(args.get("host") or cortex_artifacts.detect_host()))
@@ -860,22 +896,132 @@ def handle_tool(
             raise ValueError("Invalid doc_name")
         target = cortex_dir / doc_name
         act = str(args["action"])
+        live_settings = cortex_runtime.load_settings(cortex_dir)
+        cap_key = "inject_soul_chars" if doc_name == "SOUL.md" else "inject_user_chars"
+        floor_key = "min_soul_chars" if doc_name == "SOUL.md" else "min_user_chars"
+        doc_cap = max(200, int(live_settings.get(cap_key, 1800 if doc_name == "SOUL.md" else 2500)))
+        doc_floor = max(120, int(live_settings.get(floor_key, 600 if doc_name == "SOUL.md" else 800)))
+
         if act == "read":
             txt = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
-            return {"content": [{"type": "text", "text": txt}]}
-        if act == "write":
-            cortex_artifacts.write_utf8_lf(target, cortex_engine.redact_secrets(str(args.get("content", ""))))
-        elif act == "append":
-            existing = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
-            addition = cortex_artifacts.canonical_lf_text(cortex_engine.redact_secrets(str(args.get("content", "")))).lstrip("\n")
-            new_txt = (cortex_artifacts.canonical_lf_text(existing).rstrip("\n") + "\n" + addition) if existing.strip() else addition
-            if new_txt and not new_txt.endswith("\n"):
-                new_txt += "\n"
-            cortex_artifacts.write_utf8_lf(target, new_txt)
-        else:
+            norm_len = len(cortex_runtime.canonical_lf_text(txt).strip())
+            pct_full = round((norm_len / max(1, doc_cap)) * 100.0, 1)
+            etag = cortex_runtime.compute_etag(txt)
+            return {
+                "content": [{"type": "text", "text": txt}],
+                "structuredContent": {
+                    "ok": True,
+                    "doc_name": doc_name,
+                    "content": txt,
+                    "etag": etag,
+                    "chars": norm_len,
+                    "cap": doc_cap,
+                    "min_floor": doc_floor,
+                    "pct_full": pct_full,
+                    "near_cap": pct_full >= 90.0 and norm_len <= doc_cap,
+                    "will_trim": norm_len > doc_cap,
+                },
+            }
+
+        if act not in ("write", "append"):
             raise ValueError(f"Unknown profile_doc action: {act}")
+
+        if_match = str(args.get("if_match") or "").strip()
+        allow_shrink = bool(args.get("allow_shrink", False))
+        with cortex_runtime.file_lock(cortex_dir / f".{doc_name}.lock", wait_sec=10.0) as locked:
+            if not locked:
+                err_payload = {
+                    "ok": False,
+                    "error_code": "LOCK_TIMEOUT",
+                    "error": f"Could not acquire lock for {doc_name}",
+                    "doc_name": doc_name,
+                }
+                return _json_result(err_payload, structured=True)
+
+            existing = target.read_text(encoding="utf-8", errors="replace") if target.exists() else ""
+            cur_norm = cortex_runtime.canonical_lf_text(existing)
+            cur_len = len(cur_norm.strip())
+            cur_etag = cortex_runtime.compute_etag(cur_norm)
+
+            if if_match and if_match != cur_etag:
+                err_payload = {
+                    "ok": False,
+                    "error_code": "ETAG_MISMATCH",
+                    "error": f"Concurrent edit conflict on {doc_name}: expected etag {if_match}, found {cur_etag}.",
+                    "doc_name": doc_name,
+                    "expected_etag": if_match,
+                    "current_etag": cur_etag,
+                    "current_content": cur_norm,
+                    "current_chars": cur_len,
+                    "cap": doc_cap,
+                    "pct_full": round((cur_len / max(1, doc_cap)) * 100.0, 1),
+                }
+                return _json_result(err_payload, structured=True)
+
+            if act == "write":
+                new_txt = cortex_artifacts.canonical_lf_text(cortex_engine.redact_secrets(str(args.get("content", ""))))
+            else:
+                addition = cortex_artifacts.canonical_lf_text(
+                    cortex_engine.redact_secrets(str(args.get("content", "")))
+                ).lstrip("\n")
+                new_txt = (cur_norm.rstrip("\n") + "\n" + addition) if existing.strip() else addition
+                if new_txt and not new_txt.endswith("\n"):
+                    new_txt += "\n"
+
+            new_len = len(new_txt.strip())
+            # Shrink guard with over-cap consolidation allowance:
+            # Allow shrinking an already over-cap doc down toward cap as long as it stays >= min_floor!
+            over_cap_consolidation = cur_len > doc_cap and new_len >= doc_floor
+            if (
+                not allow_shrink
+                and not over_cap_consolidation
+                and cur_len >= doc_floor
+                and (new_len < doc_floor or new_len < int(cur_len * 0.50))
+            ):
+                err_payload = {
+                    "ok": False,
+                    "error_code": "SHRINK_GUARD_BLOCKED",
+                    "error": (
+                        f"Blocked catastrophic shrink on {doc_name} ({cur_len} -> {new_len} chars; "
+                        f"min_floor={doc_floor}). Pass allow_shrink=true to override."
+                    ),
+                    "doc_name": doc_name,
+                    "current_chars": cur_len,
+                    "incoming_chars": new_len,
+                    "min_floor": doc_floor,
+                    "current_etag": cur_etag,
+                }
+                return _json_result(err_payload, structured=True)
+
+            bak_written = False
+            if target.exists() and cur_norm != new_txt:
+                cortex_runtime.write_rotating_bak(cortex_dir, doc_name, cur_norm)
+                bak_written = True
+            cortex_artifacts.write_utf8_lf(target, new_txt)
+            new_etag = cortex_runtime.compute_etag(new_txt)
+
         trigger_background_sync(cortex_dir)
-        return {"content": [{"type": "text", "text": f"Updated {target}"}]}
+        pct_full = round((new_len / max(1, doc_cap)) * 100.0, 1)
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": f"Updated {target} ({new_len}/{doc_cap} chars, {pct_full}% full, etag={new_etag[:12]}...)",
+                }
+            ],
+            "structuredContent": {
+                "ok": True,
+                "doc_name": doc_name,
+                "etag": new_etag,
+                "chars": new_len,
+                "cap": doc_cap,
+                "min_floor": doc_floor,
+                "pct_full": pct_full,
+                "near_cap": pct_full >= 90.0 and new_len <= doc_cap,
+                "will_trim": new_len > doc_cap,
+                "bak_written": bak_written,
+            },
+        }
 
     if name == "cortex_dream":
         res = cortex_dream.run_dream(

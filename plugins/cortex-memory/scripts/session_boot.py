@@ -38,9 +38,8 @@ def read_capped(path: Path, max_chars: int) -> str:
     if not path.exists():
         return ""
     text = path.read_text(encoding="utf-8", errors="replace").strip()
-    if len(text) <= max_chars:
-        return text
-    return text[:max_chars].rsplit("\n", 1)[0] + "\n...[truncated; read full file if needed]"
+    trimmed_text, _, _ = cortex_runtime.trim_head_tail_75_25(text, max_chars, doc_name=path.name)
+    return trimmed_text
 
 
 def clean_snippet(text: str, max_chars: int) -> str:
@@ -126,7 +125,8 @@ def fetch_life_os_pulse(cortex_dir: Path) -> Tuple[str, List[str]]:
                 tag = f" (due {due})"
             else:
                 tag = f" [{r['priority']}]" if r["priority"] else ""
-            items.append(f"- {clean_snippet(r['title'], 135)}{tag}")
+            safe_title = cortex_runtime.sanitize_injected_text(clean_snippet(r["title"], 135))
+            items.append(f"- {safe_title}{tag}")
         return header, items
     except Exception:
         return "", []
@@ -149,15 +149,20 @@ def main() -> None:
         conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
         ws_info = cortex_runtime.resolve_workspace(payload, plugin_dir=SCRIPT_DIR.parent)
         anchor = ws_info.git_root or ws_info.path
-        settings = cortex_runtime.load_settings(cortex_dir, anchor)
+        settings = cortex_runtime.load_settings(cortex_dir, anchor, ws_info=ws_info)
 
         if settings.get("isolate_worktrees"):
             ws_info = cortex_runtime.resolve_workspace(payload, isolate_worktrees=True, plugin_dir=SCRIPT_DIR.parent)
+            settings = cortex_runtime.load_settings(cortex_dir, ws_info.git_root or ws_info.path, ws_info=ws_info)
         raw_ws_name = str(settings.get("workspace_name") or "").strip() or ws_info.name
         ws_name = cortex_runtime.normalize_workspace_name(raw_ws_name, settings.get("workspace_aliases"))
+        visibility = str(settings.get("visibility") or "restricted")
 
         soul_cap = max(200, int(settings.get("inject_soul_chars", 1800)))
         user_cap = max(200, int(settings.get("inject_user_chars", 2500)))
+        min_soul = max(120, int(settings.get("min_soul_chars", 600)))
+        min_user = max(120, int(settings.get("min_user_chars", 800)))
+        boot_max_chars = max(500, int(settings.get("session_boot_max_chars", 12000)))
         tier0_cap = max(0, int(settings.get("tier0_cap", 5)))
         ws_mems_cap = max(0, int(settings.get("ws_memories_cap", 4)))
         ws_arts_cap = max(0, int(settings.get("ws_artifacts_cap", 2)))
@@ -165,8 +170,10 @@ def main() -> None:
         db_path = cortex_dir / "cortex.db"
         conn = cortex_engine.init_cortex_db(cortex_dir, readonly=db_path.exists(), timeout=2.5)
         try:
-            soul = read_capped(cortex_dir / "SOUL.md", soul_cap)
-            user = read_capped(cortex_dir / "USER.md", user_cap)
+            soul_p = cortex_dir / "SOUL.md"
+            user_p = cortex_dir / "USER.md"
+            soul_raw = cortex_runtime.sanitize_envelope_tags(soul_p.read_text(encoding="utf-8", errors="replace").strip()) if soul_p.exists() else ""
+            user_raw = cortex_runtime.sanitize_envelope_tags(user_p.read_text(encoding="utf-8", errors="replace").strip()) if user_p.exists() else ""
 
             expiry_sql = "AND (valid_until IS NULL OR valid_until = '' OR date(valid_until) >= date('now'))"
 
@@ -208,16 +215,22 @@ def main() -> None:
                 )
                 for m in ws_rec.get("memories") or []:
                     mid = int(m["id"])
+                    if not cortex_runtime.is_memory_allowed_for_visibility(m, visibility, ws_name):
+                        continue
                     if mid not in injected_mem_ids and float(m.get("hybrid_score") or 0) >= 0.045:
                         ws_mems.append(m)
                         injected_mem_ids.add(mid)
                         if len(ws_mems) >= ws_mems_cap:
                             break
-                for a in (ws_rec.get("artifacts") or [])[:ws_arts_cap]:
+                for a in ws_rec.get("artifacts") or []:
+                    if len(ws_arts) >= ws_arts_cap:
+                        break
+                    if not cortex_runtime.is_memory_allowed_for_visibility(a, visibility, ws_name):
+                        continue
                     if float(a.get("rank") or 0.0) <= -5.5:
                         ws_arts.append(a)
                         injected_art_ids.add(int(a["id"]))
-            else:
+            elif visibility == "private":
                 intents = conn.execute(
                     "SELECT id, title, directive, priority FROM standing_intents WHERE status = 'active' "
                     "ORDER BY priority DESC, id ASC LIMIT 5"
@@ -254,45 +267,88 @@ def main() -> None:
             entry["boot_loaded"] = len(core_rows) + len(ws_mems)
             entry["vault_memories"] = int(active_mem_cnt)
             entry["workspace"] = ws_name
+            entry["visibility"] = visibility
             entry["status"] = "ready"
             cortex_runtime.save_conv_state(cortex_dir, conv_id, entry, prune=True)
 
-        sections: List[str] = ["<cortex_memory_snapshot>"]
-        if soul:
-            sections.append(soul)
-        if user:
-            sections.append(user)
+        blocks: List[Dict[str, Any]] = []
+        if soul_raw:
+            blocks.append(
+                {
+                    "id": "SOUL.md",
+                    "text": soul_raw,
+                    "priority": 100,
+                    "constitutional": True,
+                    "max_chars": soul_cap,
+                    "min_floor": min_soul,
+                }
+            )
+        if user_raw:
+            blocks.append(
+                {
+                    "id": "USER.md",
+                    "text": user_raw,
+                    "priority": 95,
+                    "constitutional": True,
+                    "max_chars": user_cap,
+                    "min_floor": min_user,
+                }
+            )
 
         if core_rows:
             lines = ["## Tier-0 Cross-Cutting Mandates"]
             for m in core_rows:
-                lines.append(f"- [M#{m['id']}] **{m['title']}**: {clean_snippet(m['content'], 340)}")
-            sections.append("\n".join(lines))
+                stitle = cortex_runtime.sanitize_injected_label(str(m["title"]))
+                scontent = cortex_runtime.sanitize_injected_text(clean_snippet(m["content"], 340))
+                lines.append(f"- [M#{m['id']}] **{stitle}**: {scontent}")
+            blocks.append(
+                {
+                    "id": "tier0",
+                    "text": "\n".join(lines),
+                    "priority": 90,
+                    "constitutional": True,
+                    "max_chars": 0,
+                    "min_floor": 240,
+                }
+            )
 
         if ws_name and (ws_mems or ws_arts or last_sess):
-            lines = [f"## Workspace Context (`{ws_name}`)"]
+            safe_ws = cortex_runtime.sanitize_injected_label(ws_name)
+            vis_tag = f" · visibility: {visibility}" if visibility == "public_repo" else ""
+            lines = [f"## Workspace Context (`{safe_ws}`{vis_tag})"]
             if last_sess:
                 age = cortex_runtime.format_relative_age(float(last_sess["ended_at"]))
-                goal = clean_snippet(str(last_sess.get("last_goal") or ""), 150)
-                arts = last_sess.get("artifacts_touched") or []
-                art_tail = f" · Artifacts: {', '.join(arts[:3])}" if arts else ""
+                goal = cortex_runtime.sanitize_injected_text(clean_snippet(str(last_sess.get("last_goal") or ""), 150))
+                arts = [cortex_runtime.sanitize_injected_label(str(x)) for x in (last_sess.get("artifacts_touched") or [])[:3]]
+                art_tail = f" · Artifacts: {', '.join(arts)}" if arts else ""
                 lines.append(f"- **Last Session ({age})**: {goal}{art_tail}")
             for m in ws_mems:
-                lines.append(f"- [M#{m['id']} {m['category']}] **{m['title']}**: {clean_snippet(m['content'], 230)}")
+                stitle = cortex_runtime.sanitize_injected_label(str(m["title"]))
+                scontent = cortex_runtime.sanitize_injected_text(clean_snippet(m["content"], 230))
+                lines.append(f"- [M#{m['id']} {m['category']}] **{stitle}**: {scontent}")
             for a in ws_arts:
-                lines.append(
-                    f"- [Report `{a['doc_type']}` @ `{a['host']}`] **{a['title']}** (`{a.get('mirror_path') or a['file_path']}`)"
-                )
-            sections.append("\n".join(lines))
+                stitle = cortex_runtime.sanitize_injected_label(str(a["title"]))
+                sloc = cortex_runtime.sanitize_injected_label(str(a.get("mirror_path") or a["file_path"]))
+                lines.append(f"- [Report `{a['doc_type']}` @ `{a['host']}`] **{stitle}** (`{sloc}`)")
+            blocks.append({"id": "workspace", "text": "\n".join(lines), "priority": 60, "constitutional": False})
 
-        if not ws_name:
+        if not ws_name and visibility == "private":
             if life_header:
-                sections.append("\n".join([life_header] + life_items))
+                blocks.append(
+                    {
+                        "id": "life_os",
+                        "text": "\n".join([cortex_runtime.sanitize_injected_text(life_header)] + life_items),
+                        "priority": 50,
+                        "constitutional": False,
+                    }
+                )
             if intents:
                 lines = ["## Active Standing Intents ('Dots')"]
                 for r in intents:
-                    lines.append(f"- [#{r['id']} P{r['priority']}] **{r['title']}**: {clean_snippet(r['directive'], 280)}")
-                sections.append("\n".join(lines))
+                    stitle = cortex_runtime.sanitize_injected_label(str(r["title"]))
+                    sdir = cortex_runtime.sanitize_injected_text(clean_snippet(r["directive"], 280))
+                    lines.append(f"- [#{r['id']} P{r['priority']}] **{stitle}**: {sdir}")
+                blocks.append({"id": "intents", "text": "\n".join(lines), "priority": 40, "constitutional": False})
             if settings.get("show_recent_repos", True):
                 rcap = max(0, int(settings.get("recent_repos_cap", 5)))
                 recent_repos = cortex_runtime.list_recent_sessions(cortex_dir, limit=rcap, exclude_conv_id=conv_id)
@@ -300,14 +356,27 @@ def main() -> None:
                     rlines = ["## Recently Active Repos"]
                     for rs in recent_repos:
                         rage = cortex_runtime.format_relative_age(float(rs["ended_at"]))
-                        rgoal = clean_snippet(str(rs.get("last_goal") or ""), 90)
-                        rlines.append(f"- `{rs['workspace']}` ({rage}): {rgoal}")
-                    sections.append("\n".join(rlines))
+                        rws = cortex_runtime.sanitize_injected_label(str(rs["workspace"]))
+                        rgoal = cortex_runtime.sanitize_injected_text(clean_snippet(str(rs.get("last_goal") or ""), 90))
+                        rlines.append(f"- `{rws}` ({rage}): {rgoal}")
+                    blocks.append({"id": "recent_repos", "text": "\n".join(rlines), "priority": 30, "constitutional": False})
 
-        sections.append(
-            f"_Cortex Vault: {active_mem_cnt} memories · {rel_cnt} KG links · {art_cnt} reports · {tx_cnt} indexed chats "
-            f"(call `cortex_recall` for deeper search)._"
+        blocks.append(
+            {
+                "id": "footer",
+                "text": (
+                    f"_Cortex Vault: {active_mem_cnt} memories · {rel_cnt} KG links · {art_cnt} reports · {tx_cnt} indexed chats "
+                    f"(call `cortex_recall` for deeper search)._"
+                ),
+                "priority": 10,
+                "constitutional": False,
+            }
         )
+
+        budget_res = cortex_runtime.budget_session_context(blocks, global_max_chars=boot_max_chars)
+        sections: List[str] = ["<cortex_memory_snapshot>"]
+        for blk in budget_res["blocks"]:
+            sections.append(blk["text"])
         sections.append("</cortex_memory_snapshot>")
 
         snapshot_text = "\n\n".join(sections)
@@ -323,13 +392,18 @@ def main() -> None:
             est_tok = max(1, len(snapshot_text) // 4)
             parts: List[str] = []
             if ws_name:
+                vis_note = f" [{visibility}]" if visibility == "public_repo" else ""
                 parts.append(
-                    f"{len(core_rows)} mandates + {len(ws_mems)} repo memories for **{ws_name}** (~{est_tok} tok)"
+                    f"{len(core_rows)} mandates + {len(ws_mems)} repo memories for **{ws_name}**{vis_note} (~{est_tok} tok)"
                 )
             else:
                 parts.append(f"{len(core_rows)} mandates loaded (~{est_tok} tok)")
             if welcome_back_msg:
                 parts.append(welcome_back_msg)
+            for warn in budget_res.get("warnings") or []:
+                parts.append(f"⚠ {warn}")
+            if budget_res.get("dropped_ids"):
+                parts.append(f"⚠ budget dropped: {', '.join(budget_res['dropped_ids'])}")
             worker_err = cortex_runtime.read_worker_notice(cortex_dir, consume=True)
             if worker_err:
                 parts.append(f"⚠ {worker_err}")
@@ -348,8 +422,11 @@ def main() -> None:
             {
                 "ws": ws_name,
                 "repo_id": ws_info.repo_id,
+                "visibility": visibility,
                 "core": len(core_rows),
                 "ws_mems": len(ws_mems),
+                "trimmed": budget_res.get("trimmed_ids") or [],
+                "dropped": budget_res.get("dropped_ids") or [],
                 "est_tok": len(snapshot_text) // 4,
             },
         )
