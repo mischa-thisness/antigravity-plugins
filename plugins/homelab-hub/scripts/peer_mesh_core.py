@@ -33,7 +33,7 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stdin, "reconfigure"):
     sys.stdin.reconfigure(encoding="utf-8")
 
-SERVER_VERSION = "2.3.0"
+SERVER_VERSION = "2.4.0"
 APP_URI = "ui://homelab-hub/dashboard.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 IS_WINDOWS = os.name == "nt"
@@ -380,11 +380,12 @@ def _load_pixel_cfg() -> dict:
 
 
 def _load_pixel_secrets() -> dict:
-    if PIXEL_SECRETS_FILE.exists():
-        try:
-            return json.loads(PIXEL_SECRETS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+    for cand in (PIXEL_SECRETS_FILE, Path.home() / ".config" / "pixel-bridge-secrets.json"):
+        if cand.exists():
+            try:
+                return json.loads(cand.read_text(encoding="utf-8"))
+            except Exception:
+                pass
     return {}
 
 
@@ -492,7 +493,7 @@ def _mobile_host_and_ports(meta: dict) -> tuple[str, int, int, int]:
     px_cfg = _load_pixel_cfg()
     host = (meta.get("tailscale_ip") or px_cfg.get("tailscale_ip") or meta.get("lan_ip") or px_cfg.get("lan_ip") or "").strip()
     ssh_port = int(meta.get("ssh_port") or px_cfg.get("termux_ssh_port") or 8022)
-    status_port = int(meta.get("status_port") or meta.get("tasker_port") or px_cfg.get("tasker_port") or 1821)
+    status_port = int(meta.get("status_port") or meta.get("tasker_port") or px_cfg.get("bridge_port") or px_cfg.get("tasker_port") or 1822)
     url_raw = (meta.get("url") or "").strip()
     if url_raw:
         try:
@@ -506,9 +507,9 @@ def _mobile_host_and_ports(meta: dict) -> tuple[str, int, int, int]:
 
 
 def _mobile_http_headers(mesh_token: str) -> dict[str, str]:
-    # P1.3 Security: NEVER transmit workstation master mesh_token to Android HTTP :1821!
+    # P1.3 Security: NEVER transmit workstation master mesh_token to Android HTTP :1822!
     sec = _load_pixel_secrets()
-    tok = (sec.get("tasker_token") or "").strip()
+    tok = (sec.get("tasker_token") or sec.get("bridge_token") or "").strip()
     hdrs = {"Accept": "application/json", "X-Mesh-Client": "mesh-monitor"}
     if tok:
         hdrs["Authorization"] = f"Bearer {tok}"
@@ -516,8 +517,64 @@ def _mobile_http_headers(mesh_token: str) -> dict[str, str]:
     return hdrs
 
 
+def _mobile_bridge_request(
+    meta: dict,
+    mesh_token: str,
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    timeout: float = 8.0,
+) -> tuple[int, dict | None, int | None, str | None]:
+    """Authenticated HTTP call to Android SovereignDeck bridge (:1822) using pixel-bridge secret only."""
+    host, _, status_port, _ = _mobile_host_and_ports(meta)
+    if not host:
+        return 0, None, None, "No tailscale_ip or lan_ip configured for Android peer"
+    hdrs = _mobile_http_headers(mesh_token)
+    data = None
+    if payload is not None:
+        hdrs["Content-Type"] = "application/json; charset=utf-8"
+        data = json.dumps(payload).encode("utf-8")
+    url = f"http://{host}:{status_port}{path}"
+    t0 = time.time()
+    try:
+        req = urllib.request.Request(url, data=data, headers=hdrs, method=method.upper())
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            rtt = int((time.time() - t0) * 1000)
+            try:
+                parsed = json.loads(raw) if raw.strip() else {}
+            except Exception:
+                parsed = {"raw": raw[:400]}
+            return int(resp.status), parsed if isinstance(parsed, dict) else {"data": parsed}, rtt, None
+    except urllib.error.HTTPError as he:
+        rtt = int((time.time() - t0) * 1000)
+        body = ""
+        try:
+            body = he.read().decode("utf-8", errors="replace")[:400]
+        except Exception:
+            pass
+        parsed = None
+        try:
+            parsed = json.loads(body) if body.strip().startswith("{") else None
+        except Exception:
+            parsed = None
+        return int(he.code), parsed, rtt, f"HTTP {he.code}: {body or he.reason}"
+    except Exception as exc:
+        return 0, None, None, str(exc)
+
+
+def _clean_agy_version(raw: str | None) -> str:
+    txt = str(raw or "").strip()
+    if not txt:
+        return ""
+    if "ERROR:" in txt or "logging before" in txt or "server_zerog" in txt:
+        m = re.search(r"\b(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9._-]+)?)\b", txt)
+        return m.group(1) if m else ""
+    return txt.splitlines()[0].strip()[:48]
+
+
 def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool = False) -> dict:
-    """Battery-safe cached (60s TTL) lightweight endpoint probe: TCP :8022, HTTP :1821/status|/ping, HTTP :8080/ping."""
+    """Battery-safe cached (60s TTL) lightweight endpoint probe: TCP :8022, HTTP :1822/status + /agy/status, HTTP :8080/ping."""
     now = time.time()
     with _MOBILE_CACHE_LOCK:
         cached = _MOBILE_EP_CACHE.get(pname)
@@ -536,6 +593,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
         "status_rtt_ms": None,
         "status_service": None,
         "status_payload": None,
+        "agy_payload": None,
         "portal_ok": False,
         "probed_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -552,7 +610,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
 
     def _check_status_http() -> tuple[bool, int | None, str | None, dict | None]:
         hdrs = _mobile_http_headers(mesh_token)
-        # Try authenticated /status first (gives instant battery/wifi telemetry in ~40ms if pixel-status-agent or Tasker supports it)
+        # Try authenticated /status first (gives instant battery/wifi/DeskBeacon/agy telemetry in ~40ms)
         for path in ("/status", "/ping"):
             t0 = time.time()
             try:
@@ -566,17 +624,27 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
                     except Exception:
                         parsed = {"raw": raw[:200]}
                     svc = parsed.get("service") if isinstance(parsed, dict) else None
+                    if not svc and isinstance(parsed, dict) and ("bridge_port" in parsed or "sleep_mode" in parsed or "advertising" in parsed):
+                        svc = "sovereigndeck"
                     return True, rtt, svc or ("status-http" if path == "/status" else "tasker-http"), parsed if (path == "/status" and isinstance(parsed, dict)) else None
             except urllib.error.HTTPError as he:
                 # 401/403/404 still proves listener is up; try /ping on 404
                 if he.code == 404 and path == "/status":
                     continue
                 if he.code in (401, 403):
-                    # P1.3 Security: Do NOT fall back to desktop master mesh_token on Android :1821
+                    # P1.3 Security: Do NOT fall back to desktop master mesh_token on Android :1822
                     return True, int((time.time() - t0) * 1000), f"auth-required ({he.code})", None
             except Exception:
                 return False, None, None, None
         return False, None, None, None
+
+    def _check_agy_http() -> dict | None:
+        code, parsed, _, _ = _mobile_bridge_request(meta, mesh_token, "GET", "/agy/status", timeout=2.8)
+        if code == 200 and isinstance(parsed, dict):
+            cleaned = dict(parsed)
+            cleaned["version"] = _clean_agy_version(cleaned.get("version"))
+            return cleaned
+        return None
 
     def _check_portal_http() -> bool:
         try:
@@ -588,22 +656,36 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
         except Exception:
             return False
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         f_ssh = pool.submit(_check_tcp_ssh)
         f_st = pool.submit(_check_status_http)
+        f_agy = pool.submit(_check_agy_http)
         f_pt = pool.submit(_check_portal_http)
         result["ssh_ok"], result["ssh_rtt_ms"] = f_ssh.result()
         result["status_http_ok"], result["status_rtt_ms"], result["status_service"], result["status_payload"] = f_st.result()
+        result["agy_payload"] = f_agy.result()
         result["portal_ok"] = f_pt.result()
 
-    # If /status returned live telemetry, seed/refresh the telemetry cache too
+    # If /status or /agy/status returned live telemetry, seed/refresh the telemetry cache too
     st_pay = result.get("status_payload")
-    if isinstance(st_pay, dict) and (st_pay.get("battery") or st_pay.get("wifi")):
+    agy_pay = result.get("agy_payload")
+    if (isinstance(st_pay, dict) and (st_pay.get("battery") or st_pay.get("wifi") or st_pay.get("battery_level") is not None)) or isinstance(agy_pay, dict):
         with _MOBILE_CACHE_LOCK:
             prev = dict((_MOBILE_TEL_CACHE.get(pname) or {}).get("data") or {})
-            prev.update(_normalize_status_http_telemetry(st_pay))
+            if isinstance(st_pay, dict):
+                prev.update(_normalize_status_http_telemetry(st_pay))
+            if isinstance(agy_pay, dict):
+                prev["agy"] = {
+                    "binary_present": bool(agy_pay.get("binary_present")),
+                    "version": _clean_agy_version(agy_pay.get("version")),
+                    "authenticated": bool(agy_pay.get("authenticated")),
+                    "daemon_running": bool(agy_pay.get("daemon_running")),
+                    "autostart": bool(agy_pay.get("autostart")),
+                    "daemon_uptime_s": agy_pay.get("daemon_uptime_s"),
+                    "last_error": agy_pay.get("last_error") or "",
+                }
             prev["probed_at"] = result["probed_at"]
-            prev["source"] = st_pay.get("service") or "status_http"
+            prev["source"] = (st_pay.get("service") if isinstance(st_pay, dict) else None) or result.get("status_service") or "status_http"
             _MOBILE_TEL_CACHE[pname] = {"ts": now, "data": prev}
 
     with _MOBILE_CACHE_LOCK:
@@ -644,6 +726,29 @@ def _normalize_status_http_telemetry(pay: dict) -> dict:
         tel["uptime_seconds"] = float(pay["uptime_seconds"])
     if isinstance(pay.get("deskbeacon"), dict):
         tel["deskbeacon"] = pay["deskbeacon"]
+    elif "wireless_docked" in pay or "sleep_mode" in pay:
+        ble_peers = {}
+        for k in ("mac", "windows"):
+            if isinstance(pay.get(k), dict) and "ema_rssi" in pay[k]:
+                ble_peers[k] = {
+                    "proximal": bool(pay[k].get("proximal")),
+                    "ema_rssi": pay[k].get("ema_rssi"),
+                }
+        tel["deskbeacon"] = {
+            "wireless_docked": bool(pay.get("wireless_docked")),
+            "screen_on": bool(pay.get("screen_on")),
+            "device_unlocked": bool(pay.get("device_unlocked")),
+            "sleep_mode": bool(pay.get("sleep_mode")),
+            "ble": ble_peers,
+        }
+    if pay.get("wakefulness"):
+        tel["wakefulness"] = str(pay["wakefulness"])
+    if pay.get("adb_tls_port") is not None and int(pay.get("adb_tls_port") or 0) > 0:
+        tel["adb_tls_port"] = int(pay["adb_tls_port"])
+    if isinstance(pay.get("agy"), dict):
+        agy_obj = dict(pay["agy"])
+        agy_obj["version"] = _clean_agy_version(agy_obj.get("version"))
+        tel["agy"] = agy_obj
     return tel
 
 
@@ -923,6 +1028,9 @@ def _build_mobile_peer_snapshot(
     )
     rtt_ms = ep.get("status_rtt_ms") if ep.get("status_rtt_ms") is not None else ep.get("ssh_rtt_ms")
 
+    agy_info = ep.get("agy_payload") or tel.get("agy") or {}
+    agy_ver = _clean_agy_version(agy_info.get("version")) if isinstance(agy_info, dict) else ""
+
     return {
         "peer": pname,
         "peer_type": "mobile",
@@ -936,7 +1044,9 @@ def _build_mobile_peer_snapshot(
         "tailscale_ip": ts_ip,
         "tailscale_dns": meta.get("tailscale_dns") or ts_info.get("dns_name") or "",
         "ssh_alias": meta.get("ssh") or pname,
-        "daemon_version": ep.get("status_service") or "mobile-edge",
+        "daemon_version": ep.get("status_service") or "sovereigndeck",
+        "agy_version": agy_ver or None,
+        "agy": agy_info if isinstance(agy_info, dict) else {},
         "uptime_seconds": tel.get("uptime_seconds"),
         "tailscale": ts_info,
         "transports": {
@@ -1020,22 +1130,18 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
     if action == "ping_notify":
         title = (args.get("title") or "Peer Mesh Ping").strip()[:80]
         body = (args.get("body") or f"Ping from {self_name} Mesh Monitor ({datetime.now().strftime('%H:%M:%S')})").strip()[:240]
-        # 1. Try authenticated HTTP :1821/notify first (zero ADB, works over 5G Tailscale WAN)
+        # 1. Try authenticated SovereignDeck HTTP :1822/notify first (zero ADB, works over 5G Tailscale WAN; NEVER sends desktop mesh_token)
         if host:
-            hdrs = _mobile_http_headers(mesh_token)
-            hdrs["Content-Type"] = "application/json; charset=utf-8"
-            payload = json.dumps({"title": title, "body": body, "tag": "mesh-monitor"}).encode("utf-8")
-            for tok_try in (hdrs.get("Authorization"), f"Bearer {mesh_token}"):
-                if not tok_try:
-                    continue
-                try:
-                    h2 = dict(hdrs)
-                    h2["Authorization"] = tok_try
-                    req = urllib.request.Request(f"http://{host}:{status_port}/notify", data=payload, headers=h2, method="POST")
-                    with urllib.request.urlopen(req, timeout=2.5) as resp:
-                        return {"ok": True, "action": action, "transport": "status_http", "status": resp.status, "title": title, "body": body}
-                except Exception:
-                    continue
+            code, parsed, _, _ = _mobile_bridge_request(
+                meta,
+                mesh_token,
+                "POST",
+                "/notify",
+                payload={"title": title, "body": body, "tag": "mesh-monitor"},
+                timeout=3.0,
+            )
+            if 200 <= code < 300:
+                return {"ok": True, "action": action, "transport": "sovereigndeck_http", "status": code, "title": title, "body": body}
         # 2. Fallback to local ADB cmd notification post
         adb_bin = _resolve_pinned_adb()
         serial, _ = _resolve_local_adb_serial_for_peer(meta)
@@ -1147,6 +1253,52 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
         )
         return {"ok": proc.returncode == 0, "action": action, "serial": serial}
 
+    if action == "agy_status":
+        code, parsed, rtt_ms, err = _mobile_bridge_request(meta, mesh_token, "GET", "/agy/status", timeout=5.0)
+        if code == 200 and isinstance(parsed, dict):
+            parsed["version"] = _clean_agy_version(parsed.get("version"))
+            return {"ok": True, "action": action, "peer": pname, "rtt_ms": rtt_ms, "agy": parsed}
+        return {"ok": False, "action": action, "peer": pname, "status": code, "error": err or "agy status unavailable"}
+
+    if action in ("agy_start", "agy_stop"):
+        op = "start" if action == "agy_start" else "stop"
+        code, parsed, rtt_ms, err = _mobile_bridge_request(
+            meta,
+            mesh_token,
+            "POST",
+            "/agy/remote-control",
+            payload={"action": op},
+            timeout=10.0,
+        )
+        if code == 200 and isinstance(parsed, dict):
+            # Invalidate mobile endpoint cache so UI reflects new daemon state immediately
+            with _MOBILE_CACHE_LOCK:
+                _MOBILE_EP_CACHE.pop(pname, None)
+            return {"ok": bool(parsed.get("ok", True)), "action": action, "peer": pname, "rtt_ms": rtt_ms, "result": parsed}
+        return {"ok": False, "action": action, "peer": pname, "status": code, "error": err or f"agy {op} failed"}
+
+    if action == "location":
+        code, parsed, rtt_ms, err = _mobile_bridge_request(meta, mesh_token, "GET", "/location", timeout=8.0)
+        if code == 200 and isinstance(parsed, dict):
+            return {"ok": bool(parsed.get("ok", True)), "action": action, "peer": pname, "rtt_ms": rtt_ms, "location": parsed}
+        return {"ok": False, "action": action, "peer": pname, "status": code, "error": err or "location unavailable"}
+
+    if action == "tts_speak":
+        text = str(args.get("text") or args.get("body") or "").strip()
+        if not text:
+            return {"ok": False, "action": action, "error": "text (or body) is required for tts_speak"}
+        code, parsed, rtt_ms, err = _mobile_bridge_request(
+            meta,
+            mesh_token,
+            "POST",
+            "/tts/speak",
+            payload={"text": text[:500]},
+            timeout=8.0,
+        )
+        if code == 200 and isinstance(parsed, dict):
+            return {"ok": bool(parsed.get("ok", True)), "action": action, "peer": pname, "rtt_ms": rtt_ms, "result": parsed}
+        return {"ok": False, "action": action, "peer": pname, "status": code, "error": err or "tts_speak failed"}
+
     raise ValueError(f"Unsupported mobile action '{action}'")
 
 
@@ -1165,8 +1317,13 @@ def _run_peer_displays(cfg: dict, token: str, self_name: str, args: dict) -> dic
             raise ValueError("peer_displays only targets desktop peers; use peer_mobile_action for Android screens")
         targets = [(pname, pmeta)]
     else:
-        # Remote peers first, self last (prevents PG32UCDP auto-input-switch wake race)
-        targets = [x for x in desktop if x[0] != self_name] + [x for x in desktop if x[0] == self_name]
+        # Exclude headless Linux servers (e.g. m-zima LXC) from display sleep/wake fanout;
+        # remote desktop peers first, self last (prevents PG32UCDP auto-input-switch wake race)
+        display_peers = [
+            x for x in desktop
+            if not x[1].get("headless") and (x[1].get("os") or "").lower() in ("windows", "darwin")
+        ]
+        targets = [x for x in display_peers if x[0] != self_name] + [x for x in display_peers if x[0] == self_name]
 
     def _cmd_for_os(os_name: str) -> str:
         low = (os_name or "").lower()
@@ -1539,9 +1696,14 @@ def format_mesh_summary_lines(snap: dict) -> list[str]:
             if tr.get("ssh"):
                 chips.append("SSH")
             if tr.get("status_http"):
-                chips.append(f":{tr.get('status_port', 1821)}")
+                chips.append(f":{tr.get('status_port', 1822)}")
             if tr.get("portal"):
                 chips.append("Portal")
+            agy = pinfo.get("agy") or tel.get("agy") or {}
+            if isinstance(agy, dict) and agy.get("binary_present"):
+                aver = _clean_agy_version(agy.get("version"))
+                ast = "active" if agy.get("daemon_running") else ("ready" if agy.get("authenticated") else "sign-in")
+                chips.append(f"agy{(' v' + aver) if aver else ''} ({ast})")
             bat = f", {tel['battery_level']}%" if tel.get("battery_level") is not None else ""
             rtt_s = f", {pinfo['rtt_ms']}ms" if pinfo.get("rtt_ms") is not None else ""
             state = "online" if pinfo.get("online") else "offline"
@@ -1635,11 +1797,11 @@ TOOLS = [
     },
     {
         "name": "peer_status",
-        "description": "Fetch live health, OS, agy version, runtimes, plugins count, active jobs, and project paths from a peer Antigravity machine (e.g. 'win-host', 'mac-host', or 'linux-host').",
+        "description": "Fetch live health, OS, agy version, runtimes, plugins count, active jobs, and project paths from any mesh peer (desktop/server e.g. 'm-legion-win', 'm-book', 'm-zima', or Android mobile peer 'm-pixel' via SovereignDeck :1822).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "peer": {"type": "string", "description": "Target peer name (e.g. 'win-host', 'mac-host', 'linux-host')."},
+                "peer": {"type": "string", "description": "Target peer name (e.g. 'm-legion-win', 'm-book', 'm-zima', 'm-pixel')."},
             },
             "required": ["peer"],
         },
@@ -1647,11 +1809,11 @@ TOOLS = [
     },
     {
         "name": "peer_ask",
-        "description": "Delegate a prompt or coordinate directly with a peer machine's Antigravity agent (`agy -p`) inside its authenticated desktop session. Supports multi-turn threads via conversation_id.",
+        "description": "Delegate a prompt or coordinate directly with a peer machine's Antigravity agent (`agy -p`) across Windows, macOS, Linux (`m-zima`), or Android (`m-pixel` native embedded SovereignDeck `libagy.so`). Supports multi-turn threads via conversation_id on desktop/server peers.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "peer": {"type": "string", "description": "Target peer name (e.g. 'win-host', 'mac-host', 'linux-host')."},
+                "peer": {"type": "string", "description": "Target peer name (e.g. 'm-legion-win', 'm-book', 'm-zima', 'm-pixel')."},
                 "prompt": {"type": "string", "description": "Task or question for the peer Antigravity agent."},
                 "cwd": {"type": "string", "description": "Optional working directory path on the peer machine."},
                 "conversation_id": {"type": "string", "description": "Optional conversation ID to resume a multi-turn coordination thread."},
@@ -1778,18 +1940,23 @@ TOOLS = [
     },
     {
         "name": "peer_mobile_action",
-        "description": "Execute a quick Mesh Monitor action for an Android mobile edge peer: flex_display, full_mirror, ping_notify, adb_usb_lockdown, airpods_to_mac, airpods_to_pixel, sleep_screen, or wake_screen.",
+        "description": "Execute a quick Mesh Monitor action for an Android mobile edge peer: flex_display, full_mirror, ping_notify, adb_usb_lockdown, airpods_to_mac, airpods_to_pixel, sleep_screen, wake_screen, agy_status, agy_start, agy_stop, location, or tts_speak.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "peer": {"type": "string", "description": "Android peer name from peers.json (defaults to first configured Android peer)."},
                 "action": {
                     "type": "string",
-                    "enum": ["flex_display", "full_mirror", "ping_notify", "adb_usb_lockdown", "airpods_to_mac", "airpods_to_pixel", "sleep_screen", "wake_screen"],
+                    "enum": [
+                        "flex_display", "full_mirror", "ping_notify", "adb_usb_lockdown",
+                        "airpods_to_mac", "airpods_to_pixel", "sleep_screen", "wake_screen",
+                        "agy_status", "agy_start", "agy_stop", "location", "tts_speak",
+                    ],
                     "description": "Quick mobile action to run.",
                 },
                 "title": {"type": "string", "description": "Optional notification title for ping_notify."},
-                "body": {"type": "string", "description": "Optional notification body for ping_notify."},
+                "body": {"type": "string", "description": "Optional notification body for ping_notify (or text for tts_speak)."},
+                "text": {"type": "string", "description": "Text to speak aloud on Pixel for tts_speak."},
                 "app_package": {"type": "string", "description": "Optional Android package name for flex_display."},
                 "screen_off": {"type": "boolean", "description": "Keep phone screen off during full_mirror (default true)."},
             },
@@ -1817,6 +1984,7 @@ def _probe_peer_for_list(cfg: dict, token: str, self_name: str, pname: str, meta
         ts_info = ts_map.get((meta.get("tailscale_ip") or "").strip()) or {}
         adb_ser, is_usb = _resolve_local_adb_serial_for_peer(meta)
         online = bool(adb_ser or ts_info.get("online") or ep.get("ssh_ok") or ep.get("status_http_ok") or ep.get("portal_ok"))
+        agy_pay = ep.get("agy_payload") if isinstance(ep.get("agy_payload"), dict) else {}
         return pname, {
             "online": online,
             "peer_type": "mobile",
@@ -1824,6 +1992,9 @@ def _probe_peer_for_list(cfg: dict, token: str, self_name: str, pname: str, meta
             "os": "android",
             "model": meta.get("model") or "Android",
             "rtt_ms": ep.get("status_rtt_ms") if ep.get("status_rtt_ms") is not None else ep.get("ssh_rtt_ms"),
+            "agy_version": _clean_agy_version(agy_pay.get("version")) or None,
+            "agy_authenticated": bool(agy_pay.get("authenticated")) if agy_pay else None,
+            "agy_daemon_running": bool(agy_pay.get("daemon_running")) if agy_pay else None,
             "transports": {
                 "usb": is_usb,
                 "adb_serial": adb_ser,
@@ -1831,6 +2002,7 @@ def _probe_peer_for_list(cfg: dict, token: str, self_name: str, pname: str, meta
                 "tailscale_direct": bool(ts_info.get("direct")),
                 "ssh": bool(ep.get("ssh_ok")),
                 "status_http": bool(ep.get("status_http_ok")),
+                "status_port": ep.get("status_port"),
                 "portal": bool(ep.get("portal_ok")),
             },
         }
@@ -2028,6 +2200,38 @@ def handle_tool(name: str, args: dict) -> dict:
 
     if name == "peer_status":
         pname, meta = _resolve_peer(cfg, args["peer"])
+        if (meta.get("os") or "").lower() == "android":
+            ep = _probe_mobile_endpoints(pname, meta, token, force=True)
+            ts_map = _get_tailscale_by_ip(force=False)
+            ts_ip = (meta.get("tailscale_ip") or ep.get("host") or "").strip()
+            ts_info = ts_map.get(ts_ip) or {}
+            adb_ser, is_usb = _resolve_local_adb_serial_for_peer(meta)
+            st_pay = ep.get("status_payload") if isinstance(ep.get("status_payload"), dict) else {}
+            agy_pay = ep.get("agy_payload") if isinstance(ep.get("agy_payload"), dict) else {}
+            tel = _normalize_status_http_telemetry(st_pay) if st_pay else {}
+            online = bool(ep.get("status_http_ok") or ts_info.get("online") or adb_ser or ep.get("ssh_ok"))
+            return _tool_resp({
+                "ok": online,
+                "peer": pname,
+                "peer_type": "mobile",
+                "os": "android",
+                "model": tel.get("model") or meta.get("model") or "Android",
+                "service": ep.get("status_service") or "sovereigndeck",
+                "rtt_ms": ep.get("status_rtt_ms"),
+                "tailscale_ip": ts_ip,
+                "tailscale": ts_info,
+                "agy_version": _clean_agy_version(agy_pay.get("version")) or None,
+                "agy": agy_pay,
+                "telemetry": tel,
+                "transports": {
+                    "status_http": bool(ep.get("status_http_ok")),
+                    "status_port": ep.get("status_port"),
+                    "usb": is_usb,
+                    "adb_serial": adb_ser,
+                    "ssh": bool(ep.get("ssh_ok")),
+                    "portal": bool(ep.get("portal_ok")),
+                },
+            })
         res = _http_call(
             meta,
             token,
@@ -2043,6 +2247,38 @@ def handle_tool(name: str, args: dict) -> dict:
     if name == "peer_ask":
         pname, meta = _resolve_peer(cfg, args["peer"])
         timeout = min(max(int(args.get("timeout", 180)), 10), 600)
+        if (meta.get("os") or "").lower() == "android":
+            mob_timeout = min(timeout, 300)
+            mob_payload: dict = {
+                "prompt": args["prompt"],
+                "timeout_s": mob_timeout,
+            }
+            if args.get("cwd"):
+                mob_payload["cwd"] = args["cwd"]
+            if args.get("model"):
+                mob_payload["model"] = args["model"]
+            code, parsed, rtt_ms, err = _mobile_bridge_request(
+                meta,
+                token,
+                "POST",
+                "/agy/prompt",
+                payload=mob_payload,
+                timeout=float(mob_timeout + 15),
+            )
+            if code == 200 and isinstance(parsed, dict):
+                out_res = dict(parsed)
+                out_res.setdefault("peer", pname)
+                out_res.setdefault("transport", "sovereigndeck_native_agy")
+                if rtt_ms is not None:
+                    out_res.setdefault("rtt_ms", rtt_ms)
+                return _tool_resp(out_res)
+            return _tool_resp({
+                "ok": False,
+                "peer": pname,
+                "transport": "sovereigndeck_native_agy",
+                "status": code,
+                "error": err or f"SovereignDeck /agy/prompt failed (HTTP {code})",
+            })
         payload = {
             "prompt": args["prompt"],
             "cwd": args.get("cwd"),

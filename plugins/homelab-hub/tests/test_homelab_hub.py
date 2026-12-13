@@ -126,6 +126,54 @@ class TestHomelabConfig(unittest.TestCase):
         self.assertEqual(posture["scores"]["performance"]["score"], 100)
         self.assertEqual(posture["scores"]["reliability"]["fail"], 0)
 
+    def test_vzdump_and_mzima_brain_posture_checks(self) -> None:
+        self.cfg_path.write_text(
+            json.dumps(
+                {
+                    "stack": {"name": "Mini Lab", "lan_cidr": "10.20.0.0/24"},
+                    "nodes": {
+                        "hypervisor": {"enabled": True, "label": "PVE Mini", "ssh_host": "pve", "ip": "10.20.0.2"},
+                        "router": {"enabled": False},
+                        "ap": {"enabled": False},
+                        "kvm": {"enabled": False},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        hcfg.invalidate_cache()
+        pve = {
+            "enabled": True,
+            "online": True,
+            "rtt_ms": 1.2,
+            "cpu": {"package_temp_c": 44.0},
+            "flash_guards": {"zero_swap": True, "root_noatime": True, "ssd_noatime": True, "fstrim_timer": "active"},
+            "security": {"pve_firewall_status": "Status: enabled/running", "pve_firewall_policy_in": "DROP", "vmbr0_has_ip": False, "sshd_password_auth": "no"},
+            "nics": [{"iface": "nic0", "operstate": "up", "speed_mbps": 2500, "rx_errors": 0, "tx_errors": 0}],
+            "listeners": [{"node": "pve", "port": 22, "expected": True}],
+            "vzdump_backups": [{"file": "vzdump-qemu-100-2026_12_12.vma.zst", "vmid": 100, "size_mb": 38.3, "age_hours": 2.0}],
+            "auto_snapshots_timer": "active",
+            "mzima_brain": {
+                "present": True,
+                "watchdog": {"passed": 10, "total": 10, "failing": [], "age_minutes": 3.0},
+                "restic": {"snapshot_count": 1, "latest_id": "1c12e0ad", "age_hours": 1.5},
+            },
+        }
+        posture = core.evaluate_posture(pve, {"enabled": False}, {"enabled": False}, {"enabled": False}, [])
+        ids = {c["id"]: c["status"] for c in posture["checks"]}
+        self.assertEqual(ids.get("rel_pve_backups"), "pass")
+        self.assertEqual(ids.get("rel_mzima_watchdog"), "pass")
+        self.assertEqual(posture["scores"]["reliability"]["score"], 100)
+
+    def test_clean_agy_version_strips_glog_noise(self) -> None:
+        import peer_mesh_core as pm
+        self.assertEqual(pm._clean_agy_version("1.5.30"), "1.5.30")
+        self.assertEqual(
+            pm._clean_agy_version("ERROR: logging before google.Init: I1212 22:25:33.631987 1 server_zerog.go:66] Initialized Android"),
+            "",
+        )
+        self.assertEqual(pm._clean_agy_version("ERROR: logging before google.Init\n1.5.30"), "1.5.30")
+
     def test_cidr_scope_classification_is_config_driven(self) -> None:
         self.cfg_path.write_text(
             json.dumps(

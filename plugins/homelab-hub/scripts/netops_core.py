@@ -162,7 +162,12 @@ def _resolve_op_env_and_bin() -> Tuple[str, Dict[str, str]]:
             raise RuntimeError("Headless OP_SERVICE_ACCOUNT_TOKEN missing and /opt/homebrew/bin/op-bot not found (refusing interactive 1Password prompt).")
         return op_bin, env
 
-    # Windows: check ambient env, then HKCU\Environment for OP_SERVICE_ACCOUNT_TOKEN
+    # Windows: prefer zero-prompt ~/.local/bin/op.exe SA wrapper before requiring ambient env
+    local_op = Path.home() / ".local" / "bin" / "op.exe"
+    if local_op.is_file():
+        return str(local_op), env
+
+    # Windows fallback: check ambient env, then HKCU\Environment for OP_SERVICE_ACCOUNT_TOKEN
     if not env.get("OP_SERVICE_ACCOUNT_TOKEN"):
         try:
             import winreg
@@ -782,8 +787,9 @@ class NanoKVMClient:
 
     def mcp_call(self, tool_name: str, arguments: Dict[str, Any], timeout: float = 25.0) -> Dict[str, Any]:
         with self._lock:
+            force_creds = False
             for retry in range(2):
-                creds = self._get_creds(force=(retry == 1))
+                creds = self._get_creds(force=force_creds)
                 sid = self._mcp_session_id or self._mcp_init()
                 self._mcp_req_id += 1
                 body = json.dumps({
@@ -801,6 +807,7 @@ class NanoKVMClient:
                 status, _, raw = self._raw_request("POST", "/api/mcp", headers, body, timeout=timeout)
                 if status in (400, 401, 403, 404) and retry == 0:
                     self._mcp_session_id = None
+                    force_creds = status in (401, 403)
                     continue
                 if status != 200:
                     raise RuntimeError(f"Nano MCP {tool_name} HTTP {status}")
@@ -855,7 +862,7 @@ NANO = NanoKVMClient()
 # ---------------------------------------------------------------------------
 PVE_COLLECT_PY = r"""
 python3 - <<'PY'
-import json, os, re, subprocess
+import json, os, re, subprocess, time
 from pathlib import Path
 
 def rd(p, d=""):
@@ -995,43 +1002,59 @@ for line in smart_out.splitlines():
         elif aid in ("190", "194"): smart["temp_c"] = _pint(rawv)
         elif aid == "241": smart["tbw_tb"] = round((_pint(rawv) * 512) / 1e12, 2)
 
-# VMs & LXCs + detailed hardware configs & snapshots (dynamic Proxmox node name)
+# VMs & LXCs + detailed hardware configs & snapshots (fast single pvesh + direct /etc/pve/*.conf read = <1.5s total)
 pve_node = (run(["hostname", "-s"]) or "pve").strip()
 vms, lxcs = [], []
 guest_configs, guest_snapshots = {}, {}
-try: vms = json.loads(run(["pvesh", "get", f"/nodes/{pve_node}/qemu", "--output-format", "json"]) or "[]")
-except Exception: pass
-try: lxcs = json.loads(run(["pvesh", "get", f"/nodes/{pve_node}/lxc", "--output-format", "json"]) or "[]")
-except Exception: pass
+try:
+    _all_res = json.loads(run(["pvesh", "get", "/cluster/resources", "--type", "vm", "--output-format", "json"], timeout=6) or "[]")
+    for _g in _all_res:
+        if _g.get("type") == "qemu":
+            vms.append(_g)
+        elif _g.get("type") == "lxc":
+            lxcs.append(_g)
+except Exception:
+    try: vms = json.loads(run(["pvesh", "get", f"/nodes/{pve_node}/qemu", "--output-format", "json"], timeout=6) or "[]")
+    except Exception: pass
+    try: lxcs = json.loads(run(["pvesh", "get", f"/nodes/{pve_node}/lxc", "--output-format", "json"], timeout=6) or "[]")
+    except Exception: pass
 
-def _parse_kv_cfg(raw_cfg):
+def _parse_conf_and_snaps(conf_path):
+    raw_cfg = rd(conf_path)
     cfg = {}
-    for ln in (raw_cfg or "").splitlines():
-        if ":" in ln and not ln.startswith("["):
-            k, v = ln.split(":", 1)
+    snaps = []
+    in_section = False
+    for ln in raw_cfg.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            sec = s[1:-1].strip()
+            in_section = True
+            if sec and sec.upper() != "PENDING":
+                snaps.append(sec)
+            continue
+        if in_section:
+            continue
+        if ":" in s:
+            k, v = s.split(":", 1)
             k = k.strip()
             if k in ("bios", "machine", "cpu", "cores", "memory", "boot", "onboot", "startup", "scsihw", "vga", "ostype", "scsi0", "virtio0", "rootfs", "net0", "net1", "net2", "efidisk0", "unprivileged", "features"):
                 cfg[k] = v.strip()
-    return cfg
-
-def _parse_snaps(raw_sn):
-    out = []
-    for ln in (raw_sn or "").splitlines():
-        m = re.search(r"`->\s*(\S+)", ln)
-        if m and m.group(1) != "current":
-            out.append(m.group(1))
-    return out
+    return cfg, snaps
 
 for v in vms[:12]:
     vid = v.get("vmid")
     if vid is not None:
-        guest_configs[f"qemu:{vid}"] = _parse_kv_cfg(run(["qm", "config", str(vid)]))
-        guest_snapshots[f"qemu:{vid}"] = _parse_snaps(run(["qm", "listsnapshot", str(vid)]))
+        c_obj, s_list = _parse_conf_and_snaps(f"/etc/pve/qemu-server/{vid}.conf")
+        guest_configs[f"qemu:{vid}"] = c_obj
+        guest_snapshots[f"qemu:{vid}"] = s_list
 for c in lxcs[:12]:
     vid = c.get("vmid")
     if vid is not None:
-        guest_configs[f"lxc:{vid}"] = _parse_kv_cfg(run(["pct", "config", str(vid)]))
-        guest_snapshots[f"lxc:{vid}"] = _parse_snaps(run(["pct", "listsnapshot", str(vid)]))
+        c_obj, s_list = _parse_conf_and_snaps(f"/etc/pve/lxc/{vid}.conf")
+        guest_configs[f"lxc:{vid}"] = c_obj
+        guest_snapshots[f"lxc:{vid}"] = s_list
 
 storage_pools = []
 for ln in run(["pvesm", "status"]).splitlines()[1:]:
@@ -1048,6 +1071,93 @@ for ln in run(["pvesm", "status"]).splitlines()[1:]:
             })
         except Exception:
             pass
+
+# Proxmox vzdump backups on /mnt/pve/*/dump/ and /var/lib/vz/dump/
+import glob as _glob
+from datetime import datetime as _dt, timezone as _tz
+vzdump_backups = []
+_now_ts = time.time()
+for _ddir in sorted(set(_glob.glob("/mnt/pve/*/dump") + ["/var/lib/vz/dump"])):
+    if not os.path.isdir(_ddir):
+        continue
+    for _fn in sorted(os.listdir(_ddir)):
+        if not _fn.startswith("vzdump-"):
+            continue
+        if not _fn.endswith((".vma.zst", ".vma.gz", ".vma.lzo", ".tar.zst", ".tar.gz")):
+            continue
+        _fp = os.path.join(_ddir, _fn)
+        try:
+            _st = os.stat(_fp)
+            _m = re.match(r"vzdump-(qemu|lxc)-(\d+)-", _fn)
+            vzdump_backups.append({
+                "file": _fn,
+                "storage_dir": _ddir,
+                "guest_type": _m.group(1) if _m else "",
+                "vmid": int(_m.group(2)) if _m else 0,
+                "size_mb": round(_st.st_size / (1024 * 1024), 1),
+                "mtime_utc": _dt.fromtimestamp(_st.st_mtime, _tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "age_hours": round(max(0.0, (_now_ts - _st.st_mtime) / 3600.0), 1),
+            })
+        except OSError:
+            pass
+vzdump_backups.sort(key=lambda x: x["mtime_utc"], reverse=True)
+auto_snap_timer = run(["systemctl", "is-active", "pve-auto-snapshots.timer"])
+
+# Always-On Brain (m-zima) telemetry directly from host data mount (zero SSH, zero flash wear)
+mzima_brain = {"present": False}
+for _mdir in sorted(_glob.glob("/mnt/pve/*/m-zima")):
+    if not os.path.isdir(_mdir):
+        continue
+    mzima_brain["present"] = True
+    mzima_brain["data_dir"] = _mdir
+    _wd_fp = os.path.join(_mdir, "state", "watchdog_state.json")
+    if os.path.isfile(_wd_fp):
+        try:
+            _wd = json.loads(rd(_wd_fp))
+            _lr = _wd.get("last_results") or {}
+            _passed = sum(1 for _v in _lr.values() if isinstance(_v, dict) and _v.get("ok"))
+            _failed = [str(_k) for _k, _v in _lr.items() if isinstance(_v, dict) and not _v.get("ok")]
+            _wd_st = os.stat(_wd_fp)
+            mzima_brain["watchdog"] = {
+                "last_run_utc": _wd.get("last_run_utc", ""),
+                "age_minutes": round(max(0.0, (_now_ts - _wd_st.st_mtime) / 60.0), 1),
+                "passed": _passed,
+                "total": len(_lr),
+                "failing": _failed,
+            }
+        except Exception:
+            pass
+    _sync_fp = os.path.join(_mdir, "state", "mzima-sync.log")
+    if os.path.isfile(_sync_fp):
+        try:
+            _lines = [l.strip() for l in rd(_sync_fp).splitlines() if l.strip()]
+            _st_sync = os.stat(_sync_fp)
+            mzima_brain["sync"] = {
+                "last_mtime_utc": _dt.fromtimestamp(_st_sync.st_mtime, _tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "age_minutes": round(max(0.0, (_now_ts - _st_sync.st_mtime) / 60.0), 1),
+                "tail": _lines[-4:],
+                "has_error": any("rc=0" not in l and "rc=" in l for l in _lines[-4:]),
+            }
+        except Exception:
+            pass
+    _restic_snaps = os.path.join(_mdir, "backups", "restic", "snapshots")
+    if os.path.isdir(_restic_snaps):
+        try:
+            _sn_files = []
+            for _sfn in os.listdir(_restic_snaps):
+                _sfp = os.path.join(_restic_snaps, _sfn)
+                if os.path.isfile(_sfp):
+                    _sn_files.append((_sfn, os.stat(_sfp).st_mtime))
+            _sn_files.sort(key=lambda x: x[1], reverse=True)
+            mzima_brain["restic"] = {
+                "snapshot_count": len(_sn_files),
+                "latest_id": _sn_files[0][0][:8] if _sn_files else "",
+                "latest_utc": _dt.fromtimestamp(_sn_files[0][1], _tz.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if _sn_files else "",
+                "age_hours": round(max(0.0, (_now_ts - _sn_files[0][1]) / 3600.0), 1) if _sn_files else None,
+            }
+        except Exception:
+            pass
+    break
 
 # Security & sysctl
 fw_status = run(["pve-firewall", "status"])
@@ -1093,6 +1203,9 @@ print(json.dumps({
     "lxcs": lxcs,
     "guest_configs": guest_configs,
     "guest_snapshots": guest_snapshots,
+    "vzdump_backups": vzdump_backups[:30],
+    "auto_snapshots_timer": auto_snap_timer,
+    "mzima_brain": mzima_brain,
     "storage_pools": storage_pools,
     "pve_firewall_status": fw_status,
     "pve_firewall_policy_in": "DROP" if "policy_in: DROP" in fw_cfg else "OTHER",
@@ -1118,7 +1231,7 @@ def collect_pve() -> Dict[str, Any]:
         return {"enabled": False, "online": False, "host": ssh_host, "label": label, "ip": ip_addr}
 
     now = time.time()
-    res = ssh_exec(ssh_host, PVE_COLLECT_PY, timeout=10.0, shell="bash", fallbacks=list(nc.get("ssh_fallbacks") or []))
+    res = ssh_exec(ssh_host, PVE_COLLECT_PY, timeout=15.0, shell="bash", fallbacks=list(nc.get("ssh_fallbacks") or []))
     if not res["ok"]:
         return {"enabled": True, "online": False, "host": ssh_host, "label": label, "ip": ip_addr, "error": res["stderr"], "rtt_ms": res["rtt_ms"]}
     try:
@@ -1175,6 +1288,12 @@ def collect_pve() -> Dict[str, Any]:
 
     g_cfgs = d.get("guest_configs") or {}
     g_snaps = d.get("guest_snapshots") or {}
+    vzdump_list = d.get("vzdump_backups") or []
+    backups_by_vmid: Dict[int, List[Dict[str, Any]]] = {}
+    for bk in vzdump_list:
+        bvid = bk.get("vmid")
+        if bvid:
+            backups_by_vmid.setdefault(int(bvid), []).append(bk)
     vms = []
     for v in d.get("vms") or []:
         vid = v.get("vmid")
@@ -1192,6 +1311,7 @@ def collect_pve() -> Dict[str, Any]:
             "netout_mb": round(float(v.get("netout") or 0) / (1024 * 1024), 1),
             "config": g_cfgs.get(f"qemu:{vid}") or {},
             "snapshots": g_snaps.get(f"qemu:{vid}") or [],
+            "backups": backups_by_vmid.get(int(vid), []) if vid is not None else [],
         })
     for c in d.get("lxcs") or []:
         vid = c.get("vmid")
@@ -1207,6 +1327,7 @@ def collect_pve() -> Dict[str, Any]:
             "uptime_s": c.get("uptime", 0),
             "config": g_cfgs.get(f"lxc:{vid}") or {},
             "snapshots": g_snaps.get(f"lxc:{vid}") or [],
+            "backups": backups_by_vmid.get(int(vid), []) if vid is not None else [],
         })
 
     mem = d.get("mem") or {}
@@ -1255,6 +1376,9 @@ def collect_pve() -> Dict[str, Any]:
             "journal_usage": d.get("journal_usage"),
         },
         "guests": vms,
+        "vzdump_backups": vzdump_list,
+        "auto_snapshots_timer": d.get("auto_snapshots_timer") or "",
+        "mzima_brain": d.get("mzima_brain") or {"present": False},
         "security": {
             "pve_firewall_status": d.get("pve_firewall_status"),
             "pve_firewall_policy_in": d.get("pve_firewall_policy_in"),
@@ -2340,6 +2464,35 @@ def evaluate_posture(pve: Dict[str, Any], zima: Dict[str, Any], slate: Dict[str,
             add_check("rel_pve_cpu_temp", "reliability", "pve", st_t, "Hypervisor Thermal Headroom", f"CPU Package {pkg_t}°C{nic_note}", weight=10)
         if nic_t is not None and nic_t >= 75:
             add_check("rel_nic_temp", "reliability", "pve", "warn" if nic_t < 85 else "fail", "PCIe NIC Die Thermal", f"Peak NIC temp {nic_t}°C (verify airflow)", weight=8)
+        vzd = pve.get("vzdump_backups") or []
+        if vzd:
+            newest_h = min(float(b.get("age_hours", 9999.0)) for b in vzd)
+            timer_st = pve.get("auto_snapshots_timer") or "unknown"
+            add_check(
+                "rel_pve_backups", "reliability", "pve",
+                "pass" if newest_h <= 216.0 else "warn",
+                "Proxmox vzdump VM Backups",
+                f"{len(vzd)} zstd archive(s), newest {newest_h:.1f}h ago (weekly timer: {timer_st})",
+                weight=8,
+            )
+        mzb = pve.get("mzima_brain") or {}
+        if mzb.get("present") and isinstance(mzb.get("watchdog"), dict):
+            wd = mzb["watchdog"]
+            wd_tot = int(wd.get("total") or 0)
+            wd_pass = int(wd.get("passed") or 0)
+            wd_fail = wd.get("failing") or []
+            wd_age = float(wd.get("age_minutes") or 0.0)
+            wd_ok = (wd_tot > 0 and not wd_fail and wd_age <= 30.0)
+            restic_s = ""
+            if isinstance(mzb.get("restic"), dict) and mzb["restic"].get("snapshot_count"):
+                restic_s = f", Restic {mzb['restic']['snapshot_count']} snap ({mzb['restic'].get('latest_id')})"
+            add_check(
+                "rel_mzima_watchdog", "reliability", "pve",
+                "pass" if wd_ok else ("warn" if not wd_fail else "fail"),
+                "m-zima Always-On Watchdog & Backups",
+                f"Watchdog {wd_pass}/{wd_tot} ({wd_age:.0f}m ago{', failing: ' + ','.join(wd_fail) if wd_fail else ''}){restic_s}",
+                weight=10,
+            )
 
     if slate.get("online"):
         st_temp = slate.get("peak_temp_c")
@@ -2853,6 +3006,17 @@ nft list set inet homelab_guard temp_block
         cli = "pct" if guest_type == "lxc" else "qm"
         r = ssh_exec(hv_host, f"{cli} snapshot {vmid} {raw_name} --description 'Homelab Stack snapshot'", timeout=30.0, shell="bash", fallbacks=hv_fb)
         return {"ok": r["ok"], "vmid": vmid, "guest_type": guest_type, "snapshot": raw_name, "output": r["stdout"].strip(), "error": r["stderr"]}
+
+    if action == "pve_vzdump":
+        vmid = int(kwargs.get("vmid") or default_vmid)
+        if vmid < 100 or vmid > 999999999:
+            return {"ok": False, "error": "vmid must be between 100 and 999999999"}
+        storage = str(kwargs.get("storage") or "data-ssd").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", storage):
+            return {"ok": False, "error": "Invalid storage pool name"}
+        cmd = f"vzdump {vmid} --mode snapshot --compress zstd --storage {shlex.quote(storage)} --prune-backups keep-last=3"
+        r = ssh_exec(hv_host, cmd, timeout=180.0, shell="bash", fallbacks=hv_fb)
+        return {"ok": r["ok"], "vmid": vmid, "storage": storage, "output": r["stdout"].strip()[-3000:], "error": r["stderr"].strip()[-1000:]}
 
     if action == "pve_vm_action":
         vmid = int(kwargs.get("vmid") or default_vmid)

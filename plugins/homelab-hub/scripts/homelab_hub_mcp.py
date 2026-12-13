@@ -41,7 +41,7 @@ import smart_home_core as sh_mod  # noqa: E402
 import tailscale_core as ts_mod  # noqa: E402
 
 SERVER_NAME = "homelab-hub_netops"
-SERVER_VERSION = "2.3.0"
+SERVER_VERSION = "2.4.0"
 APP_URI = "ui://homelab-hub/dashboard.html"
 UI_HTML_PATH = Path(os.environ.get("HOMELAB_HUB_UI_HTML") or (SCRIPT_DIR / "dashboard_ui.html"))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -249,7 +249,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "enum": [
                         "set_flow_offloading", "stop_stray_process", "block_ip_temp", "unblock_ip",
                         "list_temp_blocks", "pve_fstrim", "pve_nic_ethtool", "pve_vm_snapshot",
-                        "pve_vm_action", "run_bench_audit",
+                        "pve_vzdump", "pve_vm_action", "run_bench_audit",
                     ],
                 },
                 "enabled": {"type": "boolean"},
@@ -258,6 +258,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "minutes": {"type": "integer", "default": 60},
                 "iface": {"type": "string"},
                 "vmid": {"type": "integer", "default": 100},
+                "storage": {"type": "string", "default": "data-ssd", "description": "Proxmox backup storage pool for pve_vzdump (default data-ssd)."},
                 "guest_type": {"type": "string", "enum": ["qemu", "lxc"], "default": "qemu"},
                 "name": {"type": "string"},
                 "op": {"type": "string", "enum": ["status", "start", "shutdown", "reboot"]},
@@ -461,11 +462,24 @@ def _compact_status_text(snap: Dict[str, Any]) -> str:
         f"Reliability {sc.get('reliability', {}).get('score')}/100",
     ]
     if pve.get("enabled", True):
+        vzd_cnt = len(pve.get("vzdump_backups") or [])
+        mzb = pve.get("mzima_brain") or {}
+        mzb_bits = []
+        if mzb.get("present"):
+            wd = mzb.get("watchdog") or {}
+            if wd.get("total"):
+                mzb_bits.append(f"Watchdog {wd.get('passed')}/{wd.get('total')}")
+            rst = mzb.get("restic") or {}
+            if rst.get("snapshot_count"):
+                mzb_bits.append(f"Restic {rst.get('snapshot_count')} snap")
+        if vzd_cnt:
+            mzb_bits.append(f"vzdump {vzd_cnt}")
+        mzb_str = f", Brain/Backups: {' · '.join(mzb_bits)}" if mzb_bits else ""
         lines.append(
             f"- {pve.get('label') or 'Proxmox VE'} ({pve.get('ip') or pve.get('host')}): {'UP' if pve.get('online') else 'DOWN'} | "
             f"CPU {(pve.get('cpu') or {}).get('package_temp_c')}°C, peak NIC {pve.get('peak_nic_temp_c')}°C, "
             f"RAM {(pve.get('mem') or {}).get('used_gb')}/{(pve.get('mem') or {}).get('total_gb')} GB, "
-            f"SMART {(pve.get('smart_ssd') or {}).get('health')}, Guests: {len(pve.get('guests') or [])}"
+            f"SMART {(pve.get('smart_ssd') or {}).get('health')}, Guests: {len(pve.get('guests') or [])}{mzb_str}"
         )
     if zima.get("enabled", True):
         lines.append(
@@ -566,7 +580,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "summary": snap.get("summary"),
             "scores": (snap.get("posture") or {}).get("scores"),
             "recommendations": (snap.get("posture") or {}).get("recommendations"),
-            "pve": {k: snap["pve"].get(k) for k in ("online", "ip", "rtt_ms", "uptime_s", "loadavg", "cpu", "mem", "peak_nic_temp_c", "smart_ssd", "guests", "nics") if k in snap.get("pve", {})},
+            "pve": {k: snap["pve"].get(k) for k in ("online", "ip", "rtt_ms", "uptime_s", "loadavg", "cpu", "mem", "peak_nic_temp_c", "smart_ssd", "guests", "vzdump_backups", "auto_snapshots_timer", "mzima_brain", "nics") if k in snap.get("pve", {})},
             "zima": {k: snap["zima"].get(k) for k in ("online", "ip", "rtt_ms", "uptime_s", "loadavg", "mem", "conntrack", "firewall", "tailscale") if k in snap.get("zima", {})},
             "adguard": {k: (snap.get("zima", {}).get("adguard") or {}).get(k) for k in ("online", "protection_enabled", "filtering_enabled", "num_dns_queries_24h", "num_blocked_24h", "block_pct", "avg_processing_ms", "total_filter_rules")},
             "slate": {k: snap["slate"].get(k) for k in ("online", "ip", "rtt_ms", "personality", "uptime_s", "peak_temp_c", "fan", "nand_overlay_pct", "nss_ecm", "stations", "radios") if k in snap.get("slate", {})},
@@ -581,8 +595,11 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                     pk: {
                         "online": pv.get("online"),
                         "peer_type": pv.get("peer_type"),
+                        "os": pv.get("os"),
                         "rtt_ms": pv.get("rtt_ms"),
                         "lan_ip": pv.get("lan_ip"),
+                        "agy_version": pv.get("agy_version"),
+                        "agy": pv.get("agy") if pv.get("peer_type") == "mobile" else None,
                         "active_jobs": len(pv.get("active") or []),
                         "active_ssh": len((pv.get("ssh") or {}).get("active_sessions") or []),
                     }

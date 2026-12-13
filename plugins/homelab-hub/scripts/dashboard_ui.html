@@ -1670,7 +1670,7 @@
 
   <div class="footer-note">
     <span id="lastSyncText">Connecting to homelab-hub_netops…</span>
-    <span>Homelab Stack v2.3 · Unified Network NOC + Smart Home + Peer Mesh + Tailscale · Zero-flash-wear · Config-Driven</span>
+    <span>Homelab Stack v2.4 · Unified Network NOC + Smart Home + 4-Node Peer Mesh + Tailscale · Zero-flash-wear · Config-Driven</span>
   </div>
 
 <script>
@@ -3730,12 +3730,49 @@ function renderZima() {
     </tr>`;
   }).join("");
 
-  // Expanded Proxmox VMs & LXCs (#6)
+  // Expanded Proxmox VMs & LXCs (#6) + Always-On Brain & Automated Backups
   const guests = pve.guests || [];
-  document.getElementById("pveGuestSummary").textContent = `${guests.length} active guest${guests.length === 1 ? '' : 's'} · 14 GB RAM & 1.8 TB SSD headroom free`;
-  document.getElementById("pveGuestsDetail").innerHTML = guests.map(g => {
+  const vzdList = pve.vzdump_backups || [];
+  const mzb = pve.mzima_brain || {};
+  const brainStrip = (mzb.present || vzdList.length) ? (() => {
+    const wd = mzb.watchdog || {};
+    const sy = mzb.sync || {};
+    const rs = mzb.restic || {};
+    const wdOk = wd.total > 0 && !(wd.failing || []).length;
+    const pills = [];
+    if (wd.total) {
+      pills.push(`<span class="pill ${wdOk ? 'p-ok' : 'p-err'}">Watchdog: ${wd.passed}/${wd.total} (${Math.round(wd.age_minutes || 0)}m ago)</span>`);
+    }
+    if (sy.last_mtime_utc) {
+      pills.push(`<span class="pill ${sy.has_error ? 'p-warn' : 'p-ok'}">Sync Hub: ${sy.has_error ? 'warn' : 'clean'} (${Math.round(sy.age_minutes || 0)}m ago)</span>`);
+    }
+    if (rs.snapshot_count) {
+      pills.push(`<span class="pill p-cyan">Restic Encrypted: ${rs.snapshot_count} snap (${esc(rs.latest_id || '')}, ${rs.age_hours ?? '—'}h ago)</span>`);
+    }
+    if (vzdList.length) {
+      const totMb = Math.round(vzdList.reduce((a, b) => a + Number(b.size_mb || 0), 0));
+      pills.push(`<span class="pill p-ok">Proxmox vzdump: ${vzdList.length} zstd (${totMb >= 1024 ? (totMb / 1024).toFixed(1) + ' GB' : totMb + ' MB'}) · timer ${esc(pve.auto_snapshots_timer || '—')}</span>`);
+    }
+    return `
+      <div class="finding LOW" style="border-left-color:var(--cyan);margin-bottom:8px;">
+        <div class="finding-top">
+          <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <span class="pill p-cyan">ALWAYS-ON BRAIN &amp; BACKUPS</span>
+            <strong>m-zima Watchdog · Zero-Drift Sync · Restic + Proxmox vzdump</strong>
+          </span>
+        </div>
+        <div class="finding-meta">${pills.join('')}</div>
+      </div>
+    `;
+  })() : '';
+  document.getElementById("pveGuestSummary").textContent = `${guests.length} active guest${guests.length === 1 ? '' : 's'} · ${vzdList.length} vzdump backup${vzdList.length === 1 ? '' : 's'}`;
+  document.getElementById("pveGuestsDetail").innerHTML = brainStrip + (guests.map(g => {
     const cfg = g.config || {};
     const snaps = g.snapshots || [];
+    const bks = g.backups || [];
+    const bkTxt = bks.length
+      ? `${bks.length} vzdump (latest ${bks[0].size_mb >= 1024 ? (bks[0].size_mb / 1024).toFixed(1) + ' GB' : bks[0].size_mb + ' MB'}, ${bks[0].age_hours}h ago)`
+      : 'none yet';
     return `
       <div class="finding LOW" style="border-left-color:var(--ok);">
         <div class="finding-top">
@@ -3747,6 +3784,7 @@ function renderZima() {
             ${g.netin_mb != null ? `<span class="mono" style="color:var(--pill-cyan-fg);">Net ${g.netin_mb} MB↓ / ${g.netout_mb} MB↑</span>` : ''}
           </span>
           <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn-ghost btn-sm" data-vmid="${g.vmid}" onclick="runZimaTune('pve_vzdump', {vmid:Number(this.dataset.vmid), storage:'data-ssd'})">+ vzdump Backup</button>
             <button class="btn-ghost btn-sm" data-vmid="${g.vmid}" data-gtype="${esc(g.type)}" onclick="runZimaTune('pve_vm_snapshot', {vmid:Number(this.dataset.vmid), guest_type:this.dataset.gtype})">+ Snapshot</button>
           </div>
         </div>
@@ -3756,13 +3794,15 @@ function renderZima() {
           ${cfg.cpu ? `<span class="pill">CPU: ${esc(cfg.cpu)}</span>` : ''}
           ${cfg.onboot ? `<span class="pill p-ok">Autostart: ON (order ${esc(cfg.startup || '1')})</span>` : ''}
           ${cfg.scsi0 ? `<span class="pill mono">Disk: ${esc(cfg.scsi0.split(',')[0])} (${cfg.scsi0.includes('discard=on') ? 'TRIM' : ''}${cfg.scsi0.includes('iothread=1') ? '+iothread' : ''})</span>` : ''}
-          ${cfg.net0 ? `<span class="pill p-cyan mono">net0 → vmbr0 (${cfg.net0.includes('queues=4') ? '4q virtio' : 'virtio'})</span>` : ''}
+          ${cfg.rootfs ? `<span class="pill mono">RootFS: ${esc(cfg.rootfs.split(',')[0])}</span>` : ''}
+          ${cfg.net0 ? `<span class="pill p-cyan mono">net0 → ${cfg.net0.includes('vmbr1') ? 'vmbr1' : 'vmbr0'} (${cfg.net0.includes('queues=4') ? '4q virtio' : (g.type === 'lxc' ? 'veth' : 'virtio')})</span>` : ''}
           ${cfg.net1 ? `<span class="pill p-cyan mono">net1 → vmbr1 (${cfg.net1.includes('queues=4') ? '4q virtio' : 'virtio'})</span>` : ''}
-          <span class="pill">Snapshots: ${snaps.length ? esc(snaps.join(', ')) : 'none yet'}</span>
+          ${snaps.length ? `<span class="pill p-ok">Snapshots: ${esc(snaps.join(', '))}</span>` : ''}
+          <span class="pill ${bks.length ? 'p-ok' : ''}">Backups: ${esc(bkTxt)}</span>
         </div>
       </div>
     `;
-  }).join("") || `<div style="font-size:11px;color:var(--muted);">No running Proxmox VMs or LXCs reported.</div>`;
+  }).join("") || `<div style="font-size:11px;color:var(--muted);">No running Proxmox VMs or LXCs reported.</div>`);
 
   // OpenWrt Core Router + Deep Config (#7)
   const fw = zima.firewall || {}, ts = zima.tailscale || {}, ct = zima.conntrack || {}, zcfg = zima.config || {};
@@ -4516,12 +4556,19 @@ function renderMeshPeerGrid() {
           : `<span class="pill p-teal">${batTxt ? esc(batTxt) : ((tr.usb_hosts || []).length ? "USB" : "ONLINE")}</span>`);
 
       const chips = [];
+      const agy = p.agy || tel.agy || {};
+      if (agy.binary_present) {
+        const aver = agy.version ? ` v${agy.version}` : "";
+        const acls = agy.daemon_running ? "live" : (agy.authenticated ? "up" : "");
+        const albl = agy.daemon_running ? `AGY${aver} ACTIVE` : (agy.authenticated ? `AGY${aver} READY` : "AGY SIGN-IN");
+        chips.push(`<span class="mesh-chip ${acls}">${esc(albl)}</span>`);
+      }
       if (p.lan_ip) chips.push(`<span class="mesh-chip">${esc(p.lan_ip)}</span>`);
       if ((tr.usb_hosts || []).length) chips.push(`<span class="mesh-chip live">USB @${esc(tr.usb_hosts.join(","))}</span>`);
       else if ((tr.wireless_adb_hosts || []).length) chips.push(`<span class="mesh-chip up">ADB Wi-Fi</span>`);
       if (ts.online) chips.push(`<span class="mesh-chip up">${ts.direct ? "TS Direct" : ("DERP" + (ts.relay ? ":" + esc(ts.relay) : ""))}</span>`);
-      chips.push(`<span class="mesh-chip ${tr.ssh ? "up" : ""}">SSH :${esc(tr.ssh_port || 8022)}</span>`);
-      chips.push(`<span class="mesh-chip ${tr.status_http ? "up" : ""}">Status :${esc(tr.status_port || 1821)}</span>`);
+      if (tr.ssh) chips.push(`<span class="mesh-chip up">SSH :${esc(tr.ssh_port || 8022)}</span>`);
+      chips.push(`<span class="mesh-chip ${tr.status_http ? "up" : ""}">Bridge :${esc(tr.status_port || 1822)}</span>`);
       if (tr.portal) chips.push(`<span class="mesh-chip up">Portal</span>`);
       if ((tr.scrcpy_hosts || []).length) chips.push(`<span class="mesh-chip live">scrcpy LIVE</span>`);
 
@@ -4553,6 +4600,7 @@ function renderMeshPeerGrid() {
           <div class="mesh-peer-name">
             <span class="${dotCls}"></span>${esc(p.peer)}
             ${p.is_self ? '<span class="pill">THIS HOST</span>' : ''}
+            ${String(p.os || '').toLowerCase() === 'linux' ? '<span class="pill p-cyan">ALWAYS-ON</span>' : ''}
           </div>
           ${p.online
             ? `<span class="pill ${actCnt > 0 ? "p-warn" : "p-ok"}">${actCnt > 0 ? actCnt + " running" : p.rtt_ms + "ms"}</span>`
@@ -4584,6 +4632,7 @@ function renderMeshMobilePanel() {
   const tel = chosen.telemetry || {};
   const tr = chosen.transports || {};
   const db = tel.deskbeacon || {};
+  const agy = chosen.agy || tel.agy || {};
   const bleBits = [];
   if (db.ble && typeof db.ble === "object") {
     for (const [k, v] of Object.entries(db.ble)) {
@@ -4592,6 +4641,11 @@ function renderMeshMobilePanel() {
   }
   const slateSta = ((state && state.slate && state.slate.stations) || []).find(s => (s.band || "").includes("5 GHz") || s.mlo);
   const telItems = [];
+  if (agy.binary_present) {
+    const agyState = agy.daemon_running ? "Daemon ACTIVE" : (agy.authenticated ? "Authenticated (Idle)" : "Sign-in Required");
+    const upBit = agy.daemon_uptime_s ? ` · Up ${fmtUptime(agy.daemon_uptime_s)}` : "";
+    telItems.push(`<span>Native Antigravity: <strong>v${esc(agy.version || "?")} · ${esc(agyState)}${esc(upBit)}</strong></span>`);
+  }
   if (tel.battery_level != null) {
     const ch = tel.plugged ? ` (${tel.plugged})` : (tel.charging ? " (Charging)" : "");
     const tmp = tel.temp_c != null ? ` · ${tel.temp_c}°C` : "";
@@ -4628,6 +4682,7 @@ function renderMeshMobilePanel() {
           <strong>${esc(chosen.model || chosen.peer)}</strong>
           ${chosen.android_version ? `<span class="pill">${esc(chosen.android_version)}</span>` : ""}
           ${(tr.usb_hosts || []).length ? `<span class="pill p-ok">USB @ ${esc(tr.usb_hosts.join(", "))}</span>` : ""}
+          ${agy.binary_present ? `<span class="pill ${agy.daemon_running ? "p-ok" : "p-cyan"}">Native AGY ${esc(agy.version || "")} ${agy.daemon_running ? "ACTIVE" : "READY"}</span>` : ""}
           ${tr.status_service ? `<span class="pill">${esc(tr.status_service)}</span>` : ""}
         </div>
         <span class="pill ${meshMobileNote ? "p-teal" : "p-dim"}">${esc(meshMobileNote || "Battery-safe 60s cache")}</span>
@@ -4635,6 +4690,8 @@ function renderMeshMobilePanel() {
       <div class="mesh-tel-grid">${telItems.join("")}</div>
       <div class="mesh-mobile-actions">
         <button class="btn btn-sm" data-mesh-mobile-peer="${esc(chosen.peer)}" data-mesh-mobile-action="probe">⟳ Deep Probe</button>
+        ${agy.binary_present ? `<button class="btn-ghost btn-sm" data-mesh-mobile-peer="${esc(chosen.peer)}" data-mesh-mobile-action="${agy.daemon_running ? "agy_stop" : "agy_start"}">${agy.daemon_running ? "■ Stop AGY" : "▶ Start AGY"}</button>` : ""}
+        <button class="btn-ghost btn-sm" data-mesh-mobile-peer="${esc(chosen.peer)}" data-mesh-mobile-action="location">📍 GPS</button>
         <button class="btn-ghost btn-sm" data-mesh-mobile-peer="${esc(chosen.peer)}" data-mesh-mobile-action="flex_display">▣ Flex Display</button>
         <button class="btn-ghost btn-sm" data-mesh-mobile-peer="${esc(chosen.peer)}" data-mesh-mobile-action="full_mirror">Full Mirror</button>
         <button class="btn-ghost btn-sm" data-mesh-mobile-peer="${esc(chosen.peer)}" data-mesh-mobile-action="ping_notify">Ping Shade</button>
@@ -4968,7 +5025,11 @@ async function runMeshMobileAction(peer, action, btn) {
     } else {
       const res = await rpcSend("tools/call", { name: "peer_mobile_action", arguments: { peer, action } }, 25000);
       const d = (res && res.structuredContent) || {};
-      meshMobileNote = d.ok === false ? `Error: ${d.error || "failed"}` : `${action} ✓${d.transport ? " (" + d.transport + ")" : ""}`;
+      if (action === "location" && d.ok !== false && d.location && d.location.lat != null) {
+        meshMobileNote = `GPS: ${Number(d.location.lat).toFixed(4)}, ${Number(d.location.lon).toFixed(4)} (±${Math.round(d.location.accuracy_m || 0)}m)`;
+      } else {
+        meshMobileNote = d.ok === false ? `Error: ${d.error || "failed"}` : `${action} ✓${d.transport ? " (" + d.transport + ")" : ""}`;
+      }
       showToast(d.ok !== false, meshMobileNote);
       await refreshMeshNow(false);
     }
