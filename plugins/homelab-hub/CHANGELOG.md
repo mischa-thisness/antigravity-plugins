@@ -6,7 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-13
+
 ### Added
+- **4-Node Mesh & Native Android `agy` Bridge (`scripts/peer_mesh_core.py`, `scripts/dashboard_ui.html`):**
+  - Routed `peer_status` and `peer_ask` on Android peers natively to SovereignDeck `:1822` (`/status`, `/agy/status`, `POST /agy/prompt`) using scoped mobile bridge credentials (`pixel-bridge/secrets.json` only, never sending desktop `mesh_token`), plus 5 new `peer_mobile_action` controls (`agy_status`, `agy_start`, `agy_stop`, `location`, `tts_speak`).
+  - Excluded headless Linux servers from `peer_displays(target="all")` fanouts and added `ALWAYS-ON` / `AGY ACTIVE` badges and 1-click `Start/Stop AGY` & `GPS` controls in the Peer Mesh UI.
+- **Automated Backups, Always-On Watchdog & 4× Faster Proxmox Probes (`scripts/netops_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/dashboard_ui.html`, `tests/test_homelab_hub.py`):**
+  - Added config-driven Proxmox `vzdump` backup discovery (`/mnt/pve/*/dump/`), `pve_vzdump` action in `netops_zima_tune`, and always-on Watchdog/Sync/Restic telemetry & Reliability posture checks.
+  - Replaced per-guest sequential `qm`/`pct` subprocesses in `PVE_COLLECT_PY` with a single `pvesh /cluster/resources` call + direct `/etc/pve/*.conf` reads (~4× faster collection), added Windows `~/.local/bin/op.exe` wrapper preference + `NanoKVMClient` `force_creds` retry hardening, and expanded unit tests to `9/9` passing.
+
+### Added (3D Isometric Pack)
 - **Interactive 3D Isometric Hardware Node Pack (`assets/sprites/*.png`, `scripts/sync_iso_sprites.py`, `scripts/dashboard_ui.html`):**
   - Added 9 matched transparent 512×512 RGBA isometric hardware sprites (`wan_eero`, `zimaboard_pve`, `slate7_ap`, `nanokvm_pro`, `legion_workstation`, `macbook_pro`, `pixel_mobile`, `sonos_beam`, `smarthome_iot`) and a zero-config `scripts/sync_iso_sprites.py` encoder embedding 300×300 alpha WebP data URIs (~141 KB total) cleanly into `scripts/dashboard_ui.html`.
   - Upgraded the Overview topology into an interactive config-driven 3D Isometric NOC stage with glowing isometric pedestals, live breathing status LEDs, a 4-port physical PCIe NIC mini-LED strip, dynamic Home Assistant RGB lighting aura, throughput-scaled bi-directional animated packet conduits across wired/Wi-Fi 7 MLO/VLAN 20 IoT/HDMI/OOB links, hover path-tracing with a docked glass inspector bar, 1-click tab/peer/flow drill-down, `◈ Isometric` / `⊞ Schematic` & `✦ Pulses` header toggles, and automatic light/dark theme sync.
