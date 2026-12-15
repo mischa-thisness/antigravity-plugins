@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Life OS Standalone SessionStart Hook (Disabled by default — consolidated into cortex-memory/scripts/session_boot.py
+Life OS Standalone SessionStart Hook (Disabled by default — consolidated into cortex/scripts/session_boot.py
 so general sessions emit one unified context-adaptive snapshot without a second Python process).
-Kept valid-JSON and UTF-8 safe in case Life OS is ever run without cortex-memory.
+Kept valid-JSON and UTF-8 safe in case Life OS is ever run without cortex.
 """
 from __future__ import annotations
 

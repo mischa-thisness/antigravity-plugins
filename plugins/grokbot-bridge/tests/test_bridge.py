@@ -95,7 +95,7 @@ class BridgeUnitTests(unittest.TestCase):
         if agy_bridge._resolve_plugin_scripts_dir("homelab-hub", "homelab_hub_mcp.py"):
             for hl_tool in ("homelab_status", "netops_adguard_control", "peer_status", "ts_devices_list"):
                 self.assertIn(hl_tool, tools)
-        if agy_bridge._resolve_plugin_scripts_dir("cortex-memory", "cortex_mcp.py"):
+        if agy_bridge._resolve_plugin_scripts_dir("cortex", "cortex_mcp.py") or agy_bridge._resolve_plugin_scripts_dir("cortex-memory", "cortex_mcp.py"):
             for cx_tool in ("cortex_recall", "kg_query_entity", "intent_manage", "cortex_sync"):
                 self.assertIn(cx_tool, tools)
         # Forbidden remote tools must never appear in tools/list

@@ -8,9 +8,6 @@
       "tools": {
         "atlas_find": {
           "eager": true
-        },
-        "open_command_deck": {
-          "eager": true
         }
       }
     }

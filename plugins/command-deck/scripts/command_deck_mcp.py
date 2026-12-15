@@ -22,6 +22,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import command_deck_analytics as analytics_mod  # noqa: E402
 import command_deck_icons as icons_mod  # noqa: E402
 import dictation_audit as dictation_mod  # noqa: E402
+import burn_telemetry as token_mod  # noqa: E402
 
 APP_URI = "ui://command-deck/atlas.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -86,7 +87,9 @@ SYNONYMS = {
     "privacy": ["life-os", "privacy-sweep", "statutory-counsel", "ccpa", "cpra", "fcra", "fdcpa", "broker", "legal", "deletion"],
     "math": ["physproof-lean", "lean", "lean4", "proof", "theorem", "physics"],
     "shortcut": ["keysight", "hotkey", "keybinding", "productivity"],
-    "analytics": ["usage", "frequency", "stats", "command-deck", "atlas", "autoroute", "metrics"],
+    "analytics": ["usage", "frequency", "stats", "command-deck", "atlas", "autoroute", "metrics", "tokens", "burn", "cache"],
+    "tokens": ["token", "burn", "usage", "cache", "quota", "context", "analytics", "cost", "compaction"],
+    "burn": ["tokens", "token", "usage", "cache", "quota", "context", "analytics"],
     "dictation": ["hex", "voice", "vocabulary", "replacements", "prompts", "parity", "audit", "cogency"],
     "hex": ["dictation", "voice", "vocabulary", "replacements", "hex-annotate", "parakeet"],
     "prompts": ["dictation", "hex", "cogency", "audit", "skills", "slash"],
@@ -176,11 +179,11 @@ def get_starter_cards(os_key: str = None) -> list:
         },
         {
             "group": "3. Memory, Closeout & Self-Improvement",
-            "iconKey": "cortex-memory",
+            "iconKey": "cortex",
             "subtitle": "Persist knowledge across sessions, sync Cortex across peers, and compound solved workflows.",
             "items": [
                 {"label": "Session closeout & Cortex peer sync", "cmd": "/wrap", "iconKey": "skill:wrap", "cue": "Auto-routed: say 'wrap this up'", "prompt": "Wrap this up and sync Cortex across win-host and mac-host."},
-                {"label": "Cortex Hub, Memories & Standing Intents", "cmd": "/memory", "iconKey": "cortex-memory", "cue": "Say 'open cortex hub'", "prompt": "Open the Cortex Hub and show my active Standing Intents and pinned memories."},
+                {"label": "Cortex, Memories & Standing Intents", "cmd": "/memory", "iconKey": "cortex", "cue": "Say 'open cortex'", "prompt": "Open Cortex and show my active Standing Intents and pinned memories."},
                 {"label": "Save workflow as a reusable Routine", "cmd": "/routine", "iconKey": "skill:routine", "cue": "Say 'save this as a routine'", "prompt": "/routine Turn the workflow we just completed into a reusable parameterized routine."},
                 {"label": "Mine recent transcripts for upgrades", "cmd": "/evolve", "iconKey": "skill:evolve", "cue": "Say 'mine my recent sessions'", "prompt": "/evolve Mine recent sessions for friction and distill durable memories and skills."},
                 {"label": "Persist a correction or repo rule", "cmd": "/learn", "iconKey": "mode:/learn", "cue": "Client slash mode", "prompt": "/learn Persist the convention we just discovered as a reusable rule."},
@@ -487,7 +490,13 @@ def _attach_analytics(atlas: dict, ana: dict, routes_cfg: dict) -> None:
     }
 
 
-def build_atlas(include_analytics: bool = True, days: int = 0, host_filter: str = "") -> dict:
+def build_atlas(
+    include_analytics: bool = True,
+    days: int = 0,
+    host_filter: str = "",
+    hours: int = 0,
+    surface_filter: str = "all",
+) -> dict:
     os_key = current_os_key()
     plugins = []
     plugins_icon_meta = []
@@ -801,6 +810,17 @@ def build_atlas(include_analytics: bool = True, days: int = 0, host_filter: str 
             atlas["dictationAudit"] = dictation_mod.load_cached_audit(auto_run_if_missing=True)
         except Exception as exc:
             atlas["dictationAudit"] = {"error": str(exc), "summary": {}}
+        try:
+            atlas["tokenBurn"] = token_mod.query_token_burn(
+                days=days,
+                hours=hours,
+                host_filter=host_filter or "all",
+                surface_filter=surface_filter or "all",
+                top_n=35,
+                refresh=True,
+            )
+        except Exception as exc:
+            atlas["tokenBurn"] = {"error": str(exc), "summary": {}}
 
     return atlas
 
@@ -1169,6 +1189,30 @@ ATLAS_HTML = r"""<!DOCTYPE html>
   .bar-seg-auto { background: var(--green); height: 100%; }
   .bar-seg-routed { background: var(--amber); height: 100%; }
   .bar-seg-mcp { background: var(--cyan); height: 100%; }
+  .bar-seg-cache { background: #6366f1; height: 100%; }
+  .bar-seg-fresh { background: #06b6d4; height: 100%; }
+  .bar-seg-out { background: #10b981; height: 100%; }
+  .win-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; margin-bottom: 11px; }
+  .win-card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px; cursor: pointer; text-align: left; color: var(--fg); transition: border-color 0.14s, background 0.14s; }
+  .win-card:hover { border-color: rgba(99,102,241,0.55); background: var(--surface2); }
+  .win-card.active { border-color: var(--accent); background: var(--accent-soft); }
+  .win-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+  .win-card.active .win-title { color: #c7d2fe; }
+  .win-val { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .win-sub { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .insight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .insight-card { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; padding: 8px 10px; }
+  .insight-card.warn { border-left-color: var(--amber); }
+  .insight-card.ok { border-left-color: var(--green); }
+  .insight-card.info { border-left-color: var(--cyan); }
+  .tbl-wrap { width: 100%; overflow-x: auto; }
+  table.tb-table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  table.tb-table th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); padding: 6px 7px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  table.tb-table td { padding: 6px 7px; border-top: 1px solid var(--border); vertical-align: middle; }
+  table.tb-table tr:hover td { background: rgba(148,163,184,0.05); }
+  table.tb-table th.num, table.tb-table td.num { text-align: right; white-space: nowrap; }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .session-drawer { background: var(--surface2); border: 1px solid var(--cyan); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
   .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); margin-bottom: 6px; }
   .leg-item { display: inline-flex; align-items: center; gap: 5px; }
   .leg-dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
@@ -1241,6 +1285,17 @@ let pluginWeight = "All";
 let pluginSort = "most_used";
 let syncBusy = false;
 let dictBusy = false;
+let tokBusy = false;
+let tokDays = 0;
+let tokHours = 0;
+let tokHost = "all";
+let tokSurface = "all";
+let tokChartMode = "total";
+let tokSessionMode = "trees";
+let tokSessionSort = "total";
+let tokSessionQuery = "";
+let tokSessionDetail = null;
+let tokSessionLoading = false;
 let showAddVocabForm = false;
 let testRouteResult = null;
 let testRouteQuery = "wrap this up";
@@ -1288,6 +1343,27 @@ function fmtNum(n) {
   const x = Number(n || 0);
   if (x >= 10000) return (x / 1000).toFixed(1) + "k";
   return x.toLocaleString();
+}
+function fmtTok(n) {
+  const x = Number(n || 0);
+  if (x >= 1e9) return (x / 1e9).toFixed(2) + "B";
+  if (x >= 1e6) return (x / 1e6).toFixed(x >= 1e8 ? 1 : 2) + "M";
+  if (x >= 1e3) return (x / 1e3).toFixed(x >= 1e5 ? 0 : 1) + "K";
+  return Math.round(x).toLocaleString();
+}
+function fmtUsd(n) {
+  const x = Number(n || 0);
+  if (x >= 1000) return "$" + Math.round(x).toLocaleString();
+  if (x >= 10) return "$" + x.toFixed(1);
+  return "$" + x.toFixed(2);
+}
+function fmtDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec || 0)));
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + "m";
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
 }
 function relTime(iso) {
   if (!iso) return "never";
@@ -1425,6 +1501,40 @@ document.addEventListener("click", (ev) => {
   if (delBtn) { deleteAutoRule(delBtn.getAttribute("data-del-rule")); return; }
   const subBtn = ev.target.closest("[data-ana-sub]");
   if (subBtn) { anaSubtab = subBtn.getAttribute("data-ana-sub") || "usage"; render(); return; }
+  const tokWinBtn = ev.target.closest("[data-tok-win]");
+  if (tokWinBtn) {
+    const d = Number(tokWinBtn.getAttribute("data-tok-days") || 0);
+    const h = Number(tokWinBtn.getAttribute("data-tok-hours") || 0);
+    refreshTokenBurn(d, h, tokHost, tokSurface, false, false);
+    return;
+  }
+  const tokHostBtn = ev.target.closest("[data-tok-host]");
+  if (tokHostBtn) {
+    refreshTokenBurn(tokDays, tokHours, tokHostBtn.getAttribute("data-tok-host") || "all", tokSurface, false, false);
+    return;
+  }
+  const tokSurfBtn = ev.target.closest("[data-tok-surf]");
+  if (tokSurfBtn) {
+    refreshTokenBurn(tokDays, tokHours, tokHost, tokSurfBtn.getAttribute("data-tok-surf") || "all", false, false);
+    return;
+  }
+  const tokChartBtn = ev.target.closest("[data-tok-chart]");
+  if (tokChartBtn) {
+    tokChartMode = tokChartBtn.getAttribute("data-tok-chart") || "total";
+    render();
+    return;
+  }
+  const tokSmodeBtn = ev.target.closest("[data-tok-smode]");
+  if (tokSmodeBtn) {
+    tokSessionMode = tokSmodeBtn.getAttribute("data-tok-smode") || "trees";
+    render();
+    return;
+  }
+  const tokSessBtn = ev.target.closest("[data-tok-session]");
+  if (tokSessBtn) {
+    inspectTokenSession(tokSessBtn.getAttribute("data-tok-session") || "");
+    return;
+  }
   const addVocBtn = ev.target.closest("[data-add-vocab]");
   if (addVocBtn) {
     quickAddHexVocab(addVocBtn.getAttribute("data-add-vocab"), addVocBtn.getAttribute("data-sounds-like") || "", addVocBtn);
@@ -1467,6 +1577,12 @@ function hydrate(data) {
     anaDays = Number(data.analytics.filter.days || 0);
     anaHost = data.analytics.filter.host || "all";
   }
+  if (data.tokenBurn && data.tokenBurn.filter) {
+    tokDays = Number(data.tokenBurn.filter.days || 0);
+    tokHours = Number(data.tokenBurn.filter.hours || 0);
+    tokHost = data.tokenBurn.filter.host || "all";
+    tokSurface = data.tokenBurn.filter.surface || "all";
+  }
   updateTopBadges();
   if (typeof data.initialFilterQuery === "string" && data.initialFilterQuery.trim()) {
     const qEl = document.getElementById("q");
@@ -1477,6 +1593,9 @@ function hydrate(data) {
     if (t === "dictation") {
       t = "analytics";
       anaSubtab = "dictation";
+    } else if (t === "tokens") {
+      t = "analytics";
+      anaSubtab = "tokens";
     }
     const btn = document.querySelector(`.tab[data-tab="${t}"]`);
     if (btn) {
@@ -1599,6 +1718,95 @@ async function submitNewRoute(ev) {
     await reloadAtlas();
     showToast(`Saved auto-routing rule for /${skill}.`);
   } catch (e) { showToast("Failed to save rule: " + String(e)); }
+}
+
+async function refreshTokenBurn(days, hours, host, surface, syncPeers, forceReindex) {
+  if ((syncPeers || forceReindex) && tokBusy) return;
+  if (syncPeers || forceReindex) {
+    tokBusy = true;
+    showToast(syncPeers ? "Bidirectionally syncing token burn telemetry across Peer Mesh..." : "Reindexing all local Antigravity transcripts...", 20000);
+    render();
+  }
+  try {
+    const action = syncPeers ? "sync_peers" : (forceReindex ? "index" : "summary");
+    const res = await rpcSend("tools/call", {
+      name: "atlas_token_burn",
+      arguments: {
+        action,
+        days: Number(days || 0),
+        hours: Number(hours || 0),
+        host: host || "all",
+        surface: surface || "all",
+        sync_peers: !!syncPeers,
+        force_reindex: !!forceReindex,
+        top_n: 35,
+      }
+    });
+    if (res && res.structuredContent) {
+      const sc = res.structuredContent;
+      if (sc.tokenBurn && ATLAS) ATLAS.tokenBurn = sc.tokenBurn;
+      tokDays = Number(days || 0);
+      tokHours = Number(hours || 0);
+      tokHost = host || "all";
+      tokSurface = surface || "all";
+      if (syncPeers && sc.peerSyncResult) {
+        const pr = sc.peerSyncResult.peers || [];
+        const okN = pr.filter(p => p.ok).length;
+        const imp = pr.reduce((a, p) => a + (p.newEvents || 0), 0);
+        const push = pr.reduce((a, p) => a + (p.pushedEvents || 0), 0);
+        const errs = pr.filter(p => !p.ok).map(p => `${p.peer}: ${p.error || "offline"}`).join("; ");
+        showToast(
+          okN > 0
+            ? `Token sync complete (${okN}/${pr.length} peer): +${imp.toLocaleString()} pulled, +${push.toLocaleString()} pushed.`
+            : (errs ? `Peer sync: ${errs}` : "No remote desktop peers configured."),
+          5500
+        );
+      } else if (forceReindex) {
+        showToast("Full local transcript token reindex complete.", 3200);
+      }
+    }
+  } catch (e) {
+    showToast("Token burn refresh failed: " + String(e));
+  } finally {
+    tokBusy = false;
+    render();
+  }
+}
+
+function onTokenSessionFilterInput(el) {
+  const pos = el.selectionStart || 0;
+  tokSessionQuery = el.value || "";
+  render();
+  const next = document.getElementById("tokSessionSearchInput");
+  if (next) {
+    next.focus();
+    try { next.setSelectionRange(pos, pos); } catch (_) {}
+  }
+}
+
+async function inspectTokenSession(cid) {
+  if (!cid) return;
+  tokSessionLoading = true;
+  tokSessionDetail = null;
+  render();
+  const dr = document.getElementById("tokenSessionDrawer");
+  if (dr) dr.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "atlas_token_burn",
+      arguments: { action: "session", conversation_id: cid }
+    });
+    if (res && res.structuredContent && res.structuredContent.sessionDetail) {
+      tokSessionDetail = res.structuredContent.sessionDetail;
+    } else {
+      showToast("No turn-level token detail available for this session.");
+    }
+  } catch (e) {
+    showToast("Session deep-dive failed: " + String(e));
+  } finally {
+    tokSessionLoading = false;
+    render();
+  }
 }
 
 async function runDictationAudit(syncPeers) {
@@ -1799,12 +2007,18 @@ function renderTimelineSvg(days) {
 function renderAnalyticsSubnav() {
   const da = ATLAS.dictationAudit || {};
   const ds = da.summary || {};
+  const tb = ATLAS.tokenBurn || {};
+  const twAll = (tb.windows && tb.windows.all) || tb.summary || {};
   const nCand = Number(ds.newVocabCount || 0) + Number(ds.newReplCount || 0);
   const aligned = ds.parityAligned !== false;
   return `
     <div class="toolbar" style="margin-bottom:10px;background:var(--surface2);">
       <div class="chips">
         <button class="chip ${anaSubtab === 'usage' ? 'active' : ''}" data-ana-sub="usage">Usage Analytics</button>
+        <button class="chip ${anaSubtab === 'tokens' ? 'active' : ''}" data-ana-sub="tokens">
+          Token Burn
+          <span class="pill pill-use" style="margin-left:4px;">${fmtTok(twAll.total || 0)} · ${twAll.cacheHitPct ?? 0}%</span>
+        </button>
         <button class="chip ${anaSubtab === 'dictation' ? 'active' : ''}" data-ana-sub="dictation">
           Dictation &amp; Prompt Audit
           <span class="pill ${aligned && (ds.healthScore || 0) >= 85 ? 'pill-lean' : 'pill-heavy'}" style="margin-left:4px;">${ds.healthScore || 0}/100${nCand ? ` · ${nCand} new` : ""}</span>
@@ -1813,7 +2027,594 @@ function renderAnalyticsSubnav() {
       <div class="muted" style="font-size:11px;">
         ${anaSubtab === "dictation"
           ? `Weekly routine: Sundays 9:00 AM · Last audit ${relTime(da.generatedAt)}`
-          : `Subcategory: Command, Skill &amp; Prompt Telemetry`}
+          : (anaSubtab === "tokens"
+            ? `Exact JSONL Token Ledger (App + CLI + IDE) · Cross-Host Peer Mesh`
+            : `Subcategory: Command, Skill &amp; Prompt Telemetry`)}
+      </div>
+    </div>
+  `;
+}
+
+function renderTokenDailySvg(daily, mode) {
+  if (!daily || !daily.length) return `<div class="muted">No token events recorded in this window.</div>`;
+  const w = 680, h = 152, padL = 44, padR = 38, padT = 14, padB = 24;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const vals = daily.map(d => {
+    if (mode === "noncached") return (d.input || 0) + (d.output || 0);
+    if (mode === "output") return d.output || 0;
+    if (mode === "turn1") return d.medianTurn1 || 0;
+    return d.total || 0;
+  });
+  const maxVal = Math.max(1, ...vals);
+  const bw = plotW / daily.length;
+
+  // Y gridlines (left axis: tokens, right axis: cache hit %)
+  const gridLines = [0, 0.5, 1.0].map(f => {
+    const y = padT + plotH * (1 - f);
+    const vLbl = fmtTok(maxVal * f);
+    const pctLbl = `${Math.round(f * 100)}%`;
+    return `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${(w - padR).toFixed(1)}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="2 3"/>
+      <text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9">${esc(vLbl)}</text>
+      ${mode !== "turn1" ? `<text x="${w - padR + 5}" y="${(y + 3).toFixed(1)}" text-anchor="start" fill="#f59e0b" opacity="0.8" font-size="9">${pctLbl}</text>` : ""}
+    `;
+  }).join("");
+
+  const labelStep = Math.max(1, Math.ceil(daily.length / 10));
+  const bars = daily.map((d, i) => {
+    const x = padL + i * bw + Math.max(1, bw * 0.12);
+    const barW = Math.max(4, bw * 0.76);
+    const lbl = (d.date || "").slice(5);
+    const tip = `${d.date} · Total ${fmtTok(d.total)} (Fresh ${fmtTok(d.input)}, Cache ${fmtTok(d.cache)}, Out ${fmtTok(d.output)}) · Cache Hit ${d.cacheHitPct}% · ${d.calls} calls · ${d.sessions} sess · ${d.compactions} compactions · Turn-1 med ${fmtTok(d.medianTurn1)} · Est. ${fmtUsd(d.estUsd)}`;
+    let rects = "";
+    if (mode === "turn1") {
+      const th = ((d.medianTurn1 || 0) / maxVal) * plotH;
+      const y = padT + plotH - th;
+      if (th > 0) rects = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, th).toFixed(1)}" rx="2" fill="#f59e0b" opacity="0.88"/>`;
+    } else if (mode === "output") {
+      const oh = ((d.output || 0) / maxVal) * plotH;
+      const y = padT + plotH - oh;
+      if (oh > 0) rects = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(2, oh).toFixed(1)}" rx="2" fill="#10b981"/>`;
+    } else if (mode === "noncached") {
+      const inH = ((d.input || 0) / maxVal) * plotH;
+      const outH = ((d.output || 0) / maxVal) * plotH;
+      const yIn = padT + plotH - inH;
+      const yOut = yIn - outH;
+      if (inH > 0) rects += `<rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, inH).toFixed(1)}" rx="1.5" fill="#06b6d4"/>`;
+      if (outH > 0) rects += `<rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, outH).toFixed(1)}" rx="1.5" fill="#10b981"/>`;
+    } else {
+      const caH = ((d.cache || 0) / maxVal) * plotH;
+      const inH = ((d.input || 0) / maxVal) * plotH;
+      const outH = ((d.output || 0) / maxVal) * plotH;
+      const yCa = padT + plotH - caH;
+      const yIn = yCa - inH;
+      const yOut = yIn - outH;
+      if (caH > 0) rects += `<rect x="${x.toFixed(1)}" y="${yCa.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, caH).toFixed(1)}" rx="1.5" fill="#6366f1" opacity="0.86"/>`;
+      if (inH > 0) rects += `<rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, inH).toFixed(1)}" rx="1.5" fill="#06b6d4"/>`;
+      if (outH > 0) rects += `<rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, outH).toFixed(1)}" rx="1.5" fill="#10b981"/>`;
+    }
+    return `
+      <g>
+        <title>${esc(tip)}</title>
+        <rect x="${x.toFixed(1)}" y="${padT}" width="${barW.toFixed(1)}" height="${plotH}" rx="2" fill="rgba(148,163,184,0.04)"/>
+        ${rects}
+        ${(i % labelStep === 0 || i === daily.length - 1) ? `<text x="${(x + barW/2).toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="#94a3b8" font-size="9">${esc(lbl)}</text>` : ""}
+      </g>`;
+  }).join("");
+
+  // Cache hit rate % overlay polyline (skip zero-call gap days)
+  let cacheLine = "";
+  if (mode !== "turn1") {
+    const pts = [];
+    const dots = [];
+    daily.forEach((d, i) => {
+      if ((d.calls || 0) === 0) return;
+      const cx = padL + i * bw + bw / 2;
+      const cy = padT + plotH * (1 - Math.min(100, Math.max(0, d.cacheHitPct || 0)) / 100);
+      pts.push(`${cx.toFixed(1)},${cy.toFixed(1)}`);
+      dots.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.6" fill="#f59e0b" stroke="#0d1017" stroke-width="1"><title>${esc(d.date)}: ${d.cacheHitPct}% cache hit</title></circle>`);
+    });
+    if (pts.length > 1) {
+      cacheLine = `<polyline fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="3 2" points="${pts.join(" ")}" opacity="0.9"/>` + dots.join("");
+    } else if (dots.length) {
+      cacheLine = dots.join("");
+    }
+  }
+
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">${gridLines}${bars}${cacheLine}</svg>`;
+}
+
+function renderHourlySvg(hourly) {
+  if (!hourly || !hourly.length) return "";
+  const w = 360, h = 92, padL = 6, padR = 6, padT = 8, padB = 18;
+  const maxVal = Math.max(1, ...hourly.map(x => x.total || 0));
+  const bw = (w - padL - padR) / 24;
+  const plotH = h - padT - padB;
+  const bars = hourly.map((d, i) => {
+    const x = padL + i * bw + 1.5;
+    const barW = Math.max(4, bw - 3);
+    const bh = ((d.total || 0) / maxVal) * plotH;
+    const y = padT + plotH - bh;
+    const hh = String(d.hour).padStart(2, "0") + ":00";
+    const tip = `${hh} local · ${fmtTok(d.total)} tokens (${d.calls} calls)`;
+    return `
+      <g>
+        <title>${esc(tip)}</title>
+        <rect x="${x.toFixed(1)}" y="${padT}" width="${barW.toFixed(1)}" height="${plotH}" rx="2" fill="rgba(148,163,184,0.06)"/>
+        ${bh > 0 ? `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, bh).toFixed(1)}" rx="2" fill="#06b6d4" opacity="0.85"/>` : ""}
+        ${(i % 4 === 0) ? `<text x="${(x + barW/2).toFixed(1)}" y="${h - 4}" text-anchor="middle" fill="#94a3b8" font-size="8.5">${String(i).padStart(2, "0")}h</text>` : ""}
+      </g>`;
+  }).join("");
+  return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">${bars}</svg>`;
+}
+
+function renderSessionCurveSvg(steps) {
+  if (!steps || !steps.length) return `<div class="muted">No turn data.</div>`;
+  const w = 660, h = 112, padL = 44, padR = 12, padT = 12, padB = 20;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const maxCtx = Math.max(1000, ...steps.map(s => s.ctx || 0));
+  const n = steps.length;
+  const xFor = i => padL + (n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const yFor = v => padT + plotH * (1 - v / maxCtx);
+
+  const pts = steps.map((s, i) => `${xFor(i).toFixed(1)},${yFor(s.ctx || 0).toFixed(1)}`).join(" ");
+  const area = `${padL},${padT + plotH} ${pts} ${xFor(n - 1).toFixed(1)},${padT + plotH}`;
+
+  const cpMarkers = steps.map((s, i) => {
+    if (s.type !== "CHECKPOINT") return "";
+    const cx = xFor(i);
+    const cy = yFor(s.ctx || 0);
+    return `
+      <g>
+        <title>Compaction at step ${s.step}: ${fmtTok(s.ctx)} ctx -> ${fmtTok(s.output)} summary</title>
+        <line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${padT + plotH}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="2 2"/>
+        <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.5" fill="#f59e0b" stroke="#0d1017" stroke-width="1"/>
+      </g>`;
+  }).join("");
+
+  const grid = [0, 0.5, 1.0].map(f => {
+    const y = padT + plotH * (1 - f);
+    return `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="2 3"/>
+      <text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9">${esc(fmtTok(maxCtx * f))}</text>
+    `;
+  }).join("");
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">
+      ${grid}
+      <polygon points="${area}" fill="rgba(6,182,212,0.14)"/>
+      <polyline fill="none" stroke="#06b6d4" stroke-width="1.8" points="${pts}"/>
+      ${cpMarkers}
+      <text x="${padL}" y="${h - 4}" fill="#94a3b8" font-size="9">Turn 1</text>
+      <text x="${w - padR}" y="${h - 4}" text-anchor="end" fill="#94a3b8" font-size="9">Turn ${n} (Amber dashed = CHECKPOINT compaction)</text>
+    </svg>`;
+}
+
+function renderTokenSessionDrawerHtml() {
+  if (!tokSessionLoading && !tokSessionDetail) return "";
+  if (tokSessionLoading) {
+    return `<div id="tokenSessionDrawer" class="session-drawer"><div class="card-title"><span>Loading Turn-by-Turn Session Telemetry...</span><button class="btn-sec" onclick="tokSessionLoading=false;tokSessionDetail=null;render();">Close</button></div></div>`;
+  }
+  const d = tokSessionDetail;
+  const s = d.summary || {};
+  const steps = d.steps || [];
+  const children = d.children || [];
+  return `
+    <div id="tokenSessionDrawer" class="session-drawer">
+      <div class="card-title">
+        <span>Session Deep-Dive: <strong>${esc(d.title)}</strong> <span class="cmd">${esc((d.conversationId || "").slice(0, 8))}</span></span>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span class="pill">${esc(d.host)} · ${esc(d.surface)}</span>
+          ${d.workspace ? `<span class="pill pill-med">${esc(d.workspace)}</span>` : ""}
+          <span class="pill">${esc(d.category)}</span>
+          ${d.parentConversationId ? `<button class="btn-sec" data-tok-session="${esc(d.parentConversationId)}">Inspect Parent</button>` : ""}
+          <button class="btn-sec" onclick="tokSessionDetail=null;render();">Close</button>
+        </div>
+      </div>
+      <div class="kpi-grid" style="margin-top:8px;margin-bottom:9px;">
+        <div class="kpi" style="background:var(--bg);"><div class="kpi-label">Session Total</div><div class="kpi-val tnum" style="font-size:18px;color:#a5b4fc;">${fmtTok(s.total)}</div><div class="kpi-sub">${children.length ? `Tree total w/ ${children.length} sub: ${fmtTok(s.treeTotalWithChildren)}` : `Est. ${fmtUsd(s.estUsd)} API equiv.`}</div></div>
+        <div class="kpi" style="background:var(--bg);"><div class="kpi-label">Cache Hit Rate</div><div class="kpi-val tnum" style="font-size:18px;color:#34d399;">${s.cacheHitPct}%</div><div class="kpi-sub">Cache ${fmtTok(s.cache)} · Fresh ${fmtTok(s.input)}</div></div>
+        <div class="kpi" style="background:var(--bg);"><div class="kpi-label">Output Tokens</div><div class="kpi-val tnum" style="font-size:18px;color:#22d3ee;">${fmtTok(s.output)}</div><div class="kpi-sub">${s.calls} calls · ${s.toolCalls} tool calls</div></div>
+        <div class="kpi" style="background:var(--bg);"><div class="kpi-label">Context Curve</div><div class="kpi-val tnum" style="font-size:18px;color:#fbbf24;">${fmtTok(s.peakCtx)}</div><div class="kpi-sub">Turn-1 ${fmtTok(s.turn1)} · ${s.compactions} compaction(s)</div></div>
+      </div>
+      <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:8px;">
+        <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px;">Context Window Sawtooth &amp; Compactions (${steps.length} LLM calls)</div>
+        ${renderSessionCurveSvg(steps)}
+      </div>
+      ${children.length ? `
+        <div style="margin-bottom:8px;">
+          <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px;">Child Subagents Spawned (${children.length}) — click to inspect</div>
+          <div class="chips">
+            ${children.map(c => `<button class="chip" data-tok-session="${esc(c.cid)}">${esc(c.agentName || "subagent")} · ${fmtTok(c.total)} (${c.calls} calls)</button>`).join("")}
+          </div>
+        </div>
+      ` : ""}
+      <details>
+        <summary style="cursor:pointer;font-size:11.5px;color:var(--muted);font-weight:600;">Show Turn-by-Turn Ledger (first 80 of ${steps.length} steps)</summary>
+        <div class="tbl-wrap" style="margin-top:6px;max-height:240px;overflow:auto;">
+          <table class="tb-table">
+            <thead><tr><th>Step</th><th>Type</th><th>Model</th><th class="num">Fresh In</th><th class="num">Cache Read</th><th class="num">Ctx Depth</th><th class="num">Output</th><th class="num">Tools</th><th class="num">Cumul.</th></tr></thead>
+            <tbody>
+              ${steps.slice(0, 80).map(st => `
+                <tr style="${st.type === 'CHECKPOINT' ? 'background:rgba(245,158,11,0.10);' : ''}">
+                  <td>${st.step}</td>
+                  <td><span class="pill ${st.type === 'CHECKPOINT' ? 'pill-heavy' : ''}">${st.type === 'CHECKPOINT' ? 'COMPACT' : 'TURN'}</span></td>
+                  <td>${esc(st.modelLabel)}</td>
+                  <td class="num">${fmtTok(st.input)}</td>
+                  <td class="num">${fmtTok(st.cache)}</td>
+                  <td class="num"><strong>${fmtTok(st.ctx)}</strong></td>
+                  <td class="num">${fmtTok(st.output)}</td>
+                  <td class="num">${st.toolCalls}</td>
+                  <td class="num">${fmtTok(st.cumTotal)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  `;
+}
+
+function renderTokenBurnSubtab(root) {
+  const tb = ATLAS.tokenBurn || {};
+  const s = tb.summary || {};
+  const wins = tb.windows || {};
+  const hostsAll = tb.hostsAll || [];
+  const peerSync = tb.peerSync || [];
+  const byModel = tb.byModel || [];
+  const byCat = tb.byCategory || [];
+  const bySurf = tb.bySurface || [];
+  const bySub = tb.bySubagent || [];
+  const byWs = tb.byWorkspace || [];
+  const daily = tb.daily || [];
+  const hourly = tb.hourly || [];
+  const weekday = tb.weekday || [];
+  const ctxBuckets = tb.contextBuckets || [];
+  const insights = tb.insights || [];
+  const rawSessions = tokSessionMode === "trees" ? (tb.topTrees || []) : (tb.topSessions || []);
+
+  const qLower = tokSessionQuery.trim().toLowerCase();
+  let sessions = rawSessions.filter(it => {
+    if (!qLower) return true;
+    const hay = `${it.title || ""} ${it.workspace || ""} ${it.category || ""} ${it.primaryModelLabel || ""} ${it.host || ""} ${it.cid || ""}`.toLowerCase();
+    return hay.includes(qLower);
+  });
+  sessions = [...sessions].sort((a, b) => {
+    if (tokSessionSort === "nonCached") return (b.nonCached || 0) - (a.nonCached || 0);
+    if (tokSessionSort === "output") return (b.output || 0) - (a.output || 0);
+    if (tokSessionSort === "calls") return (b.calls || 0) - (a.calls || 0);
+    if (tokSessionSort === "peakCtx") return (b.peakCtx || 0) - (a.peakCtx || 0);
+    if (tokSessionSort === "lowCache") return (a.cacheHitPct || 0) - (b.cacheHitPct || 0);
+    if (tokSessionSort === "recent") return (b.lastTs || "").localeCompare(a.lastTs || "");
+    return (b.total || 0) - (a.total || 0);
+  });
+
+  const activeWinKey = tokHours === 5 ? "5h" : (tokHours === 24 || tokDays === 1 ? "24h" : (tokDays === 7 ? "7d" : (tokDays === 30 ? "30d" : "all")));
+  const winCards = [
+    { key: "5h", label: "5h Quota Window", d: 0, h: 5 },
+    { key: "24h", label: "Last 24 Hours", d: 0, h: 24 },
+    { key: "7d", label: "Last 7 Days", d: 7, h: 0 },
+    { key: "30d", label: "Last 30 Days", d: 30, h: 0 },
+    { key: "all", label: "Lifetime Total", d: 0, h: 0 },
+  ];
+
+  const maxModel = Math.max(1, ...byModel.map(m => m.total || 0));
+  const maxCat = Math.max(1, ...byCat.map(c => c.total || 0));
+  const maxWs = Math.max(1, ...byWs.map(w => w.total || 0));
+  const maxSub = Math.max(1, ...bySub.map(x => x.total || 0));
+  const maxWd = Math.max(1, ...weekday.map(x => x.total || 0));
+  const auditPrompt = "Run atlas_token_burn(action='summary', sync_peers=True) and give me a concise efficiency audit of my highest-burn sessions, cache hit bottlenecks, deep-context patterns, and automation token share across win-host and mac-host.";
+
+  root.innerHTML = `
+    ${renderAnalyticsSubnav()}
+
+    <div class="toolbar">
+      <div class="chips">
+        <button class="chip ${tokHost === 'all' ? 'active' : ''}" data-tok-host="all">All Hosts (${hostsAll.length || 1})</button>
+        ${hostsAll.map(h => `<button class="chip ${tokHost === h.host ? 'active' : ''}" data-tok-host="${esc(h.host)}">${esc(h.host)} (${fmtTok(h.total)})</button>`).join("")}
+        <span style="width:6px;"></span>
+        <button class="chip ${tokSurface === 'all' ? 'active' : ''}" data-tok-surf="all">All Surfaces</button>
+        <button class="chip ${tokSurface === 'app' ? 'active' : ''}" data-tok-surf="app">App</button>
+        <button class="chip ${tokSurface === 'cli' ? 'active' : ''}" data-tok-surf="cli">CLI</button>
+        <button class="chip ${tokSurface === 'ide' ? 'active' : ''}" data-tok-surf="ide">IDE</button>
+      </div>
+      <div class="chips">
+        <button class="btn" onclick="refreshTokenBurn(${tokDays}, ${tokHours}, '${esc(tokHost)}', '${esc(tokSurface)}', true, false)" ${tokBusy ? "disabled" : ""}>${tokBusy ? "Syncing Mesh..." : "Sync Peer Mesh"}</button>
+        <button class="btn-sec" onclick="refreshTokenBurn(${tokDays}, ${tokHours}, '${esc(tokHost)}', '${esc(tokSurface)}', false, true)" ${tokBusy ? "disabled" : ""}>Reindex Local</button>
+        ${canSendMessage ? `<button class="btn-sec" data-prompt="${esc(auditPrompt)}">Audit Burn in Chat</button>` : ""}
+      </div>
+    </div>
+
+    ${peerSync.length ? `
+      <div class="muted" style="margin-bottom:9px;font-size:11.5px;">
+        Token Peer Sync: ${peerSync.map(p => `<strong>${esc(p.peer)}</strong> (<span style="color:${p.status === 'ok' ? '#34d399' : '#fbbf24'};">${esc(p.status)}</span>, ${relTime(p.last_sync_at)}, ↓${p.imported_events || 0} / ↑${p.exported_events || 0}${p.error ? ` — ${esc(p.error.slice(0, 70))}` : ""})`).join(" · ")}
+      </div>
+    ` : `<div class="muted" style="margin-bottom:9px;font-size:11.5px;">Local host: <strong>${esc(tb.localHost || "")}</strong> · Click <strong>Sync Peer Mesh</strong> to bidirectionally merge token history with reachable peers (win-host ↔ mac-host).</div>`}
+
+    ${renderTokenSessionDrawerHtml()}
+
+    <div class="win-strip">
+      ${winCards.map(wc => {
+        const wd = wins[wc.key] || {};
+        const isAct = activeWinKey === wc.key;
+        return `
+          <button class="win-card ${isAct ? 'active' : ''}" data-tok-win="${wc.key}" data-tok-days="${wc.d}" data-tok-hours="${wc.h}">
+            <div class="win-title"><span>${esc(wc.label)}</span><span style="color:#34d399;">${wd.cacheHitPct ?? 0}%</span></div>
+            <div class="win-val">${fmtTok(wd.total || 0)}</div>
+            <div class="win-sub">NC ${fmtTok(wd.nonCached || 0)} · ${fmtNum(wd.calls || 0)} calls · ${wd.sessions || 0} sess</div>
+          </button>`;
+      }).join("")}
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">Total Processed</div>
+        <div class="kpi-val tnum" style="color:#a5b4fc;">${fmtTok(s.total || 0)}</div>
+        <div class="kpi-sub">${fmtTok(s.avgDailyTotal || 0)}/day across ${s.activeDays || 0} active day(s) · Peak ${s.peakDayDate ? `${s.peakDayDate.slice(5)} (${fmtTok(s.peakDayTotal)})` : "—"}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Cache Hit Rate</div>
+        <div class="kpi-val tnum" style="color:#34d399;">${s.cacheHitPct ?? 0}%</div>
+        <div class="kpi-sub">${fmtTok(s.cache || 0)} cached reads · <strong>${s.cacheReuseMultiplier || 0}×</strong> KV reuse multiplier</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Non-Cached Burn</div>
+        <div class="kpi-val tnum" style="color:#22d3ee;">${fmtTok(s.nonCached || 0)}</div>
+        <div class="kpi-sub">Fresh in ${fmtTok(s.input || 0)} · Output ${fmtTok(s.output || 0)} (${s.outputToFreshRatio || 0}% out/in)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Calls &amp; Tool Density</div>
+        <div class="kpi-val tnum">${fmtNum(s.calls || 0)}</div>
+        <div class="kpi-sub">${fmtNum(s.toolCalls || 0)} tool calls (${fmtTok(s.avgTokensPerToolCall || 0)}/tool) · ${s.compactions || 0} compactions</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Context &amp; Turn-1</div>
+        <div class="kpi-val tnum" style="color:#fbbf24;">${fmtTok(s.peakCtxP90 || 0)}</div>
+        <div class="kpi-sub">p90 peak ctx (med ${fmtTok(s.peakCtxMedian || 0)}) · Turn-1 med ${fmtTok(s.turn1Median || 0)} (p90 ${fmtTok(s.turn1P90 || 0)})</div>
+      </div>
+      <div class="kpi" title="Informational estimate using public per-1M token API reference rates (Neon $2.50/$0.25/$15, Carbon $2/$0.20/$12, Hydrogen $0.50/$0.05/$3). Actual usage is covered by your Google AI subscription.">
+        <div class="kpi-label">Ref. API Value</div>
+        <div class="kpi-val tnum" style="color:#34d399;">${fmtUsd(s.estApiUsd || 0)}</div>
+        <div class="kpi-sub">Sub-covered equiv. · ${fmtUsd((s.estApiUsd || 0) / Math.max(1, s.activeDays || 1))}/day · ${s.rootSessions || 0} root / ${s.subagentSessions || 0} sub</div>
+      </div>
+    </div>
+
+    ${insights.length ? `
+      <div class="insight-grid">
+        ${insights.map(ins => `
+          <div class="insight-card ${esc(ins.severity || 'info')}">
+            <div style="font-weight:700;font-size:12px;">${esc(ins.title)}</div>
+            <div class="muted" style="font-size:11px;margin-top:2px;">${esc(ins.detail)}</div>
+          </div>
+        `).join("")}
+      </div>
+    ` : ""}
+
+    <div class="card" style="margin-bottom:12px;">
+      <div class="card-title">
+        <span>Daily Token Burn &amp; Cache Hit Rate (${daily.length} day${daily.length === 1 ? "" : "s"}, local time)</span>
+        <div class="chips">
+          <button class="chip ${tokChartMode === 'total' ? 'active' : ''}" data-tok-chart="total">Total Stacked</button>
+          <button class="chip ${tokChartMode === 'noncached' ? 'active' : ''}" data-tok-chart="noncached">Non-Cached</button>
+          <button class="chip ${tokChartMode === 'output' ? 'active' : ''}" data-tok-chart="output">Output Only</button>
+          <button class="chip ${tokChartMode === 'turn1' ? 'active' : ''}" data-tok-chart="turn1">Turn-1 Overhead</button>
+        </div>
+      </div>
+      <div class="legend">
+        ${tokChartMode === "turn1"
+          ? `<span class="leg-item"><span class="leg-dot" style="background:#f59e0b;"></span>Median Turn-1 Cold-Start Context (root sessions)</span>`
+          : `
+            ${tokChartMode === "total" ? `<span class="leg-item"><span class="leg-dot" style="background:#6366f1;"></span>Cache Read</span>` : ""}
+            ${tokChartMode !== "output" ? `<span class="leg-item"><span class="leg-dot" style="background:#06b6d4;"></span>Fresh Input</span>` : ""}
+            <span class="leg-item"><span class="leg-dot" style="background:#10b981;"></span>Output</span>
+            <span class="leg-item"><span class="leg-dot" style="background:#f59e0b;"></span>Daily Cache Hit % (right axis)</span>
+          `}
+      </div>
+      ${renderTokenDailySvg(daily, tokChartMode)}
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title"><span>Context Window Depth Distribution</span><span class="muted" style="font-size:11px;">Calls vs % of Total Burn</span></div>
+        ${ctxBuckets.map(b => `
+          <div class="bar-row" style="grid-template-columns: 74px 1fr auto;">
+            <span class="cmd" style="text-align:center;">${esc(b.label)}</span>
+            <div class="bar-track" title="${b.calls.toLocaleString()} calls (${b.callPct}%) · ${fmtTok(b.total)} tokens (${b.totalPct}%)">
+              <div style="width:${Math.min(100, b.totalPct).toFixed(1)}%;background:${b.label.startsWith('256') || b.label.startsWith('512') ? '#f59e0b' : '#6366f1'};height:100%;"></div>
+            </div>
+            <div class="tnum" style="text-align:right;font-size:11px;white-space:nowrap;">
+              <strong>${b.totalPct}%</strong> <span class="muted">burn · ${b.callPct}% calls (${fmtTok(b.total)})</span>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Circadian Burn Profile (Local Hour &amp; Day of Week)</span></div>
+        ${renderHourlySvg(hourly)}
+        <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+          ${weekday.map(w => {
+            const pct = Math.round(((w.total || 0) / maxWd) * 100);
+            return `
+              <div style="text-align:center;" title="${w.day}: ${fmtTok(w.total)} (${w.calls} calls)">
+                <div style="height:26px;display:flex;align-items:flex-end;justify-content:center;background:var(--bg);border-radius:4px;padding:2px;">
+                  <div style="width:100%;height:${Math.max(4, pct)}%;background:#6366f1;border-radius:3px;opacity:${w.total ? 0.88 : 0.12};"></div>
+                </div>
+                <div style="font-size:10px;color:var(--muted);margin-top:2px;">${esc(w.day)}</div>
+                <div style="font-size:9.5px;font-weight:700;" class="tnum">${fmtTok(w.total)}</div>
+              </div>`;
+          }).join("")}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title"><span>Breakdown by Model (${byModel.length})</span><span class="muted" style="font-size:11px;">Cache / Fresh / Out</span></div>
+        ${byModel.map(m => {
+          const caW = ((m.cache || 0) / maxModel) * 100;
+          const inW = ((m.input || 0) / maxModel) * 100;
+          const outW = ((m.output || 0) / maxModel) * 100;
+          return `
+            <div style="padding:7px 0;border-top:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong>${esc(m.label)}</strong>
+                <span class="tnum"><strong>${fmtTok(m.total)}</strong> <span class="pill">${m.sharePct}%</span> <span class="pill pill-lean">${m.cacheHitPct}% hit</span></span>
+              </div>
+              <div class="bar-track" style="margin:5px 0;">
+                ${caW > 0 ? `<div class="bar-seg-cache" style="width:${caW.toFixed(1)}%"></div>` : ""}
+                ${inW > 0 ? `<div class="bar-seg-fresh" style="width:${inW.toFixed(1)}%"></div>` : ""}
+                ${outW > 0 ? `<div class="bar-seg-out" style="width:${outW.toFixed(1)}%"></div>` : ""}
+              </div>
+              <div class="muted tnum" style="font-size:11px;">
+                ${fmtNum(m.calls)} calls · Fresh ${fmtTok(m.input)} · Cache ${fmtTok(m.cache)} · Out ${fmtTok(m.output)} · Avg ctx ${fmtTok(m.avgCtx)} · Est. ${fmtUsd(m.estUsd)}
+              </div>
+            </div>`;
+        }).join("") || `<div class="muted">No model telemetry in this window.</div>`}
+      </div>
+
+      <div>
+        <div class="card" style="margin-bottom:12px;">
+          <div class="card-title"><span>Workload Category Split</span><span class="muted" style="font-size:11px;">Interactive vs Subagents vs Automations</span></div>
+          ${byCat.map(c => {
+            const w = ((c.total || 0) / maxCat) * 100;
+            return `
+              <div class="bar-row" style="grid-template-columns: minmax(130px, 1.2fr) 1fr auto;">
+                <div><strong>${esc(c.label)}</strong><div class="muted" style="font-size:10.5px;">${c.sessions} sess · ${fmtNum(c.calls)} calls</div></div>
+                <div class="bar-track"><div class="bar-seg-cache" style="width:${w.toFixed(1)}%"></div></div>
+                <div class="tnum" style="text-align:right;white-space:nowrap;"><strong>${fmtTok(c.total)}</strong> <span class="pill">${c.sharePct}%</span></div>
+              </div>`;
+          }).join("")}
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Hosts &amp; Surfaces Matrix</span></div>
+          ${hostsAll.map(h => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-top:1px solid var(--border);gap:8px;flex-wrap:wrap;">
+              <div>
+                <strong>${esc(h.host)}</strong> <span class="pill">${h.sessions} sess · ${fmtNum(h.calls)} calls</span>
+                <div class="muted" style="font-size:10.5px;">${(h.firstTs || "").slice(0, 10)} → ${(h.lastTs || "").slice(0, 10)} · ${h.compactions} compactions</div>
+              </div>
+              <div class="tnum" style="text-align:right;">
+                <strong>${fmtTok(h.total)}</strong> <span class="pill pill-lean">${h.cacheHitPct}% hit</span>
+                <div class="muted" style="font-size:10.5px;">NC ${fmtTok(h.nonCached)}</div>
+              </div>
+            </div>
+          `).join("")}
+          ${bySurf.length ? `
+            <div style="margin-top:7px;padding-top:7px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:5px;">
+              ${bySurf.map(sf => `<span class="pill">${esc(sf.label)}: <strong>${fmtTok(sf.total)}</strong> (${sf.sharePct}% · ${sf.sessions} sess)</span>`).join("")}
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title"><span>Burn by Project / Workspace (Top ${Math.min(12, byWs.length)})</span></div>
+        ${byWs.slice(0, 12).map(ws => {
+          const w = ((ws.total || 0) / maxWs) * 100;
+          return `
+            <div class="bar-row" style="grid-template-columns: minmax(135px, 1.3fr) 1fr auto;">
+              <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(ws.label)}">
+                <span class="cmd">${esc(ws.label)}</span>
+                <div class="muted" style="font-size:10.5px;">${ws.sessions} sess · ${fmtNum(ws.calls)} calls · ${ws.compactions} cp</div>
+              </div>
+              <div class="bar-track"><div class="bar-seg-fresh" style="width:${w.toFixed(1)}%"></div></div>
+              <div class="tnum" style="text-align:right;white-space:nowrap;">
+                <strong>${fmtTok(ws.total)}</strong> <span class="muted" style="font-size:10.5px;">(${ws.sharePct}%)</span>
+              </div>
+            </div>`;
+        }).join("") || `<div class="muted">No workspace attribution found.</div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>Burn by Subagent Type (${bySub.length})</span><span class="muted" style="font-size:11px;">Delegated worker burn</span></div>
+        ${bySub.slice(0, 12).map(sb => {
+          const w = ((sb.total || 0) / maxSub) * 100;
+          return `
+            <div class="bar-row" style="grid-template-columns: minmax(135px, 1.3fr) 1fr auto;">
+              <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                <strong>@${esc(sb.label)}</strong>
+                <div class="muted" style="font-size:10.5px;">${sb.sessions} runs · ${fmtNum(sb.calls)} calls · ${sb.cacheHitPct}% hit</div>
+              </div>
+              <div class="bar-track"><div class="bar-seg-out" style="width:${w.toFixed(1)}%"></div></div>
+              <div class="tnum" style="text-align:right;white-space:nowrap;">
+                <strong>${fmtTok(sb.total)}</strong> <span class="muted" style="font-size:10.5px;">(${fmtTok(Math.round(sb.total / Math.max(1, sb.sessions)))}/run)</span>
+              </div>
+            </div>`;
+        }).join("") || `<div class="muted">No subagent delegations in this window.</div>`}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>Heavyweight Sessions &amp; Delegation Trees (${sessions.length})</span>
+        <div class="chips">
+          <button class="chip ${tokSessionMode === 'trees' ? 'active' : ''}" data-tok-smode="trees">Root Trees (Incl. Subagents)</button>
+          <button class="chip ${tokSessionMode === 'individual' ? 'active' : ''}" data-tok-smode="individual">Individual Sessions</button>
+          <input id="tokSessionSearchInput" class="field" style="width:170px;padding:3px 8px;font-size:11.5px;" value="${esc(tokSessionQuery)}" placeholder="Filter sessions..." oninput="onTokenSessionFilterInput(this)" />
+          <select class="sel" onchange="tokSessionSort=this.value;render();">
+            <option value="total" ${tokSessionSort==='total'?'selected':''}>Sort: Total Tokens</option>
+            <option value="nonCached" ${tokSessionSort==='nonCached'?'selected':''}>Sort: Non-Cached</option>
+            <option value="output" ${tokSessionSort==='output'?'selected':''}>Sort: Output Tokens</option>
+            <option value="calls" ${tokSessionSort==='calls'?'selected':''}>Sort: Most Calls</option>
+            <option value="peakCtx" ${tokSessionSort==='peakCtx'?'selected':''}>Sort: Peak Context</option>
+            <option value="lowCache" ${tokSessionSort==='lowCache'?'selected':''}>Sort: Lowest Cache %</option>
+            <option value="recent" ${tokSessionSort==='recent'?'selected':''}>Sort: Most Recent</option>
+          </select>
+        </div>
+      </div>
+      <div class="tbl-wrap">
+        <table class="tb-table">
+          <thead>
+            <tr>
+              <th>Session / Tree</th>
+              <th>Model &amp; Host</th>
+              <th class="num">Calls</th>
+              <th class="num">Peak Ctx</th>
+              <th class="num">Fresh In</th>
+              <th class="num">Cache</th>
+              <th class="num">Output</th>
+              <th class="num">Total</th>
+              <th class="num">Cache %</th>
+              <th class="num">Inspect</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sessions.slice(0, 35).map(it => `
+              <tr>
+                <td style="max-width:290px;">
+                  <div style="font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(it.title)}">${esc(it.title)}</div>
+                  <div class="muted" style="font-size:10.5px;display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:2px;">
+                    ${it.workspace ? `<span class="pill">${esc(it.workspace)}</span>` : ""}
+                    <span class="pill">${esc(it.category)}</span>
+                    ${it.childCount ? `<span class="pill pill-med">+${it.childCount} sub (${fmtTok(it.subagentTotal)})</span>` : ""}
+                    ${it.compactions ? `<span class="pill pill-heavy">${it.compactions} cp</span>` : ""}
+                    <span>${relTime(it.lastTs)}</span>
+                  </div>
+                </td>
+                <td>
+                  <div style="font-size:11px;">${esc(it.primaryModelLabel)}</div>
+                  <div class="muted" style="font-size:10.5px;">${esc(it.host)} · ${esc(it.surface)}</div>
+                </td>
+                <td class="num">${it.calls}</td>
+                <td class="num">${fmtTok(it.peakCtx)}</td>
+                <td class="num">${fmtTok(it.input)}</td>
+                <td class="num">${fmtTok(it.cache)}</td>
+                <td class="num">${fmtTok(it.output)}</td>
+                <td class="num"><strong>${fmtTok(it.total)}</strong></td>
+                <td class="num"><span class="pill ${(it.cacheHitPct || 0) >= 85 ? 'pill-lean' : ((it.cacheHitPct || 0) >= 70 ? 'pill-med' : 'pill-prune')}">${it.cacheHitPct}%</span></td>
+                <td class="num"><button class="btn-sec" data-tok-session="${esc(it.cid)}">Deep-Dive</button></td>
+              </tr>
+            `).join("") || `<tr><td colspan="10" class="muted">No matching sessions in this window.</td></tr>`}
+          </tbody>
+        </table>
       </div>
     </div>
   `;
@@ -2026,6 +2827,10 @@ function renderDictationAuditSubtab(root) {
 function renderAnalyticsTab(root) {
   if (anaSubtab === "dictation") {
     renderDictationAuditSubtab(root);
+    return;
+  }
+  if (anaSubtab === "tokens") {
+    renderTokenBurnSubtab(root);
     return;
   }
   const ana = ATLAS.analytics || {};
@@ -2713,7 +3518,7 @@ async function reloadAtlas() {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Command Deck", version: "2.1.0" },
+      appInfo: { name: "Command Deck", version: "2.3.0" },
       appCapabilities: {}
     });
     if (init) {
@@ -2744,23 +3549,25 @@ def get_tools(os_key: str = None) -> list:
     return [
         {
             "name": "open_command_deck",
-            "description": "Open the visual Command Deck & Capability Atlas in the side panel or sidebar, including live command/skill usage analytics, context-budget pruning insights, actionable rule/hook auditing, and natural-language auto-routing controls.",
+            "description": "Open the visual Command Deck & Capability Atlas in the side panel or sidebar, including live command/skill usage analytics, lifetime & windowed Token Burn telemetry (daily charts, cache hit rates, model/workspace/session breakdowns across win-host and mac-host), Hex Dictation & Prompt Audit, context-budget pruning insights, actionable rule/hook auditing, and natural-language auto-routing controls.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "filter_query": {"type": "string", "description": "Optional initial search query."},
                     "tab": {
                         "type": "string",
-                        "enum": ["starter", "analytics", "dictation", "skills", "mcp", "plugins", "autoroute", "agents"],
-                        "description": "Optional initial tab to open directly (e.g. 'analytics', 'dictation', or 'autoroute').",
+                        "enum": ["starter", "analytics", "tokens", "dictation", "skills", "mcp", "plugins", "autoroute", "agents"],
+                        "description": "Optional initial tab to open directly (e.g. 'analytics', 'tokens', 'dictation', or 'autoroute').",
                     },
                     "subtab": {
                         "type": "string",
-                        "enum": ["usage", "dictation"],
-                        "description": "Optional Analytics subcategory ('usage' or 'dictation' for Hex Dictation & Prompt Audit).",
+                        "enum": ["usage", "tokens", "dictation"],
+                        "description": "Optional Analytics subcategory ('usage', 'tokens' for Token Burn telemetry, or 'dictation' for Hex Dictation & Prompt Audit).",
                     },
-                    "days": {"type": "integer", "description": "Optional analytics time window in days (0 = all time, 7, 30)."},
+                    "days": {"type": "integer", "description": "Optional analytics time window in days (0 = all time, 1, 7, 30)."},
+                    "hours": {"type": "integer", "description": "Optional rolling hour window for Token Burn (e.g. 5 for 5h quota window, 24 for last 24h)."},
                     "host": {"type": "string", "description": "Optional analytics host filter ('all', 'win-host', 'mac-host')."},
+                    "surface": {"type": "string", "enum": ["all", "app", "cli", "ide"], "description": "Optional surface filter for Token Burn."},
                 },
             },
             "_meta": {
@@ -2866,6 +3673,29 @@ def get_tools(os_key: str = None) -> list:
             },
             "_meta": {"ui": {"visibility": ["model", "app"]}},
         },
+        {
+            "name": "atlas_token_burn",
+            "description": "Query lifetime & windowed Antigravity token burn telemetry (5h/24h/7d/30d/lifetime, daily trends, cache hit rates, fresh input vs cache read vs output, compaction checkpoints, Turn-1 cold-start overhead, context depth distribution, circadian 24h profile, model/workspace/subagent/category/session-tree breakdowns), inspect turn-by-turn session curves, or bidirectionally sync token history across win-host <-> mac-host via Peer Mesh.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["summary", "session", "sync_peers", "index"],
+                        "default": "summary",
+                    },
+                    "days": {"type": "integer", "default": 0, "description": "Filter window in days (0 = all time, 1, 7, 30)."},
+                    "hours": {"type": "integer", "default": 0, "description": "Optional rolling hour window (e.g. 5 for 5h quota window, 24 for last 24h)."},
+                    "host": {"type": "string", "default": "all", "description": "Host filter ('all', 'win-host', 'mac-host')."},
+                    "surface": {"type": "string", "enum": ["all", "app", "cli", "ide"], "default": "all", "description": "Surface filter."},
+                    "conversation_id": {"type": "string", "description": "Conversation ID (or 8-char prefix) for action='session' turn-by-turn deep-dive."},
+                    "sync_peers": {"type": "boolean", "default": False, "description": "Bidirectionally sync token telemetry across reachable Peer Mesh machines first."},
+                    "force_reindex": {"type": "boolean", "default": False, "description": "Force full local transcript reindex for action='index'."},
+                    "top_n": {"type": "integer", "default": 35, "description": "Max top sessions and session trees to return."},
+                },
+            },
+            "_meta": {"ui": {"visibility": ["model", "app"]}},
+        },
     ]
 
 
@@ -2916,6 +3746,68 @@ def handle_tool(name: str, args: dict) -> dict:
             "structuredContent": res,
         }
 
+    if name == "atlas_token_burn":
+        action = str(args.get("action") or "summary").strip().lower()
+        days = int(args.get("days", 0) or 0)
+        hours = int(args.get("hours", 0) or 0)
+        host = str(args.get("host") or "all").strip()
+        surface = str(args.get("surface") or "all").strip().lower()
+        top_n = int(args.get("top_n", 35) or 35)
+
+        if action == "session":
+            detail = token_mod.query_session_detail(str(args.get("conversation_id") or ""))
+            compact = {
+                "conversationId": detail["conversationId"],
+                "title": detail["title"],
+                "host": detail["host"],
+                "surface": detail["surface"],
+                "workspace": detail["workspace"],
+                "category": detail["category"],
+                "summary": detail["summary"],
+                "models": detail["models"],
+                "childrenCount": len(detail["children"]),
+                "children": detail["children"][:10],
+                "stepsCount": len(detail["steps"]),
+            }
+            return {
+                "content": [{"type": "text", "text": json.dumps(compact, indent=2, ensure_ascii=False)}],
+                "structuredContent": {"ok": True, "sessionDetail": detail},
+            }
+
+        sync_res = None
+        if action == "index":
+            token_mod.index_local_token_usage(force_reindex=bool(args.get("force_reindex", False)))
+        elif action == "sync_peers" or args.get("sync_peers"):
+            sync_res = token_mod.sync_token_peers(bidirectional=True)
+
+        tb = token_mod.query_token_burn(
+            days=days,
+            hours=hours,
+            host_filter=host,
+            surface_filter=surface,
+            top_n=top_n,
+            refresh=(action != "index"),
+        )
+        compact_text = {
+            "localHost": tb.get("localHost"),
+            "filter": tb.get("filter"),
+            "windows": tb.get("windows"),
+            "summary": tb.get("summary"),
+            "hostsAll": tb.get("hostsAll"),
+            "byModel": tb.get("byModel"),
+            "byCategory": tb.get("byCategory"),
+            "byWorkspace": (tb.get("byWorkspace") or [])[:12],
+            "bySubagent": (tb.get("bySubagent") or [])[:10],
+            "topSessions": (tb.get("topSessions") or [])[:12],
+            "topTrees": (tb.get("topTrees") or [])[:10],
+            "insights": tb.get("insights"),
+            "peerSyncResult": sync_res,
+        }
+        return {
+            "content": [{"type": "text", "text": json.dumps(compact_text, indent=2, ensure_ascii=False)}],
+            "structuredContent": {"ok": True, "tokenBurn": tb, "peerSyncResult": sync_res},
+        }
+
     if name == "atlas_autoroute_manage":
         res = handle_autoroute_manage(args)
         return {"content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}], "structuredContent": res}
@@ -2938,8 +3830,10 @@ def handle_tool(name: str, args: dict) -> dict:
         }
 
     days = int(args.get("days", 0) or 0)
+    hours = int(args.get("hours", 0) or 0)
     host = str(args.get("host") or "all").strip()
-    atlas = build_atlas(include_analytics=True, days=days, host_filter=host)
+    surface = str(args.get("surface") or "all").strip().lower()
+    atlas = build_atlas(include_analytics=True, days=days, host_filter=host, hours=hours, surface_filter=surface)
 
     if name == "open_command_deck":
         fq = (args.get("filter_query") or "").strip()
@@ -2954,13 +3848,16 @@ def handle_tool(name: str, args: dict) -> dict:
         st = atlas["stats"]
         asum = (atlas.get("analytics") or {}).get("summary") or {}
         dsum = (atlas.get("dictationAudit") or {}).get("summary") or {}
+        tsum = (atlas.get("tokenBurn") or {}).get("summary") or {}
+        t_tot_b = round((tsum.get("total", 0) or 0) / 1e9, 2)
         summary = (
-            f"Command Deck v2.2 ready: {st['pluginCount']} plugins, "
+            f"Command Deck v2.3 ready: {st['pluginCount']} plugins, "
             f"{st['skillCount'] + st['coreModeCount']} slash commands/skills, "
             f"{st['mcpServerCount']} MCP servers ({st['mcpToolCount']} tools), "
             f"{st['agentCount']} specialist agents, {st['ruleCount']} rules (~{st['ruleEstTokens']} tok/turn), {st['hookCount']} hooks. "
             f"Live analytics: {asum.get('totalSkillUses', 0)} skill runs ({asum.get('autoTriggerPct', 0)}% automatic), "
             f"{asum.get('totalModeUses', 0)} core mode runs, {asum.get('totalMcpCalls', 0)} MCP tool calls across {asum.get('activeSessions', 0)} active sessions. "
+            f"Token Burn: {t_tot_b}B total tokens ({tsum.get('cacheHitPct', 0)}% cache hit, {tsum.get('calls', 0):,} LLM calls across {tsum.get('sessions', 0)} sessions). "
             f"Hex Dictation Audit: Health {dsum.get('healthScore', 0)}/100, Parity {dsum.get('parityPct', 100)}%, {dsum.get('vocabCount', 0)} vocab terms."
         )
         if fq:
@@ -3044,8 +3941,8 @@ def serve_stdio() -> None:
                         "tools": {"listChanged": False},
                         "resources": {"listChanged": False, "subscribe": False},
                     },
-                    "serverInfo": {"name": "command-deck-atlas", "version": "2.1.0"},
-                    "instructions": "Live searchable Command Deck & Capability Atlas with command/skill usage analytics, actionable rule/hook auditing, iconography, and natural-language auto-routing.",
+                    "serverInfo": {"name": "command-deck-atlas", "version": "2.3.0"},
+                    "instructions": "Live searchable Command Deck & Capability Atlas with command/skill usage analytics, lifetime & cross-host Token Burn telemetry, Hex Dictation audit, actionable rule/hook auditing, iconography, and natural-language auto-routing.",
                 }
             elif method == "ping":
                 result = {}
@@ -3094,7 +3991,7 @@ def serve_stdio() -> None:
             _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": str(exc)}}, use_cl)
 
 
-def run_cli(query: str, show_analytics: bool = False) -> None:
+def run_cli(query: str, show_analytics: bool = False, show_tokens: bool = False) -> None:
     try:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -3104,11 +4001,28 @@ def run_cli(query: str, show_analytics: bool = False) -> None:
     st = atlas["stats"]
     ana = atlas.get("analytics") or {}
     asum = ana.get("summary") or {}
+    tb = atlas.get("tokenBurn") or {}
+    tsum = tb.get("summary") or {}
     print(
-        f"=== Antigravity Command Deck v2.1 ({st['pluginCount']} plugins · "
+        f"=== Antigravity Command Deck v2.3 ({st['pluginCount']} plugins · "
         f"{st['skillCount'] + st['coreModeCount']} commands · {st['mcpServerCount']} MCP servers · "
-        f"{st['mcpToolCount']} tools | {asum.get('totalSkillUses', 0)} skill runs · {asum.get('totalMcpCalls', 0)} MCP calls) ==="
+        f"{st['mcpToolCount']} tools | {asum.get('totalSkillUses', 0)} skill runs · "
+        f"{(tsum.get('total', 0) / 1e9):.2f}B tokens · {tsum.get('cacheHitPct', 0)}% cache) ==="
     )
+    if show_tokens:
+        print(
+            f"\n[Token Burn Summary] {tsum.get('sessions', 0)} sessions ({tsum.get('rootSessions', 0)} root / {tsum.get('subagentSessions', 0)} sub) · "
+            f"{tsum.get('calls', 0):,} LLM calls · {tsum.get('compactions', 0)} compactions · "
+            f"Total: {tsum.get('total', 0):,} (Fresh {tsum.get('input', 0):,} | Cache {tsum.get('cache', 0):,} [{tsum.get('cacheHitPct', 0)}%] | Out {tsum.get('output', 0):,})"
+        )
+        print(f"[Context & Ref Value] Turn-1 med: {tsum.get('turn1Median', 0):,} (p90 {tsum.get('turn1P90', 0):,}) | Peak ctx p90: {tsum.get('peakCtxP90', 0):,} | Est. API equiv: ${tsum.get('estApiUsd', 0):,.2f}")
+        print("\n[By Model]")
+        for m in (tb.get("byModel") or [])[:8]:
+            print(f"  {m['sharePct']:5.1f}%  {m['label']:<32} {m['total']:>14,}  ({m['calls']:>6,} calls · {m['cacheHitPct']:4.1f}% hit)")
+        print("\n[Top Session Trees]")
+        for tr in (tb.get("topTrees") or [])[:10]:
+            print(f"  {tr['total']/1e6:7.2f}M  ({tr['calls']:>4} calls · +{tr['childCount']:>2} sub)  {tr['title'][:58]}")
+        return
     if show_analytics:
         print(f"\n[Summary] Active sessions: {asum.get('activeSessions', 0)} | Auto-triggered: {asum.get('autoTriggerPct', 0)}% | Coverage: {asum.get('usedInstalledSkills', 0)}/{asum.get('totalInstalledSkills', 0)} skills")
         print("\n[Top Skills]")
@@ -3147,8 +4061,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", nargs="?", const="", default=None, help="Run terminal search or print exhaustive playbook")
     parser.add_argument("--analytics", action="store_true", help="Print live command & skill usage analytics in terminal")
+    parser.add_argument("--tokens", action="store_true", help="Print live lifetime Token Burn breakdown in terminal")
     ns = parser.parse_args()
-    if ns.analytics:
+    if ns.tokens:
+        run_cli("", show_tokens=True)
+    elif ns.analytics:
         run_cli("", show_analytics=True)
     elif ns.cli is not None:
         run_cli(ns.cli)

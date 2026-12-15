@@ -10,7 +10,14 @@ All notable changes to `grokbot-bridge` will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Sandboxed Multimodal Vision & Audio Runner (`scripts/agy_bridge.py`, `scripts/antigravity_mcp.py`):** Added `run_multimodal()` and mounted `agy_multimodal` (`POST /mcp` + `POST /v1/multimodal`, Bearer-authenticated, MIME-whitelisted, 8 MB cap, isolated temporary `--sandbox --disable-slash-commands --json-schema` execution, plus opt-in `allow_web_search` in `c1b2820` for live web/market research while preserving zero shell/local-file isolation) for subscription-backed image and audio inference across mesh nodes.
+
+### Fixed
+- **OpenBLAS Virtual-Commit Cap (`6b4cc67`, `scripts/antigravity_mcp.py`):** Capped `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1` prior to imports, cutting Windows virtual commit from ~`775 MB` to ~`34 MB`.
+
 ### Changed
+- **Turn-1 Context-Budget Slimming (`mcp_config.json`):** Demoted low-frequency eager tools (`open_grokbot_bridge`, `grokbot_send_webhook`, `grokbot_open_chat`) to lazy while keeping `grokbot_status` eager and sidebar/side-pane MCP App entrypoints intact.
 - **OLED × Google Neon Visual Suite & Copy Polish (`assets/`, `plugin.json`, `README.md`, `SECURITY.md`, `skills/`):** Upgraded `logo.svg` to pure scalable `#000000` OLED Plasma Magenta (`#FF2E93`) vector geometry, regenerated 512px `icon.png` and OLED-framed `screenshot.png`, and removed buzzword phrasing across manifests, docs, and skills.
 
 ## [2.1.0] - 2026-12-05

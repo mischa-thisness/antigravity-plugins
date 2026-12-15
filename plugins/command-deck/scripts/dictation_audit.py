@@ -145,6 +145,16 @@ _COMMON_WORDS = {
     "signal", "matrix", "imessage", "reddit", "netflix", "spotify", "xbox", "playstation",
     "like", "legion", "pixel", "slate", "book", "macbook", "sonos", "beam", "zima", "nano",
     "warp", "hex", "grok", "cortex", "atlas", "life", "media", "home", "room", "mesh",
+    "townsend", "source", "arch", "aaa", "readme", "rc2", "kvm", "vlan", "jit",
+}
+
+# Hyphenated plugin/skill slugs whose spaced forms are natural English or spoken skill triggers
+# (adding them with --sounds-like would rewrite normal prose and break hex.config.ts skill-activations)
+_SKIP_HYPHEN_WORKSPACE_VOCAB = {
+    "deep-research", "cortex-memory", "life-os", "homelab-hub", "privacy-sweep",
+    "pixel-control", "desk-presence", "command-deck", "mesh-monitor", "cloud-hub",
+    "sync-repos", "google-photos", "lean-audit", "weekly-home-network-audit",
+    "physproof-site", "physproof-live", "physproof-soc", "physproof-lean",
 }
 
 # Known recurring compound / technical normalization checks (checked if missing from replacements)
@@ -166,6 +176,22 @@ COMPOUND_REPLACEMENT_CANDIDATES = [
     (r"\bthe\s+terministic\b", "the terministic", "the deterministic", "Fix 'the terministic' -> 'the deterministic'"),
     (r"\banti-gravity\b", "anti-gravity", "Antigravity", "Ensure single-word 'Antigravity'"),
     (r"\bgoogle\s+anti-gravity\b", "Google anti-gravity", "Google Antigravity", "Ensure 'Google Antigravity'"),
+    (r"\b(?:sol|soul|sole)\s+md\b", "Sol MD", "SOUL.md", "Fix spoken 'Sol MD' -> 'SOUL.md'"),
+    (r"\buser\s+md\b", "user MD", "USER.md", "Fix spoken 'user MD' -> 'USER.md'"),
+    (r"\bagents?\s+md\b", "agents MD", "AGENTS.md", "Fix spoken 'agents MD' -> 'AGENTS.md'"),
+    (r"\b(?:omarchi|amarchi|amachi)\b", "Omarchi", "Omarchy", "Fix 'Omarchi' -> 'Omarchy'"),
+    (r"\bhyperland\b", "Hyperland", "Hyprland", "Fix 'Hyperland' -> 'Hyprland'"),
+    (r"\bdeep\s+mine\b", "deep mine", "DeepMind", "Fix 'deep mine' -> 'DeepMind'"),
+    (r"\bmono\s+repo\b", "mono repo", "monorepo", "Normalize 'mono repo' -> 'monorepo'"),
+    (r"\btool\s+chains?\b", "tool chain", "toolchain", "Normalize 'tool chain' -> 'toolchain'"),
+    (r"\bwork\s+trees?\b", "work tree", "worktree", "Normalize 'work tree' -> 'worktree'"),
+    (r"\bweb\s+assembly\b", "web assembly", "WebAssembly", "Normalize 'web assembly' -> 'WebAssembly'"),
+    (r"\bchange\s+logs?\b", "change log", "changelog", "Normalize 'change log' -> 'changelog'"),
+    (r"\bcoal\s+builds?\b", "coal build", "cold build", "Fix 'coal build' -> 'cold build'"),
+    (r"\bcash\s+hit\s+rates?\b", "cash hit rate", "cache hit rate", "Fix 'cash hit rate' -> 'cache hit rate'"),
+    (r"\bpseudo\s+permissions\b", "full pseudo permissions", "full sudo permissions", "Fix 'pseudo permissions' -> 'sudo permissions'"),
+    (r"\b3d\s+gs\b", "3D GS", "3DGS", "Normalize '3D GS' -> '3DGS'"),
+    (r"\bkawaf\b", "Kawaf", "KAUF", "Fix 'Kawaf' -> 'KAUF'"),
 ]
 
 # Spoken intent -> Antigravity /skill or /mode opportunities
@@ -186,7 +212,7 @@ SKILL_ACTIVATION_CATALOG = [
     ("mesh-monitor", "/mesh-monitor", r"\b(?:open|show)\s+(?:the\s+)?(?:peer\s+)?mesh\s+monitor\b", "Live Peer Mesh remote activity monitor"),
     ("cloud-hub", "/cloud-hub", r"\b(?:open|show)\s+(?:the\s+)?(?:colab|cloud)\s+hub\b", "Colab GPU & GCloud credits dashboard"),
     ("privacy-sweep", "/privacy-sweep", r"\b(?:privacy\s+sweep|privacy\s+command\s+center)\b", "Sovereign Privacy Command Center & CCPA/DROP"),
-    ("atlas", "/atlas", r"\b(?:open\s+(?:the\s+)?command\s+deck|dictation\s+audit)\b", "Command Deck & Dictation Audit"),
+    ("atlas", "/atlas", r"\b(?:open\s+(?:the\s+)?command\s+deck|dictation\s+(?:audit|optimization)|(?:speech[- ]to[- ]text|stt)\s+optimization)\b", "Command Deck & Dictation Audit"),
     ("evolve", "/evolve", r"\b(?:run\s+evolve|mine\s+(?:my\s+)?(?:recent|past)\s+(?:sessions|transcripts))\b", "Mine recent sessions into memories & skills"),
     ("routine", "/routine", r"\b(?:save\s+(?:this|that)\s+as\s+a\s+routine|teach\s+(?:you\s+)?a\s+routine)\b", "Save reusable parameterized routine"),
     ("heartbeat", "/heartbeat", r"\brun\s+(?:a\s+)?(?:proactive\s+)?heartbeat\b", "Proactive Standing Intents & system audit"),
@@ -964,7 +990,7 @@ def run_full_audit(sync_peers: bool = False, days: int = 14) -> dict:
     for cname, source in workspace_terms:
         clow = cname.lower()
         cnorm = _norm_term(cname)
-        if clow in existing_vocab_lower or cnorm in existing_vocab_norm or clow in _COMMON_WORDS or len(cname) < 4:
+        if clow in existing_vocab_lower or cnorm in existing_vocab_norm or clow in _COMMON_WORDS or clow in _SKIP_HYPHEN_WORKSPACE_VOCAB or len(cname) < 4:
             continue
         # Check hyphen/camel split variants (e.g. "desk-presence" -> "desk presence", "MediaHub" -> "media hub")
         split_v = re.sub(r"[-_]+", " ", cname)
@@ -1005,7 +1031,7 @@ def run_full_audit(sync_peers: bool = False, days: int = 14) -> dict:
                 prev = t[max(0, m.start() - 3):m.start()]
                 if re.search(r"[.?!:\n]\s*$", prev):
                     continue
-            if tl in _COMMON_WORDS or tl in existing_vocab_lower or tnorm in existing_vocab_norm or tl in seen_sugg:
+            if tl in _COMMON_WORDS or tl in existing_vocab_lower or tnorm in existing_vocab_norm or tl in existing_repl_lower or tl in seen_sugg:
                 continue
             if len(tok) < 3 or tok.isdigit():
                 continue
@@ -1089,6 +1115,13 @@ def run_full_audit(sync_peers: bool = False, days: int = 14) -> dict:
             "severity": "low",
             "title": f"{stutter_count} doubled-word stutters detected in raw speech",
             "detail": "Handled automatically now by your hex.config.ts `dedup-stutters` transform (<1ms).",
+        })
+    unreachable_peers = [p.get("peer", "peer") for p in peer_statuses if not p.get("ok")]
+    if unreachable_peers:
+        coaching_tips.append({
+            "severity": "medium",
+            "title": f"Peer unreachable during audit: {', '.join(unreachable_peers)}",
+            "detail": f"Could not pull live Hex snapshot from {', '.join(unreachable_peers)} (likely asleep or booted into another OS). Run 'Sync Hex Parity Across Mesh' once it is back on macOS.",
         })
     if not parity.get("aligned", True):
         coaching_tips.append({

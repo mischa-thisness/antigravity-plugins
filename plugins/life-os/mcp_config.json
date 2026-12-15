@@ -6,9 +6,6 @@
         "${PLUGIN_ROOT}/scripts/life_mcp.py"
       ],
       "tools": {
-        "open_life_hub": {
-          "eager": true
-        },
         "life_briefing": {
           "eager": true
         }

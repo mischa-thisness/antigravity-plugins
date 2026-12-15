@@ -2,11 +2,11 @@
 name: atlas
 description: >-
   Open the interactive Command Deck & Capability Atlas, inspect live skill/command usage analytics
-  (how often each skill, slash mode, MCP tool, or plugin is used across win-host and mac-host),
-  manage natural-language auto-routing rules, or search across all installed Antigravity plugins,
-  200+ slash skills, 650+ MCP tools, subagents, rules, and core power modes. Use whenever the user
-  asks what Antigravity can do, asks for command/skill usage analytics, wants to auto-trigger skills
-  from plain English, feels overwhelmed by commands, or asks which tool/skill handles a goal.
+  and lifetime/windowed Token Burn telemetry (daily charts, cache hit rates, model/workspace/subagent/session
+  breakdowns across win-host and mac-host), manage natural-language auto-routing rules, or search across
+  all installed Antigravity plugins, 200+ slash skills, 650+ MCP tools, subagents, rules, and core power modes.
+  Use whenever the user asks what Antigravity can do, asks for command/skill usage or token burn analytics,
+  wants to auto-trigger skills from plain English, feels overwhelmed by commands, or asks which tool/skill handles a goal.
 ---
 
 # Command Deck & Capability Atlas (`/atlas`)
@@ -25,3 +25,6 @@ Eliminate command memorization, track real usage frequency, and rescue skills ev
 5. **Hex Dictation & Prompt Audit (`atlas_dictation_audit` & `open_command_deck(tab="analytics", subtab="dictation")`)**:
    - Inspect live Hex health, cross-machine parity (`win-host` ↔ `mac-host`), newly discovered domain vocabulary (`--sounds-like`) and replacement candidates, spoken skill-activation coverage, and prompt-cogency coaching.
    - Supports 1-click mutators (`action="add_vocab"`, `action="add_replacement"`, `action="sync_parity"`) that apply locally and mirror 1:1 across reachable Peer Mesh machines via Hex's live CLI.
+6. **Token Burn Telemetry (`atlas_token_burn` & `open_command_deck(tab="tokens")`)**:
+   - Incrementally indexes exact per-LLM-call `input_tokens` (fresh), `cache_read_tokens`, `output_tokens`, `CHECKPOINT` compactions, `tool_calls_count`, Turn-1 cold-start overhead, and peak context depth across App, CLI, and IDE transcripts.
+   - Displays 5h/24h/7d/30d/Lifetime rollups, stacked daily charts with overlaid Cache Hit % curve, Context Window Depth histogram, circadian 24h & day-of-week heatmaps, Model / Workload Category / Project Workspace / Subagent Type / Root-Session-Tree breakdowns, turn-by-turn Session Deep-Dive sawtooth curves, and bidirectional gzipped Peer Mesh sync (`win-host` ↔ `mac-host`).

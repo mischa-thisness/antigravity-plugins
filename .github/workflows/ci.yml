@@ -86,7 +86,7 @@ jobs:
                       errors.append(f"LICENSE {f}: expected MIT, got {data.get('license')!r}")
                   prompts = data.get("suggestedPrompts") or []
                   if isinstance(prompts, list) and len(prompts) > 3:
-                      if f.parent.name == "cortex-memory":
+                      if f.parent.name == "cortex":
                           errors.append(f"SUGGESTED_PROMPTS {f}: {len(prompts)} prompts (max 3)")
                       else:
                           print(f"WARN SUGGESTED_PROMPTS {f}: {len(prompts)} prompts (agy displays first 3)")
@@ -284,11 +284,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/agy" --version
 
-      - name: Validate cortex-memory, council & deep-research strictly and run Mock-Gemini E2E
+      - name: Validate cortex, council & deep-research strictly and run Mock-Gemini E2E
         shell: bash
         run: |
           set -euo pipefail
-          agy plugin validate --strict plugins/cortex-memory
+          agy plugin validate --strict plugins/cortex
           agy plugin validate --strict plugins/council
           agy plugin validate --strict plugins/deep-research
-          python3 plugins/cortex-memory/tests/e2e_agy_mock.py
+          python3 plugins/cortex/tests/e2e_agy_mock.py

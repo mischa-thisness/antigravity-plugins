@@ -506,11 +506,17 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "category": "Sovereign & Research",
         "iconKey": "command-deck",
     },
-    "cortex-memory_vault": {
-        "title": "Cortex Memory & Knowledge Graph",
-        "description": "Persistent SQLite FTS5 memories, entity/relation Knowledge Graph, report registry, Standing Intents, and peer sync.",
+    "cortex_vault": {
+        "title": "Cortex — Memory & Knowledge Graph",
+        "description": "Persistent SQLite FTS5 memories, 60fps Knowledge Graph Studio, report registry, Watchlist & Playbooks, and peer sync.",
         "category": "Sovereign & Research",
-        "iconKey": "cortex-memory",
+        "iconKey": "cortex",
+    },
+    "cortex-memory_vault": {
+        "title": "Cortex — Memory & Knowledge Graph",
+        "description": "Persistent SQLite FTS5 memories, 60fps Knowledge Graph Studio, report registry, Watchlist & Playbooks, and peer sync.",
+        "category": "Sovereign & Research",
+        "iconKey": "cortex",
     },
     "data-agent-kit-plugin_dak-alloydb": {
         "title": "AlloyDB (Data Agent Kit)",

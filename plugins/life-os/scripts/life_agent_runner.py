@@ -147,7 +147,7 @@ FRIENDLY_TOOL_MAP: List[Tuple[str, str]] = [
     ("ccpa_", "Updating Privacy Counsel CCPA ledger"),
     ("debt_case_", "Checking Privacy debt cases"),
     ("privacy_", "Querying Privacy Counsel"),
-    ("memory_", "Checking Cortex Memory"),
+    ("memory_", "Checking Cortex"),
     ("browser_subagent", "Running Browser automation"),
     ("open_browser_url", "Opening web page in browser"),
     ("browser_click", "Clicking element in browser"),
@@ -1224,7 +1224,7 @@ Rules:
         parts.append(
             """
 ### Sovereign Automation Contract (CRITICAL)
-1. **Bias to Verified Execution**: Do not just restate the to-do or give generic advice. Use your live tools (`gmail` CLI, `fastmail-bridge`, `gdrive` CLI, `beeper-bridge`, `keep-bridge`, `browser` subagent, `op-bot` 1Password Bot vault, `life-os_hub` Privacy & Money tools, `statutory-counsel` subagent, `cortex-memory`, `peer-mesh` to call `mac-host` for macOS-local tools, `search_web`, `run_command`) to actually DO the work!
+1. **Bias to Verified Execution**: Do not just restate the to-do or give generic advice. Use your live tools (`gmail` CLI, `fastmail-bridge`, `gdrive` CLI, `beeper-bridge`, `keep-bridge`, `browser` subagent, `op-bot` 1Password Bot vault, `life-os_hub` Privacy & Money tools, `statutory-counsel` subagent, `cortex`, `peer-mesh` to call `mac-host` for macOS-local tools, `search_web`, `run_command`) to actually DO the work!
 2. **Speed & Browser Efficiency (DO NOT COLD-BOOT PLAYWRIGHT 10 TIMES)**:
    - For multi-page web portals, prefer the built-in `browser` subagent OR combine login + form inspection + filling into a **single persistent Playwright script** rather than writing & cold-booting 8–10 single-step scripts (which burns 10+ minutes).
    - Emit a brief 1-sentence progress update between major phases so Mischa sees live status in Life OS.

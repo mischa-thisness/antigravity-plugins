@@ -1,17 +1,10 @@
 ---
 name: privacy-sweep
 description: >-
-  Full-spectrum 7-pillar privacy & statutory defense suite (v3.1) powered by model-native semantic
-  reasoning: (1) wiping yourself off the internet across 145+ people-search, B2B, ad-tech, specialty
-  CRA, facial-rec, telematics & carrier CPNI umbrellas (CA DROP, PeopleConnect, LTVCO, InfoPay,
-  Whitepages, Spokeo, Enformion) + guided HITL browser portal runner; (2) safe RFC 8058 DKIM+SSRF
-  email spam eradication & CAN-SPAM enforcement; (3) multi-source account discovery (1Password
-  metadata-only, Bitwarden/CSV, Gmail, Fastmail, ToS;DR) & selective user-approved deletion;
-  (4) closed-loop verification & reply reconciliation (Gmail/Fastmail replies, bounces, retention
-  challenges, live HTTP 404/WHOIS checks); (5) deep data-sharing & public-record audit (WHOIS leaks,
-  OAuth/Plaid, ToS;DR grades, CPNI, connected cars, voter/property records); and (6) malicious credit
-  debt collector statutory evidence & enforcement (FDCPA, Reg F, FCRA § 1681s-2(b)/§ 1681n, NM UPA,
-  CA Rosenthal/CCRAA).
+  7-pillar privacy & statutory defense suite: data broker opt-outs across 145+ umbrellas (CA DROP,
+  PeopleConnect, LTVCO, Spokeo, Whitepages) + browser portal runner, RFC 8058/CAN-SPAM spam cleanup,
+  account discovery & selective deletion, closed-loop reply/WHOIS/OSINT audits, and FDCPA/Reg F/FCRA/
+  NM UPA/CA Rosenthal debt-collector defense.
 ---
 
 # Life OS — 7-Pillar Privacy & Statutory Defense Suite (`/privacy-sweep` v3.1)

@@ -1,10 +1,11 @@
 {
   "name": "command-deck",
   "displayName": "Command Deck & Capability Atlas",
-  "version": "2.2.0",
-  "description": "Searchable Capability Atlas & SEP-1865 MCP App aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, and hook — with cross-host usage analytics, context-budget pruning, and NL PreInvocation auto-routing.",
+  "version": "2.3.0",
+  "description": "Searchable Capability Atlas & SEP-1865 MCP App aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, and hook — with cross-host usage analytics, lifetime & windowed Token Burn telemetry, Hex Dictation audit, context-budget pruning, and NL PreInvocation auto-routing.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
+    "Open Command Deck Token Burn analytics across win-host and mac-host",
     "Open the Command Deck analytics tab to show which skills and commands I actually use",
     "Open the Command Deck Dictation & Prompt Audit subcategory and check Hex parity across win-host and mac-host",
     "What skills and MCP tools do I have for creating a presentation from research?",

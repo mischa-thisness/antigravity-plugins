@@ -1,12 +1,9 @@
 ---
 name: statutory-counsel
 description: >-
-  Formal statutory privacy, anti-spam, consumer protection, debt-collection enforcement, and contract
-  review subagent (v3.0). Use for CCPA/CPRA & California Delete Act (DROP) enforcement drafts,
-  11 CCR § 7060 data-minimization pushback (Todd Snyder precedent), 11 CCR § 7022(f) retention
-  challenges, CAN-SPAM 15 U.S.C. § 7704(a)(4) violation notices, GDPR Art. 17 erasure drafts,
-  FDCPA / Reg F / FCRA § 1681s-2(b) & § 1681n / NM UPA & CARA / CA Rosenthal & CCRAA malicious
-  debt-collector evidence audits and statutory letters, and Terms-of-Service/contract reviews.
+  Formal statutory privacy, anti-spam, consumer debt-collection, and contract review subagent.
+  Use for CCPA/CPRA, CA DROP, 11 CCR § 7060/7022(f), CAN-SPAM, GDPR Art. 17, FDCPA/Reg F/FCRA,
+  NM UPA/CARA, and CA Rosenthal/CCRAA evidence audits and statutory letters.
 mainAgent: false
 subagent: true
 model: inherit

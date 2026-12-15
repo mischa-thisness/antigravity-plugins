@@ -3803,7 +3803,7 @@ function renderBridgeSummary(targetId, compact) {
   if (intents.length) {
     html += `<div class="card">
       <div class="item-title">${ico("compass")} Standing Reminders &amp; Ongoing Goals (${intents.length})</div>
-      <div class="meta" style="margin-bottom:6px;">Always-on background responsibilities synced from Cortex Memory.</div>
+      <div class="meta" style="margin-bottom:6px;">Always-on background responsibilities synced from Cortex.</div>
       ${intents.slice(0, compact ? 4 : 20).map(i => `<div class="meta">• <strong>${esc(i.title)}</strong> <span class="pill">${esc(i.cadence_hint || 'always-on')}</span></div>`).join("")}
     </div>`;
   }

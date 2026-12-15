@@ -18,6 +18,9 @@ import argparse
 import hmac
 import json
 import os
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 import queue
 import secrets
 import sys
@@ -200,7 +203,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "agy_ask",
         "description": (
             "Run a query or task on the user's local Antigravity agent (`agy`) with full access to installed custom plugins, "
-            "custom skills, Cortex Memory, Life OS, Peer Mesh, and local tools. Supports multi-turn conversation_id, "
+            "custom skills, Cortex, Life OS, Peer Mesh, and local tools. Supports multi-turn conversation_id, "
             "peer node selection, model/effort overrides, and async background mode for long tasks."
         ),
         "inputSchema": {
@@ -324,6 +327,40 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "query": {"type": "string", "description": "Optional filter keyword (omit to list all)."},
             },
+        },
+    },
+    {
+        "name": "agy_multimodal",
+        "description": (
+            "Run your subscription Antigravity multimodal model (default gemini-4-neon-xhigh) on ephemeral "
+            "base64-encoded image or audio attachments with optional strict JSON Schema output inside an isolated sandbox."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Analysis or transcription prompt."},
+                "media": {
+                    "type": "array",
+                    "description": "Up to 4 ephemeral image/audio objects: [{b64, mime}].",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "b64": {"type": "string"},
+                            "mime": {"type": "string"},
+                        },
+                        "required": ["b64", "mime"],
+                    },
+                },
+                "model": {"type": "string", "description": "Antigravity model ID (default 'gemini-4-neon-xhigh')."},
+                "effort": {"type": "string", "enum": ["low", "medium", "high", "xhigh", "max"]},
+                "json_schema": {"type": "object", "description": "Optional JSON Schema enforcing structured output."},
+                "allow_web_search": {
+                    "type": "boolean",
+                    "description": "Allow live search_web lookups inside the sandbox (default false; never grants shell or local file access).",
+                },
+                "timeout": {"type": "integer", "description": "Timeout in seconds (default 180, max 300)."},
+            },
+            "required": ["prompt"],
         },
     },
     {
@@ -878,6 +915,17 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "agy_list_capabilities":
         return agy_bridge.build_catalog(str(args.get("query") or ""))
 
+    if name == "agy_multimodal":
+        return agy_bridge.run_multimodal(
+            prompt=str(args.get("prompt") or ""),
+            media=args.get("media") if isinstance(args.get("media"), list) else None,
+            model=str(args.get("model") or "gemini-4-neon-xhigh"),
+            effort=str(args.get("effort") or ""),
+            json_schema=args.get("json_schema") if isinstance(args.get("json_schema"), dict) else None,
+            allow_web_search=bool(args.get("allow_web_search", False)),
+            timeout=int(args.get("timeout") or 180),
+        )
+
     if name == "cortex_search":
         return agy_bridge.cortex_search(
             query=str(args.get("query") or ""),
@@ -1400,6 +1448,22 @@ def make_handler(expected_token: str):
                 return
 
             req_id_hdr = (self.headers.get("X-Request-Id") or "").strip()[:64] or f"req-{uuid.uuid4().hex[:12]}"
+
+            if parsed.path == "/v1/multimodal":
+                if not isinstance(payload, dict):
+                    self._send_json(400, {"ok": False, "error": "Expected JSON object"})
+                    return
+                res = agy_bridge.run_multimodal(
+                    prompt=str(payload.get("prompt") or ""),
+                    media=payload.get("media") if isinstance(payload.get("media"), list) else None,
+                    model=str(payload.get("model") or "gemini-4-neon-xhigh"),
+                    effort=str(payload.get("effort") or ""),
+                    json_schema=payload.get("json_schema") if isinstance(payload.get("json_schema"), dict) else None,
+                    allow_web_search=bool(payload.get("allow_web_search", False)),
+                    timeout=int(payload.get("timeout") or 180),
+                )
+                self._send_json(200 if res.get("ok") else 502, res, extra_headers={"X-Request-Id": req_id_hdr})
+                return
 
             if parsed.path == "/messages":
                 qs = parse_qs(parsed.query)

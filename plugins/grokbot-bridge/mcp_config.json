@@ -9,16 +9,7 @@
         "PYTHONUTF8": "1"
       },
       "tools": {
-        "open_grokbot_bridge": {
-          "eager": true
-        },
         "grokbot_status": {
-          "eager": true
-        },
-        "grokbot_send_webhook": {
-          "eager": true
-        },
-        "grokbot_open_chat": {
           "eager": true
         }
       }

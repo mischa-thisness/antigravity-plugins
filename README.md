@@ -28,7 +28,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 > Rendered live from native Antigravity SEP-1865 MCP App UIs with sanitized synthetic demo data (**8** interactive apps across the 14-plugin suite).
 
 <p align="center">
-  <img src="docs/assets/showcase-mcp-apps-1.png" alt="Life OS v3.0, Command Deck, Cortex Memory 2.2 & Research Ledger Interactive MCP Apps" width="100%" />
+  <img src="docs/assets/showcase-mcp-apps-1.png" alt="Life OS v3.0, Command Deck, Cortex & Research Ledger Interactive MCP Apps" width="100%" />
 </p>
 
 <p align="center">
@@ -46,7 +46,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
   - **Local REST API v1 + OpenAPI 3.1 + Live SSE Events:** `/api/v1/*`, `/openapi.json`, `/.well-known/agent.json`, and `/api/v1/events` real-time SSE stream, plus repo-root [llms.txt](llms.txt), [AGENTS.md](AGENTS.md), and portable [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md).
   - **Built-In Safety Guardrails:** Loopback-only default (`127.0.0.1`), browser `Origin:` CSRF blocking (`403`), `Cache-Control: no-store`, optional constant-time Bearer token (`AGY_PLUGINS_TOKEN`), master kill switch (`AGY_PLUGINS_MCP_ENABLED`), automatic secret redaction on read, raw-secret rejection in `plugins_configure` unless explicitly overridden, and an isolated `--self-test` that never mutates live `~/.gemini/config/`.
 - **14 Consolidated Cross-Platform Plugins Across 3 OSes:**
-  - **12 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory & agency (`cortex-memory`), Adversarial Executive Council & Decision Ledger (`council`), Subscription-Only Deep Research & Evidence Ledger (`deep-research`), Life OS Real-Life, Money & 7-Pillar Privacy Command Center (`life-os`), config-driven Homelab Stack NOC + Peer Mesh + Tailscale (`homelab-hub`), Command Deck Capability Atlas (`command-deck`), Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge (`grokbot-bridge`), Sonos local UPnP (`sonos-bridge`), Android/Pixel control & DeskPresence BLE (`pixel-bridge`), Beeper (`beeper-bridge`), and Fastmail JMAP (`fastmail-bridge`).
+  - **12 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory & Knowledge Graph (`cortex`), Adversarial Executive Council & Decision Ledger (`council`), Subscription-Only Deep Research & Evidence Ledger (`deep-research`), Life OS Real-Life, Money & 7-Pillar Privacy Command Center (`life-os`), config-driven Homelab Stack NOC + Peer Mesh + Tailscale (`homelab-hub`), Command Deck Capability Atlas (`command-deck`), Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge (`grokbot-bridge`), Sonos local UPnP (`sonos-bridge`), Android/Pixel control & DeskPresence BLE (`pixel-bridge`), Beeper (`beeper-bridge`), and Fastmail JMAP (`fastmail-bridge`).
   - **2 Native OS & Safety Suites:** `macos-bridge` (macOS) and `windows-bridge` (Windows 11), each uniting native desktop telemetry, window management, AudioGuard, zero-hijack computer-use runbooks, and deterministic `PreToolUse` catastrophic circuit breakers.
 - **1-Command Zero-Churn Cross-Platform Installer (`install.py`):** Automatically resolves host `python3`/`node`/`npx` binaries and `$HOME` paths into `mcp_config.json` and `hooks.json` while keeping canonical portable placeholders in Git, skipping disk rewrites whenever normalized bytes already match.
 
@@ -113,7 +113,7 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 - **Discover capabilities across 14 plugins & 230+ tools (Read):** *"Which plugins handle Executive Council deliberations, Deep Research, Proxmox/OpenWrt telemetry, Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
 - **Audit workstation drift & zero-PII hygiene (Read):** *"Compare my installed `~/.gemini/config/plugins/` against this repo using SHA-256 hashes and verify every Python/Node script passes syntax and zero-PII checks."* → calls `plugins_status` and `plugins_validate`.
-- **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `homelab-hub`, `cortex-memory`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
+- **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `homelab-hub`, `cortex`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
 - **Scaffold & update non-secret configs safely (Write + Guardrail):** *"Scaffold `~/.config/homelab/config.json` from its example template and set my stack name, without writing any raw tokens to disk."* → calls `plugins_configure(plugin="homelab-hub", action="scaffold")` and `plugins_configure(plugin="homelab-hub", action="update")` (raw secrets are rejected by default unless explicitly opted in, and all reads redact sensitive keys).
 - **Cleanly remove an unused plugin (Write):** *"Uninstall `sonos-bridge` and disable it in `~/.gemini/config/config.json`."* → calls `plugins_uninstall(plugins=["sonos-bridge"])`.
 
@@ -133,7 +133,7 @@ curl -s "http://127.0.0.1:18437/api/v1/search?q=tailscale"
 # Dry-run install selected plugins
 curl -s -X POST http://127.0.0.1:18437/api/v1/install \
   -H "Content-Type: application/json" \
-  -d '{"plugins":["homelab-hub","cortex-memory"],"dry_run":true}'
+  -d '{"plugins":["homelab-hub","cortex"],"dry_run":true}'
 
 # Subscribe to real-time lifecycle events (SSE)
 curl -N http://127.0.0.1:18437/api/v1/events
@@ -148,7 +148,7 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 ### Core Cognition, Agency & Discovery
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| <img src="plugins/cortex-memory/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex-memory" /> &nbsp;[`cortex-memory`](plugins/cortex-memory/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), temporal knowledge graph, Markdown report/audit index, transcript search, Routines (`/routine`), `/evolve`, Chief-of-Staff, Cortex Gatherer & Red-Team Verifier agents, `PreToolUse` safety guard, and CRDT peer sync. *(Includes former `agency-engine`.)* |
+| <img src="plugins/cortex/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex" /> &nbsp;[`cortex`](plugins/cortex/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), 60fps Knowledge Graph Studio, Markdown report/audit index, transcript search, Routines (`/routine`), `/evolve`, Red-Team Verifier agent, `PreToolUse` safety guard, and CRDT peer sync. *(Formerly `cortex-memory` + `agency-engine`.)* |
 | <img src="plugins/council/assets/icon.png" width="28" height="28" align="absmiddle" alt="council" /> &nbsp;[`council`](plugins/council/) | Portable | Adversarial Executive Council (`/council`) & tactical Decision Ledger MCP App (`open_council_hub`): 5 core seats + 5 dynamic domain specialists, Phase 0 Deep Research grounding, Blind R1 → Empirical Tie-Breaker → Stateful Anonymized Cross-Exam R2 → Lead Arbiter, Tier 3 Swarm War Room mode, SVG belief-delta HUD, SQLite WAL + FTS5 ledger, Markdown Decision Artifacts, and opt-in Cortex commit. |
 | <img src="plugins/deep-research/assets/icon.png" width="28" height="28" align="absmiddle" alt="deep-research" /> &nbsp;[`deep-research`](plugins/deep-research/) | Portable | Multi-agent Deep Research (`/deep-research`) & tactical Evidence Ledger MCP App (`open_research_hub`): 3 adaptive tiers (`quick`/`deep`/`swarm`), 4 primary-source modes (`web`/`repo`/`academic`/`hybrid`), 4 custom `model: inherit` subagents, mandatory Disconfirmation Skeptic + anti-laundering claim audit, SVG track topology HUD, SQLite WAL + FTS5 archive, Markdown Research Artifacts, and 1-click Cortex / `/council` handoffs. |
 | <img src="plugins/command-deck/assets/icon.png" width="28" height="28" align="absmiddle" alt="command-deck" /> &nbsp;[`command-deck`](plugins/command-deck/) | Portable | Interactive Command Deck & Capability Atlas MCP App with live usage analytics, natural-language auto-routing, and search across every installed plugin, skill, MCP tool, subagent, and workflow. |
@@ -236,13 +236,13 @@ python3 install.py install --dry-run
 # Install all plugins supported on your current OS (auto-detects macOS, Windows, or Linux)
 python3 install.py install
 
-# Or install a specific subset (e.g. Homelab Stack + Cortex Memory + Life OS)
-python3 install.py install --plugins homelab-hub,cortex-memory,life-os
+# Or install a specific subset (e.g. Homelab Stack + Cortex + Life OS)
+python3 install.py install --plugins homelab-hub,cortex,life-os
 ```
 
 On Windows PowerShell:
 ```powershell
-python install.py install --plugins homelab-hub,cortex-memory,life-os,windows-bridge
+python install.py install --plugins homelab-hub,cortex,life-os,windows-bridge
 ```
 
 `install.py` automatically resolves your host's `python3` / `node` / `npx` binaries and `$HOME` paths in `mcp_config.json` and `hooks.json`, copies each plugin into `~/.gemini/config/plugins/<name>`, and enables it in `~/.gemini/config/config.json` (pass `--no-enable` to skip editing `config.json`).
@@ -278,7 +278,7 @@ Every plugin ships config-driven with zero hardcoded accounts, IPs, device seria
   git config core.hooksPath .githooks
   ```
 - **Hardened MCP / REST / SSE Guardrails:** `mcp/antigravity_plugins_mcp.py` binds strictly to `127.0.0.1` by default, blocks browser `Origin:` headers (`403`) against CSRF/DNS-rebinding, enforces `Cache-Control: no-store`, supports constant-time Bearer token auth (`AGY_PLUGINS_TOKEN`) and a master kill switch (`AGY_PLUGINS_MCP_ENABLED`), blocks raw secrets in `plugins_configure` by default, and redacts sensitive fields on read.
-- **Deterministic `PreToolUse` Circuit Breakers:** `cortex-memory`, `beeper-bridge`, `macos-bridge`, and `windows-bridge` enforce deterministic `PreToolUse` hooks blocking catastrophic filesystem/disk commands and unsafe mutations.
+- **Deterministic `PreToolUse` Circuit Breakers:** `cortex`, `beeper-bridge`, `macos-bridge`, and `windows-bridge` enforce deterministic `PreToolUse` hooks blocking catastrophic filesystem/disk commands and unsafe mutations.
 - **Multi-OS CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) validates Python, Node.js, JSON, Shell, and PowerShell syntax, runs all `plugins/*/tests` unit test suites and `mcp/antigravity_plugins_mcp.py --self-test`, checks PII/secret hygiene, and smoke-tests `install.py` across `ubuntu-latest`, `macos-latest`, and `windows-latest`.
 
 ---

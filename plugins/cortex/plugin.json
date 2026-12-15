@@ -1,0 +1,17 @@
+{
+  "name": "cortex",
+  "displayName": "Cortex",
+  "version": "2.6.0",
+  "description": "Bicameral persistent memory engine with hybrid RRF retrieval (SQLite FTS5 BM25 + semantic sketch + HippoRAG 2-hop KG Personalized PageRank), workspace-aware SessionStart + PreInvocation Active Recall, non-blocking transcript indexing, Nightly Dreaming, Standing Intents, and Obsidian Git Markdown Vault.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Cortex and show my Knowledge Graph Network",
+    "Run Cortex Dream to index transcripts, audit memory health, and commit the Obsidian Vault",
+    "Run unified Cortex recall across memories, reports, graph, and past chats"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

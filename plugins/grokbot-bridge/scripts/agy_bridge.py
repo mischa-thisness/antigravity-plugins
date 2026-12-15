@@ -968,6 +968,219 @@ def run_ask(
     )
 
 
+_MULTIMODAL_MIME_EXT: Dict[str, str] = {
+    "image/webp": ".webp",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "audio/webm": ".webm",
+    "audio/webm;codecs=opus": ".webm",
+    "audio/mp4": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/aac": ".aac",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/ogg": ".ogg",
+    "audio/ogg;codecs=opus": ".ogg",
+}
+
+
+def run_multimodal(
+    prompt: str,
+    *,
+    media: Optional[List[Dict[str, Any]]] = None,
+    model: str = "gemini-4-neon-xhigh",
+    effort: str = "",
+    json_schema: Optional[Dict[str, Any]] = None,
+    allow_web_search: bool = False,
+    timeout: int = 180,
+) -> Dict[str, Any]:
+    """Run Antigravity (`agy -p`) over ephemeral staged image/audio media with optional strict JSON Schema.
+
+    Executes strictly inside an isolated temporary directory (`--sandbox --disable-slash-commands`)
+    so remote callers (e.g. Cloudflare Workers) can invoke your subscription vision/audio models
+    without arbitrary filesystem or shell access.
+    """
+    import tempfile
+
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        return {"ok": False, "error": "prompt is required"}
+    media_list = media if isinstance(media, list) else []
+    if len(media_list) > 4:
+        return {"ok": False, "error": "At most 4 media attachments allowed per request"}
+
+    env = enriched_env()
+    agy_bin = find_bin("agy", env)
+    if not agy_bin:
+        return {"ok": False, "error": "agy binary not found in PATH"}
+
+    model_name = (model or "gemini-4-neon-xhigh").strip()
+    eff = effective_effort(model_name, effort)
+    run_timeout = max(20, min(int(timeout or 180), 300))
+
+    t0 = time.time()
+    try:
+        with tempfile.TemporaryDirectory(prefix="agy_mm_") as tmpdir:
+            tmp_path = Path(tmpdir)
+            staged_paths: List[str] = []
+            total_bytes = 0
+            for idx, item in enumerate(media_list):
+                if not isinstance(item, dict):
+                    continue
+                mime_raw = str(item.get("mime") or "").strip().lower()
+                mime_base = mime_raw.split(";")[0].strip()
+                ext = _MULTIMODAL_MIME_EXT.get(mime_raw) or _MULTIMODAL_MIME_EXT.get(mime_base)
+                if not ext:
+                    return {"ok": False, "error": f"Unsupported media mime type: {mime_raw or 'empty'}"}
+                b64_data = str(item.get("b64") or "").strip()
+                if not b64_data:
+                    continue
+                if "," in b64_data[:64] and b64_data.startswith("data:"):
+                    b64_data = b64_data.split(",", 1)[1]
+                try:
+                    raw_bytes = base64.b64decode(b64_data, validate=False)
+                except Exception as e:
+                    return {"ok": False, "error": f"Invalid base64 in media[{idx}]: {e}"}
+                total_bytes += len(raw_bytes)
+                if total_bytes > 8 * 1024 * 1024:
+                    return {"ok": False, "error": "Total decoded media exceeds 8 MB limit"}
+                fpath = tmp_path / f"media_{idx}{ext}"
+                fpath.write_bytes(raw_bytes)
+                staged_paths.append(str(fpath))
+
+            schema_path: Optional[Path] = None
+            if isinstance(json_schema, dict) and json_schema:
+                schema_path = tmp_path / "schema.json"
+                schema_path.write_text(json.dumps(json_schema), encoding="utf-8")
+
+            if staged_paths:
+                files_str = ", ".join(staged_paths)
+                if allow_web_search:
+                    full_prompt = (
+                        f"Use read_file to inspect ONLY the attached media file(s): {files_str}\n"
+                        f"You may use search_web for live web/market research and must cite ONLY URLs actually returned by search_web.\n"
+                        f"Do not run shell commands and do not access any other local files.\n\n"
+                        f"{clean_prompt}"
+                    )
+                else:
+                    full_prompt = (
+                        f"Use read_file to inspect ONLY the attached media file(s): {files_str}\n"
+                        f"Do not run shell commands, do not search the web, and do not access any other files.\n\n"
+                        f"{clean_prompt}"
+                    )
+            else:
+                if allow_web_search:
+                    full_prompt = (
+                        "You may use search_web for live web/market research and must cite ONLY URLs actually returned by search_web.\n"
+                        "Do not run shell commands and do not access any local files.\n\n"
+                        f"{clean_prompt}"
+                    )
+                else:
+                    full_prompt = (
+                        "Do not run shell commands, do not search the web, and do not access any local files.\n\n"
+                        f"{clean_prompt}"
+                    )
+
+            cmd = [
+                agy_bin,
+                "--model",
+                model_name,
+                "--output-format",
+                "json",
+                "--disable-slash-commands",
+                "--sandbox",
+                "--dangerously-skip-permissions",
+                "--add-dir",
+                tmpdir,
+            ]
+            if eff:
+                cmd.extend(["--effort", eff])
+            if schema_path is not None:
+                cmd.extend(["--json-schema", str(schema_path)])
+            cmd.extend(["-p", full_prompt])
+
+            proc = subprocess.run(
+                cmd,
+                cwd=tmpdir,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=run_timeout,
+                **no_window_kwargs(),
+            )
+    except subprocess.TimeoutExpired:
+        return {
+            "ok": False,
+            "node": self_host(),
+            "model": model_name,
+            "error": f"agy multimodal timed out after {run_timeout}s",
+            "duration_ms": int((time.time() - t0) * 1000),
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "node": self_host(),
+            "model": model_name,
+            "error": redact(str(e)),
+            "duration_ms": int((time.time() - t0) * 1000),
+        }
+
+    dur_ms = int((time.time() - t0) * 1000)
+    stdout_s = (proc.stdout or "").strip()
+    stderr_s = (proc.stderr or "").strip()
+    parsed = None
+    if stdout_s:
+        try:
+            parsed = json.loads(stdout_s)
+        except Exception:
+            for line in reversed(stdout_s.splitlines()):
+                line = line.strip()
+                if line.startswith("{") and line.endswith("}"):
+                    try:
+                        parsed = json.loads(line)
+                        break
+                    except Exception:
+                        pass
+
+    if isinstance(parsed, dict):
+        structured = parsed.get("structured_output")
+        resp_text = str(parsed.get("response") or parsed.get("result") or "")
+        if structured is None and resp_text:
+            m = re.search(r"\{[\s\S]*\}", resp_text)
+            if m:
+                try:
+                    structured = json.loads(m.group(0))
+                except Exception:
+                    structured = None
+        ok = proc.returncode == 0 and str(parsed.get("status", "SUCCESS")).upper() == "SUCCESS"
+        return {
+            "ok": ok,
+            "node": self_host(),
+            "model": model_name,
+            "conversation_id": str(parsed.get("conversation_id") or ""),
+            "structured_output": redact_obj(structured) if structured is not None else None,
+            "response": redact(resp_text),
+            "duration_ms": dur_ms,
+            "usage": parsed.get("usage"),
+            "stderr": redact(stderr_s[-1500:]) if not ok else "",
+        }
+
+    return {
+        "ok": False,
+        "node": self_host(),
+        "model": model_name,
+        "error": redact(stderr_s[-1500:] or stdout_s[-1500:] or f"agy exited with rc={proc.returncode}"),
+        "duration_ms": dur_ms,
+    }
+
+
 def find_skill_path(skill_name: str) -> Optional[Path]:
     target = skill_name.strip().lstrip("/").lower()
     if not target:
@@ -1013,7 +1226,9 @@ def build_skill_prompt(skill_name: str, user_prompt: str) -> Tuple[str, Optional
 
 def _index_report_in_cortex(report_path: Path, title: str, conversation_id: str = "", tags: str = "deep-research,grokbot") -> Dict[str, Any]:
     out: Dict[str, Any] = {"indexed": False}
-    cortex_scripts = PLUGINS_DIR / "cortex-memory" / "scripts"
+    cortex_scripts = PLUGINS_DIR / "cortex" / "scripts"
+    if not cortex_scripts.exists():
+        cortex_scripts = PLUGINS_DIR / "cortex-memory" / "scripts"
     if not cortex_scripts.exists():
         return out
     try:
@@ -1660,7 +1875,7 @@ def _load_cortex_modules() -> Optional[Tuple[Any, Any]]:
     with _MODULE_LOAD_LOCK:
         if _CORTEX_MODULES_CACHE is not None:
             return _CORTEX_MODULES_CACHE
-        sdir = _resolve_plugin_scripts_dir("cortex-memory", "cortex_mcp.py")
+        sdir = _resolve_plugin_scripts_dir("cortex", "cortex_mcp.py") or _resolve_plugin_scripts_dir("cortex-memory", "cortex_mcp.py")
         if not sdir:
             return None
         try:
@@ -1743,7 +1958,7 @@ def discover_sibling_tool_schemas(
     homelab_names: Optional[set] = None,
     cortex_names: Optional[set] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Discover exact MCP tool schemas from installed sibling plugins (life-os, homelab-hub, cortex-memory)."""
+    """Discover exact MCP tool schemas from installed sibling plugins (life-os, homelab-hub, cortex)."""
     discovered: Dict[str, List[Dict[str, Any]]] = {"life": [], "homelab": [], "cortex": []}
 
     def _clean_schema(t: Dict[str, Any]) -> Dict[str, Any]:
@@ -1789,7 +2004,7 @@ def cortex_dispatch(
     """Execute a Cortex 2.0 Hub MCP tool directly via cortex_mcp.handle_tool()."""
     mods = _load_cortex_modules()
     if mods is None:
-        return {"ok": False, "error": "cortex-memory plugin not installed on this workstation"}
+        return {"ok": False, "error": "cortex plugin not installed on this workstation"}
     cm, ce = mods
     cdir = Path(cortex_dir) if cortex_dir is not None else CORTEX_DIR
     conn = ce.init_cortex_db(cdir)
@@ -1969,7 +2184,9 @@ def cortex_store(
 
     sync_ok = False
     try:
-        cortex_scripts = PLUGINS_DIR / "cortex-memory" / "scripts"
+        cortex_scripts = PLUGINS_DIR / "cortex" / "scripts"
+        if not cortex_scripts.exists():
+            cortex_scripts = PLUGINS_DIR / "cortex-memory" / "scripts"
         if str(cortex_scripts) not in sys.path:
             sys.path.insert(0, str(cortex_scripts))
         import cortex_sync  # type: ignore

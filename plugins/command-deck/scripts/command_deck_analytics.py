@@ -106,13 +106,15 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "patterns": [
             r"\b(?:open|show|launch)\s+(?:the\s+)?command\s+deck\b",
             r"\bcommand\s+deck\s+analytics\b",
-            r"\b(?:hex\s+)?dictation\s+(?:audit|parity)\b",
+            r"\b(?:hex\s+)?(?:dictation|speech[- ]to[- ]text|stt)\s+(?:audit|parity|optimization)\b",
+            r"\b(?:optimize|audit)\s+(?:my\s+)?hex\s+(?:dictation|speech[- ]to[- ]text|vocabulary|replacements)\b",
             r"\baudit\s+(?:my|all\s+of\s+my)\s+prompts\b",
+            r"\b(?:token\s+burn|token\s+usage|token\s+analytics|how\s+many\s+tokens)\b",
             r"\bwhat\s+(?:skills|commands|plugins|tools)\s+do\s+(?:i|we)\s+have\b",
             r"\bhow\s+(?:often|many\s+times)\s+(?:do\s+i|have\s+i)\s+use\b",
         ],
-        "examples": ["open the command deck", "run a dictation audit", "what skills do I have"],
-        "notes": "Opens Command Deck (including Dictation & Prompt Audit) or searches across all installed capabilities.",
+        "examples": ["open the command deck", "show my token burn", "run a dictation audit", "what skills do I have"],
+        "notes": "Opens Command Deck (including Usage Analytics, Token Burn, and Dictation & Prompt Audit) or searches across all installed capabilities.",
     },
     {
         "id": "sync-repos",
@@ -142,18 +144,18 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "notes": "Opens or syncs your cross-platform Life OS real-life command center.",
     },
     {
-        "id": "cortex-memory",
+        "id": "cortex",
         "skill": "memory",
-        "label": "Cortex Memory & Standing Intents",
+        "label": "Cortex & Standing Intents",
         "enabled": True,
         "max_prompt_chars": 360,
         "patterns": [
-            r"\bopen\s+(?:the\s+)?cortex\s+hub\b",
+            r"\bopen\s+(?:the\s+)?cortex(?:\s+hub)?\b",
             r"\b(?:show|check|list|update)\s+(?:my\s+)?standing\s+intents\b",
             r"\b(?:save|store|add)\s+(?:this|that)\s+(?:to|in)\s+cortex\b",
             r"\bsearch\s+(?:my\s+)?cortex(?:\s+memory)?\b",
         ],
-        "examples": ["open cortex hub", "check my standing intents", "save this to cortex"],
+        "examples": ["open cortex", "check my standing intents", "save this to cortex"],
         "notes": "Manages persistent Cortex memory, Knowledge Graph, Standing Intents, and SOUL/USER docs.",
     },
     {
@@ -359,32 +361,6 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "notes": "Rescues the evicted `gdrive` skill.",
     },
     {
-        "id": "gdocs-auto",
-        "skill": "gdocs",
-        "label": "Google Docs (Rescued)",
-        "enabled": True,
-        "max_prompt_chars": 380,
-        "patterns": [
-            r"\bgoogle\s+docs?\b",
-            r"\bdocs\.google\.com\b",
-        ],
-        "examples": ["edit that Google Doc"],
-        "notes": "Rescues the evicted `gdocs` skill.",
-    },
-    {
-        "id": "gsheets-auto",
-        "skill": "gsheets",
-        "label": "Google Sheets (Rescued)",
-        "enabled": True,
-        "max_prompt_chars": 380,
-        "patterns": [
-            r"\bgoogle\s+sheets?\b",
-            r"\bsheets\.google\.com\b",
-        ],
-        "examples": ["update that Google Sheet"],
-        "notes": "Rescues the evicted `gsheets` skill.",
-    },
-    {
         "id": "fastmail-auto",
         "skill": "fastmail",
         "label": "Fastmail JMAP (example.com)",
@@ -461,6 +437,25 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         ],
         "examples": ["save this credential in 1Password Bot vault"],
         "notes": "Routes 1Password Bot vault operations to op-bot.",
+    },
+    {
+        "id": "browser-login-autofill",
+        "skill": "browser-login",
+        "label": "1Password Built-In Browser Login & Form Filler",
+        "enabled": True,
+        "max_prompt_chars": 450,
+        "patterns": [
+            r"\b(?:log|sign)\s*(?:me\s+)?in(?:to)?\s+(?:to\s+|into\s+)?(?:my\s+)?(?:https?://\S+|[a-z0-9.-]+\.[a-z]{2,}|portal|account)\b",
+            r"\b(?:auto[- ]?fill|fill\s+out)\s+(?:this|the|that|my)\s+(?:web\s+|online\s+|portal\s+|login\s+|signup\s+|registration\s+)?form\b",
+            r"\buse\s+(?:my\s+)?1password\s+(?:credentials?|login|bot\s+vault)\s+to\s+(?:log|sign)\s*in\b",
+            r"\bbrowser[- ]login\b",
+        ],
+        "examples": [
+            "log into portal.example.com using 1Password",
+            "fill out this online form for me",
+            "sign me into my account in the built-in browser",
+        ],
+        "notes": "Runs zero-leak 1Password Bot vault lookup, live TOTP, Identity staging, and cleanup via op-bot/scripts/browser_vault.py.",
     },
     {
         "id": "hex-annotate-capture",
@@ -1710,7 +1705,18 @@ def sync_with_peers(db_path: Path = ANALYTICS_DB) -> dict:
             results.append({"peer": pname, "ok": False, "error": err_msg})
 
     conn.close()
-    return {"ok": any(r.get("ok") for r in results) or not results, "self": self_name, "peers": results}
+    token_sync = None
+    try:
+        import burn_telemetry as _tb_mod
+        token_sync = _tb_mod.sync_token_peers(bidirectional=True, db_path=db_path)
+    except Exception as exc:
+        token_sync = {"ok": False, "error": str(exc), "peers": []}
+    return {
+        "ok": any(r.get("ok") for r in results) or not results,
+        "self": self_name,
+        "peers": results,
+        "tokenSync": token_sync,
+    }
 
 
 def main() -> int:

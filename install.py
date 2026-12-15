@@ -30,7 +30,7 @@ PORTABLE_PLUGINS = [
     "beeper-bridge",
     "colab-cloud-hub",
     "command-deck",
-    "cortex-memory",
+    "cortex",
     "council",
     "deep-research",
     "fastmail-bridge",

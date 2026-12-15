@@ -137,7 +137,7 @@ curl -s "http://127.0.0.1:18437/api/v1/search?q=sonos"
 # Dry-run install a subset of plugins
 curl -s -X POST http://127.0.0.1:18437/api/v1/install \
   -H "Content-Type: application/json" \
-  -d '{"plugins":["homelab-hub","cortex-memory"],"dry_run":true}'
+  -d '{"plugins":["homelab-hub","cortex"],"dry_run":true}'
 
 # Subscribe to real-time SSE lifecycle events
 curl -N http://127.0.0.1:18437/api/v1/events

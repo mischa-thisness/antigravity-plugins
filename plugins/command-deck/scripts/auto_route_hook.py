@@ -185,8 +185,13 @@ def main() -> int:
             sys.stdout.write("{}\n")
             return 0
 
-        matches = [m for m in match_auto_routes(clean) if m.get("installed") and m.get("skillPath")]
         jit_matches = match_jit_plugins(clean)
+        jit_plugin_names = {jm["plugin"] for jm in jit_matches}
+        matches = [
+            m for m in match_auto_routes(clean)
+            if m.get("installed") and m.get("skillPath")
+            and not any(f"/plugins/{jp}/" in m["skillPath"].replace("\\", "/") for jp in jit_plugin_names)
+        ]
         if not matches and not jit_matches:
             sys.stdout.write("{}\n")
             return 0
