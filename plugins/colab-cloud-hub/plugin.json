@@ -1,14 +1,14 @@
 {
   "name": "colab-cloud-hub",
-  "displayName": "Colab & GCloud Hub",
-  "version": "1.1.0",
-  "description": "Real-time Google Colab GPU/CPU and Google Cloud (gcloud) mission control across win-host and mac-host: live session feed, parsed run progress bars, remote log tailing, idle VM teardown, and unified Colab Compute Units + GCP credit runway.",
+  "displayName": "Bitflux",
+  "version": "2.0.0",
+  "description": "Bitflux — Dual-account AI Token Quota, Google Colab GPU/High-RAM, and Google Cloud (gcloud) mission control across Peer Mesh workstations: responsive 4K-to-mobile UI, interactive topology diagram, U1/U2 token burn & reset analytics, smart token optimizer, BigQuery service spend, and plain-English glossary.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Colab & GCloud Mission Control dashboard to watch active runs live",
-    "Show my combined Google Colab Compute Units and GCloud credit balance with GPU runway",
-    "Check progress on all active Colab and GCloud runs across mac-host and win-host",
-    "Set my monthly Google Cloud credit to $100 and sync across both machines"
+    "Open the Colab & GCloud Mission Control dashboard",
+    "Show my dual-account token usage breakdown, quota resets, and smart optimization tips",
+    "Which projects are using the most AI tokens and Colab compute right now?",
+    "Show my combined Google Colab Compute Units and GCloud credit balance with GPU runway"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",

@@ -1,35 +1,31 @@
 ---
 name: cloud-hub
-description: Open the live Colab & GCloud Mission Control dashboard, inspect active Colab GPU/CPU sessions and project run progress across win-host and mac-host, tail remote logs, stop idle Colab VMs, or view and edit combined Colab Compute Units + Google Cloud credits.
+description: Open the live Bitflux (Colab, GCloud & Token Mission Control v2.0) dashboard, inspect dual-account (U1/U2) AI token usage analytics, quota resets, smart token optimization suggestions, active Colab GPU/CPU sessions, GCloud service spend, and combined cloud credits.
 ---
 
-# Colab & GCloud Mission Control (`/cloud-hub`)
+# Bitflux — Colab, GCloud & Token Mission Control (`/cloud-hub` v2.0.0)
 
-Use the `colab-cloud-hub_cloud` MCP server to monitor and control Google Colab and Google Cloud compute across **both `win-host` (Windows 11)** and **`mac-host` (macOS)** in one unified live feed.
+Use the `colab-cloud-hub_cloud` MCP server to monitor and control **Dual-Account AI Token Quotas (`U1` & `U2`)**, **Google Colab**, and **Google Cloud (`gcloud`)** across local and Peer Mesh workstations.
 
 ## Primary Tools
 
-1. **Open the Interactive Dashboard (Side Pane / Sidebar)**:
-   - Call `open_cloud_hub(tab="live" | "gcloud" | "events" | "credits", host="all" | "mac-host" | "win-host", force=false)`.
-   - Renders the live auto-refreshing Mission Control panel with:
-     - **Combined Cloud Compute Treasury** (`Colab CUs` live USD equivalent + `GCloud` monthly/promo credits remaining + combined live `$/hr` burn & runway).
-     - **Active Colab Runtimes** (automatically resolves isolated `[?]` endpoints back to real session names like `pt-nb07-lidar`, `pt-nb09-optix`, `physproof` across both machines, with 1-click **Tail Log** and **Stop VM**).
-     - **Project Runs & Progress Bars** (parses `Executing cell X/Y`, `Downloaded X/80 tiles`, `Pass N [X/80]`, `[18289/18297] Built ...`, chunked uploads/downloads, and Blender Cycles renders across both machines).
-     - **GCloud Fleet** (live GCE Spot/Standard VMs, estimated `$/hr` burn, Cloud Run Jobs, billing accounts).
-     - **Events & Push** (unified timeline of `cloud_emit_event` pushes + `~/.config/colab-cli/history/*.jsonl`).
+1. **Open the Interactive Mission Control Dashboard (Side Pane / Full-Page 4K Sidebar)**:
+   - Call `open_cloud_hub(tab="overview" | "tokens" | "colab" | "gcloud" | "credits" | "events" | "glossary", host="all", force=false)`.
+   - Responsive from `360px` mobile to `3840px` 32-inch 4K multi-column Bento layouts (`Auto / 1c / 2c / 3c / 4c`), featuring:
+     - **Overview & Interactive Flow Map**: Clickable 3-column isometric architecture topology (`Accounts` → `Token Cache & Cloud Pools` → `Active Projects`), Dual-Account Vault cards, live Colab VMs, and top Smart Token Optimization cards.
+     - **Token Analytics**: `5h` / `24h` / `7d` / `30d` breakdowns split across `U1` Primary & `U2` Secondary, 7D & 5H reset countdowns, 2% primary reserve guard, Fresh vs. KV Cache vs. Output anatomy, 14d/24h stacked charts, Unified Project Token + Compute matrix, Model Quota-Weight & Context Depth (`256K+`) histograms, and Smart Token Optimizer.
+     - **Colab Compute**: Account-attributed Colab runtimes with hardware specs, datacenter regions, active runner scripts, JWT lease timers, parsed progress bars, 1-click **Tail Log**, and **Stop VM**.
+     - **GCloud Fleet**: Multi-profile `gcloud` (`U1` / `U2`) matrix, BigQuery live per-service spend & promo credit table, GCE VMs, and Cloud Run jobs.
+     - **Credits & Runway**: Combined Colab CU + GCloud treasury, 12-month auto-accrual countdown, and GPU/TPU runway calculator.
+     - **Glossary & Tooltips**: Instant floating explainers on every metric + searchable `? Glossary` modal.
 
-2. **Quick Text Status & Combined Credits**:
-   - `cloud_status(force=false, include_peers=true)` — compact structured summary of active GPUs, runs, GCloud VMs, and combined burn.
-   - `cloud_credits(force=false)` — live Colab CU balance + GCloud credit balance + per-GPU runway hours (`G4`, `L4`, `A100`, `H100`, `T4`, `TPU v6e-1`, `CPU High-RAM`).
+2. **Query Dual-Account Token Analytics Directly in Chat**:
+   - `cloud_token_analytics(window="7d" | "24h" | "5h" | "30d", force=false)` — structured `U1`/`U2` quota tanks, reset countdowns, token velocity, per-project rankings, and quantified smart optimization suggestions.
 
-3. **Live Log Tail, Special Run Pushes & Controls**:
-   - `cloud_run_log(host="mac-host", path="...", lines=120)` — ANSI-stripped, secret-redacted live log tail from either machine.
-   - `cloud_emit_event(project, title, status, platform, session, gpu, stage, progress_pct, detail, log_path)` — push real-time progress updates when launching special runs or projects.
-   - `cloud_configure_credits(...)` — set GCloud monthly AI Ultra credit, promo/trial credit, MTD spend, Colab `$/CU` rate, or extra watched project directories (auto-mirrored to the peer machine via Peer Mesh).
-   - `cloud_stop_session(session, host, config_path)` — safely terminate an active Colab session to halt CU burn.
-
-## Cross-Platform Notes
-
-- Config & credit ledger: `~/.config/colab-cloud-hub/credits.json` (synced automatically across `win-host` and `mac-host`).
-- Custom event stream: `~/.config/colab-cloud-hub/events.jsonl`.
-- Peer polling uses `X-Mesh-Silent: 1` over Tailscale Peer Mesh `:8443` so zero desktop HUD banners interrupt gaming or focus.
+3. **Quick Text Status, Credits, Logs & Controls**:
+   - `cloud_status(force=false, include_peers=true)` — compact operational status across Colab, GCloud, and active project runs.
+   - `cloud_credits(force=false)` — unified Colab CU + GCloud credit balance and per-accelerator runway hours.
+   - `cloud_run_log(host="...", path="...", lines=120)` — ANSI-stripped, secret-redacted live log tail.
+   - `cloud_emit_event(...)` — push milestone/progress events into the live feed.
+   - `cloud_configure_credits(...)` — update GCloud auto-accrual, BigQuery export, or credit ledger (synced across Peer Mesh).
+   - `cloud_stop_session(session, host, config_path)` — safely terminate an active Colab runtime to halt CU burn.

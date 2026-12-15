@@ -5,7 +5,7 @@ Colab & GCloud Mission Control Core Engine (`colab-cloud-hub` v1.0.0).
 Pure Python 3.9+ stdlib cross-platform telemetry, live run progress parser,
 Peer Mesh aggregator, and unified Colab + GCloud Credit Treasury engine.
 
-Works identically on Windows 11 (`win-host`) and macOS (`mac-host`).
+Works identically on Windows 11 (`m-legion-win`) and macOS (`m-book`).
 Also runnable directly as:
     python cloud_hub_core.py --local-snapshot
 so peer machines can fetch a complete local telemetry payload in one silent
@@ -34,7 +34,16 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-VERSION = "1.1.0"
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+try:
+    import cloud_quota_analytics as token_analytics
+except Exception:
+    token_analytics = None  # type: ignore
+
+VERSION = "2.0.0"
 
 HOME = Path.home()
 HUB_CONFIG_DIR = HOME / ".config" / "colab-cloud-hub"
@@ -78,6 +87,38 @@ GPU_DISPLAY_LABELS: Dict[str, str] = {
     "V5E1": "TPU v5e-1",
     "CPU": "CPU High-RAM",
 }
+
+GPU_SPEC_PROFILES: Dict[str, str] = {
+    "G4": "NVIDIA RTX PRO 6000 Blackwell · 96 GB ECC GDDR7",
+    "H100": "NVIDIA H100 SXM5 · 80 GB HBM3",
+    "A100": "NVIDIA A100 Tensor Core · 40/80 GB HBM2e",
+    "L4": "NVIDIA L4 Ada Lovelace · 24 GB GDDR6 + RT",
+    "T4": "NVIDIA Tesla T4 Turing · 16 GB GDDR6",
+    "V6E1": "Google Cloud TPU v6e-1 Trillium · 32 GB HBM",
+    "V5E1": "Google Cloud TPU v5e-1 · 16 GB HBM",
+    "CPU": "Multi-Core Xeon VM · ~51 GB High-RAM",
+    "CPU_STD": "Multi-Core Xeon VM · ~13 GB Standard RAM",
+}
+
+CLOUD_REGION_LABELS: Dict[str, str] = {
+    "us-east1": "South Carolina, US",
+    "us-east4": "Northern Virginia, US",
+    "us-east5": "Columbus, US",
+    "us-central1": "Iowa, US",
+    "us-south1": "Dallas, US",
+    "us-west1": "Oregon, US",
+    "us-west2": "Los Angeles, US",
+    "us-west4": "Las Vegas, US",
+    "europe-west1": "Belgium, EU",
+    "europe-west2": "London, UK",
+    "europe-west3": "Frankfurt, EU",
+    "europe-west4": "Netherlands, EU",
+    "asia-east1": "Taiwan, APAC",
+    "asia-northeast1": "Tokyo, APAC",
+    "asia-southeast1": "Singapore, APAC",
+}
+
+COLAB_REGION_RE = re.compile(r"-[a-z0-9]+\.([a-z0-9\-]+)\.prod\.r\.colab\.dev", re.IGNORECASE)
 
 # Approximate GCP Compute Engine hourly USD pricing (us-central1) for live VM burn estimates
 GCP_MACHINE_USD_HR: Dict[str, Tuple[float, float]] = {
@@ -209,7 +250,7 @@ def self_host() -> str:
     except Exception:
         pass
     hn = socket.gethostname().split(".")[0].strip()
-    return hn or ("win-host" if IS_WINDOWS else "mac-host")
+    return hn or ("m-legion-win" if IS_WINDOWS else "m-book")
 
 
 def _enriched_env() -> Dict[str, str]:
@@ -362,11 +403,16 @@ def _sync_credits_to_peers(cfg: Dict[str, Any]) -> Tuple[bool, str]:
         if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
             continue
         is_win_target = (meta.get("os") or "").lower() == "windows"
-        target_path = (
-            r"C:\Users\<user>\.config\colab-cloud-hub\credits.json"
-            if is_win_target
-            else "/Users/<user>/.config/colab-cloud-hub/credits.json"
-        )
+        peer_home = str(meta.get("home") or "").strip()
+        if not peer_home:
+            cdir = str(meta.get("cortex_dir") or "").strip()
+            if cdir and ".gemini" in cdir:
+                peer_home = cdir.split(".gemini", 1)[0].rstrip("/\\")
+        if peer_home:
+            sep = "\\" if is_win_target else "/"
+            target_path = f"{peer_home}{sep}.config{sep}colab-cloud-hub{sep}credits.json"
+        else:
+            target_path = "~/.config/colab-cloud-hub/credits.json"
         try:
             res = _mesh_http(
                 meta,
@@ -513,10 +559,10 @@ def _parse_colab_log_metadata() -> Dict[str, Any]:
                     d = json.loads(line[idx:])
                     for a in d.get("assignments") or []:
                         ep = str(a.get("endpoint") or "")
-                        url = str((a.get("runtimeProxyInfo") or {}).get("url") or "")
-                        m = re.search(r"-a\.([a-z0-9\-]+)\.prod\.r\.colab\.dev", url)
+                        url = str((a.get("runtimeProxyInfo") or {}).get("url") or a.get("url") or "")
+                        m = COLAB_REGION_RE.search(url)
                         if ep and m and ep not in out["endpoint_regions"]:
-                            out["endpoint_regions"][ep] = m.group(1)
+                            out["endpoint_regions"][ep] = m.group(1).lower()
                     if out["endpoint_regions"]:
                         break
                 except Exception:
@@ -528,7 +574,7 @@ def _watched_project_roots(credits_cfg: Dict[str, Any]) -> List[Path]:
     roots: List[Path] = []
     candidates = [HOME / "Projects", HOME / "projects", HOME / "Documents"]
     if IS_WINDOWS:
-        candidates.extend([Path(r"V:\Projects"), Path(r"C:\Users\<user>\Claude")])
+        candidates.extend([Path(r"V:\Projects"), HOME / "Claude"])
     for extra in credits_cfg.get("watch_dirs") or []:
         if extra:
             candidates.append(Path(os.path.expanduser(str(extra))))
@@ -589,17 +635,45 @@ def _scan_colab_state_files(credits_cfg: Dict[str, Any]) -> Dict[str, Dict[str, 
             existing = ep_map.get(ep)
             if existing and existing.get("_mtime", 0) > mtime:
                 continue
-            url = str(sdata.get("proxy_url") or (sdata.get("runtimeProxyInfo") or {}).get("url") or "")
-            m_reg = re.search(r"-a\.([a-z0-9\-]+)\.prod\.r\.colab\.dev", url)
+            url = str(sdata.get("url") or sdata.get("proxy_url") or (sdata.get("runtimeProxyInfo") or {}).get("url") or "")
+            m_reg = COLAB_REGION_RE.search(url)
+            last_exec = sdata.get("last_execution") if isinstance(sdata.get("last_execution"), list) else []
+            runner_path = str(last_exec[0] or "") if len(last_exec) >= 1 and last_exec[0] else ""
+            runner_script = Path(runner_path.replace("\\", "/")).name if runner_path else ""
+            last_exec_at = str(last_exec[2] or "") if len(last_exec) >= 3 and last_exec[2] else ""
+            tok_exp = str(sdata.get("token_expires_at") or "")
+            lease_mins: Optional[int] = None
+            if tok_exp:
+                try:
+                    exp_s = tok_exp[:-1] + "+00:00" if tok_exp.endswith("Z") else tok_exp
+                    exp_dt = dt.datetime.fromisoformat(exp_s)
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=dt.timezone.utc)
+                    lease_mins = max(0, int(round((exp_dt - dt.datetime.now(dt.timezone.utc)).total_seconds() / 60.0)))
+                except Exception:
+                    lease_mins = None
+            inferred_proj = project_hint or (
+                _infer_project_from_session(str(sname))
+                if sf == COLAB_SESSIONS_FILE
+                else _infer_project_from_path(sf)
+            )
             ep_map[ep] = {
                 "endpoint": ep,
                 "name": str(sname),
-                "project": project_hint or _infer_project_from_path(sf),
+                "project": inferred_proj,
                 "host": host,
                 "config_path": "" if sf == COLAB_SESSIONS_FILE else str(sf),
                 "accelerator": str(sdata.get("accelerator") or sdata.get("gpu") or ""),
+                "machine_shape": str(sdata.get("machine_shape") or ""),
                 "variant": str(sdata.get("variant") or ""),
-                "region": m_reg.group(1) if m_reg else "",
+                "region": m_reg.group(1).lower() if m_reg else "",
+                "kernel_id_short": str(sdata.get("kernel_id") or "")[:8],
+                "session_id_short": str(sdata.get("session_id") or "")[:8],
+                "token_expires_at": tok_exp,
+                "lease_minutes_left": lease_mins,
+                "runner_script": runner_script,
+                "runner_path": runner_path,
+                "last_exec_at": last_exec_at,
                 "updated_at": iso_from_ts(mtime),
                 "_mtime": mtime,
             }
@@ -748,18 +822,30 @@ def collect_colab_local(credits_cfg: Dict[str, Any], force: bool = False) -> Dic
                 resolved_name = alias if alias and alias != "?" else mapped.get("name") or ep[:24]
                 gpu_key = hw.upper() if hw.upper() in DEFAULT_GPU_CU_RATES else ("CPU" if variant.upper() == "DEFAULT" else hw.upper())
                 est_cu_hr = DEFAULT_GPU_CU_RATES.get(gpu_key, 2.0 if variant.upper() == "GPU" else 0.26)
+                reg_code = (mapped.get("region") or (log_meta.get("endpoint_regions") or {}).get(ep, "")).lower()
+                spec_key = "CPU_STD" if (gpu_key == "CPU" and "high" not in shape.lower() and "high" not in str(mapped.get("machine_shape") or "").lower()) else gpu_key
                 sessions.append({
                     "endpoint": ep,
                     "alias": alias,
                     "name": resolved_name,
                     "resolved": bool(alias != "?" or mapped.get("name")),
                     "hardware": hw,
+                    "hardware_spec": GPU_SPEC_PROFILES.get(spec_key, f"{hw} ({shape})"),
                     "shape": shape,
+                    "machine_shape": mapped.get("machine_shape") or shape,
                     "variant": variant,
-                    "region": mapped.get("region") or (log_meta.get("endpoint_regions") or {}).get(ep, ""),
+                    "region": reg_code,
+                    "region_label": CLOUD_REGION_LABELS.get(reg_code, reg_code.upper() if reg_code else "Global Pool"),
                     "project": mapped.get("project") or _infer_project_from_session(resolved_name),
                     "host": mapped.get("host") or "",
                     "config_path": mapped.get("config_path") or "",
+                    "kernel_id_short": mapped.get("kernel_id_short") or "",
+                    "session_id_short": mapped.get("session_id_short") or "",
+                    "token_expires_at": mapped.get("token_expires_at") or "",
+                    "lease_minutes_left": mapped.get("lease_minutes_left"),
+                    "runner_script": mapped.get("runner_script") or "",
+                    "runner_path": mapped.get("runner_path") or "",
+                    "last_exec_at": mapped.get("last_exec_at") or "",
                     "est_cu_hr": est_cu_hr,
                 })
     info["sessions"] = sessions
@@ -1379,12 +1465,15 @@ def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, An
         info["error"] = "gcloud CLI not installed on this host"
         return _cache_set("gcloud_local", info)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         f_auth = pool.submit(_run_cmd, [gcloud_bin, "auth", "list", "--format=json"], 10.0)
         f_cfg = pool.submit(_run_cmd, [gcloud_bin, "config", "list", "--format=json"], 10.0)
+        f_confs = pool.submit(_run_cmd, [gcloud_bin, "config", "configurations", "list", "--format=json"], 10.0)
         rc_a, out_a, err_a = f_auth.result()
         rc_c, out_c, _ = f_cfg.result()
+        rc_cf, out_cf, _ = f_confs.result()
 
+    authed_set: set[str] = set()
     if rc_a == 0 and out_a.strip():
         try:
             accts = json.loads(out_a)
@@ -1394,14 +1483,48 @@ def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, An
                     for a in accts
                 ]
                 for a in accts:
+                    acc_em = str(a.get("account") or "").strip()
+                    if acc_em:
+                        authed_set.add(acc_em.lower())
                     if str(a.get("status") or "").upper() == "ACTIVE":
-                        info["account"] = str(a.get("account") or "")
+                        info["account"] = acc_em
                         info["authenticated"] = True
-                        break
         except Exception:
             pass
     elif err_a:
         info["error"] = redact(err_a.strip())[:240]
+
+    acct_def = token_analytics.load_accounts_definition() if token_analytics else {"slots": {}}
+    info["configurations"] = []
+    if rc_cf == 0 and out_cf.strip():
+        try:
+            confs_raw = json.loads(out_cf)
+            if isinstance(confs_raw, list):
+                for c in confs_raw:
+                    props = c.get("properties") or {}
+                    c_core = props.get("core") or {}
+                    c_comp = props.get("compute") or {}
+                    cname = str(c.get("name") or "")
+                    cacct = str(c_core.get("account") or "").strip()
+                    cproj = str(c_core.get("project") or "").strip()
+                    if cproj.lower() == "none":
+                        cproj = ""
+                    is_act = bool(c.get("is_active"))
+                    slot_key = token_analytics.resolve_slot_for_email(cacct, acct_def) if (token_analytics and cacct) else ("primary" if cname == "default" else "secondary")
+                    s_meta = ((acct_def.get("slots") or {}).get(slot_key)) or {}
+                    info["configurations"].append({
+                        "name": cname,
+                        "is_active": is_act,
+                        "account": cacct,
+                        "slot": slot_key,
+                        "badge": str(s_meta.get("badge") or ("U1" if slot_key == "primary" else "U2")),
+                        "label": str(s_meta.get("label") or ("Primary Ultra" if slot_key == "primary" else "Secondary Ultra")),
+                        "project": cproj,
+                        "region": str(c_comp.get("region") or ""),
+                        "credentialed": bool(cacct and cacct.lower() in authed_set),
+                    })
+        except Exception:
+            pass
 
     if rc_c == 0 and out_c.strip():
         try:
@@ -1717,8 +1840,23 @@ ORDER BY used_usd DESC
 LIMIT 12
 """.strip()
 
+        service_sql = f"""
+SELECT
+  IFNULL(service.description, 'Google Cloud Service') AS service_name,
+  ROUND(SUM(cost), 2) AS gross_usd,
+  ROUND(ABS(SUM((SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c))), 2) AS credits_usd,
+  ROUND(GREATEST(0.0, SUM(cost) + SUM((SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c))), 2) AS net_usd,
+  MAX(invoice.month) AS last_month
+FROM `{fqn}`
+WHERE usage_start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {lookback_days} DAY)
+GROUP BY service_name
+HAVING gross_usd > 0 OR credits_usd > 0
+ORDER BY gross_usd DESC
+LIMIT 12
+""".strip()
+
         q_url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{urllib.parse.quote(project_id)}/queries"
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             f_sum = pool.submit(
                 _bq_http_json,
                 token,
@@ -1735,8 +1873,20 @@ LIMIT 12
                 {"query": breakdown_sql, "useLegacySql": False, "timeoutMs": 12000},
                 14,
             )
+            f_svc = pool.submit(
+                _bq_http_json,
+                token,
+                "POST",
+                q_url,
+                {"query": service_sql, "useLegacySql": False, "timeoutMs": 12000},
+                14,
+            )
             r_sum = f_sum.result()
             r_brk = f_brk.result()
+            try:
+                r_svc = f_svc.result()
+            except Exception:
+                r_svc = {}
 
         s_rows = _bq_extract_rows(r_sum)
         if s_rows:
@@ -1767,6 +1917,17 @@ LIMIT 12
                 "last_month": str(br.get("last_month") or ""),
             }
             for br in b_rows
+        ]
+        svc_rows = _bq_extract_rows(r_svc) if isinstance(r_svc, dict) else []
+        base["service_breakdown"] = [
+            {
+                "service": str(sr.get("service_name") or "Service"),
+                "gross_usd": round(float(sr.get("gross_usd") or 0.0), 2),
+                "credits_usd": round(float(sr.get("credits_usd") or 0.0), 2),
+                "net_usd": round(float(sr.get("net_usd") or 0.0), 2),
+                "last_month": str(sr.get("last_month") or ""),
+            }
+            for sr in svc_rows
         ]
     except urllib.error.HTTPError as exc:
         body = ""
@@ -2130,14 +2291,19 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
     return _cache_set(cache_key, snap)
 
 
-def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, self_name: str) -> Dict[str, Any]:
+def _peer_script_command(peer_meta: Dict[str, Any], extra_args: str) -> str:
     is_win_target = (peer_meta.get("os") or "").lower() == "windows"
+    py = str(peer_meta.get("python") or ("python" if is_win_target else "/opt/homebrew/bin/python3")).strip()
+    pdir = str(peer_meta.get("plugins_dir") or "").rstrip("/\\")
     if is_win_target:
-        py = r"C:\Users\<user>\AppData\Local\Programs\Python\Python313\python.exe"
-        script = r"C:\Users\<user>\.gemini\config\plugins\colab-cloud-hub\scripts\cloud_hub_core.py"
-        cmd = f'& "{py}" "{script}" --local-snapshot --skip-colab-api'
-    else:
-        cmd = '/opt/homebrew/bin/python3 "$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py" --local-snapshot --skip-colab-api'
+        script = f"{pdir}\\colab-cloud-hub\\scripts\\cloud_hub_core.py" if pdir else "$env:USERPROFILE\\.gemini\\config\\plugins\\colab-cloud-hub\\scripts\\cloud_hub_core.py"
+        return f'& "{py}" "{script}" {extra_args}'
+    script = f"{pdir}/colab-cloud-hub/scripts/cloud_hub_core.py" if pdir else "$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py"
+    return f'"{py}" "{script}" {extra_args}'
+
+
+def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, self_name: str) -> Dict[str, Any]:
+    cmd = _peer_script_command(peer_meta, "--local-snapshot --skip-colab-api")
     try:
         res = _mesh_http(
             peer_meta,
@@ -2168,8 +2334,13 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
     peers, self_name, token = _load_mesh_peers()
 
     peer_snapshots: Dict[str, Dict[str, Any]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         f_local = pool.submit(collect_local_snapshot, force, True)
+        f_fleet = (
+            pool.submit(token_analytics._probe_fleet_quotas, token_analytics.load_accounts_definition(), force)
+            if token_analytics is not None
+            else None
+        )
         f_peers: Dict[str, concurrent.futures.Future] = {}
         if include_peers and peers and token:
             for pname, meta in peers.items():
@@ -2180,6 +2351,11 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
                 f_peers[pname] = pool.submit(_fetch_peer_snapshot, pname, meta, token, self_name)
 
         local_snap = f_local.result()
+        if f_fleet is not None:
+            try:
+                f_fleet.result(timeout=15)
+            except Exception:
+                pass
         for pname, fut in f_peers.items():
             try:
                 peer_snapshots[pname] = fut.result(timeout=18)
@@ -2219,6 +2395,17 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
                 colab_info = copy.deepcopy(ps["colab"])
                 break
 
+    acct_def = token_analytics.load_accounts_definition() if token_analytics else {"slots": {}}
+    colab_acct_email = str(colab_info.get("account") or "").strip()
+    colab_slot = token_analytics.resolve_slot_for_email(colab_acct_email, acct_def) if (token_analytics and colab_acct_email) else "primary"
+    colab_slot_meta = ((acct_def.get("slots") or {}).get(colab_slot)) or {}
+    colab_badge = str(colab_slot_meta.get("badge") or ("U2" if colab_slot == "secondary" else "U1"))
+    if not colab_acct_email and colab_slot_meta.get("email"):
+        colab_acct_email = str(colab_slot_meta["email"])
+        colab_info["account"] = colab_acct_email
+    colab_info["account_slot"] = colab_slot
+    colab_info["account_badge"] = colab_badge
+
     enriched_sessions: List[Dict[str, Any]] = []
     active_session_names: set[str] = set()
     for sess in colab_info.get("sessions") or []:
@@ -2234,9 +2421,17 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
             s["config_path"] = mapped.get("config_path") or s.get("config_path") or ""
             if mapped.get("region") and not s.get("region"):
                 s["region"] = mapped["region"]
+            for extra_k in ("machine_shape", "kernel_id_short", "session_id_short", "token_expires_at", "lease_minutes_left", "runner_script", "runner_path", "last_exec_at"):
+                if mapped.get(extra_k) and not s.get(extra_k):
+                    s[extra_k] = mapped[extra_k]
         else:
             s["host"] = s.get("host") or self_name
             s["project"] = s.get("project") or _infer_project_from_session(s["name"])
+        reg_c = str(s.get("region") or "").lower()
+        s["region_label"] = CLOUD_REGION_LABELS.get(reg_c, reg_c.upper() if reg_c else "Global Pool")
+        s["account_slot"] = colab_slot
+        s["account_badge"] = colab_badge
+        s["account_email"] = colab_acct_email
 
         active_session_names.add(str(s["name"]).lower())
 
@@ -2306,6 +2501,15 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
 
     treasury = compute_treasury(colab_info, gcloud_info, credits_cfg)
 
+    analytics_payload: Dict[str, Any] = {}
+    if token_analytics is not None:
+        try:
+            analytics_payload = token_analytics.collect_token_and_account_analytics(
+                colab_info, gcloud_info, treasury, merged_runs, force=force
+            )
+        except Exception as exc:
+            analytics_payload = {"error": redact(str(exc))[:240], "accounts": [], "tokens": {}, "suggestions": []}
+
     hosts_summary: List[Dict[str, Any]] = [
         {
             "host": self_name,
@@ -2340,6 +2544,7 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
         "generated_at": utc_now_iso(),
         "hosts": hosts_summary,
         "treasury": treasury,
+        "analytics": analytics_payload,
         "colab": colab_info,
         "gcloud": gcloud_info,
         "runs": merged_runs[:30],
@@ -2394,12 +2599,10 @@ def get_run_log(host: str, path_str: str, lines: int = 120) -> Dict[str, Any]:
         return {"ok": False, "error": f"Peer '{host}' unavailable in Peer Mesh."}
     is_win_target = (peers[host].get("os") or "").lower() == "windows"
     if is_win_target:
-        py = r"C:\Users\<user>\AppData\Local\Programs\Python\Python313\python.exe"
-        script = r"C:\Users\<user>\.gemini\config\plugins\colab-cloud-hub\scripts\cloud_hub_core.py"
-        cmd = f'& "{py}" "{script}" --read-log "{path_str}" --lines {lines}'
+        cmd = _peer_script_command(peers[host], f'--read-log "{path_str}" --lines {lines}')
     else:
         safe_q = path_str.replace("'", "'\"'\"'")
-        cmd = f"/opt/homebrew/bin/python3 \"$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py\" --read-log '{safe_q}' --lines {lines}"
+        cmd = _peer_script_command(peers[host], f"--read-log '{safe_q}' --lines {lines}")
     try:
         res = _mesh_http(
             peers[host],
@@ -2465,14 +2668,12 @@ def stop_colab_session(
 
     is_win_target = (peers[target_host].get("os") or "").lower() == "windows"
     if is_win_target:
-        py = r"C:\Users\<user>\AppData\Local\Programs\Python\Python313\python.exe"
-        script = r"C:\Users\<user>\.gemini\config\plugins\colab-cloud-hub\scripts\cloud_hub_core.py"
         cfg_arg = f' --config-path "{config_path}"' if config_path else ""
-        cmd = f'& "{py}" "{script}" --stop-session "{session}"{cfg_arg}'
+        cmd = _peer_script_command(peers[target_host], f'--stop-session "{session}"{cfg_arg}')
     else:
         cfg_q = config_path.replace("'", "'\"'\"'")
         cfg_arg = f" --config-path '{cfg_q}'" if config_path else ""
-        cmd = f"/opt/homebrew/bin/python3 \"$HOME/.gemini/config/plugins/colab-cloud-hub/scripts/cloud_hub_core.py\" --stop-session '{session}'{cfg_arg}"
+        cmd = _peer_script_command(peers[target_host], f"--stop-session '{session}'{cfg_arg}")
 
     try:
         res = _mesh_http(
