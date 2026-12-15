@@ -1,10 +1,8 @@
 ---
 name: weekly-home-network-audit
 description: >-
-  Comprehensive multi-host defensive home network & DFIR audit using `homelab-hub_netops`: fleet
-  posture & socket baseline checks, conntrack + AdGuard DNS + ASN threat hunting, RAM-only packet
-  capture inspection, Tailscale device & key-expiry review, and Peer Mesh SSH/activity auditing.
-  Strictly read-only.
+  Read-only multi-host home network & DFIR audit via `homelab-hub_netops`: posture/sockets,
+  conntrack+DNS+ASN threat hunt, RAM-only PCAP, Tailscale keys, and Peer Mesh SSH audit.
 ---
 
 # Weekly Home Network & Multi-Host Defensive Audit

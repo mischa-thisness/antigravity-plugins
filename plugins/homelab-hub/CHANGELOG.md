@@ -4,24 +4,33 @@ All notable changes to **Homelab Stack (`homelab-hub`)** are documented in this 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.5.0] - 2026-12-15
+
+### Added
+- **Deep Network Analytics & Passive SPAN Sensor Integration (`scripts/net_sensor_core.py`, `Deep Analytics` tab):**
+  - Added full config-driven (`net_sensor.*` in `~/.config/homelab/config.json`) visibility, forensic inspection, and confirmation-gated controllability for passive SPAN network analytics containers/appliances running **Zeek LTS + FoxIO JA4+/JA4SSH**, **ntopng + nDPI**, **VictoriaLogs 90-day LogsQL lake**, **Vector**, **Grafana OSS**, **rolling 80 GB zstd Time-Machine PCAP ring**, **RITA-style Beaconing / Abuse.ch Feodo + Spamhaus DROP IOCs / First-Seen / Exfil intelligence**, and **on-demand `mitmproxy` TLS inspection lab**.
+  - **6 New MCP Tools (57 total):** `netops_sensor_status`, `netops_sensor_snapshot` (app-only fast refresh), `netops_sensor_device` (merged LAN + Tailscale 360° Device Forensic Dossier), `netops_sensor_pcap` (retroactive Time-Machine zstd PCAP ring extractor + `tshark` dissection + optional `.pcap` export), `netops_sensor_query` (interactive VictoriaLogs LogsQL workbench with 14 forensic presets), and `netops_sensor_control` (authenticated SSH allowlisted controls: `run_intel_now`, `refresh_iocs`, `mitmproxy_start`/`mitmproxy_stop`, `service_action`, `span_verify`/`span_reapply`, `pcap_prune`, `sync_devices`, `zeek_status`/`zeek_deploy`).
+  - **10-Tab Dashboard UI (`scripts/dashboard_ui.html`):** Added the dedicated **Deep Analytics** tab (`open_homelab_hub(tab="sensor")`) with 6 subtabs (*Overview & SPAN*, *Beacons, IOCs & Threats*, *TLS, JA4+ & DNS*, *Time-Machine PCAP*, *Device 360° & Mobile Fusion*, *LogsQL Explorer*), 60-minute live SPAN throughput sparkline, 8+1 service control matrix, live `mitmproxy` active safety banner, Grafana 4-dashboard quick launcher, header `SENSOR` status chip, Hero strip **Deep Analytics · SPAN** card, 1-click Overview **Dossier** links, Tune workbench card, and `All Running` sensor service/port inventory.
+  - **Posture, Threat Hunt & Inline AI Fusion (`netops_core.py`, `netops_inspect.py`, `netops_ai.py`):** Added 5 Reliability & Security posture checks (`rel_sensor_online`, `rel_sensor_span`, `rel_sensor_storage`, `sec_sensor_ioc`, `sec_sensor_mitmproxy`), fused `deep_sensor_intel` directly into `netops_threat_hunt`, allowlisted `netops_sensor_*` 1-click AI Action Chips, and added the **`audit_deep_analytics`** ("Deep Forensics & Beacons") push-button AI playbook.
+
+### Changed
+- **Android `peer_ask` Effort & Timeout (`scripts/peer_mesh_core.py`):** Forwarded optional `effort` reasoning level to Android mobile bridge peers and raised the Android prompt timeout ceiling from `300s` to `420s`.
 
 ## [2.4.0] - 2026-12-13
 
 ### Added
 - **4-Node Mesh & Native Android `agy` Bridge (`scripts/peer_mesh_core.py`, `scripts/dashboard_ui.html`):**
   - Routed `peer_status` and `peer_ask` on Android peers natively to SovereignDeck `:1822` (`/status`, `/agy/status`, `POST /agy/prompt`) using scoped mobile bridge credentials (`pixel-bridge/secrets.json` only, never sending desktop `mesh_token`), plus 5 new `peer_mobile_action` controls (`agy_status`, `agy_start`, `agy_stop`, `location`, `tts_speak`).
-  - Excluded headless Linux servers from `peer_displays(target="all")` fanouts and added `ALWAYS-ON` / `AGY ACTIVE` badges and 1-click `Start/Stop AGY` & `GPS` controls in the Peer Mesh UI.
+  - Excluded headless Linux servers (e.g., always-on LXC nodes) from `peer_displays(target="all")` fanouts and added `ALWAYS-ON` / `AGY ACTIVE` badges and 1-click `Start/Stop AGY` & `GPS` controls in the Peer Mesh UI.
 - **Automated Backups, Always-On Watchdog & 4× Faster Proxmox Probes (`scripts/netops_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/dashboard_ui.html`, `tests/test_homelab_hub.py`):**
   - Added config-driven Proxmox `vzdump` backup discovery (`/mnt/pve/*/dump/`), `pve_vzdump` action in `netops_zima_tune`, and always-on Watchdog/Sync/Restic telemetry & Reliability posture checks.
-  - Replaced per-guest sequential `qm`/`pct` subprocesses in `PVE_COLLECT_PY` with a single `pvesh /cluster/resources` call + direct `/etc/pve/*.conf` reads (~4× faster collection), added Windows `~/.local/bin/op.exe` wrapper preference + `NanoKVMClient` `force_creds` retry hardening, and expanded unit tests to `9/9` passing.
+  - Replaced per-guest sequential `qm`/`pct` subprocesses in `PVE_COLLECT_PY` with a single `pvesh /cluster/resources` call + direct `/etc/pve/*.conf` reads (~4× faster collection), reconciled the 3D isometric `dashboard_ui.html` + `sync_iso_sprites.py`, and expanded unit tests to `9/9` passing.
 
-### Added (3D Isometric Pack)
-- **Interactive 3D Isometric Hardware Node Pack (`assets/sprites/*.png`, `scripts/sync_iso_sprites.py`, `scripts/dashboard_ui.html`):**
-  - Added 9 matched transparent 512×512 RGBA isometric hardware sprites (`wan_eero`, `zimaboard_pve`, `slate7_ap`, `nanokvm_pro`, `legion_workstation`, `macbook_pro`, `pixel_mobile`, `sonos_beam`, `smarthome_iot`) and a zero-config `scripts/sync_iso_sprites.py` encoder embedding 300×300 alpha WebP data URIs (~141 KB total) cleanly into `scripts/dashboard_ui.html`.
-  - Upgraded the Overview topology into an interactive config-driven 3D Isometric NOC stage with glowing isometric pedestals, live breathing status LEDs, a 4-port physical PCIe NIC mini-LED strip, dynamic Home Assistant RGB lighting aura, throughput-scaled bi-directional animated packet conduits across wired/Wi-Fi 7 MLO/VLAN 20 IoT/HDMI/OOB links, hover path-tracing with a docked glass inspector bar, 1-click tab/peer/flow drill-down, `◈ Isometric` / `⊞ Schematic` & `✦ Pulses` header toggles, and automatic light/dark theme sync.
+### Fixed
+- **Windows 1Password Wrapper & NanoKVM MCP Session Retry (`scripts/netops_core.py`):** Prefer `~/.local/bin/op.exe` zero-prompt service-account wrapper on Windows before demanding ambient `OP_SERVICE_ACCOUNT_TOKEN`, and only force credential refresh in `NanoKVMClient.mcp_call()` on HTTP `401`/`403` auth errors rather than `400`/`404` session resets.
 
 ### Changed
+- **Turn-1 Context-Budget Slimming (`mcp_config.json`, `skills/*/SKILL.md`):** Demoted 4 low-frequency eager tools (`open_homelab_hub`, `open_mesh_monitor`, `netops_threat_hunt`, `peer_activity`) to lazy while preserving sidebar/side-pane MCP App entrypoints and keeping `homelab_status` + `peer_status` eager; tightened YAML frontmatter descriptions across all 6 skills.
 - **OLED × Google Neon Visual Suite & Copy Polish (`assets/`, `plugin.json`, `README.md`, `skills/homelab-hub/SKILL.md`):** Regenerated pure-vector `#000000` OLED Signal Emerald (`#00FF94`) `logo.svg`, `icon.png`, `hero-banner.png`, `social-preview.png`, `architecture.png`, `screenshot.png`, and `showcase-tabs.png`, and focused plugin metadata on concrete Proxmox/OpenWrt/Smart Home/Peer Mesh/Tailscale capabilities.
 
 ## [2.3.0] - 2026-12-05

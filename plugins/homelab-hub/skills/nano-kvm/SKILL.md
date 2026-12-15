@@ -1,9 +1,8 @@
 ---
 name: nano-kvm
 description: >-
-  Control a configured Sipeed NanoKVM-Pro Desk for Out-of-Band BIOS/UEFI access, virtual ISO
-  mounting, EDID switching, USB-NCM toggling, live HDMI screenshots, HID typing/macros, visual
-  change waits, and latency benchmarking via `homelab-hub_netops`.
+  Out-of-Band Sipeed NanoKVM-Pro control via `homelab-hub_netops`: BIOS/UEFI console, virtual ISO,
+  EDID/USB-NCM toggles, HDMI screenshots, HID typing/macros, and latency checks.
 ---
 
 # NanoKVM-Pro Out-of-Band Control (`/nano-kvm`)

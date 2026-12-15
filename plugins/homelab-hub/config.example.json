@@ -220,6 +220,28 @@
     "verify_tls": true,
     "pending_devices": []
   },
+  "net_sensor": {
+    "enabled": false,
+    "label": "Deep Network Analytics Sensor",
+    "tab_label": "Deep Analytics",
+    "host": "net-sensor",
+    "ip": "192.168.1.8",
+    "ctid": 104,
+    "pve_ssh_host": "pve",
+    "ssh_host": "",
+    "span_src_iface": "tap100i1",
+    "span_dst_iface": "veth104i1",
+    "span_script": "/usr/local/sbin/net-sensor-span.sh",
+    "api_url": "http://192.168.1.8:9440",
+    "vlogs_url": "http://192.168.1.8:9428",
+    "grafana_url": "http://192.168.1.8:3000",
+    "ntopng_url": "https://192.168.1.8:3001",
+    "mitmproxy_url": "http://192.168.1.8:8081",
+    "pcap_cap_gb": 80,
+    "retention_days": 90,
+    "default_window_hours": 24,
+    "pixel_peer_label": "android-phone"
+  },
   "known_devices": {
     "192.168.1.1": {
       "name": "router",

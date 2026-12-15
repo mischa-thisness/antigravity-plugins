@@ -1,11 +1,8 @@
 ---
 name: peer-mesh
 description: >-
-  Coordinate and observe multiple workstations and Android mobile edge devices across a Tailscale
-  Antigravity Peer Mesh via `homelab-hub_netops`: open the live Peer Mesh Monitor tab, inspect active
-  remote commands and SSH sessions, cancel runaway jobs, delegate tasks (`peer_ask`), run desktop-session
-  commands (`peer_exec`), read/write cross-machine files, post async handoff notes, control desktop
-  displays, and sync portable Antigravity plugins.
+  Coordinate workstations and Android peers across Tailscale Peer Mesh via `homelab-hub_netops`:
+  `peer_ask`, `peer_exec`, cross-machine file I/O, handoffs, displays, job cancellation, and plugin sync.
 ---
 
 # Antigravity Peer Mesh (`/peer-mesh`)

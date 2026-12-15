@@ -77,6 +77,12 @@ Used for CIDR scope classification (`homelab-lan`, `iot-vlan`, `upstream-lan`, `
 - Supply your Home Assistant Long-Lived Access Token via `HA_URL` + `HA_TOKEN`, owner-only `~/.config/homelab/ha_creds.json` (`{"url": "http://...", "long_lived_token": "..."}`), or optional `smart_home.op_item_id`.
 - Safety Locks, utility rate, circuit headroom limit, and Night LED blackout preferences sync via `~/.config/homelab/lights_prefs.json`.
 
+#### F. Deep Network Analytics Passive SPAN Sensor (`net_sensor`)
+- Set `"enabled": true`, `"ip"` (or explicit `"api_url"`, `"vlogs_url"`, `"grafana_url"`, `"ntopng_url"`, `"mitmproxy_url"`), `"ctid"` (e.g. `104`), and `"pve_ssh_host"` (or direct `"ssh_host"` for non-Proxmox hosts).
+- **Fast Read Path:** Queries the sensor Forensic API (`:9440/health`, `/intel`, `/device`, `/pcap/inspect`) and VictoriaLogs native LogsQL `| stats` (`:9428/select/logsql/query`) in parallel over read-only LAN HTTP.
+- **Authenticated Control Path:** All operational controls (`run_intel_now`, `refresh_iocs`, `service_action`, `span_verify`/`span_reapply`, `pcap_prune`, `sync_devices`, `zeek_deploy`, `mitmproxy_start`/`mitmproxy_stop`) execute strictly over key-only SSH (`pct exec <ctid>` on Proxmox or direct `ssh_host`) with allowlists and `confirm=true` gates.
+- Optional environment variable overrides: `HOMELAB_SENSOR_IP`, `HOMELAB_SENSOR_URL`, `HOMELAB_SENSOR_VLOGS_URL`.
+
 ### Known Devices & Expected Listeners (`known_devices`, `expected_listeners`)
 - `known_devices`: Map LAN/IoT IP addresses to friendly names, roles, and connection media (`{"name": "workstation", "role": "Linux Desktop", "medium": "Wired 2.5GbE"}`). Any unlisted DHCP/ARP client still appears cleanly via its DHCP lease hostname or IP.
 - `expected_listeners`: Per-node baseline of expected open listening ports (`pve`, `zima`, `slate`, `nano`) so `netops_security_audit` and `netops_threat_hunt` flag any unexpected socket immediately.

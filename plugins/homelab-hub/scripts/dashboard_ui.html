@@ -700,6 +700,42 @@
     display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
     margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--border);
   }
+
+  /* Deep Network Analytics Sensor (LXC 104) Styles */
+  .ns-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .ns-kpi {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .ns-kpi-k { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 5px; }
+  .ns-kpi-v { font-size: 16.5px; font-weight: 800; color: var(--fg); font-family: var(--mono); line-height: 1.15; }
+  .ns-kpi-sub { font-size: 10px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; }
+  .ns-svc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 7px; margin-bottom: 10px; }
+  .ns-svc-card {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 7px 9px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .ns-svc-card.is-active { border-color: rgba(16,185,129,0.34); }
+  .ns-svc-card.is-warn { border-color: rgba(245,158,11,0.55); background: linear-gradient(180deg, rgba(245,158,11,0.09), var(--surface2)); }
+  .ns-svc-card.is-down { border-color: rgba(239,68,68,0.45); background: linear-gradient(180deg, rgba(239,68,68,0.08), var(--surface2)); }
+  .ns-svc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .ns-stream-row {
+    display: grid; grid-template-columns: 130px 1fr 74px; align-items: center; gap: 8px;
+    padding: 3px 6px; border-radius: 6px; cursor: pointer; font-size: 11px;
+  }
+  .ns-stream-row:hover { background: rgba(56,189,248,0.09); }
+  .ns-bar { height: 7px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); overflow: hidden; }
+  .ns-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--cyan), #818cf8); }
+  .ns-mitm-banner {
+    display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 8px 11px; margin-bottom: 9px; border-radius: 9px;
+    background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.55);
+    color: var(--pill-warn-fg); font-size: 11.5px;
+  }
+  .ns-score-wrap { display: inline-flex; align-items: center; gap: 6px; min-width: 96px; }
+  .ns-score-bar { width: 54px; height: 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); overflow: hidden; }
+  .ns-ja4 { font-family: var(--mono); font-size: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(139,92,246,0.14); color: var(--pill-violet-fg); border: 1px solid rgba(139,92,246,0.32); display: inline-block; word-break: break-all; }
+  .ns-preset-bar { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 8px; }
 </style>
 </head>
 <body>
@@ -761,6 +797,10 @@
       <svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
       <span id="lblTabNano">OOB KVM</span> <span id="cntNano" class="cnt">–</span>
     </button>
+    <button class="tab" data-tab="sensor" onclick="switchTab('sensor')">
+      <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+      <span id="lblTabSensor">Deep Analytics</span> <span id="cntSensor" class="cnt">–</span>
+    </button>
     <button class="tab" data-tab="inspect" onclick="switchTab('inspect')">
       <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
       Packet &amp; Threat Lab <span id="cntFindings" class="cnt">0</span>
@@ -784,6 +824,7 @@
       <button class="btn-ghost btn-sm" onclick="runAiPlaybook('why_slow')" title="Run stack bottleneck triage across wired NICs, CAKE SQM, AdGuard DNS, and Wi-Fi AP">🩺 Why Is It Slow?</button>
       <button class="btn-ghost btn-sm" onclick="runAiPlaybook('inspect_nano_hdmi')" title="Capture live HDMI frame from OOB NanoKVM-Pro and inspect visually with Gemini Vision">👁️ AI Inspect KVM Screen</button>
       <button class="btn-ghost btn-sm" onclick="runAiPlaybook('audit_mesh_ssh')" title="Audit Peer Mesh remote jobs, recent commands, SSH sessions, and mobile edge transports across all configured peers">🔗 Audit Mesh &amp; SSH</button>
+      <button class="btn-ghost btn-sm" onclick="runAiPlaybook('audit_deep_analytics')" title="Audit passive SPAN Zeek/JA4+ fingerprints, RITA beacons, IOC feeds, S0 scans, Time-Machine PCAP & mobile telemetry fusion">🔬 Deep Forensics &amp; Beacons</button>
     </div>
     <div class="ai-cmd-group">
       <button class="btn-ai btn-sm" onclick="openAiCustomCommand()" title="Open inline Antigravity AI console with Read-Only or Snapshot-Guarded Executor toggle">⌘ Custom AI Command</button>
@@ -1444,6 +1485,378 @@
     </div>
   </div>
 
+  <!-- TAB 4B: DEEP NETWORK ANALYTICS SENSOR (Zeek/JA4+, ntopng, VictoriaLogs, Grafana, 80GB PCAP Ring, Pixel Fusion) -->
+  <div id="pane-sensor" class="pane-fill" style="display:none;">
+    <div class="card grow">
+      <div class="card-hdr">
+        <div class="card-title">
+          <span id="nsLiveDot" class="dot"></span>
+          <span id="nsCardTitle">Deep Network Analytics Sensor</span>
+          <span id="nsSpanPill" class="pill p-cyan">–</span>
+          <span id="nsPcapPill" class="pill">–</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <select id="nsWindowSel" onchange="changeSensorWindow(this.value)" title="VictoriaLogs aggregation window">
+            <option value="1">Window: 1h</option>
+            <option value="6">Window: 6h</option>
+            <option value="24" selected>Window: 24h</option>
+            <option value="72">Window: 3d</option>
+            <option value="168">Window: 7d</option>
+          </select>
+          <button id="nsRefreshBtn" class="btn-ghost btn-sm" onclick="refreshNetSensor(true)">↻ Refresh</button>
+          <button class="btn-ghost btn-sm" onclick="openSensorUrl('grafana')">Grafana ↗</button>
+          <button class="btn-ghost btn-sm" onclick="openSensorUrl('ntopng')">ntopng ↗</button>
+          <button class="btn-ghost btn-sm" onclick="openSensorUrl('vlogs_vmui')">VictoriaLogs ↗</button>
+          <button class="btn-ai btn-sm" onclick="runAiPlaybook('audit_deep_analytics')">✦ AI Deep Audit</button>
+        </div>
+      </div>
+
+      <div id="nsSetupNotice" style="display:none;margin-bottom:8px;"></div>
+      <div id="nsMitmBanner" class="ns-mitm-banner">
+        <div><strong>⚠️ On-Demand mitmproxy TLS Inspection Lab is ACTIVE</strong> — proxy listening on <span id="nsMitmProxyAddr" class="mono">:8080</span> (Web UI <span id="nsMitmUiAddr" class="mono">:8081</span>). Stop it when finished inspecting HTTPS bodies.</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn-ghost btn-sm" onclick="openSensorUrl('mitmproxy_web')">Open mitmweb UI ↗</button>
+          <button class="btn-danger btn-sm" onclick="nsControl('mitmproxy_stop', {}, 'Stopped mitmproxy TLS lab ✓')">⏹ Stop mitmproxy Lab</button>
+        </div>
+      </div>
+
+      <div class="subtabs">
+        <button class="btn-ghost active" data-nssub="overview" onclick="switchSensorSub('overview')">Overview &amp; SPAN</button>
+        <button class="btn-ghost" data-nssub="threats" onclick="switchSensorSub('threats')">Beacons, IOCs &amp; Threats (<span id="nsSubCntThreats">0</span>)</button>
+        <button class="btn-ghost" data-nssub="tls" onclick="switchSensorSub('tls')">TLS, JA4+ &amp; DNS</button>
+        <button class="btn-ghost" data-nssub="pcap" onclick="switchSensorSub('pcap')">Time-Machine PCAP (<span id="nsSubCntPcap">–</span>)</button>
+        <button class="btn-ghost" data-nssub="dossier" onclick="switchSensorSub('dossier')">Device 360° &amp; Pixel Fusion</button>
+        <button class="btn-ghost" data-nssub="logsql" onclick="switchSensorSub('logsql')">LogsQL Explorer</button>
+      </div>
+
+      <!-- Sensor Sub 1: Overview & SPAN -->
+      <div id="ns-sub-overview" class="pane-fill">
+        <div id="nsKpiGrid" class="ns-kpi-grid"></div>
+
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div class="kv" style="padding:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
+              <strong style="font-size:11.5px;">Passive SPAN Mirror Pipeline (<span id="nsSpanPath" class="mono">tap100i1 → veth104i1 → eth1</span>)</strong>
+              <span id="nsSparkMeta" class="pill p-cyan">–</span>
+            </div>
+            <div id="nsSpanSpark"></div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;">
+              <button class="btn-ghost btn-sm" onclick="nsControl('span_verify', {}, 'Verified PVE tc SPAN mirror ✓')">✓ Verify tc Mirror</button>
+              <button class="btn-warn btn-sm" onclick="nsControl('span_reapply', {}, 'Re-applied PVE tc SPAN mirror ✓')">↻ Re-Apply SPAN</button>
+              <button class="btn-ghost btn-sm" onclick="nsControl('sync_devices', {}, 'Synced known_devices to /etc/net-sensor/devices.json ✓')">⇄ Sync Devices</button>
+              <button class="btn-ghost btn-sm" onclick="nsControl('zeek_status', {}, 'Fetched Zeek & JA4+ status ✓')">Zeek Status</button>
+              <button class="btn-ghost btn-sm" onclick="nsControl('zeek_deploy', {}, 'Redeployed Zeek policies ✓')">↻ Zeek Deploy</button>
+            </div>
+          </div>
+
+          <div class="kv" style="padding:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px;">
+              <strong style="font-size:11.5px;">Provisioned Grafana Dashboards &amp; Deep Web UIs</strong>
+              <span id="nsTimerPill" class="pill">Intel Timer: –</span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:8px;">
+              <button class="btn-ghost btn-sm" style="justify-content:space-between;" onclick="openSensorDash('overview')"><span>01 · Master Overview</span><span>↗</span></button>
+              <button class="btn-ghost btn-sm" style="justify-content:space-between;" onclick="openSensorDash('forensics')"><span>02 · Deep Packet &amp; JA4+</span><span>↗</span></button>
+              <button class="btn-ghost btn-sm" style="justify-content:space-between;" onclick="openSensorDash('threats')"><span>03 · Threats &amp; Beacons</span><span>↗</span></button>
+              <button class="btn-ghost btn-sm" style="justify-content:space-between;" onclick="openSensorDash('pixel')"><span>04 · Mobile Unified Fusion</span><span>↗</span></button>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button class="btn-ok btn-sm" onclick="nsControl('run_intel_now', {hours: 1}, 'Completed Threat & Beacon intel analysis ✓')">▶ Run Intel Analyzer Now</button>
+              <button class="btn-ghost btn-sm" onclick="nsControl('refresh_iocs', {}, 'Refreshed Abuse.ch Feodo + Spamhaus DROP IOC feeds ✓')">↻ Refresh IOC Feeds</button>
+              <button class="btn-ghost btn-sm" onclick="openSensorUrl('forensic_api')">Forensic API JSON ↗</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="nsCtrlOutput" class="pre-box" style="display:none;margin-bottom:10px;"></div>
+
+        <div class="sec-lbl"><span>8 Core Capture / DPI / Lake Services + On-Demand TLS Lab</span><span id="nsSvcSummaryPill" class="pill">–</span></div>
+        <div id="nsSvcGrid" class="ns-svc-grid"></div>
+
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div class="kv" style="padding:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong style="font-size:11.5px;">VictoriaLogs 90-Day Event Lake (Click Any Stream to Explore)</strong>
+              <span id="nsLakeTotalPill" class="pill p-cyan">0 events</span>
+            </div>
+            <div id="nsStreamsList"></div>
+          </div>
+          <div class="kv" style="padding:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <strong style="font-size:11.5px;">Top L7 Protocols / Services &amp; Active Zeek Logs</strong>
+              <span id="nsCaptureLossPill" class="pill p-ok">–</span>
+            </div>
+            <div id="nsServicesList" style="margin-bottom:8px;"></div>
+            <details class="cfg-details">
+              <summary>Active Zeek JSON Log Files (/data/zeek/logs/current/)</summary>
+              <div id="nsZeekLogsList" style="margin-top:6px;"></div>
+            </details>
+          </div>
+        </div>
+
+        <div class="sec-lbl"><span>Top Active Devices (Full VictoriaLogs Window — Exact Flow &amp; Byte Totals)</span><span id="nsDevCntPill" class="pill">0</span></div>
+        <div class="tbl-wrap med">
+          <table>
+            <thead><tr><th>Device</th><th>IP</th><th>Zeek Flows</th><th>Upload (TX)</th><th>Download (RX)</th><th>Forensic Actions</th></tr></thead>
+            <tbody id="nsTopDevicesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Sensor Sub 2: Beacons, IOCs & Threats -->
+      <div id="ns-sub-threats" class="pane-fill" style="display:none;">
+        <div class="toolbar">
+          <select id="nsIntelRunHours" title="Intel analyzer lookback window">
+            <option value="1" selected>Analyze: 1h</option>
+            <option value="6">Analyze: 6h</option>
+            <option value="24">Analyze: 24h</option>
+          </select>
+          <button class="btn-ok btn-sm" onclick="nsRunIntelNow()">▶ Run Intel Analyzer Now</button>
+          <button class="btn-ghost btn-sm" onclick="nsControl('refresh_iocs', {}, 'Refreshed Abuse.ch Feodo + Spamhaus DROP feeds ✓')">↻ Refresh IOC Feeds</button>
+          <span id="nsIntelMetaPill" class="pill">–</span>
+          <span id="nsIocFeedPill" class="pill p-cyan" style="margin-left:auto;">–</span>
+        </div>
+
+        <div class="sec-lbl"><span>RITA-Style Periodic Beaconing Detections (Connections &amp; DNS Retry Storms)</span><span id="nsBeaconCntPill" class="pill">0</span></div>
+        <div class="tbl-wrap med" style="margin-bottom:10px;">
+          <table>
+            <thead><tr><th>Kind</th><th>Device</th><th>Target (IP:Port / Domain)</th><th>Count</th><th>Avg Interval</th><th>RITA Score</th><th>Actions</th></tr></thead>
+            <tbody id="nsBeaconsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>IOC Hits, High-Upload Exfil &amp; Direct-IP (No DNS)</span></div>
+            <div id="nsIocExfilBox"></div>
+          </div>
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>Unanswered / Blocked SYN Attempts (conn_state=S0)</span><span id="nsS0CntPill" class="pill">0</span></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>Source</th><th>Destination : Port</th><th>Attempts</th><th>Action</th></tr></thead>
+                <tbody id="nsS0Body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>Live Threat &amp; Anomaly Alerts (stream:net-alerts)</span><span id="nsAlertStreamCnt" class="pill">0</span></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>Time</th><th>Severity</th><th>Detector</th><th>Device → Target</th><th>Detail</th></tr></thead>
+                <tbody id="nsAlertsBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>Zeek Weird &amp; Security Notices</span><span id="nsWeirdCnt" class="pill">0</span></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>Time</th><th>Event</th><th>Source → Dest</th><th>Detail</th></tr></thead>
+                <tbody id="nsWeirdBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sensor Sub 3: TLS, JA4+ & Unified DNS -->
+      <div id="ns-sub-tls" class="pane-fill" style="display:none;">
+        <div class="toolbar">
+          <input type="text" id="nsTlsSearch" placeholder="Filter JA4 hash, TLS SNI, device, or DNS domain…" style="flex:1;max-width:360px;" oninput="renderSensorTls()" />
+          <span id="nsBaseStatsPill" class="pill p-violet" style="margin-left:auto;">Baseline: –</span>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>FoxIO JA4+ Client TLS Fingerprints</span></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>JA4+ Hash</th><th>Device</th><th>Hits</th><th>Sample SNIs</th><th>Inspect</th></tr></thead>
+                <tbody id="nsJa4Body"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>Top TLS / QUIC Server Names (SNI)</span></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>Server Name (SNI)</th><th>Sessions</th><th>Action</th></tr></thead>
+                <tbody id="nsSniBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:10px;">
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>First-Seen Domains &amp; JA4+ Baseline Watchlist</span></div>
+            <div id="nsFirstSeenBox"></div>
+          </div>
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>FoxIO JA4SSH Fingerprints (SSH Session Signatures)</span></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>JA4SSH</th><th>Source → Dest</th><th>Hits</th></tr></thead>
+                <tbody id="nsJa4SshBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>Top Blocked Tracker Domains (LAN + Tailscale 100.x Unified)</span></div>
+            <div id="nsBlockedDevStrip" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;"></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>Device</th><th>Blocked Domain</th><th>Hits</th><th>Action</th></tr></thead>
+                <tbody id="nsBlockedDomBody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <div class="sec-lbl" style="margin-top:0;"><span>Top DNS Domains Across LAN &amp; Tailscale</span></div>
+            <div class="tbl-wrap med">
+              <table>
+                <thead><tr><th>Domain</th><th>Queries</th><th>Actions</th></tr></thead>
+                <tbody id="nsTopDomBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sensor Sub 4: Time-Machine PCAP Ring -->
+      <div id="ns-sub-pcap" class="pane-fill" style="display:none;">
+        <div class="toolbar">
+          <select id="nsPcapMins" title="Retroactive lookback in rolling PCAP ring">
+            <option value="15">Last 15m</option>
+            <option value="30">Last 30m</option>
+            <option value="60" selected>Last 60m</option>
+            <option value="180">Last 3h</option>
+            <option value="360">Last 6h</option>
+            <option value="720">Last 12h</option>
+          </select>
+          <select id="nsPcapDev" title="Optional device IP filter">
+            <option value="">All Devices</option>
+          </select>
+          <select id="nsPcapPreset" title="BPF filter preset">
+            <option value="all">Preset: All Packets</option>
+            <option value="tls_sni">Preset: TLS ClientHello SNI</option>
+            <option value="dns">Preset: DNS (53/853)</option>
+            <option value="http">Preset: HTTP (80/8080)</option>
+            <option value="quic">Preset: QUIC (UDP 443)</option>
+            <option value="ssh">Preset: SSH (22)</option>
+            <option value="syn_scans">Preset: TCP SYN Scans</option>
+            <option value="iot">Preset: IoT VLAN</option>
+            <option value="tailscale">Preset: Tailscale WG/STUN</option>
+          </select>
+          <input type="text" id="nsPcapBpf" placeholder="Optional BPF (e.g. port 443 and host 192.168.1.50)" style="flex:1;min-width:180px;" onkeydown="if(event.key==='Enter')runSensorPcapExtract()" />
+          <select id="nsPcapLimit">
+            <option value="40">40 pkts</option>
+            <option value="80" selected>80 pkts</option>
+            <option value="150">150 pkts</option>
+            <option value="200">200 pkts</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);">
+            <input type="checkbox" id="nsPcapSave" /> Export .pcap
+          </label>
+          <button id="btnNsPcapRun" class="btn btn-sm" onclick="runSensorPcapExtract()">⏱ Extract From Ring</button>
+          <button id="btnNsPcapAi" class="btn-ai btn-sm" style="display:none;" onclick="analyzeSensorPcapInline()">✦ Analyze Packets</button>
+        </div>
+        <div id="nsPcapProv" class="prov-strip" style="display:none;"></div>
+        <div id="nsPcapMetaStrip" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;"></div>
+        <div class="tbl-wrap med" style="margin-bottom:10px;">
+          <table>
+            <thead><tr><th>#</th><th>Rel Time</th><th>Source</th><th>Destination</th><th>Proto</th><th>Len</th><th>TLS SNI / DNS</th><th>tshark Decoded Info</th></tr></thead>
+            <tbody id="nsPcapBody"><tr><td colspan="8" style="text-align:center;color:var(--muted);padding:20px;">Select a lookback window, device, or BPF expression and click <strong>⏱ Extract From Ring</strong> to retroactively dissect full wire packets from the rolling zstd PCAP ring buffer on SSD.</td></tr></tbody>
+          </table>
+        </div>
+
+        <details class="cfg-details" open>
+          <summary>Rolling zstd Time-Machine PCAP Ring Slices &amp; Storage Controls (<span id="nsRingSummaryLbl">–</span>)</summary>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;">
+            <button class="btn-ghost btn-sm" onclick="nsServiceOp('net-pcap', 'restart')">↻ Restart net-pcap</button>
+            <button class="btn-warn btn-sm" id="btnNsPrunePcap" onclick="nsPrunePcap(this)">🧹 Prune Oldest Slices → 20 GB</button>
+            <span style="font-size:10.5px;color:var(--muted);">Stored strictly on SATA SSD (/data/pcap) — zero eMMC or router NAND flash wear.</span>
+          </div>
+          <div class="tbl-wrap" style="max-height:190px;">
+            <table>
+              <thead><tr><th>Slice Filename</th><th>Size</th><th>Format</th><th>Last Modified</th></tr></thead>
+              <tbody id="nsPcapSlicesBody"></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+
+      <!-- Sensor Sub 5: Device 360° Dossier & Pixel Fusion -->
+      <div id="ns-sub-dossier" class="pane-fill" style="display:none;">
+        <div class="toolbar">
+          <select id="nsDossierSel" onchange="document.getElementById('nsDossierInput').value=this.value;" title="Pick a known device">
+            <option value="">Select Device…</option>
+          </select>
+          <input type="text" id="nsDossierInput" placeholder="Or type device name / IP (e.g. workstation, 192.168.1.12)…" style="flex:1;max-width:260px;" onkeydown="if(event.key==='Enter')loadSensorDossier()" />
+          <select id="nsDossierHours">
+            <option value="1">1h</option>
+            <option value="6">6h</option>
+            <option value="24" selected>24h</option>
+            <option value="72">3d</option>
+            <option value="168">7d</option>
+          </select>
+          <button id="btnNsDossierLoad" class="btn btn-sm" onclick="loadSensorDossier()">▶ Load 360° Dossier</button>
+          <button id="btnNsDossierPcap" class="btn-ghost btn-sm" style="display:none;" onclick="jumpSensorPcapForDossier()">⏱ Time-Machine PCAP</button>
+          <button id="btnNsDossierAi" class="btn-ai btn-sm" style="display:none;" onclick="analyzeSensorDossierInline()">✦ AI Audit Device</button>
+        </div>
+
+        <div id="nsDossierWrap" style="margin-bottom:12px;">
+          <div style="padding:14px;background:var(--surface2);border:1px dashed var(--border);border-radius:8px;color:var(--muted);font-size:11.5px;text-align:center;">
+            Choose any LAN or Tailscale device above (or click <strong>Dossier</strong> on any device in Overview / Deep Analytics) to inspect combined LAN + Tailscale flows, bytes, DNS domains, blocked trackers, TLS SNIs, JA4+ hashes, and alerts.
+          </div>
+        </div>
+
+        <div class="sec-lbl">
+          <span id="nsPixelTitle">Mobile Edge Unified Telemetry Fusion (Thermal °F · 5G NR RF · Wi-Fi · BLE · Anomalies)</span>
+          <span id="nsPixelTotalPill" class="pill p-teal">0 events</span>
+        </div>
+        <div id="nsPixelFusionWrap"></div>
+      </div>
+
+      <!-- Sensor Sub 6: VictoriaLogs LogsQL Explorer -->
+      <div id="ns-sub-logsql" class="pane-fill" style="display:none;">
+        <div class="ns-preset-bar" id="nsLogsqlPresets"></div>
+        <div class="toolbar">
+          <input type="text" id="nsLogsqlInput" value="stream:zeek-conn" placeholder="LogsQL query (e.g. stream:zeek-ssl ja4:* OR stream:adguard blocked:true)" style="flex:1;min-width:240px;font-family:var(--mono);" onkeydown="if(event.key==='Enter')runSensorLogsql()" />
+          <select id="nsLogsqlHours">
+            <option value="1">1h</option>
+            <option value="6" selected>6h</option>
+            <option value="24">24h</option>
+            <option value="72">3d</option>
+            <option value="168">7d</option>
+          </select>
+          <select id="nsLogsqlLimit">
+            <option value="50">50 rows</option>
+            <option value="100" selected>100 rows</option>
+            <option value="250">250 rows</option>
+            <option value="500">500 rows</option>
+          </select>
+          <button id="btnNsLogsqlRun" class="btn btn-sm" onclick="runSensorLogsql()">▶ Run LogsQL</button>
+          <button id="btnNsLogsqlAi" class="btn-ai btn-sm" style="display:none;" onclick="analyzeSensorLogsqlInline()">✦ Analyze Results</button>
+        </div>
+        <div id="nsLogsqlMeta" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:7px;"></div>
+        <div class="tbl-wrap tall">
+          <table>
+            <thead><tr><th>Time</th><th>Stream</th><th>Message / Event</th><th>Key Fields &amp; Raw JSON</th></tr></thead>
+            <tbody id="nsLogsqlBody"><tr><td colspan="4" style="text-align:center;color:var(--muted);padding:20px;">Click any preset chip above or type a VictoriaLogs LogsQL query to inspect all 19 passive network &amp; telemetry streams across the 90-day log lake.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- TAB 5: PACKET & THREAT LAB (Full-Frame Stretched!) -->
   <div id="pane-inspect" class="pane-fill" style="display:none;">
     <div class="card grow">
@@ -1484,6 +1897,7 @@
         <button class="btn-ghost" data-sub="flows" onclick="switchInspectSub('flows')">Live Flows &amp; ASN (<span id="subCntFlows">0</span>)</button>
         <button class="btn-ghost" data-sub="pcap" onclick="switchInspectSub('pcap')">Live Packet Capture (tcpdump)</button>
         <button class="btn-ghost" data-sub="dns" onclick="switchInspectSub('dns')">AdGuard DNS Query Log</button>
+        <button id="btnInspectJumpSensor" class="btn-ghost" style="display:none;margin-left:auto;border-color:rgba(56,189,248,0.45);color:var(--pill-cyan-fg);" onclick="switchTab('sensor');switchSensorSub('pcap');">⏱ 80GB Time-Machine PCAP &amp; Zeek/JA4+ →</button>
       </div>
 
       <!-- Sub A: Suspicious Findings -->
@@ -1644,6 +2058,7 @@
             <option value="zima">Router (OpenWrt)</option>
             <option value="slate">Wi-Fi AP</option>
             <option value="nano">OOB KVM</option>
+            <option value="sensor">Deep Analytics Sensor</option>
             <option value="mesh">Peer Mesh Hosts</option>
           </select>
           <input type="text" id="svcSearch" placeholder="Search port, service, or process…" oninput="renderServices()" />
@@ -1670,7 +2085,7 @@
 
   <div class="footer-note">
     <span id="lastSyncText">Connecting to homelab-hub_netops…</span>
-    <span>Homelab Stack v2.4 · Unified Network NOC + Smart Home + 4-Node Peer Mesh + Tailscale · Zero-flash-wear · Config-Driven</span>
+    <span>Homelab Stack v2.5 · Unified Network NOC + Deep Analytics SPAN Sensor + Smart Home + 4-Node Peer Mesh + Tailscale · Zero-flash-wear · Config-Driven</span>
   </div>
 
 <script>
@@ -1725,6 +2140,16 @@ const shExpandedDevices = new Set();
 const shDebounceTimers = new Map();
 const armedShDanger = new Map();
 
+// Integrated Deep Network Analytics Sensor (LXC 104) state
+let nsState = null;
+let activeSensorSub = "overview";
+let nsWindowHours = 24;
+let nsRefreshInFlight = false;
+let nsLastPcap = null;
+let nsLastDossier = null;
+let nsLastLogsql = null;
+const armedNsDanger = new Map();
+
 function rpcSend(method, params, timeoutMs = 45000) {
   return new Promise((resolve, reject) => {
     const id = rpcId++;
@@ -1778,7 +2203,7 @@ window.addEventListener("message", (ev) => {
     const a = msg.params.arguments;
     if (a.mesh_peer || a.target) meshSelectedPeer = String(a.mesh_peer || a.target || "all");
     const t = a.tab || (a.target !== undefined || a.force_mobile !== undefined ? "mesh" : "");
-    if (t && ["overview","home","mesh","zima","slate","nano","inspect","tune","services"].includes(t)) switchTab(t);
+    if (t && ["overview","home","mesh","zima","slate","nano","sensor","inspect","tune","services"].includes(t)) switchTab(t);
   } else if (msg.method === "ui/notifications/tool-result" && msg.params && msg.params.structuredContent) {
     receivedToolResult = true;
     const sc = msg.params.structuredContent;
@@ -1863,7 +2288,7 @@ function hideToast() {
 function switchTab(tab) {
   activeTab = tab;
   for (const el of document.querySelectorAll(".tab")) el.classList.toggle("active", el.dataset.tab === tab);
-  for (const name of ["overview", "home", "mesh", "zima", "slate", "nano", "inspect", "tune", "services"]) {
+  for (const name of ["overview", "home", "mesh", "zima", "slate", "nano", "sensor", "inspect", "tune", "services"]) {
     const p = document.getElementById("pane-" + name);
     if (p) p.style.display = (name === tab) ? "" : "none";
   }
@@ -1871,11 +2296,30 @@ function switchTab(tab) {
     renderSmartHome();
     if (!shState) refreshSmartHome(false);
   }
+  if (tab === "sensor") {
+    renderNetSensor();
+    if (!nsState) refreshNetSensor(false);
+  }
   if (tab === "mesh") {
     renderMeshAll();
     refreshMeshNow(false);
   }
   scheduleMeshPoll();
+  reportSize();
+}
+
+function switchSensorSub(sub) {
+  activeSensorSub = sub;
+  for (const b of document.querySelectorAll("[data-nssub]")) b.classList.toggle("active", b.dataset.nssub === sub);
+  for (const name of ["overview", "threats", "tls", "pcap", "dossier", "logsql"]) {
+    const el = document.getElementById("ns-sub-" + name);
+    if (el) el.style.display = (name === sub) ? "" : "none";
+  }
+  if (sub === "threats") renderSensorThreats();
+  if (sub === "tls") renderSensorTls();
+  if (sub === "pcap") renderSensorPcapSlices();
+  if (sub === "dossier") renderSensorPixelFusion();
+  if (sub === "logsql") renderSensorLogsqlPresets();
   reportSize();
 }
 
@@ -2333,6 +2777,7 @@ function buildLiveContextText() {
     `AdGuard: ${state.zima?.adguard?.num_dns_queries_24h} queries/24h (${state.zima?.adguard?.block_pct}% blocked, ${state.zima?.adguard?.avg_processing_ms}ms avg)`,
     `Peer Mesh: ${Object.values(meshState.peers||{}).filter(p=>p.online).length}/${Object.keys(meshState.peers||{}).length} peers online | ${meshState.total_active_jobs||0} active jobs | ${meshState.total_active_ssh||0} active SSH`,
     shState && shState.enabled ? `Smart Home (HA ${shState.ha_info?.version || ''}): ${shState.online ? `Bulbs ${shState.summary?.bulbs_on}/${shState.summary?.bulbs_total} on, Plugs ${shState.summary?.plugs_on}/${shState.summary?.plugs_total} on, ${shState.summary?.total_watts}W live, ${shState.summary?.daily_kwh} kWh ($${Number(shState.summary?.daily_cost_usd||0).toFixed(2)}) today` : 'OFFLINE'}` : "",
+    nsState && nsState.enabled ? `Deep Analytics Sensor (${nsState.ip || nsState.host}): ${nsState.online ? `${nsState.summary?.services_up}/${nsState.summary?.services_total} svcs, SPAN ${nsState.summary?.eth1_pps} pps/${nsState.summary?.eth1_mbps} Mbps (${nsState.summary?.rx_dropped} drops), PCAP ${nsState.summary?.pcap_gb}/${nsState.summary?.pcap_cap_gb}GB (${nsState.summary?.pcap_retention_hours}h), Beacons ${nsState.summary?.beacons_count}, IOC hits ${nsState.summary?.ioc_hits_count}${nsState.summary?.mitmproxy_active ? ', MITMPROXY ACTIVE' : ''}` : 'OFFLINE'}` : "",
     "Top External Destinations:\n" + dsts.map(d => `- ${d.dest} (${d.service_label || d.org}): ${fmtBytes(d.bytes_out + d.bytes_in)}, clients=[${(d.clients||[]).join(', ')}]`).join("\n"),
     "Findings:\n" + (findings.length ? findings.map(f => `- [${f.severity}] ${f.title}: ${f.summary}`).join("\n") : "- None"),
   ].join("\n");
@@ -2376,6 +2821,14 @@ function applyDynamicConfigLabels() {
   setText("lblTabNano", (nd.nano && nd.nano.tab_label) || "OOB KVM");
   setText("lblTabHome", (m.smart_home && m.smart_home.tab_label) || "Smart Home");
   setText("shCardTitle", (m.smart_home && m.smart_home.label) || "Smart Home · Home Assistant");
+  setText("lblTabSensor", (m.net_sensor && m.net_sensor.tab_label) || "Deep Analytics");
+  setText("nsCardTitle", (m.net_sensor && m.net_sensor.label) || "Deep Network Analytics Sensor");
+  if (m.net_sensor) {
+    setText("nsSpanPath", `${m.net_sensor.span_src_iface || 'tap100i1'} → ${m.net_sensor.span_dst_iface || 'veth104i1'} → eth1`);
+    setText("nsPixelTitle", `${m.net_sensor.pixel_peer_label || 'Mobile Edge'} Unified Telemetry Fusion (Thermal °F · 5G NR RF · Wi-Fi · BLE · Anomalies)`);
+  }
+  const jumpBtn = document.getElementById("btnInspectJumpSensor");
+  if (jumpBtn) jumpBtn.style.display = (m.net_sensor && m.net_sensor.enabled) ? "" : "none";
   setText("pveCardTitle", (nd.pve && nd.pve.label) || "Proxmox VE Host");
   setText("pveCardMeta", [(nd.pve && nd.pve.ssh_host) || "pve", (nd.pve && nd.pve.ip) || ""].filter(Boolean).join(" · "));
   setText("zimaCardTitle", (nd.zima && nd.zima.label) || "OpenWrt Core Router");
@@ -2459,10 +2912,14 @@ function hydrate(snap, fromToolResult = false) {
   if (snap.smart_home) {
     shState = snap.smart_home;
   }
+  if (snap.net_sensor) {
+    nsState = snap.net_sensor;
+    if (nsState.window_hours) nsWindowHours = Number(nsState.window_hours);
+  }
   if ((first || fromToolResult) && snap.initial_mesh_peer) {
     meshSelectedPeer = String(snap.initial_mesh_peer);
   }
-  if ((first || fromToolResult) && snap.initial_tab && ["overview","home","mesh","zima","slate","nano","inspect","tune","services"].includes(snap.initial_tab)) {
+  if ((first || fromToolResult) && snap.initial_tab && ["overview","home","mesh","zima","slate","nano","sensor","inspect","tune","services"].includes(snap.initial_tab)) {
     switchTab(snap.initial_tab);
   }
   applyDynamicConfigLabels();
@@ -2470,6 +2927,7 @@ function hydrate(snap, fromToolResult = false) {
   renderHero();
   renderOverview();
   renderSmartHome();
+  renderNetSensor();
   renderMeshAll();
   renderZima();
   renderSlate();
@@ -2531,6 +2989,17 @@ function renderHeader() {
     </button>`;
   }
 
+  if (nsState && nsState.enabled) {
+    const nsUp = Boolean(nsState.online);
+    const nss = nsState.summary || {};
+    const nsCls = !nsUp || (nss.ioc_hits_count > 0) ? "down" : (nss.mitmproxy_active ? "busy" : "up");
+    const nsDot = !nsUp || (nss.ioc_hits_count > 0) ? "err" : (nss.mitmproxy_active ? "warn pulse" : "");
+    const nsTail = nsUp ? (nss.mitmproxy_active ? " MITM" : ` ${nss.services_up || 0}/${nss.services_total || 8}`) : " OFF";
+    stripHtml += `<button class="node-chip ${nsCls}" onclick="switchTab('sensor')" title="Deep Analytics Sensor (${esc(nsState.ip || '')}): ${nsUp ? `${nss.services_up}/${nss.services_total} svcs, ${nss.rx_dropped || 0} SPAN drops, ${nss.pcap_gb || 0}GB PCAP` : (nsState.error || 'Offline')}">
+      <span class="dot ${nsDot}" style="width:7px;height:7px;"></span>SENSOR${esc(nsTail)}
+    </button>`;
+  }
+
   if (mPeers.length) {
     stripHtml += `<span class="strip-sep"></span>` + mPeers.map(p => {
       const up = Boolean(p.online);
@@ -2553,10 +3022,13 @@ function renderHeader() {
   document.getElementById("cntZima").textContent = (state.pve && state.pve.enabled === false && state.zima && state.zima.enabled === false) ? "OFF" : String(((state.pve && state.pve.guests) || []).length + " VM");
   document.getElementById("cntSlate").textContent = (state.slate && state.slate.enabled === false) ? "OFF" : String(((state.slate && state.slate.stations) || []).length + " STA");
   document.getElementById("cntNano").textContent = (state.nano && state.nano.enabled === false) ? "OFF" : ((state.nano && state.nano.hdmi && state.nano.hdmi.locked) ? "HDMI" : (state.nano?.online ? "UP" : "OFF"));
+  const nsSumHdr = (nsState && nsState.summary) || {};
+  document.getElementById("cntSensor").textContent = (!nsState || !nsState.enabled) ? "OFF" : (!nsState.online ? "DOWN" : (nsSumHdr.mitmproxy_active ? "MITM" : (nsSumHdr.ioc_hits_count > 0 ? `IOC:${nsSumHdr.ioc_hits_count}` : `${nsSumHdr.services_up || 0}/${nsSumHdr.services_total || 8}`)));
   document.getElementById("cntFindings").textContent = String(s.findings_total || 0);
   document.getElementById("cntRecs").textContent = String(((state.posture && state.posture.recommendations) || []).length);
   const meshDaemonCnt = mPeers.filter(p => p.online && !isMeshMobilePeer(p)).length;
-  const svcTotal = ((state.all_listeners || []).length) + ((state.pve?.services || []).length) + ((state.zima?.processes || []).length) + ((state.slate?.processes || []).length) + ((state.nano?.services || []).length) + meshDaemonCnt;
+  const nsSvcCnt = (nsState && nsState.online && nsState.services) ? Object.keys(nsState.services).length : 0;
+  const svcTotal = ((state.all_listeners || []).length) + ((state.pve?.services || []).length) + ((state.zima?.processes || []).length) + ((state.slate?.processes || []).length) + ((state.nano?.services || []).length) + meshDaemonCnt + nsSvcCnt;
   document.getElementById("cntSvcs").textContent = String(svcTotal);
   document.getElementById("lastSyncText").textContent = `Synced ${new Date(state.generated_at).toLocaleTimeString()} (${state.collect_ms}ms · ${s.nodes_online || 0}/${s.nodes_total || 0} nodes + ${mUp}/${mPeers.length} mesh peers)`;
   document.getElementById("btnAttachCtx").textContent = hostCaps.updateModelContext ? "⊕ Attach Live Context to Chat" : "✦ Ask AI w/ Live Context";
@@ -2636,6 +3108,22 @@ function renderHero() {
         <div class="h-val">${shs.bulbs_on || 0}/${shs.bulbs_total || 0} <span style="font-size:12px;color:var(--muted);">bulbs ·</span> ${shFmtW(shs.total_watts || 0)}</div>
         <div class="h-sub" style="margin-top:4px;"><span>${shs.plugs_on || 0}/${shs.plugs_total || 0} plugs on</span><span>·</span><span>${Number(shs.daily_kwh || 0).toFixed(2)} kWh ($${Number(shs.daily_cost_usd || 0).toFixed(2)})</span></div>
         <div style="margin-top:6px;"><button class="btn-ghost btn-sm" style="width:100%;justify-content:center;border-color:rgba(251,191,36,0.45);color:var(--pill-warn-fg);" onclick="event.stopPropagation();switchTab('home')">Open Bulbs &amp; Plugs →</button></div>
+      </div>`;
+    })() : ''}
+    ${nsState && nsState.enabled ? (() => {
+      const nss = nsState.summary || {};
+      const nsUp = Boolean(nsState.online);
+      const nsBorder = !nsUp || (nss.ioc_hits_count > 0) ? 'rgba(239,68,68,0.5)' : (nss.mitmproxy_active ? 'rgba(245,158,11,0.55)' : 'rgba(56,189,248,0.42)');
+      const nsPillCls = !nsUp || (nss.ioc_hits_count > 0) ? 'p-err' : (nss.mitmproxy_active ? 'p-warn' : 'p-ok');
+      const nsPillTxt = !nsUp ? 'Offline' : (nss.ioc_hits_count > 0 ? `${nss.ioc_hits_count} IOC HIT!` : (nss.mitmproxy_active ? 'MITM ON' : `${nss.rx_dropped || 0} drops`));
+      return `<div class="h-card" style="cursor:pointer;border-color:${nsBorder};" onclick="switchTab('sensor')">
+        <div class="h-lbl">
+          <span class="h-lbl-left"><svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg> Deep Analytics · SPAN</span>
+          <span class="pill ${nsPillCls}">${nsPillTxt}</span>
+        </div>
+        <div class="h-val">${nsUp ? `${Number(nss.eth1_pps || 0).toFixed(0)} <span style="font-size:12px;color:var(--muted);">pps ·</span> ${Number(nss.eth1_mbps || 0).toFixed(2)} <span style="font-size:12px;color:var(--muted);">Mbps</span>` : 'Offline'}</div>
+        <div class="h-sub" style="margin-top:4px;"><span>PCAP ${nss.pcap_gb ?? 0}/${nss.pcap_cap_gb ?? 80} GB (${nss.pcap_retention_hours ?? 0}h)</span><span>·</span><span>${nss.beacons_count || 0} beacons · ${nss.services_up || 0}/${nss.services_total || 8} svcs</span></div>
+        <div style="margin-top:6px;"><button class="btn-ghost btn-sm" style="width:100%;justify-content:center;border-color:rgba(56,189,248,0.45);color:var(--pill-cyan-fg);" onclick="event.stopPropagation();switchTab('sensor')">Open Zeek / JA4+ / PCAP Ring →</button></div>
       </div>`;
     })() : ''}
     <div class="h-card ai-card">
@@ -3577,7 +4065,7 @@ function renderOverview() {
       <td>${wifiTxt}</td>
       <td>${d.active_flows}</td>
       <td class="mono">${fmtBytes(d.tx_bytes)}↑ / ${fmtBytes(d.rx_bytes)}↓</td>
-      <td><div style="display:flex;gap:4px;">${mp ? `<button class="btn-ghost btn-sm" style="color:var(--pill-cyan-fg);border-color:rgba(56,189,248,0.38);" data-mpeer="${esc(mp.peer)}" onclick="openMeshPeer(this.dataset.mpeer)">Mesh</button>` : ''}<button class="btn-ghost btn-sm" data-ip="${esc(d.ip)}" onclick="quickCaptureHost(this.dataset.ip)">Sniff</button></div></td>
+      <td><div style="display:flex;gap:4px;">${mp ? `<button class="btn-ghost btn-sm" style="color:var(--pill-cyan-fg);border-color:rgba(56,189,248,0.38);" data-mpeer="${esc(mp.peer)}" onclick="openMeshPeer(this.dataset.mpeer)">Mesh</button>` : ''}${nsState && nsState.enabled ? `<button class="btn-ghost btn-sm" style="color:var(--pill-violet-fg);border-color:rgba(139,92,246,0.38);" data-dev="${esc(d.name || d.ip)}" onclick="openSensorDossierFor(this.dataset.dev)">Dossier</button>` : ''}<button class="btn-ghost btn-sm" data-ip="${esc(d.ip)}" onclick="quickCaptureHost(this.dataset.ip)">Sniff</button></div></td>
     </tr>`;
   }).join("");
 }
@@ -4237,6 +4725,19 @@ function renderTune() {
         <button class="btn-ghost btn-sm" onclick="snapshotRouterVm()">Snap Router VM</button>
       </div>
     </div>
+    ${nsState && nsState.enabled ? `
+    <div class="kv" style="padding:10px;">
+      <div class="kv-k">Deep Analytics Passive SPAN Sensor</div>
+      <div class="kv-v" style="margin:3px 0;">${nsState.online ? `${nsState.summary?.services_up || 0}/${nsState.summary?.services_total || 8} svcs · ${nsState.summary?.rx_dropped || 0} drops · ${nsState.summary?.pcap_gb || 0} GB PCAP` : 'Offline'}</div>
+      <div style="font-size:10.5px;color:var(--muted);margin-bottom:6px;">Trigger on-demand RITA beacon/IOC intel, verify or re-apply Proxmox host tc SPAN mirror, sync device names, or toggle mitmproxy TLS lab.</div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <button class="btn-ok btn-sm" onclick="nsControl('run_intel_now', {hours:1}, 'Intel analysis complete ✓')">Run Intel</button>
+        <button class="btn-ghost btn-sm" onclick="nsControl('span_verify', {}, 'SPAN verified ✓')">Verify SPAN</button>
+        <button class="btn-ghost btn-sm" onclick="nsControl('span_reapply', {}, 'SPAN re-applied ✓')">Re-Apply SPAN</button>
+        <button class="btn-ghost btn-sm" onclick="nsControl('sync_devices', {}, 'Devices synced ✓')">Sync Devices</button>
+        <button class="btn-ghost btn-sm" onclick="switchTab('sensor')">Open Sensor →</button>
+      </div>
+    </div>` : ''}
   `;
 
   const checks = (state.posture && state.posture.checks) || [];
@@ -4303,6 +4804,17 @@ function renderServices() {
   for (const p of (state.zima?.processes || [])) rows.push({ node: "zima", kind: "daemon", id: "PID " + p.pid, mem: p.vsz, cmd: p.command });
   for (const p of (state.slate?.processes || [])) rows.push({ node: "slate", kind: "daemon", id: "PID " + p.pid, mem: p.vsz, cmd: p.command });
   for (const s of (state.nano?.services || [])) rows.push({ node: "nano", kind: "systemd", id: s, mem: "active", cmd: s });
+  if (nsState && nsState.online && nsState.services) {
+    for (const [sname, sstate] of Object.entries(nsState.services)) {
+      rows.push({
+        node: "sensor",
+        kind: "sensor-svc",
+        id: sname,
+        mem: sstate,
+        cmd: `${nsState.host || 'net-sensor'} (${nsState.ip || ''}) systemd unit — ${sstate}`,
+      });
+    }
+  }
   for (const mp of Object.values(meshState.peers || {})) {
     if (!mp.online || isMeshMobilePeer(mp)) continue;
     rows.push({
@@ -6600,6 +7112,932 @@ function askAiSmartHomeReview() {
   );
 }
 
+/* =========================================================================
+ * Deep Network Analytics Passive SPAN Sensor Module (v2.5.0)
+ * ========================================================================= */
+const NS_SVC_META = {
+  "zeek": { label: "Zeek 9 LTS + JA4+", desc: "AF_PACKET passive DPI & crypto fingerprinting" },
+  "ntopng": { label: "ntopng + nDPI", desc: "Real-time L7 traffic explorer (:3001)" },
+  "victorialogs": { label: "VictoriaLogs 90d", desc: "Unified 19-stream LogsQL lake (:9428)" },
+  "vector": { label: "Vector Shipper", desc: "Zeek JSON -> VictoriaLogs pipeline" },
+  "grafana-server": { label: "Grafana OSS", desc: "4 provisioned forensic dashboards (:3000)" },
+  "net-pcap": { label: "Time-Machine PCAP", desc: "80GB rolling zstd full-packet ring" },
+  "net-collectors": { label: "AdGuard & SPAN Poller", desc: "5s LAN+Tailscale DNS & 60s SPAN telemetry" },
+  "net-api": { label: "Forensic HTTP API", desc: "LAN query & PCAP inspect API (:9440)" },
+  "net-mitmproxy": { label: "mitmproxy TLS Lab", desc: "On-demand surgical HTTPS proxy (:8080/:8081)", onDemand: true },
+};
+
+const NS_LOGSQL_PRESETS = [
+  ["zeek_conn", "Zeek Conns", "stream:zeek-conn"],
+  ["zeek_ssl", "TLS & JA4+", "stream:zeek-ssl"],
+  ["adguard_blocked", "Blocked DNS", "stream:adguard blocked:true"],
+  ["adguard_all", "All DNS (LAN+TS)", "stream:adguard"],
+  ["zeek_ja4ssh", "SSH & JA4SSH", "stream:in(zeek-ja4ssh, zeek-ssh)"],
+  ["zeek_quic", "QUIC / HTTP3", "stream:zeek-quic"],
+  ["zeek_http", "HTTP", "stream:zeek-http"],
+  ["zeek_files", "Files & Hashes", "stream:zeek-files"],
+  ["zeek_weird", "Weird & Notices", "stream:in(zeek-weird, zeek-notice, zeek-x509)"],
+  ["s0_blocked", "Blocked S0 SYNs", "stream:zeek-conn conn_state:S0"],
+  ["net_alerts", "Threat Alerts", "stream:net-alerts"],
+  ["pixel_telemetry", "Mobile Fusion", "stream:pixel-telemetry"],
+  ["sensor_health", "SPAN Health", "stream:sensor-health"],
+];
+
+function openSensorUrl(key) {
+  const u = (nsState && nsState.urls && nsState.urls[key])
+    || (state && state.meta && state.meta.net_sensor && state.meta.net_sensor[key === "vlogs_vmui" ? "vlogs_url" : key + "_url"])
+    || "";
+  if (u) openExternalUrl(u);
+  else showToast(false, `Sensor URL '${key}' not configured in ~/.config/homelab/config.json`);
+}
+
+function openSensorDash(slug) {
+  const gd = (nsState && nsState.urls && nsState.urls.grafana_dashboards) || {};
+  const u = gd[slug] || (nsState && nsState.urls && nsState.urls.grafana) || "";
+  if (u) openExternalUrl(u);
+  else showToast(false, "Grafana URL not configured in ~/.config/homelab/config.json");
+}
+
+function nsSyncDevicePickers() {
+  const devs = [];
+  const seen = new Set();
+  const addDev = (val, lbl) => {
+    const k = String(val || "").trim();
+    if (!k || seen.has(k.toLowerCase())) return;
+    seen.add(k.toLowerCase());
+    devs.push([k, lbl || k]);
+  };
+  for (const d of ((nsState && nsState.analytics && nsState.analytics.top_devices) || [])) {
+    addDev(d.device || d.ip, d.device && d.device !== d.ip ? `${d.device} (${d.ip})` : d.ip);
+  }
+  for (const d of ((state && state.devices) || [])) {
+    addDev(d.name || d.ip, d.name && d.name !== d.ip ? `${d.name} (${d.ip})` : d.ip);
+  }
+  for (const [selId, firstLbl] of [["nsPcapDev", "All Devices"], ["nsDossierSel", "Select Device…"]]) {
+    const sel = document.getElementById(selId);
+    if (!sel) continue;
+    const prev = sel.value;
+    sel.innerHTML = `<option value="">${firstLbl}</option>` + devs.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+    if (devs.some(([v]) => v === prev)) sel.value = prev;
+  }
+}
+
+async function refreshNetSensor(force = false, hours = null) {
+  if (nsRefreshInFlight) return;
+  nsRefreshInFlight = true;
+  const btn = document.getElementById("nsRefreshBtn");
+  if (btn) btn.disabled = true;
+  const h = hours != null ? Number(hours) : nsWindowHours;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "netops_sensor_snapshot",
+      arguments: { force: Boolean(force), hours: h }
+    }, 25000);
+    if (res && res.structuredContent) {
+      nsState = res.structuredContent;
+      nsWindowHours = Number(nsState.window_hours || h);
+      if (state) state.net_sensor = nsState;
+      renderNetSensor();
+      if (state) {
+        renderHeader();
+        renderHero();
+        renderServices();
+      }
+    }
+  } catch (e) {
+    showToast(false, "Deep Analytics refresh failed: " + String(e.message || e));
+  } finally {
+    nsRefreshInFlight = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+function changeSensorWindow(val) {
+  const h = Math.max(1, Math.min(168, Number(val || 24)));
+  nsWindowHours = h;
+  refreshNetSensor(true, h);
+}
+
+async function nsControl(action, extraArgs = {}, okMsg = "") {
+  const outEl = document.getElementById("nsCtrlOutput");
+  try {
+    showToast(true, `Running sensor action: ${action}…`, "", null, 8000);
+    const res = await rpcSend("tools/call", {
+      name: "netops_sensor_control",
+      arguments: Object.assign({ action }, extraArgs || {})
+    }, 50000);
+    const d = (res && res.structuredContent) || {};
+    if ((res && res.isError) || d.ok === false) {
+      showToast(false, d.error || `Sensor action '${action}' failed`);
+      if (outEl && (d.output || d.error)) {
+        outEl.style.display = "";
+        outEl.textContent = `[${action}] ERROR: ${d.error || ""}\n${d.output || ""}`.trim();
+      }
+      return d;
+    }
+    showToast(true, okMsg || `Completed ${action} ✓`, "", null, 5500);
+    if (outEl && (d.output || d.counts || d.ioc_feeds || d.span_healthy !== undefined)) {
+      outEl.style.display = "";
+      outEl.textContent = d.output || JSON.stringify(d, null, 2);
+    }
+    setTimeout(() => refreshNetSensor(true), 250);
+    return d;
+  } catch (e) {
+    showToast(false, String(e.message || e));
+    return { ok: false, error: String(e) };
+  }
+}
+
+function nsServiceOp(service, op, btn) {
+  if (op === "stop" && service !== "net-mitmproxy") {
+    const key = "stop_" + service;
+    const now = Date.now();
+    const prev = armedNsDanger.get(key) || 0;
+    if (now - prev > 5000) {
+      armedNsDanger.set(key, now);
+      if (btn) {
+        const orig = btn.textContent;
+        btn.textContent = "Confirm Stop!";
+        setTimeout(() => { if (armedNsDanger.get(key) === now) { armedNsDanger.delete(key); btn.textContent = orig; } }, 5000);
+      }
+      showToast(true, `Click Stop on ${service} again within 5s to confirm.`);
+      return;
+    }
+    armedNsDanger.delete(key);
+    nsControl("service_action", { service, op, confirm: true }, `Stopped ${service} ✓`);
+    return;
+  }
+  nsControl("service_action", { service, op }, `${op.toUpperCase()} ${service} ✓`);
+}
+
+function nsToggleMitm(currentlyActive, btn) {
+  if (currentlyActive) {
+    nsControl("mitmproxy_stop", {}, "Stopped on-demand mitmproxy TLS lab ✓");
+    return;
+  }
+  const now = Date.now();
+  const prev = armedNsDanger.get("mitm_start") || 0;
+  if (now - prev > 5000) {
+    armedNsDanger.set("mitm_start", now);
+    if (btn) {
+      const orig = btn.textContent;
+      btn.textContent = "Confirm Start Lab!";
+      setTimeout(() => { if (armedNsDanger.get("mitm_start") === now) { armedNsDanger.delete("mitm_start"); btn.textContent = orig; } }, 5000);
+    }
+    showToast(true, "Click again within 5s to start on-demand mitmproxy (:8080 proxy / :8081 UI). Remember to stop when done!");
+    return;
+  }
+  armedNsDanger.delete("mitm_start");
+  nsControl("mitmproxy_start", { confirm: true }, "Started mitmproxy TLS inspection lab (:8080 / UI :8081) ✓");
+}
+
+function nsPrunePcap(btn) {
+  const now = Date.now();
+  const prev = armedNsDanger.get("pcap_prune") || 0;
+  if (now - prev > 5000) {
+    armedNsDanger.set("pcap_prune", now);
+    const orig = btn.textContent;
+    btn.textContent = "Confirm Prune → 20 GB!";
+    setTimeout(() => { if (armedNsDanger.get("pcap_prune") === now) { armedNsDanger.delete("pcap_prune"); btn.textContent = orig; } }, 5000);
+    showToast(true, "Click again within 5s to prune oldest .pcap.zst slices down to 20 GB.");
+    return;
+  }
+  armedNsDanger.delete("pcap_prune");
+  nsControl("pcap_prune", { target_gb: 20, confirm: true }, "Pruned oldest PCAP ring slices to 20 GB ✓");
+}
+
+function nsRunIntelNow() {
+  const hrs = Number(document.getElementById("nsIntelRunHours")?.value || 1);
+  nsControl("run_intel_now", { hours: hrs }, `Threat & Beacon intel (${hrs}h window) completed ✓`);
+}
+
+function renderNetSensor() {
+  const ns = nsState;
+  const dot = document.getElementById("nsLiveDot");
+  const spanPill = document.getElementById("nsSpanPill");
+  const pcapPill = document.getElementById("nsPcapPill");
+  const setupEl = document.getElementById("nsSetupNotice");
+  const mitmBanner = document.getElementById("nsMitmBanner");
+  const winSel = document.getElementById("nsWindowSel");
+  if (winSel && ns && ns.window_hours) winSel.value = String(ns.window_hours);
+
+  if (!ns || !ns.enabled) {
+    if (dot) dot.className = "dot warn";
+    if (spanPill) spanPill.textContent = "Disabled";
+    if (pcapPill) pcapPill.textContent = "–";
+    if (mitmBanner) mitmBanner.style.display = "none";
+    if (setupEl) {
+      setupEl.style.display = "block";
+      setupEl.innerHTML = `<div class="prov-strip"><div><strong>Deep Network Analytics Sensor is not enabled yet.</strong> Enable <code>net_sensor.enabled: true</code> with your sensor <code>ip</code> / <code>api_url</code> / <code>vlogs_url</code> in <code>~/.config/homelab/config.json</code>.</div></div>`;
+    }
+    return;
+  }
+
+  if (!ns.online) {
+    if (dot) dot.className = "dot err";
+    if (spanPill) { spanPill.className = "pill p-err"; spanPill.textContent = "OFFLINE"; }
+    if (mitmBanner) mitmBanner.style.display = "none";
+    if (setupEl) {
+      setupEl.style.display = "block";
+      setupEl.innerHTML = `<div class="prov-strip" style="border-color:rgba(239,68,68,0.45);background:var(--err-soft);"><div><strong>Sensor unreachable (${esc(ns.ip || ns.host)}):</strong> ${esc(ns.error || "Check container status and network connectivity.")}</div></div>`;
+    }
+    return;
+  }
+
+  if (setupEl) setupEl.style.display = "none";
+  const s = ns.summary || {};
+  if (dot) dot.className = "dot " + (s.ioc_hits_count > 0 ? "err pulse" : (s.mitmproxy_active || s.services_up < s.services_total ? "warn pulse" : "pulse"));
+  if (spanPill) {
+    spanPill.className = "pill " + (s.rx_dropped > 0 ? "p-warn" : "p-ok");
+    spanPill.textContent = `SPAN ${Number(s.eth1_pps || 0).toFixed(0)} pps · ${s.rx_dropped || 0} drops`;
+  }
+  if (pcapPill) {
+    pcapPill.className = "pill p-cyan";
+    pcapPill.textContent = `PCAP ${s.pcap_gb ?? 0}/${s.pcap_cap_gb ?? 80} GB (${s.pcap_retention_hours ?? 0}h)`;
+  }
+  if (mitmBanner) {
+    mitmBanner.style.display = s.mitmproxy_active ? "flex" : "none";
+    const pa = document.getElementById("nsMitmProxyAddr");
+    const ua = document.getElementById("nsMitmUiAddr");
+    if (pa) pa.textContent = `${ns.ip || ns.host}:8080`;
+    if (ua) ua.textContent = `${ns.ip || ns.host}:8081`;
+  }
+
+  const threatCnt = (s.beacons_count || 0) + (s.ioc_hits_count || 0) + (s.exfil_count || 0);
+  const stEl = document.getElementById("nsSubCntThreats");
+  if (stEl) stEl.textContent = String(threatCnt);
+  const spEl = document.getElementById("nsSubCntPcap");
+  if (spEl) spEl.textContent = `${s.pcap_files || 0} slices`;
+
+  nsSyncDevicePickers();
+  renderSensorOverview();
+  renderSensorThreats();
+  renderSensorTls();
+  renderSensorPcapSlices();
+  renderSensorPixelFusion();
+  renderSensorLogsqlPresets();
+}
+
+function renderSensorOverview() {
+  const ns = nsState;
+  if (!ns || !ns.online) return;
+  const s = ns.summary || {};
+  const span = ns.eth1_span || {};
+  const pr = ns.pcap_ring || {};
+  const res = ns.resources || {};
+  const px = ns.pixel_fusion || {};
+  const pxt = px.latest_thermal || {};
+  const pxr = px.latest_rf || {};
+  const base = ns.baseline || {};
+
+  document.getElementById("nsKpiGrid").innerHTML = `
+    <div class="ns-kpi">
+      <div class="ns-kpi-k"><span>Passive SPAN eth1</span><span class="pill ${span.rx_dropped ? 'p-warn' : 'p-ok'}">${span.rx_dropped || 0} drops</span></div>
+      <div class="ns-kpi-v">${Number(span.pps || 0).toFixed(0)} <span style="font-size:11px;color:var(--muted);">pps</span> · ${Number(span.mbps || 0).toFixed(2)} <span style="font-size:11px;color:var(--muted);">Mbps</span></div>
+      <div class="ns-kpi-sub"><span>${Number(span.rx_packets || 0).toLocaleString()} pkts</span><span>·</span><span>${fmtBytes(span.rx_bytes || 0)}</span></div>
+    </div>
+    <div class="ns-kpi">
+      <div class="ns-kpi-k"><span>Time-Machine PCAP</span><span class="pill p-cyan">${pr.files || 0} slices</span></div>
+      <div class="ns-kpi-v">${pr.size_gb ?? 0} <span style="font-size:11px;color:var(--muted);">/ ${pr.cap_gb ?? 80} GB</span></div>
+      <div class="bar-track" style="margin:2px 0;"><div class="bar-fill" style="width:${Math.min(100, pr.use_pct || 0)}%;background:var(--cyan);"></div></div>
+      <div class="ns-kpi-sub"><span>${pr.retention_hours ?? 0}h rolling</span><span>·</span><span>SSD ${res.data_ssd_free_gb ?? '—'} GB free</span></div>
+    </div>
+    <div class="ns-kpi">
+      <div class="ns-kpi-k"><span>VictoriaLogs ${ns.retention_days || 90}d Lake</span><span class="pill p-violet">${(ns.streams || []).length} streams</span></div>
+      <div class="ns-kpi-v">${Number(s.total_events_window || 0).toLocaleString()}</div>
+      <div class="ns-kpi-sub"><span>${Number(s.zeek_flows || 0).toLocaleString()} flows</span><span>·</span><span>${Number(s.tls_sessions || 0).toLocaleString()} TLS</span><span>·</span><span>${Number(s.dns_queries || 0).toLocaleString()} DNS</span></div>
+    </div>
+    <div class="ns-kpi">
+      <div class="ns-kpi-k"><span>Beacons &amp; Threat IOCs</span><span class="pill ${s.ioc_hits_count > 0 ? 'p-err' : 'p-ok'}">${s.ioc_hits_count || 0} IOC hits</span></div>
+      <div class="ns-kpi-v">${s.beacons_count || 0} <span style="font-size:11px;color:var(--muted);">beacons</span> · ${s.exfil_count || 0} <span style="font-size:11px;color:var(--muted);">exfil</span></div>
+      <div class="ns-kpi-sub"><span>${base.ioc_cidrs || 0} DROP CIDRs</span><span>·</span><span>${s.first_seen_domains_count || 0} new dom / ${s.first_seen_ja4s_count || 0} JA4+</span></div>
+    </div>
+    <div class="ns-kpi">
+      <div class="ns-kpi-k"><span>LXC ${esc(ns.ctid ?? '')} Resources</span><span class="pill">${ns.rtt_ms ?? '—'}ms</span></div>
+      <div class="ns-kpi-v">${res.mem_used_mb ?? 0} <span style="font-size:11px;color:var(--muted);">/ ${res.mem_total_mb ?? 0} MB</span></div>
+      <div class="bar-track" style="margin:2px 0;"><div class="bar-fill" style="width:${Math.min(100, res.mem_pct || 0)}%;background:${(res.mem_pct || 0) > 85 ? 'var(--warn)' : 'var(--ok)'};"></div></div>
+      <div class="ns-kpi-sub"><span>Up ${fmtUptime(res.uptime_s)}</span><span>·</span><span>Load ${(res.loadavg || []).join(' ') || '—'}</span></div>
+    </div>
+    <div class="ns-kpi" style="cursor:pointer;" onclick="switchSensorSub('dossier')">
+      <div class="ns-kpi-k"><span>${esc(px.peer_label || 'Mobile Edge')} Fusion</span><span class="pill p-teal">${Number(px.total_events || 0).toLocaleString()} ev</span></div>
+      <div class="ns-kpi-v">${pxt.skin_f != null ? `${pxt.skin_f}°F` : '—'} <span style="font-size:11px;color:var(--muted);">skin · ${pxt.batt_pct ?? '—'}%</span></div>
+      <div class="ns-kpi-sub"><span>${pxr.rat ? `${esc(pxr.rat)} ${esc(pxr.band)} ${pxr.rsrp}dBm` : 'RF standby'}</span><span>·</span><span>${(px.recent_anomalies || []).length} anom</span></div>
+    </div>
+  `;
+
+  // Live 60m SPAN sparkline from sensor-health
+  const hh = ns.health_history || [];
+  const mbpsVals = hh.map(x => Number(x.mbps || 0));
+  const ppsVals = hh.map(x => Number(x.pps || 0));
+  const peakMbps = mbpsVals.length ? Math.max(...mbpsVals) : 0;
+  const peakPps = ppsVals.length ? Math.max(...ppsVals) : 0;
+  document.getElementById("nsSparkMeta").textContent = hh.length ? `${hh.length}m · peak ${peakMbps.toFixed(2)} Mbps / ${peakPps.toFixed(0)} pps` : "Waiting for sensor-health samples";
+  document.getElementById("nsSpanSpark").innerHTML = hh.length >= 2
+    ? `<div class="sh-spark-wrap" style="margin:0;">
+         <div class="sh-spark-hdr"><span>SPAN Throughput (Mbps, 1m buckets)</span><span class="mono">Now ${Number(span.mbps || 0).toFixed(2)} Mbps · ${Number(span.pps || 0).toFixed(0)} pps</span></div>
+         ${shRenderSparklineSvg(mbpsVals, "#38bdf8", 48)}
+       </div>`
+    : `<div style="font-size:11px;color:var(--muted);padding:8px 0;">Collecting 1-minute SPAN telemetry history…</div>`;
+
+  const tm = ns.intel_timer || {};
+  document.getElementById("nsTimerPill").textContent = tm.active === "active"
+    ? `Intel 15m Timer: ACTIVE`
+    : `Intel Last: ${tm.latest_report_at ? new Date(tm.latest_report_at).toLocaleTimeString() : '—'}`;
+
+  // 8+1 Service Control Matrix
+  const svcs = ns.services || {};
+  document.getElementById("nsSvcSummaryPill").textContent = `${s.services_up || 0}/${s.services_total || 8} core active` + (s.mitmproxy_active ? " · mitmproxy ON" : "");
+  document.getElementById("nsSvcGrid").innerHTML = Object.entries(NS_SVC_META).map(([key, meta]) => {
+    const st = String(svcs[key] || "unknown");
+    const active = st === "active";
+    const cardCls = meta.onDemand
+      ? (active ? "is-warn" : "")
+      : (active ? "is-active" : "is-down");
+    const pillCls = meta.onDemand
+      ? (active ? "p-warn" : "p-dim")
+      : (active ? "p-ok" : "p-err");
+    const ctrls = meta.onDemand
+      ? `<button class="${active ? 'btn-danger' : 'btn-warn'} btn-sm" onclick="nsToggleMitm(${active ? 'true' : 'false'}, this)">${active ? '⏹ Stop Lab' : '▶ Start Lab'}</button>
+         ${active ? `<button class="btn-ghost btn-sm" onclick="openSensorUrl('mitmproxy_web')">UI :8081 ↗</button>` : ''}`
+      : `<button class="btn-ghost btn-sm" onclick="nsServiceOp('${esc(key)}', 'restart', this)">↻ Restart</button>
+         ${active
+           ? `<button class="btn-ghost btn-sm" onclick="nsServiceOp('${esc(key)}', 'stop', this)">Stop</button>`
+           : `<button class="btn-ok btn-sm" onclick="nsServiceOp('${esc(key)}', 'start', this)">Start</button>`}
+         <button class="btn-ghost btn-sm" onclick="nsServiceOp('${esc(key)}', 'status', this)">Log</button>`;
+    return `<div class="ns-svc-card ${cardCls}">
+      <div class="ns-svc-top">
+        <strong style="font-size:11.5px;">${esc(meta.label)}</strong>
+        <span class="pill ${pillCls}">${esc(st.toUpperCase())}</span>
+      </div>
+      <div style="font-size:10px;color:var(--muted);">${esc(meta.desc)}</div>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;">${ctrls}</div>
+    </div>`;
+  }).join("");
+
+  // VictoriaLogs 19-Stream Lake bars
+  const streams = ns.streams || [];
+  const maxEv = Math.max(1, ...streams.map(x => Number(x.events || 0)));
+  document.getElementById("nsLakeTotalPill").textContent = `${Number(s.total_events_window || 0).toLocaleString()} events (${ns.window_hours || 24}h)`;
+  document.getElementById("nsStreamsList").innerHTML = streams.slice(0, 14).map(st => {
+    const pct = Math.max(2, Math.round((Number(st.events || 0) / maxEv) * 100));
+    return `<div class="ns-stream-row" data-st="${esc(st.stream)}" onclick="openSensorLogsqlQuery('stream:' + this.dataset.st)" title="Click to explore ${esc(st.stream)} in LogsQL">
+      <span class="mono" style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(st.stream)}</span>
+      <div class="ns-bar"><div class="ns-bar-fill" style="width:${pct}%;"></div></div>
+      <span class="mono" style="text-align:right;color:var(--muted);">${Number(st.events || 0).toLocaleString()}</span>
+    </div>`;
+  }).join("") || `<div style="color:var(--muted);font-size:11px;">No VictoriaLogs streams returned.</div>`;
+
+  // Top L7 Services & Zeek Current Logs
+  const svcsTop = (ns.analytics && ns.analytics.top_services) || [];
+  document.getElementById("nsServicesList").innerHTML = `<div style="display:flex;gap:5px;flex-wrap:wrap;">` + svcsTop.slice(0, 14).map(x =>
+    `<span class="pill p-cyan" style="cursor:pointer;" data-svc="${esc(x.service)}" onclick="openSensorLogsqlQuery('stream:zeek-conn service:\"' + this.dataset.svc + '\"')">${esc(x.service)} <span class="mono" style="opacity:0.8;">${Number(x.flows || 0).toLocaleString()}</span></span>`
+  ).join("") + `</div>`;
+
+  const zl = ns.zeek_logs || {};
+  const cl = zl.capture_loss || {};
+  document.getElementById("nsCaptureLossPill").textContent = cl.percent_lost != null
+    ? `Zeek Loss: ${Number(cl.percent_lost).toFixed(3)}%`
+    : `${(zl.files || []).length} Zeek logs`;
+  document.getElementById("nsZeekLogsList").innerHTML = `<div style="display:flex;gap:5px;flex-wrap:wrap;">` + (zl.files || []).map(f =>
+    `<span class="pill mono">${esc(f.name)} · ${f.size_kb} KB</span>`
+  ).join("") + `</div>`;
+
+  // Top Active Devices
+  const devs = (ns.analytics && ns.analytics.top_devices) || [];
+  document.getElementById("nsDevCntPill").textContent = `${devs.length} hosts`;
+  document.getElementById("nsTopDevicesBody").innerHTML = devs.map(d => `
+    <tr>
+      <td><strong>${esc(d.device)}</strong></td>
+      <td class="mono">${esc(d.ip)}</td>
+      <td class="mono">${Number(d.flows || 0).toLocaleString()}</td>
+      <td class="mono">${fmtBytes(d.tx_bytes || 0)}</td>
+      <td class="mono">${fmtBytes(d.rx_bytes || 0)}</td>
+      <td style="white-space:nowrap;">
+        <button class="btn-ghost btn-sm" data-dev="${esc(d.device || d.ip)}" onclick="openSensorDossierFor(this.dataset.dev)">360° Dossier</button>
+        <button class="btn-ghost btn-sm" data-ip="${esc(d.ip)}" onclick="openSensorPcapFor(this.dataset.ip)">⏱ PCAP</button>
+        <button class="btn-ghost btn-sm" data-ip="${esc(d.ip)}" onclick="openSensorLogsqlQuery('stream:zeek-conn id.orig_h:\"' + this.dataset.ip + '\"')">LogsQL</button>
+      </td>
+    </tr>
+  `).join("") || `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:14px;">No Zeek flows in selected window.</td></tr>`;
+}
+
+function renderSensorThreats() {
+  const ns = nsState;
+  if (!ns || !ns.online) return;
+  const intl = ns.intel || {};
+  const beacons = intl.top_beacons || [];
+  const iocHits = intl.ioc_hits || [];
+  const exfil = intl.exfil_candidates || [];
+  const directIp = intl.top_direct_ip || [];
+  const s0 = (ns.analytics && ns.analytics.top_s0_attempts) || [];
+  const alerts = ns.recent_alerts || [];
+  const weird = ns.recent_weird || [];
+  const iocFeeds = intl.ioc_feeds || {};
+
+  document.getElementById("nsIntelMetaPill").textContent = intl.generated_at
+    ? `Intel @ ${new Date(intl.generated_at).toLocaleTimeString()} (${intl.warmed_up ? 'Warmed Up' : 'Warming'})`
+    : "Intel pending";
+  document.getElementById("nsIocFeedPill").textContent = `IOC Feeds: ${iocFeeds.cidrs || 0} Spamhaus DROP CIDRs · ${iocFeeds.ips || 0} Feodo C2 IPs`;
+  document.getElementById("nsBeaconCntPill").textContent = String(beacons.length);
+  window._nsBeacons = beacons;
+
+  document.getElementById("nsBeaconsBody").innerHTML = beacons.map((b, idx) => {
+    const sc = Number(b.score || 0);
+    const col = sc >= 0.85 ? "var(--err)" : (sc >= 0.7 ? "var(--warn)" : "var(--cyan)");
+    const tgt = String(b.target || "");
+    const tgtIp = tgt.split(":")[0];
+    const isDns = b.kind === "dns";
+    return `<tr>
+      <td><span class="pill ${isDns ? 'p-violet' : 'p-cyan'}">${esc(String(b.kind || '').toUpperCase())}</span></td>
+      <td><strong>${esc(b.device)}</strong></td>
+      <td class="mono"><strong>${esc(tgt)}</strong></td>
+      <td class="mono">${b.count}</td>
+      <td class="mono">~${b.avg_interval_s}s</td>
+      <td>
+        <div class="ns-score-wrap">
+          <div class="ns-score-bar"><div style="height:100%;width:${Math.round(sc * 100)}%;background:${col};"></div></div>
+          <span class="mono" style="font-weight:700;color:${col};">${sc.toFixed(3)}</span>
+        </div>
+      </td>
+      <td style="white-space:nowrap;">
+        <button class="btn-ghost btn-sm" data-bpf="${esc(isDns ? 'port 53' : ('host ' + tgtIp))}" onclick="openSensorPcapBpf(this.dataset.bpf)">⏱ PCAP</button>
+        ${isDns
+          ? `<button class="btn-warn btn-sm" data-dom="${esc(tgt)}" onclick="runAdguard('add_block_domain', {domain:this.dataset.dom})">Block DNS</button>`
+          : `<button class="btn-danger btn-sm" data-ip="${esc(tgtIp)}" onclick="blockIpTemp(this.dataset.ip)">Temp-Block</button>`}
+        <button class="btn-ai btn-sm" onclick="askAiBeacon(${idx})">✦</button>
+      </td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px;">Zero periodic beacons scored in latest intel window.</td></tr>`;
+
+  // IOC Hits + Exfil + Direct-IP panel
+  let iocHtml = "";
+  if (iocHits.length) {
+    iocHtml += `<div class="finding HIGH" style="margin-bottom:8px;">
+      <div class="finding-top"><strong>🚨 ${iocHits.length} Threat Intel IOC Hit(s)!</strong><span class="pill p-err">ACTION NEEDED</span></div>
+      ${iocHits.map(h => `<div class="mono" style="font-size:11px;margin-top:3px;">${esc(h.device)} (${esc(h.src_ip)}) → <strong>${esc(h.dst_ip)}:${esc(h.dport)}</strong> [${esc(h.feed)}] · ${fmtBytes(h.bytes)} <button class="btn-danger btn-sm" data-ip="${esc(h.dst_ip)}" onclick="blockIpTemp(this.dataset.ip)">Block IP</button></div>`).join("")}
+    </div>`;
+  } else {
+    iocHtml += `<div class="pill p-ok" style="margin-bottom:8px;padding:5px 10px;">✓ 0 IOC Hits across Abuse.ch Feodo + Spamhaus DROP</div>`;
+  }
+  if (exfil.length) {
+    iocHtml += `<div class="sec-lbl" style="margin:6px 0 4px 0;"><span>High-Upload Exfiltration Candidates (&gt;70% TX)</span></div>` +
+      exfil.map(e => `<div class="dest-row"><div class="dest-top"><span><strong>${esc(e.device)}</strong> → <span class="mono">${esc(e.dst_ip)}</span></span><span class="pill p-warn">${e.upload_pct}% UP · ${e.tx_mb}MB↑ / ${e.rx_mb}MB↓</span></div>
+      <div class="dest-sub"><span>Heavy asymmetric upload ratio</span><span><button class="btn-ghost btn-sm" data-bpf="host ${esc(e.dst_ip)}" onclick="openSensorPcapBpf(this.dataset.bpf)">⏱ PCAP</button></span></div></div>`).join("");
+  }
+  if (directIp.length) {
+    iocHtml += `<div class="sec-lbl" style="margin:8px 0 4px 0;"><span>Top Direct-IP (No DNS Lookup)</span></div>` +
+      directIp.slice(0, 8).map(d => `<div class="dest-row"><div class="dest-top"><span><strong>${esc(d.device)}</strong> → <span class="mono">${esc(d.dst_ip)}:${esc(d.dport)}</span></span><span class="mono">${fmtBytes(d.bytes)}</span></div></div>`).join("");
+  }
+  document.getElementById("nsIocExfilBox").innerHTML = iocHtml;
+
+  // S0 Unanswered SYN Attempts
+  document.getElementById("nsS0CntPill").textContent = String(s0.length);
+  document.getElementById("nsS0Body").innerHTML = s0.map(r => `
+    <tr>
+      <td><strong>${esc(r.src_device)}</strong><div class="mono" style="font-size:9.5px;color:var(--muted);">${esc(r.src_ip)}</div></td>
+      <td class="mono">${esc(r.dst_device !== r.dst_ip ? r.dst_device + ' (' + r.dst_ip + ')' : r.dst_ip)}:${esc(r.dport)}</td>
+      <td class="mono"><strong>${Number(r.attempts || 0).toLocaleString()}</strong></td>
+      <td><button class="btn-ghost btn-sm" data-ip="${esc(r.src_ip)}" onclick="openSensorDossierFor(this.dataset.ip)">Dossier</button></td>
+    </tr>
+  `).join("") || `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:12px;">Zero unanswered SYN bursts.</td></tr>`;
+
+  // Live net-alerts stream
+  document.getElementById("nsAlertStreamCnt").textContent = String(alerts.length);
+  document.getElementById("nsAlertsBody").innerHTML = alerts.slice(0, 40).map(a => {
+    const sevCls = a.severity === "HIGH" || a.severity === "CRITICAL" ? "p-err" : (a.severity === "MEDIUM" ? "p-warn" : "p-cyan");
+    return `<tr>
+      <td class="mono">${a.time ? esc(new Date(a.time).toLocaleTimeString()) : '—'}</td>
+      <td><span class="pill ${sevCls}">${esc(a.severity)}</span></td>
+      <td><span class="pill p-violet">${esc(a.detector)}</span></td>
+      <td class="mono">${esc(a.device)} → ${esc(a.target)}</td>
+      <td style="font-size:10.5px;color:var(--muted);">${esc(a.msg)}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:12px;">No recent net-alerts.</td></tr>`;
+
+  // Zeek Weird & Notice
+  document.getElementById("nsWeirdCnt").textContent = String(weird.length);
+  document.getElementById("nsWeirdBody").innerHTML = weird.slice(0, 25).map(w => `
+    <tr>
+      <td class="mono">${w.time ? esc(new Date(w.time).toLocaleTimeString()) : '—'}</td>
+      <td><span class="pill ${w.stream === 'zeek-notice' ? 'p-warn' : 'p-cyan'}">${esc(w.name || w.stream)}</span></td>
+      <td class="mono">${esc(w.src_device)} → ${esc(w.dst_ip)}${w.dport ? ':' + esc(w.dport) : ''}</td>
+      <td style="font-size:10.5px;color:var(--muted);">${esc(w.msg)}</td>
+    </tr>
+  `).join("") || `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:12px;">Zero Zeek weird/notice events.</td></tr>`;
+}
+
+function renderSensorTls() {
+  const ns = nsState;
+  if (!ns || !ns.online) return;
+  const q = (document.getElementById("nsTlsSearch")?.value || "").trim().toLowerCase();
+  const an = ns.analytics || {};
+  const intl = ns.intel || {};
+  const base = ns.baseline || {};
+  document.getElementById("nsBaseStatsPill").textContent = `Baseline: ${Number(base.domains || 0).toLocaleString()} domains · ${Number(base.ja4s || 0).toLocaleString()} JA4+ hashes`;
+
+  const ja4s = (an.top_ja4 || []).filter(r => !q || `${r.ja4} ${r.device} ${r.ip} ${(r.sample_snis||[]).join(' ')}`.toLowerCase().includes(q));
+  document.getElementById("nsJa4Body").innerHTML = ja4s.map(r => `
+    <tr>
+      <td><span class="ns-ja4">${esc(r.ja4)}</span></td>
+      <td><strong>${esc(r.device)}</strong></td>
+      <td class="mono">${Number(r.hits || 0).toLocaleString()}</td>
+      <td class="mono" style="font-size:10px;color:var(--muted);">${esc((r.sample_snis || []).join(", ") || "—")}</td>
+      <td><button class="btn-ghost btn-sm" data-j="${esc(r.ja4)}" onclick="openSensorLogsqlQuery('stream:zeek-ssl ja4:\"' + this.dataset.j + '\"')">LogsQL</button></td>
+    </tr>
+  `).join("") || `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:12px;">No matching JA4+ fingerprints.</td></tr>`;
+
+  const snis = (an.top_tls_snis || []).filter(r => !q || r.sni.toLowerCase().includes(q));
+  document.getElementById("nsSniBody").innerHTML = snis.map(r => `
+    <tr>
+      <td class="mono"><strong>${esc(r.sni)}</strong></td>
+      <td class="mono">${Number(r.hits || 0).toLocaleString()}</td>
+      <td style="white-space:nowrap;">
+        <button class="btn-ghost btn-sm" data-sni="${esc(r.sni)}" onclick="openSensorLogsqlQuery('stream:zeek-ssl server_name:\"' + this.dataset.sni + '\"')">LogsQL</button>
+        <button class="btn-warn btn-sm" data-dom="${esc(r.sni)}" onclick="runAdguard('add_block_domain', {domain:this.dataset.dom})">Block</button>
+      </td>
+    </tr>
+  `).join("") || `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:12px;">No matching TLS SNIs.</td></tr>`;
+
+  // First-seen domains + JA4s
+  const fsDom = (intl.first_seen_domains || []).filter(x => !q || `${x.device} ${x.domain}`.toLowerCase().includes(q));
+  const fsJa4 = (intl.first_seen_ja4s || []).filter(x => !q || `${x.device} ${x.ja4} ${x.sni}`.toLowerCase().includes(q));
+  let fsHtml = `<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px;"><span class="pill p-cyan">${fsDom.length} First-Seen Domains</span><span class="pill p-violet">${fsJa4.length} First-Seen JA4+</span></div>`;
+  fsHtml += fsDom.slice(0, 12).map(x => `<div class="dest-row"><div class="dest-top"><span><strong>${esc(x.device)}</strong> → <span class="mono">${esc(x.domain)}</span></span><span>${x.blocked ? '<span class="pill p-err">BLOCKED</span>' : `<button class="btn-warn btn-sm" data-dom="${esc(x.domain)}" onclick="runAdguard('add_block_domain', {domain:this.dataset.dom})">Block</button>`}</span></div></div>`).join("");
+  if (fsJa4.length) {
+    fsHtml += `<div class="sec-lbl" style="margin:8px 0 4px 0;"><span>New JA4+ Client Hashes</span></div>` +
+      fsJa4.slice(0, 8).map(x => `<div class="dest-row"><div class="dest-top"><span><strong>${esc(x.device)}</strong> · <span class="mono" style="font-size:10px;">${esc(x.sni || 'no-sni')}</span></span></div><span class="ns-ja4" style="margin-top:3px;">${esc(x.ja4)}</span></div>`).join("");
+  }
+  document.getElementById("nsFirstSeenBox").innerHTML = fsHtml;
+
+  // JA4SSH
+  const jssh = (an.top_ja4ssh || []).filter(r => !q || `${r.ja4ssh} ${r.src_device} ${r.dst_device}`.toLowerCase().includes(q));
+  document.getElementById("nsJa4SshBody").innerHTML = jssh.map(r => `
+    <tr>
+      <td><span class="ns-ja4">${esc(r.ja4ssh)}</span></td>
+      <td class="mono">${esc(r.src_device)} → ${esc(r.dst_device)}</td>
+      <td class="mono">${Number(r.hits || 0).toLocaleString()}</td>
+    </tr>
+  `).join("") || `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:12px;">No JA4SSH sessions in window.</td></tr>`;
+
+  // Unified LAN + Tailscale Blocked DNS
+  const blkDevs = an.blocked_by_device || [];
+  document.getElementById("nsBlockedDevStrip").innerHTML = blkDevs.slice(0, 8).map(d =>
+    `<span class="pill p-warn" style="cursor:pointer;" data-dev="${esc(d.device)}" onclick="openSensorDossierFor(this.dataset.dev)">${esc(d.device)}: ${Number(d.hits || 0).toLocaleString()}</span>`
+  ).join("");
+  const blkDoms = (an.top_blocked_domains || []).filter(r => !q || `${r.device} ${r.domain}`.toLowerCase().includes(q));
+  document.getElementById("nsBlockedDomBody").innerHTML = blkDoms.map(r => `
+    <tr>
+      <td><strong>${esc(r.device)}</strong></td>
+      <td class="mono">${esc(r.domain)}</td>
+      <td class="mono">${Number(r.hits || 0).toLocaleString()}</td>
+      <td><button class="btn-ok btn-sm" data-dom="${esc(r.domain)}" onclick="runAdguard('add_allow_domain', {domain:this.dataset.dom})">Allow</button></td>
+    </tr>
+  `).join("") || `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:12px;">No blocked domains.</td></tr>`;
+
+  const topDoms = (an.top_dns_domains || []).filter(r => !q || r.domain.toLowerCase().includes(q));
+  document.getElementById("nsTopDomBody").innerHTML = topDoms.map(r => `
+    <tr>
+      <td class="mono"><strong>${esc(r.domain)}</strong></td>
+      <td class="mono">${Number(r.hits || 0).toLocaleString()}</td>
+      <td style="white-space:nowrap;">
+        <button class="btn-ghost btn-sm" data-dom="${esc(r.domain)}" onclick="openSensorLogsqlQuery('stream:adguard domain:\"' + this.dataset.dom + '\"')">LogsQL</button>
+        <button class="btn-warn btn-sm" data-dom="${esc(r.domain)}" onclick="runAdguard('add_block_domain', {domain:this.dataset.dom})">Block</button>
+      </td>
+    </tr>
+  `).join("") || `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:12px;">No DNS domains.</td></tr>`;
+}
+
+function renderSensorPcapSlices() {
+  const ns = nsState;
+  if (!ns || !ns.online) return;
+  const pr = ns.pcap_ring || {};
+  document.getElementById("nsRingSummaryLbl").textContent = `${pr.files || 0} files · ${pr.size_gb ?? 0}/${pr.cap_gb ?? 80} GB · ${pr.retention_hours ?? 0}h retention`;
+  const slices = (pr.slices || []).slice().reverse();
+  document.getElementById("nsPcapSlicesBody").innerHTML = slices.map(sl => `
+    <tr>
+      <td class="mono"><strong>${esc(sl.name)}</strong></td>
+      <td class="mono">${sl.size_mb >= 1024 ? (sl.size_mb / 1024).toFixed(2) + ' GB' : sl.size_mb + ' MB'}</td>
+      <td><span class="pill ${sl.compressed ? 'p-ok' : 'p-cyan'}">${sl.compressed ? 'zstd archived' : 'LIVE writing'}</span></td>
+      <td class="mono" style="color:var(--muted);">${sl.mtime ? esc(new Date(sl.mtime).toLocaleString()) : '—'}</td>
+    </tr>
+  `).join("") || `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:12px;">Slice metadata unavailable (refresh sensor API to inspect individual slices).</td></tr>`;
+}
+
+async function runSensorPcapExtract() {
+  const btn = document.getElementById("btnNsPcapRun");
+  btn.disabled = true;
+  const minutes = Number(document.getElementById("nsPcapMins")?.value || 60);
+  const device = document.getElementById("nsPcapDev")?.value || "";
+  const preset = document.getElementById("nsPcapPreset")?.value || "all";
+  const bpf = (document.getElementById("nsPcapBpf")?.value || "").trim();
+  const limit = Number(document.getElementById("nsPcapLimit")?.value || 80);
+  const save_pcap = Boolean(document.getElementById("nsPcapSave")?.checked);
+  document.getElementById("nsPcapBody").innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--cyan);padding:18px;">Decompressing &amp; filtering rolling zstd PCAP ring (last ${minutes}m)…</td></tr>`;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "netops_sensor_pcap",
+      arguments: { minutes, device, preset, bpf_filter: bpf, limit, save_pcap }
+    }, 45000);
+    const d = (res && res.structuredContent) || {};
+    nsLastPcap = d;
+    const prov = document.getElementById("nsPcapProv");
+    const meta = document.getElementById("nsPcapMetaStrip");
+    if ((res && res.isError) || d.ok === false) {
+      prov.style.display = "none";
+      document.getElementById("btnNsPcapAi").style.display = "none";
+      meta.innerHTML = `<span class="pill p-err">Error: ${esc(d.error || "Extraction failed")}</span>`;
+      document.getElementById("nsPcapBody").innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--pill-err-fg);padding:16px;">${esc(d.error || "PCAP extraction failed")}</td></tr>`;
+      return;
+    }
+    prov.style.display = "flex";
+    prov.innerHTML = `<div><strong>Source:</strong> Rolling zstd Ring (/data/pcap) · <strong>Lookback:</strong> ${d.minutes}m · <strong>BPF:</strong> <span class="mono">${esc(d.bpf_applied)}</span></div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;"><span class="pill p-ok">${d.count || 0} packets · ${d.elapsed_ms || 0}ms</span>${d.saved_pcap_path ? `<span class="pill p-cyan">Saved: ${esc(d.saved_pcap_path)}</span>` : ''}</div>`;
+    const sum = d.summary || {};
+    const pPills = Object.entries(sum.protocols || {}).map(([k, v]) => `<span class="pill p-cyan">${esc(k)}: ${v}</span>`).join("");
+    const sPills = (sum.tls_snis || []).map(x => `<span class="pill p-violet">SNI: ${esc(x.sni)} (${x.count})</span>`).join("");
+    const dPills = (sum.dns_queries || []).map(x => `<span class="pill p-ok">DNS: ${esc(x.domain)} (${x.count})</span>`).join("");
+    meta.innerHTML = pPills + sPills + dPills;
+    document.getElementById("btnNsPcapAi").style.display = (d.packets || []).length ? "" : "none";
+    document.getElementById("nsPcapBody").innerHTML = (d.packets || []).map(p => `
+      <tr>
+        <td class="mono">${p.idx}</td>
+        <td class="mono">${esc(p.rel_time)}</td>
+        <td class="mono"><strong>${esc(p.src_label || p.src)}</strong></td>
+        <td class="mono"><strong>${esc(p.dst_label || p.dst)}</strong></td>
+        <td><span class="pill p-cyan">${esc(p.proto)}</span></td>
+        <td class="mono">${p.length || 0}</td>
+        <td class="mono">${p.tls_sni ? `<span class="pill p-violet">${esc(p.tls_sni)}</span>` : ''}${p.dns_qname ? `<span class="pill p-ok">${esc(p.dns_qname)}</span>` : ''}</td>
+        <td class="mono" style="font-size:10.5px;">${esc(p.info)}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:16px;">0 packets matched <code>${esc(d.bpf_applied)}</code> in the last ${d.minutes}m.</td></tr>`;
+    reportSize();
+  } catch (e) {
+    showToast(false, "PCAP extract failed: " + String(e.message || e));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openSensorPcapFor(devOrIp) {
+  switchTab("sensor");
+  switchSensorSub("pcap");
+  const sel = document.getElementById("nsPcapDev");
+  const bpfEl = document.getElementById("nsPcapBpf");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(devOrIp)) {
+    if (sel) sel.value = "";
+    if (bpfEl) bpfEl.value = `host ${devOrIp}`;
+  } else {
+    if (sel && [...sel.options].some(o => o.value === devOrIp)) {
+      sel.value = devOrIp;
+      if (bpfEl) bpfEl.value = "";
+    } else if (bpfEl) {
+      bpfEl.value = "";
+    }
+  }
+  runSensorPcapExtract();
+}
+
+function openSensorPcapBpf(bpf) {
+  switchTab("sensor");
+  switchSensorSub("pcap");
+  const sel = document.getElementById("nsPcapDev");
+  if (sel) sel.value = "";
+  const bpfEl = document.getElementById("nsPcapBpf");
+  if (bpfEl) bpfEl.value = bpf || "";
+  runSensorPcapExtract();
+}
+
+async function loadSensorDossier(deviceOverride = null) {
+  const dev = (deviceOverride != null ? String(deviceOverride) : (document.getElementById("nsDossierInput")?.value || document.getElementById("nsDossierSel")?.value || "")).trim();
+  if (!dev) { showToast(false, "Select or enter a device name or IP."); return; }
+  const hrs = Number(document.getElementById("nsDossierHours")?.value || 24);
+  const btn = document.getElementById("btnNsDossierLoad");
+  if (btn) btn.disabled = true;
+  document.getElementById("nsDossierWrap").innerHTML = `<div style="padding:16px;text-align:center;color:var(--cyan);">Building 360° LAN + Tailscale forensic dossier for <strong>${esc(dev)}</strong> (${hrs}h)…</div>`;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "netops_sensor_device",
+      arguments: { device: dev, hours: hrs }
+    }, 30000);
+    const d = (res && res.structuredContent) || {};
+    nsLastDossier = d;
+    if ((res && res.isError) || d.ok === false) {
+      document.getElementById("nsDossierWrap").innerHTML = `<div class="pill p-err">${esc(d.error || "Could not load dossier")}</div>`;
+      return;
+    }
+    document.getElementById("btnNsDossierPcap").style.display = "";
+    document.getElementById("btnNsDossierAi").style.display = "";
+    document.getElementById("nsDossierWrap").innerHTML = `
+      <div class="prov-strip" style="margin-bottom:8px;">
+        <div><strong>Device 360° Dossier:</strong> ${esc(d.query)} · <strong>Matched IPs (LAN + Tailscale):</strong> <span class="mono">${esc((d.matched_ips || []).join(", "))}</span></div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <span class="pill p-cyan">${Number(d.flows || 0).toLocaleString()} flows</span>
+          <span class="pill">${d.tx_mb} MB↑ / ${d.rx_mb} MB↓</span>
+          <span class="pill p-ok">${Number(d.dns_total || 0).toLocaleString()} DNS</span>
+          <span class="pill ${d.dns_blocked ? 'p-warn' : 'p-ok'}">${Number(d.dns_blocked || 0).toLocaleString()} blocked</span>
+        </div>
+      </div>
+      <div class="grid-2" style="margin-bottom:8px;">
+        <div>
+          <div class="sec-lbl" style="margin-top:0;"><span>Top Destinations (Zeek Flows)</span></div>
+          <div class="tbl-wrap" style="max-height:200px;"><table>
+            <thead><tr><th>Destination</th><th>Svc</th><th>Flows</th><th>TX / RX</th></tr></thead>
+            <tbody>${(d.top_destinations || []).map(x => `<tr><td class="mono"><strong>${esc(x.name)}</strong>${x.dport ? ':' + esc(x.dport) : ''}</td><td><span class="pill p-cyan">${esc(x.service || '—')}</span></td><td class="mono">${x.flows}</td><td class="mono">${x.tx_mb}M↑ / ${x.rx_mb}M↓</td></tr>`).join("") || '<tr><td colspan="4" style="color:var(--muted);text-align:center;">None</td></tr>'}</tbody>
+          </table></div>
+        </div>
+        <div>
+          <div class="sec-lbl" style="margin-top:0;"><span>Top TLS SNIs &amp; FoxIO JA4+ Hashes</span></div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">${(d.top_ja4s || []).slice(0, 8).map(j => `<span class="ns-ja4">${esc(j.ja4)} (${j.hits})</span>`).join("") || '<span style="color:var(--muted);font-size:10.5px;">No JA4+ in window</span>'}</div>
+          <div class="tbl-wrap" style="max-height:150px;"><table>
+            <thead><tr><th>TLS SNI</th><th>Sessions</th></tr></thead>
+            <tbody>${(d.top_tls_snis || []).map(s => `<tr><td class="mono">${esc(s.sni)}</td><td class="mono">${s.hits}</td></tr>`).join("") || '<tr><td colspan="2" style="color:var(--muted);text-align:center;">None</td></tr>'}</tbody>
+          </table></div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <div class="sec-lbl" style="margin-top:0;"><span>Top Blocked Tracker Domains</span></div>
+          <div class="tbl-wrap" style="max-height:175px;"><table>
+            <thead><tr><th>Blocked Domain</th><th>Hits</th><th>Action</th></tr></thead>
+            <tbody>${(d.top_blocked || []).map(b => `<tr><td class="mono">${esc(b.domain)}</td><td class="mono">${b.hits}</td><td><button class="btn-ok btn-sm" data-dom="${esc(b.domain)}" onclick="runAdguard('add_allow_domain', {domain:this.dataset.dom})">Allow</button></td></tr>`).join("") || '<tr><td colspan="3" style="color:var(--muted);text-align:center;">None blocked</td></tr>'}</tbody>
+          </table></div>
+        </div>
+        <div>
+          <div class="sec-lbl" style="margin-top:0;"><span>Top Allowed Domains &amp; Alerts</span></div>
+          <div class="tbl-wrap" style="max-height:175px;"><table>
+            <thead><tr><th>Domain</th><th>Queries</th><th>Action</th></tr></thead>
+            <tbody>${(d.top_domains || []).map(b => `<tr><td class="mono">${esc(b.domain)}</td><td class="mono">${b.hits}</td><td><button class="btn-warn btn-sm" data-dom="${esc(b.domain)}" onclick="runAdguard('add_block_domain', {domain:this.dataset.dom})">Block</button></td></tr>`).join("") || '<tr><td colspan="3" style="color:var(--muted);text-align:center;">None</td></tr>'}</tbody>
+          </table></div>
+        </div>
+      </div>`;
+    reportSize();
+  } catch (e) {
+    showToast(false, "Dossier load failed: " + String(e.message || e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openSensorDossierFor(dev) {
+  switchTab("sensor");
+  switchSensorSub("dossier");
+  const inp = document.getElementById("nsDossierInput");
+  if (inp) inp.value = dev || "";
+  loadSensorDossier(dev);
+}
+
+function jumpSensorPcapForDossier() {
+  if (!nsLastDossier) return;
+  const lanIp = (nsLastDossier.matched_ips || []).find(ip => !ip.startsWith("100.")) || nsLastDossier.query;
+  openSensorPcapFor(lanIp);
+}
+
+function renderSensorPixelFusion() {
+  const ns = nsState;
+  const wrap = document.getElementById("nsPixelFusionWrap");
+  if (!ns || !ns.online || !wrap) return;
+  const px = ns.pixel_fusion || {};
+  const th = px.latest_thermal || {};
+  const rf = px.latest_rf || {};
+  const anoms = px.recent_anomalies || [];
+  const evs = px.recent_events || [];
+  document.getElementById("nsPixelTotalPill").textContent = `${Number(px.total_events || 0).toLocaleString()} fused events (${ns.window_hours || 24}h)`;
+
+  const bkPills = Object.entries(px.breakdown || {}).map(([k, v]) => `<span class="pill p-teal" style="cursor:pointer;" data-k="${esc(k)}" onclick="openSensorLogsqlQuery('stream:pixel-telemetry kind:' + this.dataset.k)">${esc(k)}: ${Number(v).toLocaleString()}</span>`).join("");
+  wrap.innerHTML = `
+    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px;">${bkPills || '<span style="color:var(--muted);font-size:11px;">No mobile edge telemetry events in window.</span>'}</div>
+    <div class="ns-kpi-grid">
+      <div class="ns-kpi">
+        <div class="ns-kpi-k"><span>Skin / Battery Temp</span><span class="pill ${th.plugged ? 'p-ok' : 'p-cyan'}">${th.batt_pct ?? '—'}%${th.plugged ? ' ⚡' : ''}</span></div>
+        <div class="ns-kpi-v">${th.skin_f != null ? th.skin_f + '°F' : '—'} <span style="font-size:11px;color:var(--muted);">skin · ${th.batt_f != null ? th.batt_f + '°F' : '—'} batt</span></div>
+        <div class="ns-kpi-sub"><span>SoC ${th.soc_f != null ? th.soc_f + '°F' : '—'}</span><span>·</span><span>RF PA ${th.rfpa_f != null ? th.rfpa_f + '°F' : '—'}</span></div>
+      </div>
+      <div class="ns-kpi">
+        <div class="ns-kpi-k"><span>Cellular RF</span><span class="pill ${rf.vonr ? 'p-ok' : 'p-cyan'}">${rf.vonr ? 'VoNR' : (rf.iwlan ? 'Wi-Fi Call' : 'Idle')}</span></div>
+        <div class="ns-kpi-v">${rf.rat ? esc(rf.rat + ' ' + (rf.band || '')) : '—'}</div>
+        <div class="ns-kpi-sub"><span>RSRP ${rf.rsrp ?? '—'} dBm</span><span>·</span><span>RSRQ ${rf.rsrq ?? '—'} dB</span><span>·</span><span>PCI ${esc(rf.pci || '—')}</span></div>
+      </div>
+      <div class="ns-kpi">
+        <div class="ns-kpi-k"><span>Mobile Anomalies</span><span class="pill ${anoms.length ? 'p-warn' : 'p-ok'}">${anoms.length}</span></div>
+        <div class="ns-kpi-v" style="font-size:12px;">${anoms.length ? esc(anoms[0].title || anoms[0].category) : 'Nominal'}</div>
+        <div class="ns-kpi-sub"><span>${anoms.length && anoms[0].time ? esc(new Date(anoms[0].time).toLocaleTimeString()) : '0 RF/thermal anomalies'}</span></div>
+      </div>
+    </div>
+    <div class="tbl-wrap" style="max-height:200px;">
+      <table>
+        <thead><tr><th>Time</th><th>Kind</th><th>Fused Telemetry Event</th></tr></thead>
+        <tbody>${evs.slice(0, 25).map(e => `<tr>
+          <td class="mono">${e.time ? esc(new Date(e.time).toLocaleTimeString()) : '—'}</td>
+          <td><span class="pill ${e.kind === 'anomalies' ? 'p-warn' : 'p-teal'}">${esc(e.kind)}</span></td>
+          <td class="mono" style="font-size:10.5px;">${esc(e.msg)}</td>
+        </tr>`).join("") || '<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:12px;">No recent fused telemetry events.</td></tr>'}</tbody>
+      </table>
+    </div>`;
+}
+
+function renderSensorLogsqlPresets() {
+  const bar = document.getElementById("nsLogsqlPresets");
+  if (!bar || bar.childElementCount > 0) return;
+  bar.innerHTML = NS_LOGSQL_PRESETS.map(([key, lbl, q]) =>
+    `<button class="btn-ghost btn-sm" data-q="${esc(q)}" onclick="openSensorLogsqlQuery(this.dataset.q)">${esc(lbl)}</button>`
+  ).join("");
+}
+
+function openSensorLogsqlQuery(q) {
+  switchTab("sensor");
+  switchSensorSub("logsql");
+  const inp = document.getElementById("nsLogsqlInput");
+  if (inp) inp.value = q;
+  runSensorLogsql();
+}
+
+async function runSensorLogsql() {
+  const q = (document.getElementById("nsLogsqlInput")?.value || "").trim() || "stream:zeek-conn";
+  const hours = Number(document.getElementById("nsLogsqlHours")?.value || 6);
+  const limit = Number(document.getElementById("nsLogsqlLimit")?.value || 100);
+  const btn = document.getElementById("btnNsLogsqlRun");
+  if (btn) btn.disabled = true;
+  document.getElementById("nsLogsqlBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--cyan);padding:16px;">Running VictoriaLogs LogsQL query…</td></tr>`;
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "netops_sensor_query",
+      arguments: { query: q, hours, limit }
+    }, 25000);
+    const d = (res && res.structuredContent) || {};
+    nsLastLogsql = d;
+    const meta = document.getElementById("nsLogsqlMeta");
+    if ((res && res.isError) || d.ok === false) {
+      meta.innerHTML = `<span class="pill p-err">LogsQL Error: ${esc(d.error || "Query failed")}</span>`;
+      document.getElementById("btnNsLogsqlAi").style.display = "none";
+      document.getElementById("nsLogsqlBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--pill-err-fg);padding:14px;">${esc(d.error || "Query failed")}</td></tr>`;
+      return;
+    }
+    meta.innerHTML = `<span class="pill p-ok">${d.count || 0} rows · ${d.elapsed_ms || 0}ms</span><span class="pill p-cyan mono">${esc(d.query)}</span>`;
+    document.getElementById("btnNsLogsqlAi").style.display = (d.rows || []).length ? "" : "none";
+    const skipKeys = new Set(["_time", "_msg", "_stream", "_stream_id", "stream", "zeek_log"]);
+    document.getElementById("nsLogsqlBody").innerHTML = (d.rows || []).slice(0, 200).map(r => {
+      const tm = r._time ? new Date(r._time).toLocaleTimeString() : "—";
+      const kvs = Object.entries(r).filter(([k, v]) => !skipKeys.has(k) && v !== "" && v != null).slice(0, 6)
+        .map(([k, v]) => `<span class="pill mono">${esc(k)}=${esc(String(v).slice(0, 42))}</span>`).join(" ");
+      return `<tr>
+        <td class="mono" style="white-space:nowrap;">${esc(tm)}</td>
+        <td><span class="pill p-cyan">${esc(r.stream || "stats")}</span></td>
+        <td class="mono" style="font-size:10.5px;">${esc(r._msg || "")}</td>
+        <td>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">${kvs}</div>
+          <details class="cfg-details" style="margin-top:4px;padding:3px 6px;"><summary style="font-size:10px;">Raw JSON</summary><pre style="margin:4px 0 0 0;font-size:10px;white-space:pre-wrap;">${esc(JSON.stringify(r, null, 2))}</pre></details>
+        </td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:14px;">0 rows matched query.</td></tr>`;
+    reportSize();
+  } catch (e) {
+    showToast(false, "LogsQL failed: " + String(e.message || e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function askAiBeacon(idx) {
+  const b = (window._nsBeacons || [])[idx];
+  if (!b) return;
+  runInlineAi(
+    `Investigate RITA Beacon: ${b.device} -> ${b.target}`,
+    `Analyze this periodic beacon detected by our passive SPAN sensor's RITA-style beaconing engine:\n\`\`\`json\n${JSON.stringify(b, null, 2)}\n\`\`\`\nClassify as [BENIGN], [WATCH], [SUSPICIOUS], or [ACTION_NEEDED], identify what app/SDK or service is generating this periodic signal, and emit 1-click homelab-actions chips (e.g. Time-Machine PCAP extract, AdGuard block, or OpenWrt temp-block) if appropriate.`,
+    "sensor_beacon",
+    true
+  );
+}
+
+function analyzeSensorPcapInline() {
+  if (!nsLastPcap) return;
+  runInlineAi(
+    `Analyze Time-Machine PCAP (${nsLastPcap.bpf_applied})`,
+    `Analyze these retroactively extracted packets from our rolling 80GB zstd Time-Machine PCAP ring:\n\`\`\`json\n${JSON.stringify({ minutes: nsLastPcap.minutes, bpf: nsLastPcap.bpf_applied, summary: nsLastPcap.summary, sample: (nsLastPcap.packets || []).slice(0, 45) }, null, 2)}\n\`\`\`\nSummarize what protocols, TLS SNIs, DNS lookups, and behaviors are present, classify as [BENIGN]/[WATCH]/[SUSPICIOUS]/[ACTION_NEEDED], and propose any actionable chips.`,
+    "sensor_pcap",
+    true
+  );
+}
+
+function analyzeSensorDossierInline() {
+  if (!nsLastDossier) return;
+  runInlineAi(
+    `360° Forensic Device Audit: ${nsLastDossier.query}`,
+    `Audit this 360° merged LAN + Tailscale device dossier from our passive Zeek/JA4+/AdGuard sensor:\n\`\`\`json\n${JSON.stringify(nsLastDossier, null, 2)}\n\`\`\`\nExplain the device's traffic profile, top external services, blocked tracker behavior, JA4+ fingerprint consistency, and any anomalies or recommended actions.`,
+    "sensor_dossier",
+    true
+  );
+}
+
+function analyzeSensorLogsqlInline() {
+  if (!nsLastLogsql) return;
+  runInlineAi(
+    `Analyze LogsQL Query (${nsLastLogsql.query})`,
+    `Analyze these VictoriaLogs LogsQL forensic query results (${nsLastLogsql.count} rows):\n\`\`\`json\n${JSON.stringify({ query: nsLastLogsql.query, sample_rows: (nsLastLogsql.rows || []).slice(0, 35) }, null, 2)}\n\`\`\`\nHighlight key patterns, anomalies, and any concrete actions.`,
+    "sensor_logsql",
+    true
+  );
+}
+
 async function refreshNow(force) {
   if (refreshInFlight) return;
   refreshInFlight = true;
@@ -6647,7 +8085,7 @@ document.addEventListener("visibilitychange", () => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Homelab Stack", version: "2.3.0" },
+      appInfo: { name: "Homelab Stack", version: "2.5.0" },
       appCapabilities: {}
     });
     if (init && init.hostContext) applyStyles(init.hostContext);

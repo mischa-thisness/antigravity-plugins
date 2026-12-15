@@ -2406,7 +2406,14 @@ def collect_nano() -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Security / Performance / Reliability Scorer & Tuning Recommendations
 # ---------------------------------------------------------------------------
-def evaluate_posture(pve: Dict[str, Any], zima: Dict[str, Any], slate: Dict[str, Any], nano: Dict[str, Any], findings: List[Dict[str, Any]]) -> Dict[str, Any]:
+def evaluate_posture(
+    pve: Dict[str, Any],
+    zima: Dict[str, Any],
+    slate: Dict[str, Any],
+    nano: Dict[str, Any],
+    findings: List[Dict[str, Any]],
+    net_sensor: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     checks: List[Dict[str, Any]] = []
     recommendations: List[Dict[str, Any]] = []
     hv_cfg = _node_cfg("hypervisor")
@@ -2631,6 +2638,68 @@ def evaluate_posture(pve: Dict[str, Any], zima: Dict[str, Any], slate: Dict[str,
         ps = str((nano.get("wifi") or {}).get("power_save") or "").lower()
         if ps:
             add_check("perf_nano_ps", "performance", "nano", "pass" if "off" in ps else "warn", "OOB KVM Wi-Fi Power-Save Disabled", f"{ps} (keeps OOB ping responsive)", weight=8)
+
+    # --- DEEP NETWORK ANALYTICS SENSOR (Passive SPAN, Zeek/JA4+, PCAP Ring, IOCs, mitmproxy) ---
+    if isinstance(net_sensor, dict) and net_sensor.get("enabled"):
+        ns_lbl = str(net_sensor.get("label") or "Deep Analytics Sensor")
+        if not net_sensor.get("online"):
+            add_check(
+                "rel_sensor_online", "reliability", "sensor", "fail",
+                f"{ns_lbl} Reachable",
+                f"UNREACHABLE: {net_sensor.get('error') or 'offline'}",
+                weight=12,
+            )
+        else:
+            ns_sum = net_sensor.get("summary") or {}
+            svcs_up = int(ns_sum.get("services_up") or 0)
+            svcs_tot = int(ns_sum.get("services_total") or 8)
+            svcs_map = net_sensor.get("services") or {}
+            down_svcs = [k for k, v in svcs_map.items() if k != "net-mitmproxy" and v != "active"]
+            add_check(
+                "rel_sensor_online", "reliability", "sensor",
+                "pass" if svcs_up >= svcs_tot else ("warn" if svcs_up >= max(1, svcs_tot - 1) else "fail"),
+                f"{ns_lbl} Core Pipeline ({svcs_up}/{svcs_tot})",
+                f"Online ({net_sensor.get('rtt_ms')} ms) · all {svcs_tot} capture/DPI/lake services active" if not down_svcs else f"Degraded services: {', '.join(down_svcs)}",
+                weight=12,
+                tune={"tool": "netops_sensor_control", "label": f"Restart {down_svcs[0]}", "args": {"action": "service_action", "service": down_svcs[0], "op": "restart"}} if down_svcs else None,
+            )
+            drops = int(ns_sum.get("rx_dropped") or 0)
+            rx_pkts = int(ns_sum.get("rx_packets") or 0)
+            add_check(
+                "rel_sensor_span", "reliability", "sensor",
+                "pass" if (rx_pkts > 0 and drops == 0) else "warn",
+                "Passive SPAN Zero-Drop Capture",
+                f"{rx_pkts:,} packets captured ({ns_sum.get('eth1_pps', 0)} pps / {ns_sum.get('eth1_mbps', 0)} Mbps), {drops} drops" if rx_pkts > 0 else "0 SPAN packets observed — verify Proxmox tc act_mirred mirror",
+                weight=10,
+                tune={"tool": "netops_sensor_control", "label": "Re-Apply PVE SPAN Mirror", "args": {"action": "span_reapply"}} if (rx_pkts == 0 or drops > 0) else None,
+            )
+            ssd_free = float(ns_sum.get("ssd_free_gb") or 0.0)
+            pcap_gb = float(ns_sum.get("pcap_gb") or 0.0)
+            pcap_cap = float(ns_sum.get("pcap_cap_gb") or 80.0)
+            add_check(
+                "rel_sensor_storage", "reliability", "sensor",
+                "pass" if (ssd_free >= 100.0 and pcap_gb <= pcap_cap * 1.15) else "warn",
+                "Rolling Time-Machine PCAP & SSD Headroom",
+                f"PCAP ring {pcap_gb:.1f}/{pcap_cap:.0f} GB ({ns_sum.get('pcap_retention_hours', 0)}h, {ns_sum.get('pcap_files', 0)} slices) · SSD {ssd_free:.1f} GB free",
+                weight=8,
+            )
+            ioc_hits = int(ns_sum.get("ioc_hits_count") or 0)
+            base_inf = net_sensor.get("baseline") or {}
+            add_check(
+                "sec_sensor_ioc", "security", "sensor",
+                "fail" if ioc_hits > 0 else "pass",
+                "Threat Intel IOC Feeds (Feodo + Spamhaus DROP)",
+                f"ACTIVE IOC MATCH: {ioc_hits} flow(s) hit known C2/DROP feeds!" if ioc_hits > 0 else f"0 IOC hits across {base_inf.get('ioc_cidrs', 0)} DROP CIDRs + {base_inf.get('ioc_ips', 0)} Feodo IPs",
+                weight=14,
+            )
+            if ns_sum.get("mitmproxy_active"):
+                add_check(
+                    "sec_sensor_mitmproxy", "security", "sensor", "warn",
+                    "On-Demand mitmproxy TLS Lab Running",
+                    "net-mitmproxy (:8080 proxy / :8081 UI) is active. Stop it when finished inspecting HTTPS bodies.",
+                    weight=8,
+                    tune={"tool": "netops_sensor_control", "label": "Stop mitmproxy TLS Lab", "args": {"action": "mitmproxy_stop"}},
+                )
 
     # Calculate 0-100 scores per pillar (None if no checks exist for that pillar when hardware is unconfigured)
     scores: Dict[str, Any] = {}

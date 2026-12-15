@@ -1,17 +1,16 @@
 ---
 name: homelab-hub
 description: >-
-  Open the unified Homelab Stack, Peer Mesh & Tailscale NOC dashboard (side pane & sidebar) or run
-  live telemetry, configuration scaffolding/validation, Peer Mesh remote command/SSH/mobile monitoring,
-  security/performance/reliability audits, RAM-only packet capture dissection, conntrack+DNS+ASN flow
-  correlation, Antigravity AI suspicious-traffic hunting, and safe live tuning across Proxmox VE,
-  OpenWrt + AdGuard Home, GL.iNet Wi-Fi APs, Sipeed NanoKVM-Pro OOB KVM, and Tailscale Peer Mesh hosts.
+  Homelab Stack, Smart Home, Peer Mesh & Tailscale NOC dashboard and live ops via `homelab-hub_netops`:
+  Proxmox VE, OpenWrt + AdGuard Home, Wi-Fi AP, NanoKVM-Pro, Home Assistant bulbs/plugs, RAM-only PCAP,
+  flow/DNS threat hunting, and safe tuning.
 ---
 
-# Homelab Stack, Smart Home, Peer Mesh & Tailscale (`homelab-hub` v2.3.0)
+# Homelab Stack, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab-hub` v2.5.0)
 
 Config-driven multi-host NOC dashboard, Home Assistant Smart Home cockpit, Peer Mesh Live Monitor, packet examiner, threat hunter, Tailscale control plane, and live tuning workbench powered by `~/.config/homelab/config.json`:
 
+- **Deep Network Analytics Sensor (`net_sensor` — Passive SPAN LXC / Appliance):** Full visibility and controllability over your passive SPAN analytics stack — zero-drop `tc clsact` + `act_mirred` mirror health & 60m sparkline, 8 core services (`zeek` + FoxIO `JA4+`/`JA4SSH`, `ntopng` + `nDPI`, `victorialogs` 90-day LogsQL lake, `vector`, `grafana-server` + 4 dashboard deep links, `net-pcap` 80GB rolling zstd Time-Machine ring, `net-collectors`, `net-api`), on-demand `net-mitmproxy` TLS lab switch, RITA-style beaconing / Abuse.ch Feodo + Spamhaus DROP IOC feeds / high-upload exfil / first-seen domain & JA4+ watchlist / unanswered S0 SYN scans, retroactive Time-Machine PCAP extraction (`netops_sensor_pcap`), merged LAN+Tailscale Device 360° dossiers (`netops_sensor_device`), mobile telemetry fusion (`pixel-telemetry`), interactive VictoriaLogs LogsQL Explorer (`netops_sensor_query`), and confirmation-gated SSH controls (`netops_sensor_control`).
 - **Smart Home (`smart_home` — Home Assistant REST + WebSocket):** Full Home Assistant-level visibility and configuration for smart bulbs, light groups, and power-monitoring smart plugs — live brightness/Kelvin/RGB/transition/scene presets, 24h power sparklines, 15A circuit headroom, Safety Locks & Auto-Off timers (synced via `~/.config/homelab/lights_prefs.json`), 5s power-cycle, Vampire-Off sweep, per-device ESPHome hardware config (Boot State, Power-On State, Button Config, Default Fade, LED Config/Brightness), 1-click enable/disable of hidden HA diagnostic/calibration entities, inline device rename & Area assignment, full HA Entity Explorer & Logbook, and cross-correlated Wi-Fi RSSI + zero-WAN local-only verification.
 - **Proxmox VE Hypervisor (`nodes.hypervisor`)**: Auto-discovered physical NIC matrix with live RX/TX Mbps/pps & optional per-die thermal probes, storage pool & SMART wear monitoring, eMMC/SSD flash guardrails, VM/LXC hardware configs, and 1-click snapshots.
 - **OpenWrt Core Router & AdGuard Home (`nodes.router`)**: Conntrack table & firewall posture, SQM CAKE QoS, DoH proxies, DHCP leases/ARP inventory, Tailscale subnet router status, and full AdGuard Home control (toggles, blocklists, user block/allow rules, DNS rewrites, 24h histogram, and query log).
@@ -26,7 +25,13 @@ Config-driven multi-host NOC dashboard, Home Assistant Smart Home cockpit, Peer 
 3. Verify with `homelab_config(action="validate")`.
 
 ## Playbook
-1. **Visual NOC & Smart Home Dashboard**: Call `open_homelab_hub()` (or `open_homelab_hub(tab="home"|"mesh"|"zima"|"slate"|"nano"|"inspect"|"tune"|"services")`).
+1. **Visual NOC, Deep Analytics & Smart Home Dashboard**: Call `open_homelab_hub()` (or `open_homelab_hub(tab="sensor"|"home"|"mesh"|"zima"|"slate"|"nano"|"inspect"|"tune"|"services")`).
+2. **Deep Network Analytics & Time-Machine PCAP (`net_sensor`)**:
+   - Inspect live SPAN drops/pps/Mbps, 8+1 services, 19 VictoriaLogs streams, RITA beacons, IOCs, JA4+ fingerprints, and mobile fusion: `netops_sensor_status(hours=24)`.
+   - Pull a merged LAN + Tailscale 360° forensic dossier for any host: `netops_sensor_device(device="...", hours=24)`.
+   - Extract and dissect packets retroactively from the 80GB rolling zstd PCAP ring: `netops_sensor_pcap(minutes=60, preset="tls_sni", device="...")`.
+   - Run any read-only VictoriaLogs LogsQL query across all streams: `netops_sensor_query(preset="adguard_blocked", hours=6)` or `netops_sensor_query(query="stream:zeek-ssl ja4:*")`.
+   - Control sensor ops (`run_intel_now`, `refresh_iocs`, `span_verify`/`span_reapply`, `sync_devices`, `zeek_status`/`zeek_deploy`, `service_action`, `pcap_prune` with `confirm=true`, `mitmproxy_start` with `confirm=true` / `mitmproxy_stop`): `netops_sensor_control(...)`.
 2. **Smart Home Bulbs & Plugs**:
    - Inspect live bulbs, light groups, plugs, 24h wattage, and hardware config entities: `smarthome_status()`.
    - Control bulbs/presets/Kelvin/RGB: `smarthome_light_control(...)`.

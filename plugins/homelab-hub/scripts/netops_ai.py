@@ -76,6 +76,14 @@ ALLOWED_CHIP_TOOLS: Dict[str, Optional[set]] = {
         "set_number", "select_option", "set_switch", "press_button",
         "update_device", "update_entity", "bulk_apply_config",
     },
+    "netops_sensor_control": {
+        "run_intel_now", "refresh_iocs", "mitmproxy_start", "mitmproxy_stop",
+        "service_action", "span_verify", "span_reapply", "pcap_prune",
+        "sync_devices", "zeek_status", "zeek_deploy",
+    },
+    "netops_sensor_pcap": None,
+    "netops_sensor_device": None,
+    "netops_sensor_query": None,
 }
 
 ACTION_BLOCK_RE = re.compile(r"```homelab-actions\s*([\s\S]*?)```", re.I)
@@ -93,7 +101,7 @@ ACTION_CONTRACT_PROMPT = (
     "  {\"label\": \"Sniff 1.2.3.4 (eth0)\", \"tool\": \"netops_packet_capture\", \"args\": {\"vantage\": \"zima\", \"interface\": \"eth0\", \"bpf_filter\": \"host 1.2.3.4\", \"max_packets\": 60, \"duration_s\": 5}, \"style\": \"cyan\", \"why\": \"Inspect TLS SNI\"}\n"
     "]\n"
     "```\n"
-    "Only use valid tools: `netops_adguard_control`, `netops_zima_tune`, `netops_slate_tune`, `netops_nano_control`, `netops_packet_capture`. "
+    "Only use valid tools: `netops_adguard_control`, `netops_zima_tune`, `netops_slate_tune`, `netops_nano_control`, `netops_packet_capture`, `netops_sensor_control`, `netops_sensor_pcap`, `netops_sensor_device`, `netops_sensor_query`. "
     "If no action is needed, omit the `homelab-actions` block.\n"
 )
 
@@ -262,6 +270,11 @@ def parse_and_validate_actions(raw_md: str) -> Tuple[str, List[Dict[str, Any]]]:
             elif tool == "smarthome_plug_control" and act_name in ("power_cycle", "all_off"):
                 confirm_req = True
             elif tool == "smarthome_entity_config" and act_name in ("press_button",):
+                confirm_req = True
+            elif tool == "netops_sensor_control" and (
+                act_name in ("mitmproxy_start", "pcap_prune")
+                or (act_name == "service_action" and str(clean_args.get("op") or "").lower() == "stop")
+            ):
                 confirm_req = True
 
             style = str(item.get("style") or "").lower().strip()
@@ -826,6 +839,55 @@ def start_playbook(
             prompt=prompt,
             context_kind="playbook_mesh_audit",
             effort="low",
+            mode=mode if mode in ("readonly", "executor") else "readonly",
+        )
+
+    if pb == "audit_deep_analytics":
+        import net_sensor_core as ns_mod  # noqa: E402
+
+        ns = ns_mod.collect_net_sensor(force=True, hours=6)
+        if not ns.get("enabled") or not ns.get("online"):
+            return {"ok": False, "error": f"Deep Analytics sensor is not reachable: {ns.get('error') or 'disabled'}"}
+        an = ns.get("analytics") or {}
+        intl = ns.get("intel") or {}
+        px = ns.get("pixel_fusion") or {}
+        digest = {
+            "summary": ns.get("summary"),
+            "services": ns.get("services"),
+            "span": ns.get("eth1_span"),
+            "pcap_ring": {k: v for k, v in (ns.get("pcap_ring") or {}).items() if k != "slices"},
+            "top_beacons": (intl.get("top_beacons") or [])[:12],
+            "ioc_hits": intl.get("ioc_hits") or [],
+            "exfil_candidates": (intl.get("exfil_candidates") or [])[:8],
+            "first_seen_domains": (intl.get("first_seen_domains") or [])[:15],
+            "first_seen_ja4s": (intl.get("first_seen_ja4s") or [])[:10],
+            "top_direct_ip": (intl.get("top_direct_ip") or [])[:8],
+            "top_s0_attempts": (an.get("top_s0_attempts") or [])[:10],
+            "top_blocked_domains": (an.get("top_blocked_domains") or [])[:12],
+            "top_ja4": (an.get("top_ja4") or [])[:10],
+            "recent_weird": (ns.get("recent_weird") or [])[:10],
+            "pixel_fusion": {
+                "total_events": px.get("total_events"),
+                "breakdown": px.get("breakdown"),
+                "latest_thermal": px.get("latest_thermal"),
+                "latest_rf": px.get("latest_rf"),
+                "recent_anomalies": (px.get("recent_anomalies") or [])[:6],
+            },
+        }
+        prompt = (
+            "PLAYBOOK: **Deep Network Forensics, Beaconing, JA4+ & Passive SPAN Audit**\n"
+            + (f"User focus: `{hint}`\n" if hint else "")
+            + f"Live 6h Passive SPAN Sensor Snapshot (`{ns.get('host')}` · `{ns.get('ip')}`):\n```json\n{json.dumps(digest, indent=2)}\n```\n"
+            "Instructions:\n"
+            "1. Audit **(1) RITA Beaconing & IOC Hits**, **(2) Exfiltration & Direct-IP Candidates**, **(3) First-Seen Domains & JA4+ Fingerprints**, **(4) Unanswered/Blocked S0 SYN Floods**, **(5) Passive SPAN / PCAP Ring / mitmproxy Health**, and **(6) Mobile Edge Telemetry Anomalies**.\n"
+            "2. Classify each notable item as **[BENIGN]**, **[WATCH]**, **[SUSPICIOUS]**, or **[ACTION_NEEDED]** in plain English (identifying exact devices and likely apps/SDKs).\n"
+            "3. Emit concrete 1-click `homelab-actions` chips where useful (e.g., `netops_sensor_pcap` to retroactively extract packets from the 80GB ring, `netops_adguard_control` to block a tracker domain, `netops_zima_tune` `block_ip_temp`, or `netops_sensor_control` to run intel / reapply SPAN / stop mitmproxy)."
+        )
+        return start_investigation(
+            title="Playbook: Deep Forensics & Beacon Audit",
+            prompt=prompt,
+            context_kind="playbook_deep_analytics",
+            effort="medium",
             mode=mode if mode in ("readonly", "executor") else "readonly",
         )
 

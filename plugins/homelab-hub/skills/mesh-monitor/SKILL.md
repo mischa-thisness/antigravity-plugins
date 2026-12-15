@@ -1,10 +1,8 @@
 ---
 name: mesh-monitor
 description: >-
-  Open the Peer Mesh Live Monitor inside Homelab Stack or inspect what your configured Peer Mesh
-  workstations and mobile edge devices are running on each other right now (live commands, agy
-  prompts, streaming stdout/stderr, file I/O, active SSH sessions, mobile edge controls, and audit
-  history).
+  Open Peer Mesh Live Monitor or inspect active cross-machine jobs, agy prompts, file I/O,
+  SSH sessions, mobile edge controls, and audit logs via `homelab-hub_netops`.
 ---
 
 # Peer Mesh Live Monitor (`/mesh-monitor`)

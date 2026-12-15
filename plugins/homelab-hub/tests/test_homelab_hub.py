@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for Homelab Stack, Smart Home, Peer Mesh & Tailscale (`homelab-hub` v2.3.0)."""
+"""Unit tests for Homelab Stack, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab-hub` v2.5.0)."""
 from __future__ import annotations
 
 import json
@@ -16,6 +16,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import homelab_config as hcfg  # noqa: E402
+import net_sensor_core as ns_mod  # noqa: E402
 import netops_core as core  # noqa: E402
 import netops_inspect as inspect_mod  # noqa: E402
 import smart_home_core as sh_mod  # noqa: E402
@@ -39,6 +40,9 @@ class TestHomelabConfig(unittest.TestCase):
             "HOMELAB_HA_URL",
             "HA_TOKEN",
             "HOMELAB_HA_TOKEN",
+            "HOMELAB_SENSOR_IP",
+            "HOMELAB_SENSOR_URL",
+            "HOMELAB_SENSOR_VLOGS_URL",
         ):
             os.environ.pop(k, None)
         hcfg.invalidate_cache()
@@ -253,6 +257,98 @@ class TestHomelabConfig(unittest.TestCase):
         self.assertFalse(res_guard["ok"])
         self.assertIn("confirm=true", res_guard["error"])
 
+    def test_net_sensor_defaults_safety_gates_and_posture(self) -> None:
+        self.assertFalse(ns_mod.is_enabled())
+        snap = ns_mod.collect_net_sensor(force=True)
+        self.assertFalse(snap["enabled"])
+        self.assertFalse(snap["online"])
+
+        self.cfg_path.write_text(
+            json.dumps(
+                {
+                    "stack": {"name": "Lab Sensor", "lan_cidr": "10.60.0.0/24"},
+                    "net_sensor": {
+                        "enabled": True,
+                        "label": "Passive SPAN Sensor",
+                        "ip": "10.60.0.8",
+                        "ctid": 104,
+                        "pve_ssh_host": "pve",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        hcfg.invalidate_cache()
+        self.assertTrue(ns_mod.is_enabled())
+        val = hcfg.validate_config()
+        self.assertTrue(val["ok"])
+
+        # Confirmation gates & allowlists must reject unconfirmed/disallowed mutations cleanly
+        g_mitm = ns_mod.control_sensor("mitmproxy_start", confirm=False)
+        self.assertFalse(g_mitm["ok"])
+        self.assertIn("confirm=true", g_mitm["error"])
+
+        g_prune = ns_mod.control_sensor("pcap_prune", target_gb=15, confirm=False)
+        self.assertFalse(g_prune["ok"])
+        self.assertIn("confirm=true", g_prune["error"])
+
+        g_stop = ns_mod.control_sensor("service_action", service="zeek", op="stop", confirm=False)
+        self.assertFalse(g_stop["ok"])
+        self.assertIn("confirm=true", g_stop["error"])
+
+        g_bad_svc = ns_mod.control_sensor("service_action", service="sshd", op="restart")
+        self.assertFalse(g_bad_svc["ok"])
+        self.assertIn("allowlist", g_bad_svc["error"])
+
+        g_bad_bpf = ns_mod.extract_time_machine_pcap(bpf_filter="host 1.1.1.1; rm -rf /")
+        self.assertFalse(g_bad_bpf["ok"])
+        self.assertIn("disallowed", g_bad_bpf["error"])
+
+        # Verify structured tshark line parser
+        parsed = ns_mod._parse_tshark_lines(["0.012\t10.60.0.12\t1.1.1.1\tTLSv1.3\t517\texample.com\t\tClient Hello"])
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["tls_sni"], "example.com")
+        self.assertEqual(parsed[0]["length"], 517)
+
+        # Verify posture checks: healthy vs IOC hit fail + mitmproxy active warn
+        healthy_ns = {
+            "enabled": True,
+            "online": True,
+            "rtt_ms": 42.0,
+            "label": "Passive SPAN Sensor",
+            "services": {s: "active" for s in ns_mod.CORE_SERVICES},
+            "baseline": {"ioc_ips": 5, "ioc_cidrs": 1700},
+            "summary": {
+                "services_up": len(ns_mod.CORE_SERVICES),
+                "services_total": len(ns_mod.CORE_SERVICES),
+                "rx_packets": 500000,
+                "rx_dropped": 0,
+                "eth1_pps": 320.0,
+                "eth1_mbps": 2.4,
+                "ssd_free_gb": 1500.0,
+                "pcap_gb": 12.0,
+                "pcap_cap_gb": 80.0,
+                "pcap_retention_hours": 9.5,
+                "pcap_files": 10,
+                "ioc_hits_count": 0,
+                "mitmproxy_active": False,
+            },
+        }
+        p_ok = core.evaluate_posture({"enabled": False}, {"enabled": False}, {"enabled": False}, {"enabled": False}, [], net_sensor=healthy_ns)
+        ids_ok = {c["id"]: c["status"] for c in p_ok["checks"]}
+        self.assertEqual(ids_ok.get("rel_sensor_online"), "pass")
+        self.assertEqual(ids_ok.get("rel_sensor_span"), "pass")
+        self.assertEqual(ids_ok.get("sec_sensor_ioc"), "pass")
+        self.assertNotIn("sec_sensor_mitmproxy", ids_ok)
+
+        alert_ns = json.loads(json.dumps(healthy_ns))
+        alert_ns["summary"]["ioc_hits_count"] = 2
+        alert_ns["summary"]["mitmproxy_active"] = True
+        p_bad = core.evaluate_posture({"enabled": False}, {"enabled": False}, {"enabled": False}, {"enabled": False}, [], net_sensor=alert_ns)
+        ids_bad = {c["id"]: c["status"] for c in p_bad["checks"]}
+        self.assertEqual(ids_bad.get("sec_sensor_ioc"), "fail")
+        self.assertEqual(ids_bad.get("sec_sensor_mitmproxy"), "warn")
+
 
 class TestMcpStdioProtocol(unittest.TestCase):
     def test_mcp_initialize_tools_and_config_tool(self) -> None:
@@ -287,14 +383,20 @@ class TestMcpStdioProtocol(unittest.TestCase):
             self.assertIn("smarthome_light_control", tools)
             self.assertIn("smarthome_plug_control", tools)
             self.assertIn("smarthome_entity_config", tools)
+            self.assertIn("netops_sensor_status", tools)
+            self.assertIn("netops_sensor_device", tools)
+            self.assertIn("netops_sensor_pcap", tools)
+            self.assertIn("netops_sensor_query", tools)
+            self.assertIn("netops_sensor_control", tools)
             self.assertIn("peer_activity", tools)
             self.assertIn("ts_devices_list", tools)
-            self.assertGreaterEqual(len(tools), 50)
+            self.assertGreaterEqual(len(tools), 56)
             cfg_sc = resps[2]["result"]["structuredContent"]
             self.assertIn("enabled_nodes", cfg_sc)
             html = resps[3]["result"]["contents"][0]["text"]
             self.assertIn("<!doctype html>", html.lower())
             self.assertIn("pane-home", html)
+            self.assertIn("pane-sensor", html)
 
 
 if __name__ == "__main__":

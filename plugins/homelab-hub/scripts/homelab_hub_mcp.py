@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Homelab Stack — Unified Network Command, Smart Home, Peer Mesh Monitor & Tailscale MCP App Server (`homelab-hub_netops` v2.3.0 — SEP-1865).
+Homelab Stack — Unified Network Command, Deep Analytics Sensor, Smart Home, Peer Mesh Monitor & Tailscale MCP App Server (`homelab-hub_netops` v2.5.0 — SEP-1865).
 
 Pure Python 3.10+ stdlib stdio MCP server supporting both newline-delimited JSON-RPC
 and Content-Length framed transport. Exposes an interactive side-pane + global sidebar
@@ -33,6 +33,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import homelab_config as hcfg  # noqa: E402
+import net_sensor_core as ns_mod  # noqa: E402
 import netops_ai as ai_mod  # noqa: E402
 import netops_core as core  # noqa: E402
 import netops_inspect as inspect_mod  # noqa: E402
@@ -41,7 +42,7 @@ import smart_home_core as sh_mod  # noqa: E402
 import tailscale_core as ts_mod  # noqa: E402
 
 SERVER_NAME = "homelab-hub_netops"
-SERVER_VERSION = "2.4.0"
+SERVER_VERSION = "2.5.0"
 APP_URI = "ui://homelab-hub/dashboard.html"
 UI_HTML_PATH = Path(os.environ.get("HOMELAB_HUB_UI_HTML") or (SCRIPT_DIR / "dashboard_ui.html"))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -74,8 +75,8 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "tab": {
                     "type": "string",
-                    "enum": ["overview", "home", "mesh", "zima", "slate", "nano", "inspect", "tune", "services"],
-                    "description": "Optional initial tab (default: overview; use 'home' for Smart Home bulbs/plugs, 'mesh' for Peer Mesh Live Monitor).",
+                    "enum": ["overview", "home", "mesh", "zima", "slate", "nano", "sensor", "inspect", "tune", "services"],
+                    "description": "Optional initial tab (default: overview; use 'sensor' for Deep Analytics SPAN/Zeek/JA4+/Time-Machine PCAP/LogsQL, 'home' for Smart Home bulbs/plugs, 'mesh' for Peer Mesh Live Monitor).",
                 },
                 "mesh_peer": {
                     "type": "string",
@@ -361,11 +362,11 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "netops_ai_playbook",
-        "description": "App-only 1-click Agentic Playbook launcher (heal_warnings, fix_blocked_app, why_slow, inspect_nano_hdmi, audit_mesh_ssh).",
+        "description": "App-only 1-click Agentic Playbook launcher (heal_warnings, fix_blocked_app, why_slow, inspect_nano_hdmi, audit_mesh_ssh, audit_deep_analytics).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "playbook": {"type": "string", "enum": ["heal_warnings", "fix_blocked_app", "why_slow", "inspect_nano_hdmi", "audit_mesh_ssh"]},
+                "playbook": {"type": "string", "enum": ["heal_warnings", "fix_blocked_app", "why_slow", "inspect_nano_hdmi", "audit_mesh_ssh", "audit_deep_analytics"]},
                 "device": {"type": "string"},
                 "hint": {"type": "string"},
                 "mode": {"type": "string", "enum": ["readonly", "executor"]},
@@ -399,8 +400,9 @@ TOOLS: List[Dict[str, Any]] = [
         },
         "_meta": APP_ONLY,
     },
-] + sh_mod.TOOLS + mesh_mod.TOOLS + ts_mod.TOOLS
+] + ns_mod.TOOLS + sh_mod.TOOLS + mesh_mod.TOOLS + ts_mod.TOOLS
 
+NS_TOOL_NAMES = set(ns_mod.TOOL_NAMES)
 SH_TOOL_NAMES = set(sh_mod.TOOL_NAMES)
 MESH_TOOL_NAMES = {t["name"] for t in mesh_mod.TOOLS}
 TS_TOOL_NAMES = set(ts_mod.TOOL_NAMES)
@@ -413,7 +415,7 @@ def _collect_unified_snapshot(
     mesh_limit: int = 60,
     force_mobile: bool = False,
 ) -> Dict[str, Any]:
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         f_hl = pool.submit(core.build_full_snapshot, force, include_asn)
         f_mesh = pool.submit(
             mesh_mod.get_safe_mesh_snapshot,
@@ -425,6 +427,7 @@ def _collect_unified_snapshot(
             force_mobile,
         )
         f_sh = pool.submit(sh_mod.collect_smart_home, force, True, 24)
+        f_ns = pool.submit(ns_mod.collect_net_sensor, force, None)
         snap = dict(f_hl.result())
         snap["mesh"] = f_mesh.result()
         sh_data = f_sh.result()
@@ -434,6 +437,20 @@ def _collect_unified_snapshot(
             zima=snap.get("zima"),
             flows=(snap.get("inspection") or {}).get("flows"),
         )
+        ns_data = f_ns.result()
+        snap["net_sensor"] = ns_data
+        if ns_data and ns_data.get("enabled"):
+            snap["posture"] = core.evaluate_posture(
+                snap.get("pve") or {},
+                snap.get("zima") or {},
+                snap.get("slate") or {},
+                snap.get("nano") or {},
+                (snap.get("inspection") or {}).get("findings") or [],
+                net_sensor=ns_data,
+            )
+            if ns_data.get("listeners"):
+                base_listeners = [l for l in (snap.get("all_listeners") or []) if l.get("node") != "sensor"]
+                snap["all_listeners"] = base_listeners + list(ns_data["listeners"])
     return snap
 
 
@@ -517,6 +534,9 @@ def _compact_status_text(snap: Dict[str, Any]) -> str:
     sh_line = sh_mod.format_smarthome_summary_line(snap.get("smart_home") or {})
     if sh_line:
         lines.append(sh_line)
+    ns_line = ns_mod.format_sensor_summary_line(snap.get("net_sensor") or {})
+    if ns_line:
+        lines.append(ns_line)
     lines.append(
         f"Findings: {s.get('findings_total')} total ({s.get('findings_high')} high), Unexpected listeners: {s.get('unexpected_listeners')}"
     )
@@ -612,6 +632,15 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "rtt_ms": (snap.get("smart_home") or {}).get("rtt_ms"),
                 "ha_version": ((snap.get("smart_home") or {}).get("ha_info") or {}).get("version"),
                 "summary": (snap.get("smart_home") or {}).get("summary"),
+            },
+            "net_sensor": {
+                "enabled": bool((snap.get("net_sensor") or {}).get("enabled")),
+                "online": bool((snap.get("net_sensor") or {}).get("online")),
+                "ip": (snap.get("net_sensor") or {}).get("ip"),
+                "rtt_ms": (snap.get("net_sensor") or {}).get("rtt_ms"),
+                "services": (snap.get("net_sensor") or {}).get("services"),
+                "summary": (snap.get("net_sensor") or {}).get("summary"),
+                "urls": (snap.get("net_sensor") or {}).get("urls"),
             },
             "findings": (snap.get("inspection") or {}).get("findings") or [],
         }
@@ -728,6 +757,15 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "ha_version": ((snap.get("smart_home") or {}).get("ha_info") or {}).get("version"),
                 "summary": (snap.get("smart_home") or {}).get("summary"),
             },
+            "net_sensor": {
+                "enabled": bool((snap.get("net_sensor") or {}).get("enabled")),
+                "online": bool((snap.get("net_sensor") or {}).get("online")),
+                "ip": (snap.get("net_sensor") or {}).get("ip"),
+                "rtt_ms": (snap.get("net_sensor") or {}).get("rtt_ms"),
+                "services": (snap.get("net_sensor") or {}).get("services"),
+                "summary": (snap.get("net_sensor") or {}).get("summary"),
+                "urls": (snap.get("net_sensor") or {}).get("urls"),
+            },
             "findings": (snap.get("inspection") or {}).get("findings") or [],
         }
         return {
@@ -797,6 +835,9 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "structuredContent": res,
             "isError": res.get("ok") is False,
         }
+
+    if name in NS_TOOL_NAMES:
+        return ns_mod.handle_tool(name, args)
 
     if name in SH_TOOL_NAMES:
         return sh_mod.handle_tool(name, args)

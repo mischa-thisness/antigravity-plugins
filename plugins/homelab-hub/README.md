@@ -7,13 +7,13 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Homelab Stack icon" /></td>
-  <td><strong>Homelab Stack (<code>homelab-hub</code>)</strong> &nbsp;·&nbsp; <code>Config-Driven NOC · Smart Home · Peer Mesh · Tailscale</code><br/><sub>Config-driven Antigravity plugin &amp; 9-tab SEP-1865 MCP App uniting Proxmox VE, OpenWrt + AdGuard Home, Wi-Fi 7 AP, NanoKVM-Pro OOB, Home Assistant Smart Bulbs &amp; Plugs, RAM-only packet dissection, Antigravity Peer Mesh &amp; Tailscale Control Plane — 100% Python 3.10+ stdlib</sub></td>
+  <td><strong>Homelab Stack (<code>homelab-hub</code>)</strong> &nbsp;·&nbsp; <code>Config-Driven NOC · Deep Analytics · Smart Home · Peer Mesh · Tailscale</code><br/><sub>Config-driven Antigravity plugin &amp; 10-tab SEP-1865 MCP App uniting Proxmox VE, OpenWrt + AdGuard Home, Passive SPAN Deep Network Analytics (Zeek/JA4+, ntopng, VictoriaLogs, Grafana, 80GB PCAP Ring), Wi-Fi 7 AP, NanoKVM-Pro OOB, Home Assistant Smart Bulbs &amp; Plugs, RAM-only packet dissection, Antigravity Peer Mesh &amp; Tailscale Control Plane — 100% Python 3.10+ stdlib</sub></td>
 </tr></table>
 <!-- oled-neon:plugin-header:end -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Zero--Pip%20Stdlib-06B6D4?style=flat-square)](#quick-start)
-[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-51%20Tools%20%2B%209--Tab%20UI-6E56CF?style=flat-square)](#mcp-tools-homelab-hub_netops)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-57%20Tools%20%2B%2010--Tab%20UI-6E56CF?style=flat-square)](#mcp-tools-homelab-hub_netops)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 [![Zero Flash Wear](https://img.shields.io/badge/Storage-Zero%20Flash%20Wear%20RAM%20PCAP-16A34A?style=flat-square)](#security--zero-flash-wear-guarantees)
 
@@ -68,6 +68,7 @@ You do **not** need all four hardware nodes to use Homelab Stack. Toggle any com
 | **Antigravity Peer Mesh** | `peer_mesh.enabled` | Live multi-machine job stream, `peer_exec`/`peer_ask`, SSH sessions, file I/O, plugin sync, display controls, mobile edge telemetry | 2+ workstations running `peer_daemon.py` or OpenSSH |
 | **Tailscale Control Plane** | `tailscale.enabled` | Tailscale API v2 devices, MagicDNS, Split DNS, ACL HuJSON validate/update, auth keys, local CLI exit-node & ping controls | Tailscale CLI and/or OAuth v2 client credentials |
 | **Smart Home (Home Assistant)** | `smart_home.enabled` | Full HA-level smart bulb & smart plug control, scene presets, 24h power sparklines, 15A headroom, Safety Locks, Auto-Off timers, per-device ESPHome config & hidden entity enable/disable, rename/area editor, logbook & Entity Explorer | Home Assistant REST + WebSocket API + Long-Lived Token |
+| **Deep Network Analytics Sensor** | `net_sensor.enabled` | Passive SPAN zero-drop monitoring, 8+1 service controls, Zeek + FoxIO JA4+/JA4SSH, ntopng/Grafana/VictoriaLogs links, 80GB rolling zstd Time-Machine PCAP extractor, RITA beaconing & Abuse.ch/Spamhaus IOC engine, 360° Device Dossiers, Mobile Fusion & LogsQL Explorer | Passive SPAN LXC/VM running Zeek, VictoriaLogs (`:9428`), Forensic API (`:9440`) & optional Grafana/ntopng/mitmproxy |
 
 ---
 

@@ -1,10 +1,8 @@
 ---
 name: tailscale
 description: >-
-  Full agential control over your Tailscale tailnet and local Tailscale node via `homelab-hub_netops`
-  (Tailscale Control Plane REST API v2 via OAuth + local `tailscale` CLI): list/manage devices, edit
-  MagicDNS & Split DNS, validate/apply HuJSON ACL policies with ETag safety, mint/revoke auth keys,
-  inspect audit logs, toggle exit nodes (including Mullvad), and send files via Taildrop.
+  Tailscale tailnet & local node control via `homelab-hub_netops` (REST API v2 + `tailscale` CLI):
+  devices, MagicDNS/Split DNS, HuJSON ACLs, auth keys, audit logs, exit nodes/Mullvad, and Taildrop.
 ---
 
 # Tailscale Control Plane (`/tailscale`)

@@ -1322,12 +1322,16 @@ def run_threat_hunt(
     interface: str = "any",
     bpf_filter: str = "",
 ) -> Dict[str, Any]:
-    """Build a complete correlated DFIR forensic bundle (Flows + DNS + ASN + Live Packet Dissection + Anomalies)."""
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+    """Build a complete correlated DFIR forensic bundle (Flows + DNS + ASN + Live Packet Dissection + Deep Sensor Intel + Anomalies)."""
+    import net_sensor_core as ns_mod  # noqa: E402
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
         f_snap = ex.submit(core.build_full_snapshot, True, True)
         f_cap = ex.submit(run_packet_capture, "zima", interface, "all", bpf_filter, max_packets, capture_seconds, False) if capture_seconds > 0 else None
+        f_ns = ex.submit(ns_mod.collect_net_sensor, False, 6) if ns_mod.is_enabled() else None
         snap = f_snap.result()
         cap = f_cap.result() if f_cap else None
+        ns = f_ns.result() if f_ns else None
 
     insp = snap.get("inspection") or {}
     agh = (snap.get("zima") or {}).get("adguard") or {}
@@ -1339,6 +1343,26 @@ def run_threat_hunt(
 
     blocked_dns = [q for q in (agh.get("recent_queries") or []) if q.get("blocked")][:25]
     unusual_dns = [q for q in (agh.get("recent_queries") or []) if q.get("status") in ("NXDOMAIN", "SERVFAIL") or q.get("qtype") in ("TXT", "NULL")][:20]
+
+    deep_sensor_intel = None
+    if isinstance(ns, dict) and ns.get("enabled") and ns.get("online"):
+        ns_intel = ns.get("intel") or {}
+        ns_an = ns.get("analytics") or {}
+        deep_sensor_intel = {
+            "host": ns.get("host"),
+            "ip": ns.get("ip"),
+            "span_drops": (ns.get("eth1_span") or {}).get("rx_dropped"),
+            "mitmproxy_active": (ns.get("summary") or {}).get("mitmproxy_active"),
+            "ioc_hits": ns_intel.get("ioc_hits") or [],
+            "top_beacons": (ns_intel.get("top_beacons") or [])[:10],
+            "exfil_candidates": (ns_intel.get("exfil_candidates") or [])[:8],
+            "first_seen_domains": (ns_intel.get("first_seen_domains") or [])[:15],
+            "first_seen_ja4s": (ns_intel.get("first_seen_ja4s") or [])[:10],
+            "top_direct_ip": (ns_intel.get("top_direct_ip") or [])[:10],
+            "top_s0_attempts": (ns_an.get("top_s0_attempts") or [])[:10],
+            "top_tls_snis": (ns_an.get("top_tls_snis") or [])[:12],
+            "recent_alerts": (ns.get("recent_alerts") or [])[:15],
+        }
 
     return {
         "ok": True,
@@ -1358,6 +1382,7 @@ def run_threat_hunt(
             "recent_blocked": blocked_dns,
             "recent_nxdomain_or_txt": unusual_dns,
         },
+        "deep_sensor_intel": deep_sensor_intel,
         "packet_capture": {
             "vantage": cap.get("vantage"),
             "interface": cap.get("interface"),
@@ -1367,7 +1392,8 @@ def run_threat_hunt(
         } if cap else None,
         "analyst_prompt_hint": (
             "Review deterministic_findings, unexpected_listeners, flagged_flows, top_external_flows, "
-            "dns_forensics, and packet_capture TLS SNIs/DNS events. Classify each item as BENIGN, WATCH, "
+            "dns_forensics, deep_sensor_intel (Zeek JA4+, RITA beacons, Feodo/Spamhaus IOCs, S0 blocks, first-seen), "
+            "and packet_capture TLS SNIs/DNS events. Classify each item as BENIGN, WATCH, "
             "SUSPICIOUS, or ACTION_NEEDED, explain the exact source device and destination owner/purpose, "
             "and recommend concrete tuning or containment actions via netops_* tools."
         ),

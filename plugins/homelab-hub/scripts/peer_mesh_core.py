@@ -2248,7 +2248,7 @@ def handle_tool(name: str, args: dict) -> dict:
         pname, meta = _resolve_peer(cfg, args["peer"])
         timeout = min(max(int(args.get("timeout", 180)), 10), 600)
         if (meta.get("os") or "").lower() == "android":
-            mob_timeout = min(timeout, 300)
+            mob_timeout = min(timeout, 420)
             mob_payload: dict = {
                 "prompt": args["prompt"],
                 "timeout_s": mob_timeout,
@@ -2257,6 +2257,8 @@ def handle_tool(name: str, args: dict) -> dict:
                 mob_payload["cwd"] = args["cwd"]
             if args.get("model"):
                 mob_payload["model"] = args["model"]
+            if args.get("effort"):
+                mob_payload["effort"] = args["effort"]
             code, parsed, rtt_ms, err = _mobile_bridge_request(
                 meta,
                 token,

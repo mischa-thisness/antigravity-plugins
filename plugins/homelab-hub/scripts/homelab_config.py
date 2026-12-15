@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Homelab Stack Configuration Engine (`homelab_config.py` — v2.3.0).
+Homelab Stack Configuration Engine (`homelab_config.py` — v2.5.0).
 
 Pure Python 3.10+ stdlib. Loads user-specific homelab topology, node SSH aliases,
 IPs, NIC maps, known devices, expected listening ports, Peer Mesh LAN hints, and
@@ -205,6 +205,28 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "verify_tls": True,
         "pending_devices": [],
     },
+    "net_sensor": {
+        "enabled": False,
+        "label": "Deep Network Analytics Sensor",
+        "tab_label": "Deep Analytics",
+        "host": "net-sensor",
+        "ip": "",
+        "ctid": 104,
+        "pve_ssh_host": "",
+        "ssh_host": "",
+        "span_src_iface": "tap100i1",
+        "span_dst_iface": "veth104i1",
+        "span_script": "/usr/local/sbin/net-sensor-span.sh",
+        "api_url": "",
+        "vlogs_url": "",
+        "grafana_url": "",
+        "ntopng_url": "",
+        "mitmproxy_url": "",
+        "pcap_cap_gb": 80,
+        "retention_days": 90,
+        "default_window_hours": 24,
+        "pixel_peer_label": "Mobile Edge",
+    },
     "known_devices": {},
     "ai": {
         "snapshot_vm_before_fw_edit": True,
@@ -313,6 +335,17 @@ def _apply_env_overrides(cfg: Dict[str, Any]) -> Dict[str, Any]:
     if env.get("HA_OP_ITEM_ID"):
         sh["op_item_id"] = env["HA_OP_ITEM_ID"].strip()
 
+    ns = cfg["net_sensor"]
+    if env.get("HOMELAB_SENSOR_URL"):
+        ns["api_url"] = env["HOMELAB_SENSOR_URL"].strip().rstrip("/")
+        ns["enabled"] = True
+    if env.get("HOMELAB_SENSOR_VLOGS_URL"):
+        ns["vlogs_url"] = env["HOMELAB_SENSOR_VLOGS_URL"].strip().rstrip("/")
+        ns["enabled"] = True
+    if env.get("HOMELAB_SENSOR_IP"):
+        ns["ip"] = env["HOMELAB_SENSOR_IP"].strip()
+        ns["enabled"] = True
+
     return cfg
 
 
@@ -409,6 +442,11 @@ def get_smart_home_cfg() -> Dict[str, Any]:
     return dict(cfg.get("smart_home") or {})
 
 
+def get_net_sensor_cfg() -> Dict[str, Any]:
+    cfg = load_config()
+    return dict(cfg.get("net_sensor") or {})
+
+
 def get_ssh_identity_file() -> Optional[Path]:
     cfg = load_config()
     raw = str((cfg.get("auth") or {}).get("ssh_identity_file") or "").strip()
@@ -470,6 +508,7 @@ def get_public_ui_meta() -> Dict[str, Any]:
     agh = rt.get("adguard") or {}
     ts = cfg.get("tailscale") or {}
     sh = cfg.get("smart_home") or {}
+    ns = cfg.get("net_sensor") or {}
     meta = cfg.get("_meta") or {}
 
     hv_ip = str(hv.get("ip") or "")
@@ -566,7 +605,25 @@ def get_public_ui_meta() -> Dict[str, Any]:
             "utility_rate_per_kwh": float(sh.get("utility_rate_per_kwh") or 0.115),
             "circuit_limit_watts": float(sh.get("circuit_limit_watts") or 1800.0),
         },
-        "any_hardware_enabled": any(bool(x.get("enabled")) for x in (hv, rt, ap, kvm)) or bool(sh.get("enabled")),
+        "net_sensor": {
+            "enabled": bool(ns.get("enabled", False)),
+            "label": str(ns.get("label") or "Deep Network Analytics Sensor"),
+            "tab_label": str(ns.get("tab_label") or "Deep Analytics"),
+            "host": str(ns.get("host") or "net-sensor"),
+            "ip": str(ns.get("ip") or ""),
+            "ctid": ns.get("ctid"),
+            "api_url": str(ns.get("api_url") or (f"http://{ns.get('ip')}:9440" if ns.get("ip") else "")),
+            "vlogs_url": str(ns.get("vlogs_url") or (f"http://{ns.get('ip')}:9428" if ns.get("ip") else "")),
+            "grafana_url": str(ns.get("grafana_url") or (f"http://{ns.get('ip')}:3000" if ns.get("ip") else "")),
+            "ntopng_url": str(ns.get("ntopng_url") or (f"https://{ns.get('ip')}:3001" if ns.get("ip") else "")),
+            "mitmproxy_url": str(ns.get("mitmproxy_url") or (f"http://{ns.get('ip')}:8081" if ns.get("ip") else "")),
+            "pcap_cap_gb": int(ns.get("pcap_cap_gb") or 80),
+            "retention_days": int(ns.get("retention_days") or 90),
+            "span_src_iface": str(ns.get("span_src_iface") or "tap100i1"),
+            "span_dst_iface": str(ns.get("span_dst_iface") or "veth104i1"),
+            "pixel_peer_label": str(ns.get("pixel_peer_label") or "Mobile Edge"),
+        },
+        "any_hardware_enabled": any(bool(x.get("enabled")) for x in (hv, rt, ap, kvm)) or bool(sh.get("enabled")) or bool(ns.get("enabled")),
     }
 
 
@@ -732,6 +789,23 @@ def validate_config(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             "smart_home_auth",
             has_env or has_file or has_op,
             "env" if has_env else ("creds_file" if has_file else ("1password" if has_op else "Set HA_TOKEN, creds_file, or smart_home.op_item_id")),
+            level="warn",
+        )
+
+    ns = c.get("net_sensor") or {}
+    if ns.get("enabled"):
+        has_ns_ep = bool(ns.get("api_url") or ns.get("vlogs_url") or ns.get("ip"))
+        rec(
+            "net_sensor_endpoint",
+            has_ns_ep,
+            str(ns.get("api_url") or ns.get("ip") or "Missing net_sensor.api_url or net_sensor.ip"),
+            level="error",
+        )
+        has_ctrl = bool(ns.get("ssh_host") or ns.get("pve_ssh_host") or ((c.get("nodes") or {}).get("hypervisor") or {}).get("ssh_host"))
+        rec(
+            "net_sensor_control",
+            has_ctrl,
+            f"pve/ctid={ns.get('ctid')}" if (ns.get("pve_ssh_host") or not ns.get("ssh_host")) else f"ssh={ns.get('ssh_host')}",
             level="warn",
         )
 
