@@ -1,0 +1,18 @@
+{
+  "name": "homelab",
+  "displayName": "Homelab",
+  "version": "2.7.0",
+  "license": "MIT",
+  "description": "Config-driven 58-tool, 10-tab 4K multi-column MCP App unifying Proxmox VE, OpenWrt + AdGuard Home, passive SPAN Deep Network Analytics (Zeek + FoxIO JA4+, ntopng + nDPI, VictoriaLogs 90d LogsQL lake, Grafana, 80GB Time-Machine PCAP ring & RITA beaconing/IOCs), GL.iNet Wi-Fi 7 AP, Home Assistant live-RGB smart bulbs & power-monitoring plugs, Sipeed NanoKVM-Pro OOB KVM, 18 photorealistic Nano Banana 3D hardware renders, desk-accurate spatial NOC with virtual guest bay, 4 interactive diagrams, smart tooltips, visual glossary, Tailscale v2, and Peer Mesh.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Homelab to inspect my homelab topology, AdGuard DNS, and live Peer Mesh activity",
+    "Open Homelab on the Deep Analytics tab to inspect passive SPAN Zeek/JA4+ traffic, RITA beacons, Time-Machine PCAP ring, and LogsQL",
+    "Open Homelab on the Smart Home tab to configure my smart bulbs, smart plugs, and 24h power usage",
+    "Run a live DFIR network threat hunt and Deep Analytics beacon audit across flows, DNS, JA4+, and packets"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  }
+}

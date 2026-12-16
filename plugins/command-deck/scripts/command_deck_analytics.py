@@ -277,7 +277,7 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
             r"\bbeam\s+(?:gen\s*2|volume|eq|night\s+mode|speech\s+enhancement|playback)\b",
         ],
         "examples": ["set Sonos volume to 30", "turn on Sonos night mode"],
-        "notes": "Rescues the evicted `sonos` skill for zero-cloud local UPnP control.",
+        "notes": "Rescues the evicted `sonos` skill for direct LAN UPnP control.",
     },
     {
         "id": "tailscale-admin-auto",

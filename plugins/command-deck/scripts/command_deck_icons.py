@@ -670,7 +670,7 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
     },
     "sonos-bridge_sonos": {
         "title": "Sonos Beam Gen 2 Local UPnP",
-        "description": "Zero-cloud local UPnP/SOAP control for volume, EQ, Night Sound, Speech Enhancement, TTS announcements, and groups.",
+        "description": "Direct LAN UPnP/SOAP control for volume, EQ, Night Sound, Speech Enhancement, TTS announcements, and groups.",
         "category": "Media & Home",
         "iconKey": "sonos-bridge",
     },

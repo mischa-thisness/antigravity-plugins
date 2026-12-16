@@ -1,6 +1,6 @@
 # Antigravity Plugins (14 Consolidated Cross-Platform Plugins + Stdlib MCP Manager)
 
-> 14 cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 230+ MCP tools, 32 skills, 14 specialist subagents, 8 interactive MCP Apps, and 7 deterministic safety/boot hooks — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
+> 14 cross-platform Google Antigravity plugins (12 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 286 MCP tools (278 plugin + 8 manager), 32 plugin skills, 2 persistent specialist subagents, 8 interactive MCP Apps, and 7 deterministic safety/boot hook groups across 6 plugins — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager.
 
 ## Quick AI Agent Connection
 
@@ -26,14 +26,16 @@
 - Prompts: `recommend-plugins`, `install-workstation-suite`, `audit-plugin-hygiene`
 
 ## 14-Plugin Suite Summary
-- **Core Cognition, Deliberation, Research & Discovery (4):** `cortex` (FTS5 + 60fps Knowledge Graph Studio + `/routine` + `/evolve` + Red-Team Verifier), `council` (Adversarial Executive Council `/council`, 5 core + 5 specialist seats, Deep Research + Swarm War Room, tactical Decision Ledger MCP App), `deep-research` (Subscription-only multi-agent Deep Research `/deep-research`, 3 tiers, 4 primary-source modes, Disconfirmation Skeptic + anti-laundering audit, tactical Research Ledger MCP App), `command-deck` (Capability Atlas & usage analytics)
-- **Life Ops, Money, Privacy & Comms (3):** `life-os` (Real-Life + Plaid Money Manager + 7-pillar Privacy Command Center + `statutory-counsel`), `beeper-bridge`, `fastmail-bridge`
-- **Homelab, Mesh, Cloud & Hardware (5):** `homelab-hub` (Config-driven Proxmox/OpenWrt/AdGuard/AP/NanoKVM NOC + RAM-only `tcpdump` + Peer Mesh `:8443` + Tailscale Control Plane API v2), `colab-cloud-hub`, `grokbot-bridge`, `pixel-bridge` (ADB/scrcpy + DeskPresence BLE), `sonos-bridge`
+- **Core Cognition, Deliberation, Research & Discovery (4):** `cortex` (`v2.6.0` — Hybrid RRF + HippoRAG PPR, Adaptive 4K/mobile studio, Knowledge Graph Studio 2.6 physics/4-layouts/BFS shortest-path, X Research tab, `/wrap` zero-PII doc publisher, `/routine`, `/evolve`, `red-team-verifier`), `council` (Adversarial Executive Council `/council`, 5 core + 5 specialist seats with persona templates in `skills/council/references/personas/`, Deep Research + Swarm War Room, tactical Decision Ledger MCP App), `deep-research` (Subscription-only multi-agent Deep Research `/deep-research`, 3 tiers, 4 primary-source modes, persona templates in `skills/deep-research/references/personas/`, Disconfirmation Skeptic + anti-laundering audit, tactical Research Ledger MCP App), `command-deck` (`v2.3.0` — Capability Atlas, usage analytics, Token Burn Telemetry `atlas_token_burn`, Hex Dictation Audit `atlas_dictation_audit`)
+- **Life Ops, Money, Privacy & Comms (3):** `life-os` (`v3.0.0` — Real-Life + Plaid Money Manager + 7-pillar Privacy Command Center + `statutory-counsel`), `beeper-bridge`, `fastmail-bridge`
+- **Homelab, Mesh, Cloud & Hardware (5):** `homelab` (`v2.7.0` — 58-tool, 10-tab 4K multi-column 3D Isometric Dual-Plane NOC, 18 hardware sprites, live RGB/Kelvin bulbs, Passive SPAN Deep Network Analytics + Time-Machine PCAP + LogsQL, Smart Home, Proxmox/OpenWrt/AdGuard/AP/NanoKVM, Peer Mesh `:8443` + Ultra Fleet switcher, Tailscale Control Plane API v2), `colab-cloud-hub` (**Bitflux `v2.0.0`** — Dual-account `U1`/`U2` AI token analytics, 4K-to-mobile Bento UI, isometric topology, Smart Optimizer, Colab GPU & GCloud treasury), `grokbot-bridge` (`v2.3.0` — Bidirectional bridge, X Research Vault, 90+ mounted sibling MCP tools, sandboxed `agy_multimodal`), `pixel-bridge` (DeskBeacon/SovereignDeck HTTP `:1822`, Wireless ADB self-heal, `scrcpy`, DeskPresence BLE `:18431` & Bedtime Sleep Mode), `sonos-bridge`
 - **Native OS Bridges & Safety Suites (2):** `macos-bridge` (macOS telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker), `windows-bridge` (Windows 11 Win32 telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker)
 
 ## Key Documentation
 - [README.md](README.md): Overview, MCP quickstart, full 14-plugin catalog, CLI installer, and security model
+- [plugins/homelab/README.md](plugins/homelab/README.md): 58-tool Homelab 3D NOC, Passive SPAN Deep Analytics, Smart Home, Peer Mesh & Tailscale guide
 - [plugins/council/README.md](plugins/council/README.md): Executive Council & Decision Ledger plugin guide, roster, tiers, and MCP tools
+- [plugins/deep-research/README.md](plugins/deep-research/README.md): Subscription-only multi-agent Deep Research & Evidence Ledger guide
 - [CHANGELOG.md](CHANGELOG.md): Release history and consolidation changelog
 - [mcp/README.md](mcp/README.md): MCP client configs, 8 tools, 3 resources, 3 prompts, REST/SSE API, and guardrails
 - [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md): Portable cross-agent skill instructions

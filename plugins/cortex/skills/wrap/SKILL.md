@@ -21,7 +21,7 @@ Run this 5-step closeout procedure whenever the user invokes `/wrap` or asks to 
      - Check every touched repo for a root `CHANGELOG.md` as well as any relevant nested/component changelogs for modified subpackages or plugins (e.g., `plugins/<name>/CHANGELOG.md`, `docs/CHANGELOG.md`).
      - Whenever notable changes were made during the session (features, fixes, behavioral/architecture/security/breaking changes, or release milestones) and are not yet recorded:
        - Update each applicable changelog in its existing style (Keep a Changelog 1.1.0 + SemVer: concise bullets under `## [Unreleased]` — or the stamped release heading if cutting a release — grouped under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`, with zero surname, personal emails, secrets, or PII).
-       - If an owned repository has notable changes and is missing a root `CHANGELOG.md`, scaffold a Keep a Changelog 1.1.0 `CHANGELOG.md` and link `[CHANGELOG.md](CHANGELOG.md)` from `README.md`.
+       - If an owned repository has notable changes and is missing a root `CHANGELOG.md`, scaffold a Keep a Changelog 1.1.0 `CHANGELOG.md` and link `CHANGELOG.md` from `README.md`.
        - Skip changelog edits for read-only/no-op sessions, trivial scratch edits, third-party repos without a changelog, or changes already accurately documented.
    - **Decide whether a commit and/or push is needed**:
      - **Clean / untouched**: If no repo was modified (and no missed changelog entries remain) and no session commits are unpushed, note "no repo commit/push needed" and proceed immediately to Step 2.

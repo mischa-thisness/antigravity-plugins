@@ -18,7 +18,7 @@ import dictation_audit as da  # noqa: E402
 
 class TestDictationAudit(unittest.TestCase):
     def test_skip_hyphen_workspace_vocab_guards_skill_triggers(self) -> None:
-        for slug in ("deep-research", "cortex-memory", "life-os", "homelab-hub"):
+        for slug in ("deep-research", "cortex-memory", "life-os", "homelab", "homelab-hub"):
             self.assertIn(slug, da._SKIP_HYPHEN_WORKSPACE_VOCAB)
 
     def test_compound_replacement_candidates_cover_core_stt_slips(self) -> None:

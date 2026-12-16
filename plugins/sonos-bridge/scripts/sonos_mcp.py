@@ -1437,7 +1437,7 @@ def main() -> None:
                         "protocolVersion": negotiated,
                         "capabilities": {"tools": {"listChanged": False}},
                         "serverInfo": {"name": "sonos-bridge", "version": SERVER_VERSION},
-                        "instructions": "Local zero-cloud Sonos control over UPnP/SOAP (Windows, macOS, Linux) with optional BeamWin / sonos-beam / sonoscli enhancers.",
+                        "instructions": "Direct LAN Sonos control over UPnP/SOAP (Windows, macOS, Linux) with optional BeamWin / sonos-beam / sonoscli enhancers.",
                     },
                 }, use_cl)
             elif method == "ping":

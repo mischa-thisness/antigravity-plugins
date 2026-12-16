@@ -334,8 +334,10 @@ class TestResearchMcpProtocolAndUi(unittest.TestCase):
                 tools_res = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
                 tools = {t["name"]: t for t in tools_res["result"]["tools"]}
                 self.assertIn("open_research_hub", tools)
-                self.assertTrue(tools["open_research_hub"]["_meta"]["antigravity/alwaysLoad"])
+                self.assertFalse(tools["open_research_hub"]["_meta"].get("antigravity/alwaysLoad", False))
+                self.assertFalse(tools["research_session_upsert"]["_meta"].get("antigravity/alwaysLoad", False))
                 self.assertEqual(tools["open_research_hub"]["_meta"]["ui"]["resourceUri"], "ui://deep-research/ledger.html")
+                self.assertEqual(len(tools["open_research_hub"]["_meta"]["com.google.antigravity/ui"]["entrypoints"]), 2)
                 self.assertEqual(tools["research_ui_bootstrap"]["_meta"]["ui"]["visibility"], ["app"])
 
                 res_read = rpc({"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": "ui://deep-research/ledger.html"}})

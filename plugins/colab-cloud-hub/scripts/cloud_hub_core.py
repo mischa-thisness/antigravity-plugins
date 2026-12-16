@@ -5,7 +5,7 @@ Bitflux Core Engine (`colab-cloud-hub` v2.0.0).
 Pure Python 3.9+ stdlib cross-platform telemetry, live run progress parser,
 Peer Mesh aggregator, and unified Colab + GCloud Credit Treasury engine.
 
-Works identically on Windows 11 (`m-legion-win`) and macOS (`m-book`).
+Works identically on Windows 11 (`win-host`) and macOS (`mac-host`).
 Also runnable directly as:
     python cloud_hub_core.py --local-snapshot
 so peer machines can fetch a complete local telemetry payload in one silent
@@ -250,7 +250,7 @@ def self_host() -> str:
     except Exception:
         pass
     hn = socket.gethostname().split(".")[0].strip()
-    return hn or ("m-legion-win" if IS_WINDOWS else "m-book")
+    return hn or ("win-host" if IS_WINDOWS else "mac-host")
 
 
 def _enriched_env() -> Dict[str, str]:

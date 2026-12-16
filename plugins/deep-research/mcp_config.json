@@ -5,14 +5,6 @@
       "args": [
         "${PLUGIN_ROOT}/scripts/research_mcp.py"
       ],
-      "tools": {
-        "open_research_hub": {
-          "eager": true
-        },
-        "research_session_upsert": {
-          "eager": true
-        }
-      },
       "env": {
         "PYTHONUTF8": "1"
       }

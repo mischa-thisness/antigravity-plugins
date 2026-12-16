@@ -7,6 +7,8 @@
 
 # Beeper Messaging Bridge (`beeper-bridge`)
 
+> **Maintenance Mode:** This plugin is in maintenance mode — it remains available, tested, and supported in the public MIT suite for **Beeper Desktop** users, with full CI validation and security circuit breakers intact.
+
 Cross-platform Antigravity MCP plugin unifying messaging across Beeper Matrix, Google Messages (RCS/SMS), WhatsApp, Signal, Telegram, and macOS iMessage on **macOS (`mac-host`)**, **Windows (`win-host`)**, and **Linux (`linux-host`)**.
 
 ## Architecture (3-Tier Execution + Peer Mesh)

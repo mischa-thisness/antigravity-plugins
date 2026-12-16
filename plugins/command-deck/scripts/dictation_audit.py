@@ -151,7 +151,7 @@ _COMMON_WORDS = {
 # Hyphenated plugin/skill slugs whose spaced forms are natural English or spoken skill triggers
 # (adding them with --sounds-like would rewrite normal prose and break hex.config.ts skill-activations)
 _SKIP_HYPHEN_WORKSPACE_VOCAB = {
-    "deep-research", "cortex-memory", "life-os", "homelab-hub", "privacy-sweep",
+    "deep-research", "cortex-memory", "life-os", "homelab", "homelab-hub", "privacy-sweep",
     "pixel-control", "desk-presence", "command-deck", "mesh-monitor", "cloud-hub",
     "sync-repos", "google-photos", "lean-audit", "weekly-home-network-audit",
     "physproof-site", "physproof-live", "physproof-soc", "physproof-lean",
@@ -208,7 +208,7 @@ SKILL_ACTIVATION_CATALOG = [
     ("sync-repos", "/sync-repos", r"\b(?:sync|pull)\s+(?:all\s+)?(?:my\s+|our\s+)?(?:github\s+)?repos\b", "Sync all GitHub repos across win-host & mac-host"),
     ("browser", "/browser", r"\b(?:automate|open)\s+in\s+(?:your|the)\s+browser\b", "Live authenticated browser subagent"),
     ("life-os", "/life-os", r"\b(?:open\s+(?:my\s+)?life\s*os|life\s+briefing)\b", "Life OS real-life, Money & Privacy Command Center"),
-    ("homelab-hub", "/homelab-hub", r"\b(?:open|show)\s+(?:the\s+)?homelab(?:\s+(?:stack|hub))?\b", "Homelab Stack & Peer Mesh NOC dashboard"),
+    ("homelab", "/homelab", r"\b(?:open|show)\s+(?:the\s+)?homelab(?:\s+(?:stack|hub))?\b", "Homelab & Peer Mesh NOC dashboard"),
     ("mesh-monitor", "/mesh-monitor", r"\b(?:open|show)\s+(?:the\s+)?(?:peer\s+)?mesh\s+monitor\b", "Live Peer Mesh remote activity monitor"),
     ("cloud-hub", "/cloud-hub", r"\b(?:open|show)\s+(?:the\s+)?(?:colab|cloud)\s+hub\b", "Colab GPU & GCloud credits dashboard"),
     ("privacy-sweep", "/privacy-sweep", r"\b(?:privacy\s+sweep|privacy\s+command\s+center)\b", "Sovereign Privacy Command Center & CCPA/DROP"),

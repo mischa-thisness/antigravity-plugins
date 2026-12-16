@@ -1,6 +1,6 @@
 # MCP & AI Agent Integration (`antigravity-plugins` v1.1.0)
 
-`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 14-plugin suite searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
+`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 14-plugin suite (**15** plugin MCP servers, **278** plugin tools + **8** manager tools = **286** tools total, **32** plugin skills, **2** persistent specialist subagents, **8** interactive MCP Apps, and **7** hook groups across **6** plugins) searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
 
 - **Stdio MCP (Default, Zero Dependencies):** `python3 mcp/antigravity_plugins_mcp.py`
 - **Streamable HTTP MCP (`--http`):** `POST http://127.0.0.1:18437/mcp`
@@ -137,7 +137,7 @@ curl -s "http://127.0.0.1:18437/api/v1/search?q=sonos"
 # Dry-run install a subset of plugins
 curl -s -X POST http://127.0.0.1:18437/api/v1/install \
   -H "Content-Type: application/json" \
-  -d '{"plugins":["homelab-hub","cortex"],"dry_run":true}'
+  -d '{"plugins":["homelab","cortex"],"dry_run":true}'
 
 # Subscribe to real-time SSE lifecycle events
 curl -N http://127.0.0.1:18437/api/v1/events

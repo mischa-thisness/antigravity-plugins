@@ -15,7 +15,7 @@ Surpass single-model blind spots by orchestrating evidence-first, multi-round ad
 ## Non-Negotiable Invariants
 
 1. **Model Discipline (HARD):** Always run every counselor, empirical tie-breaker, researcher, and Lead Arbiter on the user's selected model (`model="inherit"` in `run_workflow`; omit `model` in `swarm`). Never silently downgrade or swap models unless the user explicitly asks.
-2. **Live Tactical HUD on Every Run:** Immediately initialize a session via `council_session_upsert` and call `open_council_hub(session_id=..., tab="chamber")` so the Decision Ledger side pane opens live. Refresh it as phases complete and after recording the final verdict via `council_record_verdict`.
+2. **Live Tactical HUD on Every Run:** Immediately initialize a session via `council_session_upsert` and call `open_council_hub(session_id=..., tab="chamber")` so the Decision Ledger side pane opens live. Refresh it as phases complete and after recording the final verdict via `council_record_verdict`. *(All `council_ledger` tools are lazy MCP tools — invoke via `call_mcp_tool(ServerName="council_ledger", ...)`, reading schema JSON under `~/.gemini/antigravity/mcp/council_ledger/` first if needed.)*
 3. **Evidence Before Rhetoric:** Never debate guesses. Build a shared Phase 0 Evidence Dossier before Round 1.
 4. **Decision Artifact + Opt-In Cortex Closure:** For Tier 2 and Tier 3 verdicts, always write a Markdown Decision Artifact to `<Artifact Directory Path>/council_<slug>.md` (`UserFacing=True`, `RequestFeedback=False`), link its `artifact_path` in `council_record_verdict`, and **prompt/offer** the user to commit the final decision to Cortex Memory (never silently call `memory_store` without user confirmation).
 

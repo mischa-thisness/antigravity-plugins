@@ -1086,7 +1086,7 @@
   <!-- =================================================================== -->
   <div id="pane-credits" style="display:none;">
     <div class="explainer-box">
-      <strong>Zero-Overage Cloud Treasury Guard:</strong> Colab Compute Units (CU) are pre-paid units refreshed monthly by Google AI Ultra (`2,000 CU/mo` ≈ `$200` value per subscription). On Google Cloud (`pt-cloud-hub`), your monthly `$100` AI Ultra credit applies automatically before any card charge, backed by a live <strong>`$1.00` Hard Net-Spend Kill-Switch</strong> so net billed cost stays `$0.00`.
+      <strong>Zero-Overage Cloud Treasury Guard:</strong> Colab Compute Units (CU) are pre-paid units refreshed monthly by Google AI Ultra (`2,000 CU/mo` ≈ `$200` value per subscription). On Google Cloud (`my-gcp-project`), your monthly `$100` AI Ultra credit applies automatically before any card charge, backed by a live <strong>`$1.00` Hard Net-Spend Kill-Switch</strong> so net billed cost stays `$0.00`.
     </div>
 
     <div class="split-2">
@@ -1159,7 +1159,7 @@
                 <span>Native BigQuery Cloud Billing Export Auto-Sync</span>
               </label>
               <div class="form-grid" style="margin-bottom:0;">
-                <div class="field"><label>Billing Project ID</label><input id="cfgBqProject" type="text" placeholder="pt-cloud-hub" /></div>
+                <div class="field"><label>Billing Project ID</label><input id="cfgBqProject" type="text" placeholder="my-gcp-project" /></div>
                 <div class="field"><label>Dataset (blank = auto)</label><input id="cfgBqDataset" type="text" placeholder="billing_export" /></div>
                 <div class="field"><label>Table (blank = auto)</label><input id="cfgBqTable" type="text" placeholder="gcp_billing_export_v1_..." /></div>
                 <div class="field"><label>Refresh (minutes)</label><input id="cfgBqInterval" type="number" min="1" max="180" /></div>
@@ -1173,7 +1173,7 @@
             <div class="field"><label>Manual Spend ($ if BQ off)</label><input id="cfgGMtd" type="number" step="0.01" min="0" /></div>
             <div class="field"><label>Colab $/CU Rate ($0.10)</label><input id="cfgCuRate" type="number" step="0.01" min="0.01" /></div>
             <div class="field"><label>Colab Monthly CU Grant</label><input id="cfgCuGrant" type="number" step="50" min="0" /></div>
-            <div class="field"><label>Default GCP Project ID</label><input id="cfgProject" type="text" placeholder="pt-cloud-hub" /></div>
+            <div class="field"><label>Default GCP Project ID</label><input id="cfgProject" type="text" placeholder="my-gcp-project" /></div>
           </div>
           <div class="field" style="margin-bottom:9px;">
             <label>Ledger Notes</label>
@@ -1347,7 +1347,7 @@ const GLOSSARY_ITEMS = [
     term: "U1 Primary & U2 Secondary Slots",
     cat: "Accounts & Quotas",
     badge: "p-u2",
-    plain: "Your two Google AI Ultra subscriptions. U1 is your primary account (holding your 5,000+ Colab CUs, pt-cloud-hub GCP credits, and a protected 2% quota reserve). U2 is your overflow AI account so heavy coding/research never stalls.",
+    plain: "Your two Google AI Ultra subscriptions. U1 is your primary account (holding your 5,000+ Colab CUs, my-gcp-project GCP credits, and a protected 2% quota reserve). U2 is your overflow AI account so heavy coding/research never stalls.",
     tech: "Configured in ~/.config/homelab/ultra_accounts.json; tracked across 4 fleet nodes via ultra-switch."
   },
   {
@@ -1431,8 +1431,8 @@ const GLOSSARY_ITEMS = [
     term: "$1.00 Hard Net-Spend Kill-Switch",
     cat: "Google Cloud",
     badge: "p-ok",
-    plain: "An automated safety circuit breaker on GCP project pt-cloud-hub: your $100/mo free AI Ultra credit pays first ($0 net cost), and if net out-of-pocket charges ever reach $1.00, billing unlinks automatically.",
-    tech: "Pub/Sub budget 'pt-cloud-hub-1usd-net-cap' -> Cloud Run Function 'stop-billing-cap'."
+    plain: "An automated safety circuit breaker on GCP project my-gcp-project: your $100/mo free AI Ultra credit pays first ($0 net cost), and if net out-of-pocket charges ever reach $1.00, billing unlinks automatically.",
+    tech: "Pub/Sub budget 'my-gcp-project-1usd-net-cap' -> Cloud Run Function 'stop-billing-cap'."
   },
   {
     term: "BigQuery Live Billing Export",
@@ -2059,7 +2059,7 @@ function renderTopologyDiagram() {
     u1: {
       title: `${u1.badge} · ${u1.label} (${u1.email || "Primary Account"})`,
       badge: "p-u1",
-      plain: `Holds your live ${fmtNum(c.balance_cu, 0)} Colab Compute Units ($${fmtNum(c.equiv_usd, 0)}), ${fmtUsd(g.remaining_usd)} GCloud credits on ${g.project || "pt-cloud-hub"}, and 7-day AI tank (${u1.weekly_left_pct ?? "—"}% left, parked safely above the ${u1.reserve_floor_pct || 2}% reserve; resets in ${u1.weekly_reset_human || "—"}).`,
+      plain: `Holds your live ${fmtNum(c.balance_cu, 0)} Colab Compute Units ($${fmtNum(c.equiv_usd, 0)}), ${fmtUsd(g.remaining_usd)} GCloud credits on ${g.project || "my-gcp-project"}, and 7-day AI tank (${u1.weekly_left_pct ?? "—"}% left, parked safely above the ${u1.reserve_floor_pct || 2}% reserve; resets in ${u1.weekly_reset_human || "—"}).`,
       links: ["u1", "prism", "colab_pool", "gcloud_pool", ...projs.map((_, i) => "proj_" + i)],
       actionTab: "tokens",
       actionLabel: "Inspect U1 Quota →"
@@ -2089,7 +2089,7 @@ function renderTopologyDiagram() {
       actionLabel: "Manage Colab VMs →"
     },
     gcloud_pool: {
-      title: `Google Cloud Fleet & $1.00 Kill-Switch [${g.project || "pt-cloud-hub"}]`,
+      title: `Google Cloud Fleet & $1.00 Kill-Switch [${g.project || "my-gcp-project"}]`,
       badge: "p-gcloud",
       plain: `${fmtUsd(g.remaining_usd)} free credit remaining (${g.balance_formula || "BigQuery live"}). Net out-of-pocket cost: $0.00, protected by automated $1.00 net-spend billing shutoff.`,
       links: ["u1", "gcloud_pool", ...projs.map((_, i) => "proj_" + i)],
@@ -2233,7 +2233,7 @@ function renderTopologyDiagram() {
           <text x="530" y="320" fill="#7dd3fc" font-size="13" font-weight="800">GCloud &amp; $1 Kill-Switch</text>
           <text x="530" y="340" fill="#f8fafc" font-size="11.5" font-weight="700">${fmtUsd(g.remaining_usd)} Free Credit Left</text>
           <text x="530" y="358" fill="#6ee7b7" font-size="10.6" font-weight="700">$0.00 Net Billed · BigQuery Live</text>
-          <text x="530" y="375" fill="#94a3b8" font-size="10.3">Project: ${esc(g.project || "pt-cloud-hub")}</text>
+          <text x="530" y="375" fill="#94a3b8" font-size="10.3">Project: ${esc(g.project || "my-gcp-project")}</text>
         </g>
       </g>
 
@@ -2800,7 +2800,7 @@ function renderGCloud() {
             <span>Account: <strong>${esc(cf.account || "unconfigured")}</strong></span>
             <span>·</span>
             <span>Project: <strong><code>${esc(cf.project || "not linked yet")}</code></strong></span>
-            ${cf.project === "pt-cloud-hub" ? `<span class="pill p-teal" data-tip-title="Automated Billing Kill-Switch" data-tip="Pub/Sub budget pt-cloud-hub-1usd-net-cap triggers Cloud Run Function stop-billing-cap if net spend ever reaches $1.00.">🛡 $1.00 Kill-Switch Armed</span>` : ""}
+            ${cf.project === "my-gcp-project" ? `<span class="pill p-teal" data-tip-title="Automated Billing Kill-Switch" data-tip="Pub/Sub budget my-gcp-project-1usd-net-cap triggers Cloud Run Function stop-billing-cap if net spend ever reaches $1.00.">🛡 $1.00 Kill-Switch Armed</span>` : ""}
           </div>
         </div>
       `).join("")}
@@ -2840,7 +2840,7 @@ function renderGCloud() {
             <div class="card-title" style="font-size:14px;">
               <span>Google Cloud Active Control Plane (${esc(g.host || state.self_host)})</span>
               <span class="pill p-ok">Authenticated</span>
-              ${g.project === "pt-cloud-hub" ? `<span class="pill p-teal">🛡 $1.00 Hard Net-Cap Active</span>` : ""}
+              ${g.project === "my-gcp-project" ? `<span class="pill p-teal">🛡 $1.00 Hard Net-Cap Active</span>` : ""}
             </div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">
               Account: <strong>${esc(g.account)}</strong> · Project: <strong><code>${esc(g.project || "unset")}</code></strong> · Remaining Free Credit: <strong style="color:var(--gcloud-fg);">${fmtUsd(gTr.remaining_usd)}</strong> · Live VM Burn: <strong>${fmtUsd(g.live_vm_burn_usd_hr)}/hr</strong>

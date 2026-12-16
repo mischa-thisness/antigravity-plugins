@@ -12,9 +12,9 @@
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 [![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%26%20Stdio-00E5FF?style=flat-square)](#ai-agent--mcp-plugin-manager)
 [![MCP Apps](https://img.shields.io/badge/MCP_Apps-8_Interactive_HUDs-A855F7?style=flat-square)](#interactive-mcp-app-dashboards)
-[![Plugins](https://img.shields.io/badge/Plugins-14_Consolidated_%C2%B7_230%2B_Tools-00FF94?style=flat-square)](#plugin-catalog)
+[![Plugins](https://img.shields.io/badge/Plugins-14_Consolidated_%C2%B7_286_Tools-00FF94?style=flat-square)](#plugin-catalog)
 
-A suite of **14 consolidated, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**16 MCP servers**, **230+ MCP tools**, **32 skills**, **14 specialist subagents**, **8 interactive SEP-1865 MCP Apps**, and **7 deterministic safety/boot hooks**) — spanning hybrid-RRF persistent memory, adversarial multi-agent executive council & decision ledger, primary-source deep research & anti-laundering evidence ledger, real-life/Plaid/privacy operations, config-driven Homelab NOC + Peer Mesh + Tailscale administration, cloud GPU/Colab telemetry, native OS suites, messaging, and hardware bridges — plus a **zero-dependency stdlib MCP / REST / OpenAPI / SSE Plugin Manager**.
+A suite of **14 consolidated, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**16 MCP servers** — 15 plugin servers + 1 Manager, **286 MCP tools** — 278 plugin + 8 manager, **32 plugin skills**, **2 persistent specialist subagents**, **8 interactive SEP-1865 MCP Apps**, and **7 deterministic safety/boot hook groups across 6 plugins**) — spanning hybrid-RRF persistent memory, adversarial multi-agent executive council & decision ledger, primary-source deep research & anti-laundering evidence ledger, real-life/Plaid/privacy operations, config-driven Homelab 3D NOC + Passive SPAN Deep Analytics + Smart Home + Peer Mesh + Tailscale administration, Bitflux dual-account AI token & cloud GPU/Colab telemetry, native OS suites, messaging, and hardware bridges — plus a **zero-dependency stdlib MCP / REST / OpenAPI / SSE Plugin Manager**.
 
 [Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Changelog](CHANGELOG.md)
 
@@ -32,7 +32,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 </p>
 
 <p align="center">
-  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Council Ledger, Homelab Stack, Colab & GCloud & Grok Bot Bridge Interactive MCP Apps" width="100%" />
+  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Council Ledger, Homelab v2.7, Bitflux v2.0 (Colab & GCloud) & Grok Bot Bridge Interactive MCP Apps" width="100%" />
 </p>
 <!-- oled-neon:showcase:end -->
 
@@ -42,11 +42,11 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 
 - **AI-Native / Full MCP Plugin Manager (Zero Dependencies):**
   - **Universal Python 3.9+ Stdlib MCP Server (`mcp/antigravity_plugins_mcp.py`):** Zero pip packages required — runs as a **Stdio MCP** server (default) or **Streamable HTTP MCP** server (`--http --port 18437`, `http://127.0.0.1:18437/mcp`).
-  - **8 Intent-Shaped Read & Write Tools + 3 Live Resources + 3 Prompts:** Let Claude Code, Cursor, Antigravity, Codex, VS Code, Windsurf, or OpenAI Agents search all 14 plugins & 230+ tool schemas, inspect manifests/env vars/configs, run SHA-256 sync checks, audit syntax & zero-PII hygiene, install/uninstall plugins with `dry_run` previews, and scaffold non-secret configs.
+  - **8 Intent-Shaped Read & Write Tools + 3 Live Resources + 3 Prompts:** Let Claude Code, Cursor, Antigravity, Codex, VS Code, Windsurf, or OpenAI Agents search all 14 plugins & 278 plugin tool schemas, inspect manifests/env vars/configs, run SHA-256 sync checks, audit syntax & zero-PII hygiene, install/uninstall plugins with `dry_run` previews, and scaffold non-secret configs.
   - **Local REST API v1 + OpenAPI 3.1 + Live SSE Events:** `/api/v1/*`, `/openapi.json`, `/.well-known/agent.json`, and `/api/v1/events` real-time SSE stream, plus repo-root [llms.txt](llms.txt), [AGENTS.md](AGENTS.md), and portable [skills/antigravity-plugins/SKILL.md](skills/antigravity-plugins/SKILL.md).
   - **Built-In Safety Guardrails:** Loopback-only default (`127.0.0.1`), browser `Origin:` CSRF blocking (`403`), `Cache-Control: no-store`, optional constant-time Bearer token (`AGY_PLUGINS_TOKEN`), master kill switch (`AGY_PLUGINS_MCP_ENABLED`), automatic secret redaction on read, raw-secret rejection in `plugins_configure` unless explicitly overridden, and an isolated `--self-test` that never mutates live `~/.gemini/config/`.
 - **14 Consolidated Cross-Platform Plugins Across 3 OSes:**
-  - **12 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory & Knowledge Graph (`cortex`), Adversarial Executive Council & Decision Ledger (`council`), Subscription-Only Deep Research & Evidence Ledger (`deep-research`), Life OS Real-Life, Money & 7-Pillar Privacy Command Center (`life-os`), config-driven Homelab Stack NOC + Peer Mesh + Tailscale (`homelab-hub`), Command Deck Capability Atlas (`command-deck`), Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge (`grokbot-bridge`), Sonos local UPnP (`sonos-bridge`), Android/Pixel control & DeskPresence BLE (`pixel-bridge`), Beeper (`beeper-bridge`), and Fastmail JMAP (`fastmail-bridge`).
+  - **12 Portable Plugins (macOS / Windows 11 / Linux):** Persistent bicameral memory & Knowledge Graph (`cortex`), Adversarial Executive Council & Decision Ledger (`council`), Subscription-Only Deep Research & Evidence Ledger (`deep-research`), Life OS Real-Life, Money & 7-Pillar Privacy Command Center (`life-os`), config-driven Homelab 3D NOC + Deep SPAN Analytics + Smart Home + Peer Mesh + Tailscale (`homelab`), Command Deck Capability Atlas & Token Burn (`command-deck`), Bitflux Dual-Account Token, Colab & GCloud Mission Control (`colab-cloud-hub`), Grok Bot bidirectional bridge & X Research Vault (`grokbot-bridge`), Sonos local UPnP (`sonos-bridge`), Android/Pixel control & DeskPresence BLE (`pixel-bridge`), Beeper (`beeper-bridge`), and Fastmail JMAP (`fastmail-bridge`).
   - **2 Native OS & Safety Suites:** `macos-bridge` (macOS) and `windows-bridge` (Windows 11), each uniting native desktop telemetry, window management, AudioGuard, zero-hijack computer-use runbooks, and deterministic `PreToolUse` catastrophic circuit breakers.
 - **1-Command Zero-Churn Cross-Platform Installer (`install.py`):** Automatically resolves host `python3`/`node`/`npx` binaries and `$HOME` paths into `mcp_config.json` and `hooks.json` while keeping canonical portable placeholders in Git, skipping disk rewrites whenever normalized bytes already match.
 
@@ -111,10 +111,10 @@ python3 mcp/antigravity_plugins_mcp.py --self-test                # isolated tem
 
 ### What Your AI Agent Can Do (Example Prompts)
 
-- **Discover capabilities across 14 plugins & 230+ tools (Read):** *"Which plugins handle Executive Council deliberations, Deep Research, Proxmox/OpenWrt telemetry, Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
+- **Discover capabilities across 14 plugins & 286 MCP tools (Read):** *"Which plugins handle Executive Council deliberations, Deep Research, Proxmox/OpenWrt telemetry, Tailscale DNS, local Sonos control, or cross-machine memory sync, and what env vars do they need?"* → calls `plugins_search` and `plugins_inspect`.
 - **Audit workstation drift & zero-PII hygiene (Read):** *"Compare my installed `~/.gemini/config/plugins/` against this repo using SHA-256 hashes and verify every Python/Node script passes syntax and zero-PII checks."* → calls `plugins_status` and `plugins_validate`.
-- **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `homelab-hub`, `cortex`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
-- **Scaffold & update non-secret configs safely (Write + Guardrail):** *"Scaffold `~/.config/homelab/config.json` from its example template and set my stack name, without writing any raw tokens to disk."* → calls `plugins_configure(plugin="homelab-hub", action="scaffold")` and `plugins_configure(plugin="homelab-hub", action="update")` (raw secrets are rejected by default unless explicitly opted in, and all reads redact sensitive keys).
+- **Preview & install an OS-matched plugin suite (Write):** *"Dry-run installing `homelab`, `cortex`, and `life-os`, show every file and binary path that will be rewritten, then apply the install."* → calls `plugins_install(dry_run=true)` followed by `plugins_install(dry_run=false)`.
+- **Scaffold & update non-secret configs safely (Write + Guardrail):** *"Scaffold `~/.config/homelab/config.json` from its example template and set my stack name, without writing any raw tokens to disk."* → calls `plugins_configure(plugin="homelab", action="scaffold")` and `plugins_configure(plugin="homelab", action="update")` (raw secrets are rejected by default unless explicitly opted in, and all reads redact sensitive keys).
 - **Cleanly remove an unused plugin (Write):** *"Uninstall `sonos-bridge` and disable it in `~/.gemini/config/config.json`."* → calls `plugins_uninstall(plugins=["sonos-bridge"])`.
 
 ### Local REST API v1, OpenAPI 3.1 & Real-Time SSE
@@ -127,13 +127,13 @@ When running with `--http` on `http://127.0.0.1:18437`:
 # Inspect installed vs repo sync status
 curl -s http://127.0.0.1:18437/api/v1/status
 
-# Search across all 14 plugins, skills, and 230+ MCP tools
+# Search across all 14 plugins, skills, and 278 plugin MCP tools
 curl -s "http://127.0.0.1:18437/api/v1/search?q=tailscale"
 
 # Dry-run install selected plugins
 curl -s -X POST http://127.0.0.1:18437/api/v1/install \
   -H "Content-Type: application/json" \
-  -d '{"plugins":["homelab-hub","cortex"],"dry_run":true}'
+  -d '{"plugins":["homelab","cortex"],"dry_run":true}'
 
 # Subscribe to real-time lifecycle events (SSE)
 curl -N http://127.0.0.1:18437/api/v1/events
@@ -148,10 +148,10 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 ### Core Cognition, Agency & Discovery
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| <img src="plugins/cortex/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex" /> &nbsp;[`cortex`](plugins/cortex/) | Portable | Bicameral persistent memory (`SOUL.md`, `USER.md`, `HEARTBEAT.md` + SQLite FTS5 vault), 60fps Knowledge Graph Studio, Markdown report/audit index, transcript search, Routines (`/routine`), `/evolve`, Red-Team Verifier agent, `PreToolUse` safety guard, and CRDT peer sync. *(Formerly `cortex-memory` + `agency-engine`.)* |
-| <img src="plugins/council/assets/icon.png" width="28" height="28" align="absmiddle" alt="council" /> &nbsp;[`council`](plugins/council/) | Portable | Adversarial Executive Council (`/council`) & tactical Decision Ledger MCP App (`open_council_hub`): 5 core seats + 5 dynamic domain specialists, Phase 0 Deep Research grounding, Blind R1 → Empirical Tie-Breaker → Stateful Anonymized Cross-Exam R2 → Lead Arbiter, Tier 3 Swarm War Room mode, SVG belief-delta HUD, SQLite WAL + FTS5 ledger, Markdown Decision Artifacts, and opt-in Cortex commit. |
-| <img src="plugins/deep-research/assets/icon.png" width="28" height="28" align="absmiddle" alt="deep-research" /> &nbsp;[`deep-research`](plugins/deep-research/) | Portable | Multi-agent Deep Research (`/deep-research`) & tactical Evidence Ledger MCP App (`open_research_hub`): 3 adaptive tiers (`quick`/`deep`/`swarm`), 4 primary-source modes (`web`/`repo`/`academic`/`hybrid`), 4 custom `model: inherit` subagents, mandatory Disconfirmation Skeptic + anti-laundering claim audit, SVG track topology HUD, SQLite WAL + FTS5 archive, Markdown Research Artifacts, and 1-click Cortex / `/council` handoffs. |
-| <img src="plugins/command-deck/assets/icon.png" width="28" height="28" align="absmiddle" alt="command-deck" /> &nbsp;[`command-deck`](plugins/command-deck/) | Portable | Interactive Command Deck & Capability Atlas MCP App with live usage analytics, natural-language auto-routing, and search across every installed plugin, skill, MCP tool, subagent, and workflow. |
+| <img src="plugins/cortex/assets/icon.png" width="28" height="28" align="absmiddle" alt="cortex" /> &nbsp;[`cortex`](plugins/cortex/) | Portable | **`v2.6.0`** — Bicameral persistent memory (`SOUL.md`, `USER.md` + Hybrid RRF SQLite FTS5 & HippoRAG PPR vault), Adaptive 4K-to-mobile studio, Knowledge Graph Studio 2.6 (collision-free physics, 4 layouts, Bezier edge inspection, BFS shortest-path), X Research tab, ranged `artifact_read`, `/wrap` zero-PII doc publisher, Routines (`/routine`), `/evolve`, `red-team-verifier` agent, `PreToolUse` safety guard, and CRDT peer sync. *(Renamed from `cortex-memory` + `agency-engine`.)* |
+| <img src="plugins/council/assets/icon.png" width="28" height="28" align="absmiddle" alt="council" /> &nbsp;[`council`](plugins/council/) | Portable | Adversarial Executive Council (`/council`) & tactical Decision Ledger MCP App (`open_council_hub`): 5 core seats + 5 dynamic domain specialists (persona templates under `skills/council/references/personas/`), Phase 0 Deep Research grounding, Blind R1 → Empirical Tie-Breaker → Stateful Anonymized Cross-Exam R2 → Lead Arbiter, Tier 3 Swarm War Room mode, SVG belief-delta HUD, SQLite WAL + FTS5 ledger, Markdown Decision Artifacts, and opt-in Cortex commit. |
+| <img src="plugins/deep-research/assets/icon.png" width="28" height="28" align="absmiddle" alt="deep-research" /> &nbsp;[`deep-research`](plugins/deep-research/) | Portable | Multi-agent Deep Research (`/deep-research`) & tactical Evidence Ledger MCP App (`open_research_hub`): 3 adaptive tiers (`quick`/`deep`/`swarm`), 4 primary-source modes (`web`/`repo`/`academic`/`hybrid`), 4 `model: inherit` research persona templates under `skills/deep-research/references/personas/`, mandatory Disconfirmation Skeptic + anti-laundering claim audit, SVG track topology HUD, SQLite WAL + FTS5 archive, Markdown Research Artifacts, and 1-click Cortex / `/council` handoffs. |
+| <img src="plugins/command-deck/assets/icon.png" width="28" height="28" align="absmiddle" alt="command-deck" /> &nbsp;[`command-deck`](plugins/command-deck/) | Portable | **`v2.3.0`** — Interactive Command Deck & Capability Atlas MCP App with cross-host usage analytics, **lifetime & windowed Token Burn Telemetry** (`atlas_token_burn`), **Hex Dictation Audit** (`atlas_dictation_audit`), natural-language `PreInvocation` auto-routing, and search across every installed plugin, skill, MCP tool, subagent, and hook. |
 
 ### Life Ops, Money, Privacy & Communications
 | Plugin | Platform | Summary |
@@ -163,10 +163,10 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 ### Homelab NOC, Mesh, Cloud & Hardware Bridges
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| <img src="plugins/homelab-hub/assets/icon.png" width="28" height="28" align="absmiddle" alt="homelab-hub" /> &nbsp;[`homelab-hub`](plugins/homelab-hub/) | Portable | **46-tool, multi-tab config-driven NOC & Smart Home MCP App** (`~/.config/homelab/config.json`): Proxmox VE auto-discovery, OpenWrt + AdGuard Home, GL.iNet Wi-Fi 7 AP, Home Assistant smart bulbs/plugs, Sipeed NanoKVM-Pro OOB, RAM-only stdout `tcpdump` & 8-detector AI Threat Hunt, live Tailscale Peer Mesh Monitor (`:8443` + SSH + mobile edge), and full Tailscale Control Plane API v2 + local CLI. *(Consolidates former `peer-mesh` and `tailscale-admin`.)* |
-| <img src="plugins/colab-cloud-hub/assets/icon.png" width="28" height="28" align="absmiddle" alt="colab-cloud-hub" /> &nbsp;[`colab-cloud-hub`](plugins/colab-cloud-hub/) | Portable | Live Google Colab & Google Cloud (`gcloud`) Mission Control dashboard: active GPU/CPU runtime tracking, combined Colab Compute Units + GCP credit treasury, remote log tailing, and zero-waste session teardown. |
-| <img src="plugins/grokbot-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="grokbot-bridge" /> &nbsp;[`grokbot-bridge`](plugins/grokbot-bridge/) | Portable | Bidirectional Grok Bot <-> Antigravity bridge with authenticated local MCP HTTP daemon (`:18791`), optional Cloudflare Worker failover proxy, webhook triggers, `grokbot://` chat handoff, and interactive Bridge Monitor UI. |
-| <img src="plugins/pixel-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="pixel-bridge" /> &nbsp;[`pixel-bridge`](plugins/pixel-bridge/) | Portable | Android / Pixel remote control & DeskPresence signed-HMAC BLE proximity over USB, Wi-Fi, and Tailscale via HTTP (`:1822`), Wireless ADB self-heal, `scrcpy`, and `@mobilenext/mobile-mcp`. |
+| <img src="plugins/homelab/assets/icon.png" width="28" height="28" align="absmiddle" alt="homelab" /> &nbsp;[`homelab`](plugins/homelab/) | Portable | **`v2.7.0` — 58-tool, 10-tab 4K multi-column 3D Isometric Dual-Plane NOC & Smart Home MCP App** (`~/.config/homelab/config.json`): 18 hardware-accurate isometric sprites, live real-time RGB/Kelvin smart bulbs, Passive SPAN Deep Network Analytics (Zeek + JA4+, ntopng, VictoriaLogs LogsQL, Time-Machine zstd PCAP ring), Proxmox VE auto-discovery, OpenWrt + AdGuard Home, GL.iNet Wi-Fi 7 AP, Home Assistant Smart Home, Sipeed NanoKVM-Pro OOB, RAM-only stdout `tcpdump` & AI Threat Hunt, live Tailscale Peer Mesh Monitor (`:8443` + SSH + mobile edge + Ultra Fleet switcher), and Tailscale Control Plane API v2 + local CLI. *(Renamed from `homelab-hub`; consolidates `peer-mesh` and `tailscale-admin`.)* |
+| <img src="plugins/colab-cloud-hub/assets/icon.png" width="28" height="28" align="absmiddle" alt="colab-cloud-hub" /> &nbsp;[`colab-cloud-hub`](plugins/colab-cloud-hub/) | Portable | **Bitflux (`v2.0.0`)** — Dual-account (`U1`/`U2`) AI token usage & quota analytics, responsive 4K-to-mobile Bento UI, interactive 3-stage isometric topology diagram, Smart Optimizer, Google Colab GPU/High-RAM & `gcloud` telemetry, combined credit treasury, remote log tailing, and zero-waste session teardown. |
+| <img src="plugins/grokbot-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="grokbot-bridge" /> &nbsp;[`grokbot-bridge`](plugins/grokbot-bridge/) | Portable | **`v2.3.0`** — Bidirectional Grok Bot <-> Antigravity bridge with authenticated local MCP HTTP daemon (`:18791`), **X Research Vault** (SQLite FTS5 + concurrent FxTwitter hydration + Obsidian mirror), **90+ dynamically mounted sibling MCP tools** (`life-os`, `homelab`, `cortex`), sandboxed **`agy_multimodal`** image/audio runner, optional Cloudflare Worker failover proxy, webhook triggers, `grokbot://` chat handoff, and interactive Bridge Monitor UI. |
+| <img src="plugins/pixel-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="pixel-bridge" /> &nbsp;[`pixel-bridge`](plugins/pixel-bridge/) | Portable | Android / Pixel remote control & DeskPresence signed-HMAC BLE proximity (`:18431`, Bedtime Sleep Mode) over USB, Wi-Fi, and Tailscale via DeskBeacon/SovereignDeck HTTP (`:1822`), Wireless ADB self-heal, `scrcpy`, and `@mobilenext/mobile-mcp`. |
 | <img src="plugins/sonos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="sonos-bridge" /> &nbsp;[`sonos-bridge`](plugins/sonos-bridge/) | Portable | Pure-stdlib UPnP/SOAP Sonos controller on port `1400` (volume/ramp, EQ, Night Sound, Speech Enhancement, SPDIF optical routing, Favorites, multi-room grouping, TTS/chime announcements, and optional CLI enhancers). |
 
 ### Native OS Bridges & Safety Suites
@@ -198,9 +198,13 @@ antigravity-plugins/
 ├── skills/
 │   └── antigravity-plugins/SKILL.md     # Portable cross-agent skill definition
 ├── plugins/                             # 14 consolidated Antigravity plugins (plugin.json, MCP servers, skills, agents, hooks)
+│   ├── colab-cloud-hub/                 # Bitflux Dual-Account AI Token, Colab & GCloud MCP App (v2.0.0)
+│   ├── command-deck/                    # Capability Atlas, Token Burn & Hex Dictation Audit MCP App (v2.3.0)
+│   ├── cortex/                          # Bicameral Persistent Memory & 60fps Knowledge Graph Studio (v2.6.0)
 │   ├── council/                         # Executive Council & Decision Ledger MCP App (v1.0.0)
 │   ├── deep-research/                   # Deep Research & Evidence Ledger MCP App (v2.0.0)
-│   └── homelab-hub/                     # Config-driven Homelab Stack NOC, Smart Home, Peer Mesh & Tailscale (v2.3.0)
+│   ├── grokbot-bridge/                  # Bidirectional Bridge, X Research Vault & agy_multimodal (v2.3.0)
+│   └── homelab/                         # 58-Tool 4K 3D Isometric Dual-Plane NOC, Deep SPAN, Smart Home & Mesh (v2.7.0)
 ├── .github/workflows/ci.yml             # Multi-OS CI (Ubuntu, macOS, Windows): syntax, tests, PII hygiene, MCP self-test
 ├── .githooks/
 │   ├── pre-commit                       # Local secret/PII/DB pre-commit guard
@@ -236,13 +240,13 @@ python3 install.py install --dry-run
 # Install all plugins supported on your current OS (auto-detects macOS, Windows, or Linux)
 python3 install.py install
 
-# Or install a specific subset (e.g. Homelab Stack + Cortex + Life OS)
-python3 install.py install --plugins homelab-hub,cortex,life-os
+# Or install a specific subset (e.g. Homelab + Cortex + Life OS)
+python3 install.py install --plugins homelab,cortex,life-os
 ```
 
 On Windows PowerShell:
 ```powershell
-python install.py install --plugins homelab-hub,cortex,life-os,windows-bridge
+python install.py install --plugins homelab,cortex,life-os,windows-bridge
 ```
 
 `install.py` automatically resolves your host's `python3` / `node` / `npx` binaries and `$HOME` paths in `mcp_config.json` and `hooks.json`, copies each plugin into `~/.gemini/config/plugins/<name>`, and enables it in `~/.gemini/config/config.json` (pass `--no-enable` to skip editing `config.json`).
@@ -293,7 +297,7 @@ This project — including its native platform implementations, embedded & stdio
 
 - [plugins/council/README.md](plugins/council/README.md) — Executive Council (`/council`) & tactical Decision Ledger MCP App guide, roster, tiers, and verification.
 - [plugins/deep-research/README.md](plugins/deep-research/README.md) — Subscription-only multi-agent Deep Research (`/deep-research`) & Evidence Ledger MCP App guide.
-- [plugins/homelab-hub/README.md](plugins/homelab-hub/README.md) — Config-driven Homelab Stack NOC, Peer Mesh & Tailscale plugin guide & [docs/CONFIGURATION.md](plugins/homelab-hub/docs/CONFIGURATION.md).
+- [plugins/homelab/README.md](plugins/homelab/README.md) — Config-driven Homelab 3D NOC, Passive SPAN Deep Analytics, Smart Home, Peer Mesh & Tailscale plugin guide & [docs/CONFIGURATION.md](plugins/homelab/docs/CONFIGURATION.md).
 - [mcp/README.md](mcp/README.md) — MCP stdio & Streamable HTTP setup, 8 tools, 3 resources, 3 prompts, REST/SSE API, and guardrails.
 - [CHANGELOG.md](CHANGELOG.md) — Release history and notable changes.
 - [llms.txt](llms.txt) — Concise machine-readable discovery index for LLMs and autonomous coding agents.

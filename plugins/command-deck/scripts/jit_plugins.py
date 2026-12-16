@@ -48,6 +48,7 @@ _PROTECTED_SECURITY_PLUGINS = frozenset({
     "beeper-bridge",
     "cortex",
     "cortex-memory",
+    "homelab",
     "homelab-hub",
     "macos-bridge",
     "windows-bridge",

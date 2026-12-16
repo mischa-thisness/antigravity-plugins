@@ -1,0 +1,126 @@
+# Changelog
+
+All notable changes to **Homelab (`homelab`)** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **4-Node Ultra Fleet Account Switcher & Zero-Paste Clipboard OAuth (`scripts/ultra_fleet_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/dashboard_ui.html`):**
+  - Added app-only `ultra_fleet_control` (`58` MCP tools total) and the **Ultra Fleet Account Switcher** card in the **Mesh** tab for config-driven multi-subscription (`U1`/`U2`) quota & alignment tracking across desktop, headless Linux, and Android peers.
+  - Added 1-click **`Auto-Sync → U2 / U1`** sequential wizard with native host browser launch (`os.startfile` / `open`), scoped Win32/`pbpaste` Google OAuth clipboard auto-catching, automatic systemd/mobile daemon restart, `useAiCredits` toggles, and instant NanoKVM-Pro HUD refresh (`POST /action refresh_ai`).
+
+## [2.7.0] - 2026-12-15
+
+### Changed
+- **Unified Brand & Plugin Slug (`homelab` / `homelab_netops`):** Renamed plugin slug from `homelab-hub` to **`homelab`** (`skills/homelab/SKILL.md` `/homelab`, `homelab_netops`, `ui://homelab/dashboard.html`) and unified all UI titles, sidebars, docs, and display copy under **`Homelab`**.
+
+### Added
+- **Hardware-Accurate Photorealistic 3D Sprite Overhaul (`assets/sprites/*.png`, `scripts/dashboard_ui.html`):**
+  - Replaced & expanded the Nano Banana 3D isometric hardware pack to **18 alpha-matted sprites (`298.5 KB` WebP)** matching exact physical hardware designs: **GL.iNet Slate 7 (`GL-BE3600`)** matte-charcoal body with glowing cyan horizontal HUD & dual flat paddle antennas, **Sipeed NanoKVM-Pro Desk Edition** matte-black CNC block with 1.47" LCD & signature orange-ring knurled rotary dial, **ZimaBoard 2 (`1664`)** silver ribbed all-aluminum chassis atop its matching **2-Bay HDD Rack Tray (`ZBA073`)** + side 4-port 2.5GbE PCIe card, **arm-mounted workstations**, **smartphone on magnetic Qi2 circular desk mount**, **32" 4K OLED + top PTZ webcam on VESA desk arm**, **neutral frosted A19 smart bulb**, and **compact matte-white KAUF PLF12 smart plug**.
+- **Desk-Accurate Dual-Plane 3D NOC & Docked Virtual Guests Bay (`scripts/dashboard_ui.html`):**
+  - Split the 3D Isometric NOC into a **Behind-Desk Back Plane** (WAN Gateway, Physical ZimaBoard 2 + docked **`INSIDE ZIMABOARD 2 · VIRTUAL GUESTS (SOFTWARE BAY)`** clearly separating virtual VMs/LXCs like `OpenWrt`, `Always-On Agent`, `Deep Analytics SPAN Sensor`, and `Home Assistant` from physical desk hardware, plus Behind-Desk Smart Home) and a **Desk Workstation Front Plane** matching the real arm-mounted physical array (Left Arm Workstation, Front-Left Magnetic Mobile Mount, Center 32" OLED + PTZ Cam, Slate 7 perched above left side of Sonos Beam Gen 2, NanoKVM-Pro perched above right side of Sonos Beam Gen 2, Right Elevated Arm Workstation aligned with top of monitor).
+- **Live Real-Time RGB & Kelvin Smart Bulb Rendering (`scripts/dashboard_ui.html`):**
+  - Added physically accurate Kelvin-to-RGB conversion and multi-layer SVG optical emission (`multiply` glass-dome tinting + `screen` core luminance + radial wall bloom) over individual neutral frosted A19 bulb sprites so each bulb in the topology dynamically mirrors its exact live Home Assistant on/off state, RGB color or Kelvin warmth, and brightness percentage, alongside live per-plug wattage & status LEDs.
+
+## [2.6.0] - 2026-12-15
+
+### Added
+- **Adaptive 4K Multi-Column Modular Viewport Engine (`scripts/dashboard_ui.html`):**
+  - Added a 12-track responsive multi-column workspace grid (`Auto | 2 | 3 | 4` columns, `Full 4K | 2560 px | 1920 px` canvas width, `Compact | Standard | 4K Crisp | Large` fluid typography auto-scaling on `>=2300px` 4K displays, and `⊞ Multi-Pane / Quad-View` sub-view unpacking across Smart Home, Peer Mesh, Deep Sensor, and Packet Lab).
+  - Added universal per-widget modular frame controls (`?` Explain, `↔` 1-Col/2-Col/Full span resize, `⤢` Full-Screen Focus/Maximize, and `▾` Fold/Collapse) persisted in `localStorage`.
+- **Expanded 15-Sprite Nano Banana 3D Isometric Suite & 4 Interactive Live Diagrams (`assets/sprites/*.png`, `scripts/sync_iso_sprites.py`, `scripts/dashboard_ui.html`):**
+  - Added 6 transparent 3D isometric hardware & forensic sprites (`deep_sensor`, `always_on_server`, `dns_shield_prism`, `tailscale_mesh`, `power_meter_plug`, `packet_forensics`).
+  - Upgraded the 3D Isometric NOC Stage to 11 dynamic nodes (adding Passive SPAN `Deep Analytics Sensor`, 3rd Always-On Linux Mesh Peer, and wired/wireless KVM link auto-detection) alongside 3 new interactive diagrams: **6-Port 2.5GbE Physical RJ45 Patch Panel**, **End-to-End Traffic, DNS Shield & SPAN Pipeline**, and **Peer Mesh & Tailscale Constellation**.
+- **Universal Smart Hover Tooltips, 45+ SVG Symbology Glyphs, `⌘K` Palette & 8-Domain Visual Glossary (`scripts/dashboard_ui.html`):**
+  - Added device-class vector icons, 4-bar RF signal strength meters, radial SVG posture arc gauges, auto-jargon hover explainer cards (`#hlSmartTip`), `⌘K`/`Ctrl+K` quick command palette, `1–0` / `?` / `R` keyboard shortcuts, and an illustrated searchable **Visual Glossary & Plain-English Decoder** drawer.
+
+### Changed
+- **De-Cluttered 4-Role Command Hierarchy & Dockable Navigation (`scripts/dashboard_ui.html`):**
+  - Consolidated the former 6-bar top chrome into a single-row Command Bar (`Fleet & Mesh Matrix ▾` popover + `Viewport ▾` + `✦ AI Playbooks ▾` command menu + `📖 Glossary`), grouped primary navigation into 4 semantic domains (`Command`, `Living & Fleet`, `Hardware`, `Security & Ops`) with 1-click **Grouped Top Bar vs. Docked Left Sidebar Rail** switching, and auto-condensed the 7 Hero KPI cards into a 1-line live ribbon on detail tabs.
+- **Fahrenheit-First (`°F`) Thermal Telemetry (`scripts/dashboard_ui.html`, `scripts/netops_core.py`, `scripts/homelab_hub_mcp.py`):**
+  - Standardized all CPU, NIC silicon die, SSD, Wi-Fi radio, PWM fan curve presets (`144°F / 154°F / 167°F`), KVM SoC, and mobile battery temperatures on Fahrenheit (`°F`) by default with a live `°F / °C` unit switcher and dual-unit hover tooltips.
+
+## [2.5.0] - 2026-12-15
+
+### Added
+- **Deep Network Analytics & Passive SPAN Sensor Integration (`scripts/net_sensor_core.py`, `Deep Analytics` tab):**
+  - Added full config-driven (`net_sensor.*` in `~/.config/homelab/config.json`) visibility, forensic inspection, and confirmation-gated controllability for passive SPAN network analytics containers/appliances running **Zeek LTS + FoxIO JA4+/JA4SSH**, **ntopng + nDPI**, **VictoriaLogs 90-day LogsQL lake**, **Vector**, **Grafana OSS**, **rolling 80 GB zstd Time-Machine PCAP ring**, **RITA-style Beaconing / Abuse.ch Feodo + Spamhaus DROP IOCs / First-Seen / Exfil intelligence**, and **on-demand `mitmproxy` TLS inspection lab**.
+  - **6 New MCP Tools (57 total):** `netops_sensor_status`, `netops_sensor_snapshot` (app-only fast refresh), `netops_sensor_device` (merged LAN + Tailscale 360° Device Forensic Dossier), `netops_sensor_pcap` (retroactive Time-Machine zstd PCAP ring extractor + `tshark` dissection + optional `.pcap` export), `netops_sensor_query` (interactive VictoriaLogs LogsQL workbench with 14 forensic presets), and `netops_sensor_control` (authenticated SSH allowlisted controls: `run_intel_now`, `refresh_iocs`, `mitmproxy_start`/`mitmproxy_stop`, `service_action`, `span_verify`/`span_reapply`, `pcap_prune`, `sync_devices`, `zeek_status`/`zeek_deploy`).
+  - **10-Tab Dashboard UI (`scripts/dashboard_ui.html`):** Added the dedicated **Deep Analytics** tab (`open_homelab_hub(tab="sensor")`) with 6 subtabs (*Overview & SPAN*, *Beacons, IOCs & Threats*, *TLS, JA4+ & DNS*, *Time-Machine PCAP*, *Device 360° & Mobile Fusion*, *LogsQL Explorer*), 60-minute live SPAN throughput sparkline, 8+1 service control matrix, live `mitmproxy` active safety banner, Grafana 4-dashboard quick launcher, header `SENSOR` status chip, Hero strip **Deep Analytics · SPAN** card, 1-click Overview **Dossier** links, Tune workbench card, and `All Running` sensor service/port inventory.
+  - **Posture, Threat Hunt & Inline AI Fusion (`netops_core.py`, `netops_inspect.py`, `netops_ai.py`):** Added 5 Reliability & Security posture checks (`rel_sensor_online`, `rel_sensor_span`, `rel_sensor_storage`, `sec_sensor_ioc`, `sec_sensor_mitmproxy`), fused `deep_sensor_intel` directly into `netops_threat_hunt`, allowlisted `netops_sensor_*` 1-click AI Action Chips, and added the **`audit_deep_analytics`** ("Deep Forensics & Beacons") push-button AI playbook.
+
+### Changed
+- **Android `peer_ask` Effort & Timeout (`scripts/peer_mesh_core.py`):** Forwarded optional `effort` reasoning level to Android mobile bridge peers and raised the Android prompt timeout ceiling from `300s` to `420s`.
+
+## [2.4.0] - 2026-12-13
+
+### Added
+- **4-Node Mesh & Native Android `agy` Bridge (`scripts/peer_mesh_core.py`, `scripts/dashboard_ui.html`):**
+  - Routed `peer_status` and `peer_ask` on Android peers natively to SovereignDeck `:1822` (`/status`, `/agy/status`, `POST /agy/prompt`) using scoped mobile bridge credentials (`pixel-bridge/secrets.json` only, never sending desktop `mesh_token`), plus 5 new `peer_mobile_action` controls (`agy_status`, `agy_start`, `agy_stop`, `location`, `tts_speak`).
+  - Excluded headless Linux servers (e.g., always-on LXC nodes) from `peer_displays(target="all")` fanouts and added `ALWAYS-ON` / `AGY ACTIVE` badges and 1-click `Start/Stop AGY` & `GPS` controls in the Peer Mesh UI.
+- **Automated Backups, Always-On Watchdog & 4× Faster Proxmox Probes (`scripts/netops_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/dashboard_ui.html`, `tests/test_homelab_hub.py`):**
+  - Added config-driven Proxmox `vzdump` backup discovery (`/mnt/pve/*/dump/`), `pve_vzdump` action in `netops_zima_tune`, and always-on Watchdog/Sync/Restic telemetry & Reliability posture checks.
+  - Replaced per-guest sequential `qm`/`pct` subprocesses in `PVE_COLLECT_PY` with a single `pvesh /cluster/resources` call + direct `/etc/pve/*.conf` reads (~4× faster collection), reconciled the 3D isometric `dashboard_ui.html` + `sync_iso_sprites.py`, and expanded unit tests to `9/9` passing.
+
+### Fixed
+- **Windows 1Password Wrapper & NanoKVM MCP Session Retry (`scripts/netops_core.py`):** Prefer `~/.local/bin/op.exe` zero-prompt service-account wrapper on Windows before demanding ambient `OP_SERVICE_ACCOUNT_TOKEN`, and only force credential refresh in `NanoKVMClient.mcp_call()` on HTTP `401`/`403` auth errors rather than `400`/`404` session resets.
+
+### Changed
+- **Turn-1 Context-Budget Slimming (`mcp_config.json`, `skills/*/SKILL.md`):** Demoted 4 low-frequency eager tools (`open_homelab_hub`, `open_mesh_monitor`, `netops_threat_hunt`, `peer_activity`) to lazy while preserving sidebar/side-pane MCP App entrypoints and keeping `homelab_status` + `peer_status` eager; tightened YAML frontmatter descriptions across all 6 skills.
+- **OLED × Google Neon Visual Suite & Copy Polish (`assets/`, `plugin.json`, `README.md`, `skills/homelab/SKILL.md`):** Regenerated pure-vector `#000000` OLED Signal Emerald (`#00FF94`) `logo.svg`, `icon.png`, `hero-banner.png`, `social-preview.png`, `architecture.png`, `screenshot.png`, and `showcase-tabs.png`, and focused plugin metadata on concrete Proxmox/OpenWrt/Smart Home/Peer Mesh/Tailscale capabilities.
+
+## [2.3.0] - 2026-12-05
+
+### Added
+- **Smart Home & Home Assistant Cockpit (`scripts/smart_home_core.py`, `Smart Home` tab):** Added a dedicated, config-driven **Smart Home** tab (`open_homelab_hub(tab="home")`) backed by pure-stdlib Home Assistant REST + RFC 6455 WebSocket registry APIs (`smart_home.*` in `~/.config/homelab/config.json`).
+  - **Bulbs & Plugs Control Cockpit:** Master brightness, warm-to-cool Kelvin slider, full RGB color picker, 6 scene presets (`Night`, `Dim`, `Cozy`, `Bright`, `Daylight`, `Ember`), light groups, per-bulb/per-plug cards with live Wi-Fi RSSI/PHY correlation from the AP and zero-WAN local-only verification from OpenWrt, 15A circuit headroom meter, Safety Locks & Auto-Off countdown timers (synced via `~/.config/homelab/lights_prefs.json`), 5s power-cycle, Vampire-Off sweep, and indicator LED blackout sync.
+  - **Home Assistant-Level Device & Entity Registry Configuration:** Per-device expandable config drawers & Fleet Hardware Config Matrix for inline device renaming, Area assignment, live ESPHome config controls (`Power On State`, `Default Fade`, `Boot State`, `Button Config`, `Blue/Red LED Config & Brightness`), bulk-apply fleet controls, and 1-click Enable/Disable of hidden HA diagnostic & calibration entities (`IP Address`, `Uptime`, `Restart Firmware`, `Scale Power/Voltage/Current`, `Use Threshold`, `Debounce Time`, `Cold/Warm RGB`, `Max Power`).
+  - **Power & Energy Analytics + HA Entity Explorer & Logbook:** Multi-window (`6h`/`24h`/`48h`/`7d`) multi-plug SVG power curves, daily kWh / cost / 30-day projection breakdown, standby audit, searchable complete HA Entity Registry table, live HA Logbook viewer, and generic HA Service Caller.
+  - **New Smart Home MCP Tools (51 total):** `smarthome_status`, `smarthome_snapshot` (app-only fast refresh), `smarthome_light_control`, `smarthome_plug_control`, and `smarthome_entity_config`, plus allowlisted AI Action Chips in `scripts/netops_ai.py`.
+
+### Changed
+- **Dual-Theme Pure Vector Icon (`assets/logo.svg`, `assets/icon.png`):** Replaced the 46.6 KB base64-wrapped dark raster PNG favicon with a crisp 1.3 KB pure geometric cyan-teal 3-layer isometric vector SVG (`viewBox="0 0 64 64"`) and 256×256 alpha-transparent `icon.png` for clear 18px sidebar and catalog legibility across Dark and Light themes.
+
+## [2.2.0] - 2026-12-04
+
+### Added
+- **Config-Driven Public Architecture (`scripts/homelab_config.py`):** Pure Python 3.10+ stdlib configuration loader reading `~/.config/homelab/config.json` (with `HOMELAB_CONFIG_PATH` override, mtime auto-reload, environment variable overrides, secret redaction, and CLI `init|validate|status`).
+- **Ready-to-Edit Templates:** Added `config.example.json` and `peers.example.json` with zero hardcoded personal data, IPs, hostnames, or credentials.
+- **New `homelab_config` MCP Tool:** Inspect (secrets redacted), validate, or scaffold `~/.config/homelab/config.json` directly from Antigravity or any MCP client (bringing total tools to 46).
+- **Dynamic First-Time Setup UI & Partial-Stack Adaptation:** Added an inline setup banner with 1-click starter config scaffolding in `scripts/dashboard_ui.html`, dynamic topology SVG generation driven by configured nodes and live mesh peers, dynamic dropdowns, and partial-stack posture scoring so enabling any subset of tiers produces accurate Security, Performance, and Reliability scores.
+- **Auto-Discovering Proxmox Collector:** `PVE_COLLECT_PY` now dynamically discovers physical NICs, `vmbr*` bridges, root + `/mnt/pve/*` storage mounts, SMART SSD models, and node hostname on any Proxmox VE host.
+- **3-Tier Bring-Your-Own-Secrets Credential Loader:** Supports environment variables → local owner-only `0600` JSON files (`adguard_creds.json`, `nano_creds.json`, `tailscale_oauth.json`) → optional headless 1Password CLI (`op`) only when `op_item_id` is explicitly configured.
+- **Offline Unit Test Suite (`tests/test_homelab_hub.py`):** 6 deterministic stdlib tests validating config defaults, scaffolding/validation, env overrides & redaction, partial-stack posture scoring, CIDR classification, and live stdio JSON-RPC MCP framing.
+- **Documentation & High-DPI Visuals:** Added full [README.md](README.md), [docs/CONFIGURATION.md](docs/CONFIGURATION.md), high-DPI hero banner, social preview, engineering architecture schematic, squircle icon, and 2x Retina synthetic-data MCP App screenshots.
+
+### Changed
+- **Zero-PII Public Hardening:** Removed all hardcoded private LAN/IoT/upstream CIDRs, SSH aliases, hostnames, Tailscale tailnet identifiers, and 1Password item IDs across all Python modules, UI templates, `rules/AGENTS.md`, and all 6 `skills/*/SKILL.md` guides.
+- **Portable `mcp_config.json`:** Standardized on portable `python3`, `${PLUGIN_ROOT}`, and `${HOME}` placeholders for cross-OS `install.py` normalization across macOS, Windows 11, and Linux.
+- **Updated Skills Reference:** Fixed legacy `tailscale-admin_control` tool namespace references in `skills/tailscale/SKILL.md` to `homelab_netops`.
+
+## [2.1.0] - 2026-11-30
+
+### Added
+- **Unified Tailscale Control Plane API v2 & Local CLI (`scripts/tailscale_core.py`):** Absorbed the former standalone `tailscale-admin` plugin directly into `homelab_netops` with 13 tools (`ts_devices_list`, `ts_device_get`, `ts_device_update`, `ts_device_delete`, `ts_dns_get`, `ts_dns_update`, `ts_acl_get`, `ts_acl_validate_or_set`, `ts_keys_manage`, `ts_tailnet_settings`, `ts_api_raw`, `ts_local_status`, `ts_local_control`) and the `tailscale` skill.
+
+## [2.0.0] - 2026-11-26
+
+### Added
+- **Unified Peer Mesh Live Monitor (`scripts/peer_mesh_core.py`, `scripts/mesh_watch.py`):** Consolidated the former standalone `peer-mesh` plugin into Homelab with live in-flight remote job streaming, OpenSSH session visibility, cross-machine `peer_ask`/`peer_exec`, file I/O, async handoffs, cross-OS plugin syncing, display awake controls, mobile edge telemetry, and the dedicated **Peer Mesh** dashboard tab (`open_mesh_monitor`).
+
+## [1.2.0] - 2026-11-18
+
+### Added
+- **Push-Button AI Playbooks & Snapshot-Guarded Executor:** Added 5 1-click AI playbooks (*Heal Safe Warnings*, *Fix Blocked App*, *Why Is It Slow?*, *AI Inspect KVM Screen*, *Audit Mesh & SSH*), Read-Only Analyst vs. Snapshot-Guarded Executor toggle (auto-snapshotting the router VM prior to firewall edits), and inline clickable action chips.
+
+## [1.1.0] - 2026-11-10
+
+### Added
+- **Inline Antigravity AI Network Analyst (`scripts/netops_ai.py`):** Added streaming inline AI investigation drawer inside the SEP-1865 MCP App with live telemetry context, throughput history charts, and 1-click threat investigation buttons.
+
+## [1.0.0] - 2026-11-01
+
+### Added
+- **Initial Homelab Network Command MCP App:** 4-node parallel telemetry collector (`scripts/netops_core.py`), zero-flash-wear stdout `tcpdump` packet dissector & 8-detector DFIR threat hunter (`scripts/netops_inspect.py`), AdGuard Home & safe reversible tuning tools, and interactive SEP-1865 dashboard UI.

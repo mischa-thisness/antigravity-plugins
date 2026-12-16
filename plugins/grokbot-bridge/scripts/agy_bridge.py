@@ -1895,7 +1895,7 @@ def _load_homelab_module() -> Optional[Any]:
     with _MODULE_LOAD_LOCK:
         if _HOMELAB_MODULE_CACHE is not None:
             return _HOMELAB_MODULE_CACHE
-        sdir = _resolve_plugin_scripts_dir("homelab-hub", "homelab_hub_mcp.py")
+        sdir = _resolve_plugin_scripts_dir("homelab", "homelab_hub_mcp.py") or _resolve_plugin_scripts_dir("homelab-hub", "homelab_hub_mcp.py")
         if not sdir:
             return None
         try:

@@ -51,8 +51,12 @@ class TestStaticInvariants(unittest.TestCase):
         self.assertNotRegex(raw, r"(?:/Users/|C:\\\\?Users\\\\?|/opt/homebrew/|/usr/bin/python3)")
 
     def test_agents_enforce_model_inherit(self) -> None:
+        # Persona references live under skills/council/references/personas/ so Turn-1 <subagents> stays lean
         agents_dir = PLUGIN_ROOT / "agents"
-        files = sorted(agents_dir.glob("council-*.md"))
+        if agents_dir.is_dir():
+            self.assertEqual(list(agents_dir.glob("*.md")), [], "Keep council agents archived out of Turn-1 <subagents>")
+        personas_dir = PLUGIN_ROOT / "skills" / "council" / "references" / "personas"
+        files = sorted(personas_dir.glob("council-*.md"))
         self.assertEqual(len(files), 6)
         for fp in files:
             txt = fp.read_text(encoding="utf-8")

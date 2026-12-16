@@ -9,9 +9,6 @@
         "PYTHONUTF8": "1"
       },
       "tools": {
-        "open_cloud_hub": {
-          "eager": true
-        },
         "cloud_status": {
           "eager": true
         },

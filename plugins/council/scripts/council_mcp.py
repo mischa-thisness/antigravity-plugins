@@ -243,7 +243,6 @@ TOOLS: List[Dict[str, Any]] = [
             },
         },
         "_meta": {
-            "antigravity/alwaysLoad": True,
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
             "com.google.antigravity/ui": {
                 "entrypoints": [
@@ -283,7 +282,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "replace_evidence": {"type": "boolean", "default": False},
             },
         },
-        "_meta": {"antigravity/alwaysLoad": True, "ui": {"visibility": ["model", "app"]}},
+        "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
     {
         "name": "council_record_verdict",

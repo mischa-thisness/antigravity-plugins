@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 antigravity_plugins_mcp.py — Universal Zero-Dependency MCP, REST, OpenAPI & SSE Server
-for Antigravity Plugins (14 local-first, cross-platform plugins).
+for Antigravity Plugins (14 cross-platform, self-hosted plugins).
 
 Pure Python 3.9+ stdlib (zero pip packages required). Works on macOS, Windows 11, and Linux:
   1. Stdio MCP Mode (default): Speaks MCP JSON-RPC 2.0 over stdin/stdout (proxies to
@@ -67,7 +67,7 @@ PLUGIN_CONFIG_MAP: Dict[str, Dict[str, str]] = {
         "target": ".config/life-os/rules.json",
         "format": "json",
     },
-    "homelab-hub": {
+    "homelab": {
         "example": "config.example.json",
         "target": ".config/homelab/config.json",
         "format": "json",
@@ -328,9 +328,15 @@ def _parse_frontmatter(md_text: str) -> Dict[str, str]:
     return meta
 
 
-def _extract_tools_from_script(script_path: Path) -> List[Dict[str, str]]:
+def _extract_tools_from_script(script_path: Path, _seen: Optional[set[Path]] = None) -> List[Dict[str, str]]:
     if not script_path.is_file():
         return []
+    seen = _seen if _seen is not None else set()
+    resolved = script_path.resolve()
+    if resolved in seen:
+        return []
+    seen.add(resolved)
+
     txt = script_path.read_text(encoding="utf-8", errors="ignore")
     found: Dict[str, str] = {}
 
@@ -347,6 +353,13 @@ def _extract_tools_from_script(script_path: Path) -> List[Dict[str, str]]:
         txt,
     ):
         found.setdefault(m.group(1), "")
+
+    # Helper constructor style: _tool("foo_bar", "Title", "Description", ...)
+    for m in re.finditer(
+        r'_tool\s*\(\s*["\']([a-z][a-z0-9_]+)["\']\s*,\s*["\'][^"\']*["\']\s*,\s*["\']([^"\']*)["\']',
+        txt,
+    ):
+        found.setdefault(m.group(1), m.group(2))
 
     # JS / TS object literal style: name: 'foo_bar', description: '...'
     for m in re.finditer(
@@ -368,6 +381,27 @@ def _extract_tools_from_script(script_path: Path) -> List[Dict[str, str]]:
         txt,
     ):
         found.setdefault(m.group(1), m.group(2))
+
+    # Follow local sibling Python modules whose TOOLS / TOOLS_SPEC lists are concatenated or imported
+    if script_path.suffix == ".py":
+        sibling_aliases: Dict[str, Path] = {}
+        for m in re.finditer(r"^\s*import\s+([A-Za-z0-9_]+)(?:\s+as\s+([A-Za-z0-9_]+))?", txt, re.MULTILINE):
+            mod_name = m.group(1)
+            alias = m.group(2) or mod_name
+            cand = script_path.parent / f"{mod_name}.py"
+            if cand.is_file():
+                sibling_aliases[alias] = cand
+        for alias, cand in sibling_aliases.items():
+            if re.search(rf"\b{re.escape(alias)}\.(?:TOOLS|TOOLS_SPEC)\b", txt):
+                for item in _extract_tools_from_script(cand, seen):
+                    found.setdefault(item["name"], item["description"])
+        for m in re.finditer(r"^\s*from\s+([A-Za-z0-9_]+)\s+import\s+([^\n#]+)", txt, re.MULTILINE):
+            mod_name = m.group(1)
+            imported = m.group(2)
+            cand = script_path.parent / f"{mod_name}.py"
+            if cand.is_file() and re.search(r"\b(?:TOOLS|TOOLS_SPEC)\b", imported):
+                for item in _extract_tools_from_script(cand, seen):
+                    found.setdefault(item["name"], item["description"])
 
     return [{"name": k, "description": v} for k, v in found.items()]
 
@@ -1668,7 +1702,7 @@ def build_openapi_spec(base_url: str) -> Dict[str, Any]:
         "info": {
             "title": "Antigravity Plugins Management API",
             "version": SERVER_VERSION,
-            "description": "Local-first MCP, REST v1, and SSE management server for the 14 cross-platform Google Antigravity plugins.",
+            "description": "Self-hosted loopback MCP, REST v1, and SSE management server for the 14 cross-platform Google Antigravity plugins.",
             "license": {"name": "MIT"},
         },
         "servers": [{"url": base_url}],
@@ -1799,7 +1833,7 @@ def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
                 },
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Manage the 14 local-first, cross-platform Google Antigravity plugins. "
+                    "Manage the 14 cross-platform Google Antigravity plugins. "
                     "Use plugins_list / plugins_search / plugins_inspect to explore, plugins_status and "
                     "plugins_validate to audit, and plugins_install / plugins_uninstall / plugins_configure "
                     "(with dry_run previews and automatic secret protection) to manage installations."

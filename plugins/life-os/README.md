@@ -1,7 +1,7 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Life OS icon" /></td>
-  <td><strong>Life OS</strong> &nbsp;·&nbsp; <code>Personal Ops, Money &amp; Privacy</code><br/><sub>Cross-platform real-life command center, Plaid Money Manager &amp; portfolio hub, 7-pillar 7-Pillar Privacy Command Center, inbox cleaner &amp; autonomous runners</sub></td>
+  <td><strong>Life OS</strong> &nbsp;·&nbsp; <code>Personal Ops, Money &amp; Privacy</code><br/><sub>Cross-platform real-life command center, Plaid Money Manager &amp; portfolio hub, 7-Pillar Privacy Command Center, inbox cleaner &amp; autonomous runners</sub></td>
 </tr></table>
 
 <p align="center">
@@ -23,14 +23,14 @@ Cross-platform (macOS `mac-host` + Windows `win-host`) Antigravity plugin & inte
 - **7-Pillar Privacy Command Center (`🛡️ Privacy` Tab + `/privacy-sweep` Skill + `statutory-counsel` Subagent)**:
   - **7 Interactive Sub-Views**: **Overview**, **Passwords & 1P** (metadata-only 1Password audit, P0/P1 rotation queue, Passkey readiness, TOTP/SSO), **Accounts** (800+ discovered accounts, ToS;DR grades, JustDeleteMe difficulty, Keep vs Queue Delete), **Brokers** (155+ people-search, B2B, ad-tech, specialty CRA, facial-rec, telematics & carrier CPNI registry with 1-click parent-umbrella cascade), **Data Leaks & Spam** (WHOIS `.us` leaks, OAuth/Plaid exposure edges, RFC 8058 + CAN-SPAM 10bd sender enforcement), **OSINT Diff** (weekly `maigret`/`XposedOrNot`/`WHOIS` diff & reappeared alerts), and **Debt Cases** (FDCPA, Reg F, FCRA `§ 1681s-2(b)`/`§ 1681n`, NM UPA, CA Rosenthal/CCRAA statutory ledger).
   - **Deep Cross-Tab Integration**: Statutory 45-day CCPA & FDCPA/CRA deadlines surface on the Unified Calendar; Universal Search (`⌘K`) indexes privacy accounts, brokers, CCPA cases & debt cases; any privacy item promotes to an autonomous Life OS Task in 1 click.
-- **SQLite FTS5 & Privacy Ledgers (`~/.gemini/cortex/life_os.db` + `privacy_cases.db`)**:
-  - `action_items`, `correspondence_index` (Gmail, Fastmail, Drive, Beeper SMS/RCS/Matrix, Keep, Calendar), `obligations_and_accounts` (Life Vault), `fin_*` Money Manager tables, and all 8 `privacy_cases.db` tables (`ccpa_cases`, `case_events`, `spam_senders`, `account_inventory`, `broker_registry`, `data_sharing_edges`, `osint_snapshots`, `debt_collector_cases`).
+- **Unified SQLite FTS5 & Privacy Ledger (`~/.gemini/cortex/life_os.db`)**:
+  - Consolidates all real-life, financial, and privacy tables into a single WAL + FTS5 SQLite database (replacing the legacy separate `privacy_cases.db`): `action_items`, `correspondence_index` (Gmail, Fastmail, Drive, Beeper SMS/RCS/Matrix, Keep, Calendar), `obligations_and_accounts` (Life Vault), `fin_*` Money Manager tables, and all 8 privacy/debt tables (`ccpa_cases`, `case_events`, `spam_senders`, `account_inventory`, `broker_registry`, `data_sharing_edges`, `osint_snapshots`, `debt_collector_cases`).
 - **Autonomous Action Engine & Action-Only Inbox Zero**:
   - 1-click background Antigravity runners (`life_agent_runner.py`) on every to-do with live step streaming, playbook selection, and clean handoff pauses at irreversible/OTP/CAPTCHA gates.
   - Lossless Action-Only Inbox Cleaner (`life_cleaner.py`) across Gmail, Fastmail, and Beeper Texts with 1-click Undo and VIP Whitelist rules.
 - **Automatic Incremental & Lossless Peer Sync**:
-  - Direct local delta sync + 4-hour Plaid financial refresh via LaunchAgent (`us.thisness.life-os-sync.plist`) on macOS and Task Scheduler (`LifeOS-AutoSync`) on Windows (`auto_sync_tick.py`).
-  - Lossless bidirectional CRDT sync (`life_sync.py`) over Tailscale Peer Mesh HTTPS `:8443` (`mac-host <-> win-host`), mirroring BOTH `life_os.db` and `privacy_cases.db` without ever transferring Plaid tokens or plaintext passwords.
+  - Direct local delta sync + 4-hour Plaid financial refresh via LaunchAgent (`com.example.life-os-sync.plist`) on macOS and Task Scheduler (`LifeOS-AutoSync`) on Windows (`auto_sync_tick.py`).
+  - Lossless bidirectional CRDT sync (`life_sync.py`) over Tailscale Peer Mesh HTTPS `:8443` (`mac-host <-> win-host`), mirroring the unified `life_os.db` ledger (including all Money and Privacy tables) without ever transferring Plaid tokens or plaintext passwords.
 
 ## MCP Tools (`life-os_hub`)
 

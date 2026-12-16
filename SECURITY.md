@@ -15,9 +15,9 @@ If you discover a security vulnerability, credential-handling bug, or accidental
 2. **Zero-Secret Configuration Model:**
    - Plugins read credentials from environment variables first, optional owner-only (`0600`) local config files under `~/.config/<plugin>/`, or optional in-memory 1Password CLI (`op read`) lookups without writing secrets to disk.
 3. **Deterministic `PreToolUse` Guardrails:**
-   - `agency-engine`, `beeper-bridge`, `macos-control`, and `windows-control` ship `PreToolUse` hooks that deterministically deny catastrophic root/home wipes, destructive disk commands, and unsafe mutations.
+   - `cortex`, `beeper-bridge`, `macos-bridge`, and `windows-bridge` ship `PreToolUse` hooks that deterministically deny catastrophic root/home wipes, destructive disk commands, and unsafe mutations.
 4. **Zero-Hijack Computer Use:**
-   - OS bridges (`macos-bridge`, `windows-bridge`) and control runbooks (`macos-control`, `windows-control`) prioritize non-invasive API/CLI/AX/Win32 operations over seizing live pointer or keyboard focus.
+   - OS bridges (`macos-bridge`, `windows-bridge`) and their consolidated control skills (`/macos-control`, `/windows-control`) prioritize non-invasive API/CLI/AX/Win32 operations over seizing live pointer or keyboard focus.
 5. **Loopback & Tailnet-Only Daemons:**
-   - Local HTTP bridges (`mcp/antigravity_plugins_mcp.py` on `:18437`, `peer-mesh`, `grokbot-bridge`) bind to `127.0.0.1` by default and require constant-time Bearer token authentication when exposed remotely or over Tailscale Serve/Funnel.
+   - Local HTTP bridges (`mcp/antigravity_plugins_mcp.py` on `:18437`, `homelab` Peer Mesh on `:8443`, `grokbot-bridge` on `:18791`) bind to `127.0.0.1` by default and require constant-time Bearer token authentication when exposed remotely or over Tailscale Serve/Funnel.
    - `mcp/antigravity_plugins_mcp.py` additionally rejects browser `Origin:` headers (`403`), enforces `Cache-Control: no-store`, supports a master kill switch (`AGY_PLUGINS_MCP_ENABLED=false`), rejects raw secret values in `plugins_configure` unless explicitly overridden, and redacts sensitive fields on read.

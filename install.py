@@ -35,7 +35,7 @@ PORTABLE_PLUGINS = [
     "deep-research",
     "fastmail-bridge",
     "grokbot-bridge",
-    "homelab-hub",
+    "homelab",
     "life-os",
     "pixel-bridge",
     "sonos-bridge",
