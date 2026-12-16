@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Colab & GCloud Mission Control Core Engine (`colab-cloud-hub` v1.0.0).
+Bitflux Core Engine (`colab-cloud-hub` v2.0.0).
 
 Pure Python 3.9+ stdlib cross-platform telemetry, live run progress parser,
 Peer Mesh aggregator, and unified Colab + GCloud Credit Treasury engine.

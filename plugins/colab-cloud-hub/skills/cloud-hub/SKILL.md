@@ -1,15 +1,15 @@
 ---
 name: cloud-hub
-description: Open the live Bitflux (Colab, GCloud & Token Mission Control v2.0) dashboard, inspect dual-account (U1/U2) AI token usage analytics, quota resets, smart token optimization suggestions, active Colab GPU/CPU sessions, GCloud service spend, and combined cloud credits.
+description: Open the live Bitflux dashboard, inspect dual-account (U1/U2) AI token usage analytics, quota resets, smart token optimization suggestions, active Colab GPU/CPU sessions, GCloud service spend, and combined cloud credits.
 ---
 
-# Bitflux — Colab, GCloud & Token Mission Control (`/cloud-hub` v2.0.0)
+# Bitflux (`/cloud-hub` v2.0.0)
 
 Use the `colab-cloud-hub_cloud` MCP server to monitor and control **Dual-Account AI Token Quotas (`U1` & `U2`)**, **Google Colab**, and **Google Cloud (`gcloud`)** across local and Peer Mesh workstations.
 
 ## Primary Tools
 
-1. **Open the Interactive Mission Control Dashboard (Side Pane / Full-Page 4K Sidebar)**:
+1. **Open the Interactive Bitflux Dashboard (Side Pane / Full-Page 4K Sidebar)**:
    - Call `open_cloud_hub(tab="overview" | "tokens" | "colab" | "gcloud" | "credits" | "events" | "glossary", host="all", force=false)`.
    - Responsive from `360px` mobile to `3840px` 32-inch 4K multi-column Bento layouts (`Auto / 1c / 2c / 3c / 4c`), featuring:
      - **Overview & Interactive Flow Map**: Clickable 3-column isometric architecture topology (`Accounts` → `Token Cache & Cloud Pools` → `Active Projects`), Dual-Account Vault cards, live Colab VMs, and top Smart Token Optimization cards.

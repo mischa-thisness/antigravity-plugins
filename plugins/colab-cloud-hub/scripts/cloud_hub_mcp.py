@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bitflux — Token, Colab & GCloud Mission Control MCP Server + SEP-1865 Live App (`colab-cloud-hub_cloud` v2.0.0).
+Bitflux — Dual-Ultra Token, Colab & GCloud MCP Server + SEP-1865 Live App (`colab-cloud-hub_cloud` v2.0.0).
 
 Pure Python 3.9+ stdlib stdio MCP server supporting both newline-delimited JSON-RPC
 and Content-Length framed transport. Exposes:
@@ -133,7 +133,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "open_cloud_hub",
         "description": (
-            "Open the interactive Bitflux (Token, Colab & GCloud Mission Control v2.0) dashboard in the side pane or sidebar: "
+            "Open the interactive Bitflux dashboard in the side pane or sidebar: "
             "dual-account (U1/U2) AI token usage & quota reset analytics, interactive topology flow map, "
             "smart token optimizer, live Colab GPU/CPU sessions & project run progress bars across "
             "Peer Mesh workstations, live log tail viewer, GCloud fleet & BigQuery service spend, and "
@@ -215,7 +215,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "cloud_hub_snapshot",
-        "description": "App-only live refresh snapshot for the Colab & GCloud Mission Control UI.",
+        "description": "App-only live refresh snapshot for the Bitflux UI.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -245,7 +245,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "cloud_emit_event",
         "description": (
-            "Emit a structured live progress or milestone event into the Colab & GCloud Mission Control feed "
+            "Emit a structured live progress or milestone event into the Bitflux activity feed "
             "whenever pushing a project, starting a special Colab/GCloud run, reaching a milestone, or finishing a job."
         ),
         "inputSchema": {
@@ -372,7 +372,7 @@ TOOLS: List[Dict[str, Any]] = [
 def _load_ui_html() -> str:
     if UI_HTML_PATH.exists():
         return UI_HTML_PATH.read_text(encoding="utf-8")
-    return "<!doctype html><html><body><h3>Colab &amp; GCloud UI missing</h3></body></html>"
+    return "<!doctype html><html><body><h3>Bitflux UI missing</h3></body></html>"
 
 
 def _compact_status_text(snap: Dict[str, Any]) -> str:
@@ -386,7 +386,7 @@ def _compact_status_text(snap: Dict[str, Any]) -> str:
     vms = (snap.get("gcloud") or {}).get("vms") or []
 
     lines = [
-        f"Colab & GCloud Mission Control ({snap.get('self_host')}) — {snap.get('generated_at')}",
+        f"Bitflux ({snap.get('self_host')}) — {snap.get('generated_at')}",
         f"Combined Compute Credit: ${comb.get('total_usd_equiv', 0):.2f} USD eq "
         f"(Colab {c_tr.get('balance_cu')} CU ≈ ${c_tr.get('equiv_usd', 0):.2f} + "
         f"GCloud ${g_tr.get('remaining_usd', 0):.2f} remaining)",
@@ -953,7 +953,7 @@ def main() -> int:
                     },
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                     "instructions": (
-                        "Colab & GCloud Mission Control v2.0 MCP App: dual-account AI token & quota analytics, "
+                        "Bitflux v2.0 MCP App: dual-account AI token & quota analytics, "
                         "interactive topology diagram, smart token optimizer, live Colab GPU/CPU sessions & project "
                         "run progress across Peer Mesh workstations, GCloud fleet telemetry, and combined credit treasury."
                     ),
@@ -975,7 +975,7 @@ def main() -> int:
                     "resources": [
                         {
                             "uri": APP_URI,
-                            "name": "Bitflux — Colab, GCloud & Token Mission Control",
+                            "name": "Bitflux",
                             "description": "Real-time Colab & Google Cloud live feed, project run progress tracker, and combined credit treasury.",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": {"ui": {"prefersBorder": False}},

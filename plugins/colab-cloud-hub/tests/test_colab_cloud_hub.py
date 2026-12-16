@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic unit and hygiene test suite for Colab & GCloud Hub v2.0.0."""
+"""Hermetic unit and hygiene test suite for Bitflux (`colab-cloud-hub` v2.0.0)."""
 from __future__ import annotations
 
 import datetime as dt
