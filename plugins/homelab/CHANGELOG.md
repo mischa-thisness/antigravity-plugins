@@ -93,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Auto-Discovering Proxmox Collector:** `PVE_COLLECT_PY` now dynamically discovers physical NICs, `vmbr*` bridges, root + `/mnt/pve/*` storage mounts, SMART SSD models, and node hostname on any Proxmox VE host.
 - **3-Tier Bring-Your-Own-Secrets Credential Loader:** Supports environment variables → local owner-only `0600` JSON files (`adguard_creds.json`, `nano_creds.json`, `tailscale_oauth.json`) → optional headless 1Password CLI (`op`) only when `op_item_id` is explicitly configured.
 - **Offline Unit Test Suite (`tests/test_homelab_hub.py`):** 6 deterministic stdlib tests validating config defaults, scaffolding/validation, env overrides & redaction, partial-stack posture scoring, CIDR classification, and live stdio JSON-RPC MCP framing.
-- **Documentation & High-DPI Visuals:** Added full [README.md](README.md), [docs/CONFIGURATION.md](docs/CONFIGURATION.md), high-DPI hero banner, social preview, engineering architecture schematic, squircle icon, and 2x Retina synthetic-data MCP App screenshots.
+- **Documentation & Sovereign Studio Visuals:** Added full [README.md](README.md), [docs/CONFIGURATION.md](docs/CONFIGURATION.md), Sovereign Studio hero banner, social preview, engineering architecture schematic, squircle icon, and 2x Retina synthetic-data MCP App screenshots.
 
 ### Changed
 - **Zero-PII Public Hardening:** Removed all hardcoded private LAN/IoT/upstream CIDRs, SSH aliases, hostnames, Tailscale tailnet identifiers, and 1Password item IDs across all Python modules, UI templates, `rules/AGENTS.md`, and all 6 `skills/*/SKILL.md` guides.

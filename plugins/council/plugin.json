@@ -1,6 +1,6 @@
 {
   "name": "council",
-  "displayName": "Executive Council & Decision Ledger",
+  "displayName": "Council",
   "version": "1.0.0",
   "description": "Adversarial multi-agent Executive Council with 5 core seats + dynamic specialists, Phase 0 evidence grounding, blind R1 → empirical tie-breaker → anonymized cross-examination R2, Swarm War Room mode, armed kill criteria, and a 6-tab SQLite WAL/FTS5 Decision Ledger MCP App.",
   "logo": "assets/logo.svg",

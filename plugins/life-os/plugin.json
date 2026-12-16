@@ -1,6 +1,6 @@
 {
   "name": "life-os",
-  "displayName": "Life OS — Tasks, Money & Privacy",
+  "displayName": "Life",
   "version": "3.0.0",
   "description": "Cross-platform (macOS + Windows) CRDT-synced SQLite personal operations hub & 10-view MCP App unifying Tasks & Deadlines, Plaid Money Manager (Robinhood, Chime, Venmo, PayPal), 7-Pillar Privacy & Debt Defense Command Center (155+ brokers, CCPA/DROP, 1Password metadata audit, RFC 8058 spam, FDCPA/FCRA), multi-inbox FTS5 search, and autonomous runners.",
   "logo": "assets/logo.svg",

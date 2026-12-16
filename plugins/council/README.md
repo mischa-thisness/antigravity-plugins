@@ -7,14 +7,14 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Executive Council icon" /></td>
-  <td><strong>Executive Council &amp; Decision Ledger (<code>council</code>)</strong> &nbsp;·&nbsp; <code>Adversarial Multi-Agent Deliberation &amp; Tactical HUD</code><br/><sub>Evidence-first multi-round Executive Council plugin &amp; 6-tab SEP-1865 MCP App for Google Antigravity — 5 core counselor seats + 5 dynamic domain specialists, Blind R1 → Empirical Tie-Breaker → Anonymized Cross-Exam R2 → Lead Arbiter, Tier 3 Swarm War Room, and pure-stdlib SQLite WAL + FTS5 ledger</sub></td>
+  <td><strong>Council (<code>council</code>)</strong> &nbsp;·&nbsp; <code>Adversarial Multi-Agent Deliberation &amp; Tactical HUD</code><br/><sub>Evidence-first multi-round Executive Council plugin &amp; 6-tab SEP-1865 MCP App for Google Antigravity — 5 core counselor seats + 5 dynamic domain specialists, Blind R1 → Empirical Tie-Breaker → Anonymized Cross-Exam R2 → Lead Arbiter, Tier 3 Swarm War Room, and pure-stdlib SQLite WAL + FTS5 ledger</sub></td>
 </tr></table>
 <!-- oled-neon:plugin-header:end -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.9%2B%20Zero--Pip%20Stdlib-6366F1?style=flat-square)](#quick-start)
 [![MCP Tools](https://img.shields.io/badge/MCP%20Tools-10%20Tools%20%2B%206--Tab%20UI-F59E0B?style=flat-square)](#mcp-tools-council_ledger)
-[![Personas](https://img.shields.io/badge/Personas-6%20Core%20Templates%20(model%3A%20inherit)-0EA5E9?style=flat-square)](#counselor-roster)
+[![Subagents](https://img.shields.io/badge/Subagents-6%20Specialist%20Seats%20(model%3A%20inherit)-0EA5E9?style=flat-square)](#counselor-roster)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 
 [Live UI Showcase](#live-mcp-app-showcase) · [Highlights](#highlights) · [Architecture](#architecture--signal-flow) · [Adaptive Tiers](#3-adaptive-tiers) · [Counselor Roster](#counselor-roster) · [Quick Start](#quick-start) · [MCP Tools](#mcp-tools-council_ledger) · [Security & Model Discipline](#security-privacy--model-discipline) · [Changelog](CHANGELOG.md)
@@ -47,7 +47,7 @@
   - **Interactive SVG Seat Topology & Belief-Delta Map:** Click any counselor node to inspect R1 vs. R2 positions, pre-mortem failure modes, attacks, concessions, and flip conditions.
   - **6 Zero-Dead-Click Views:** `Chamber`, `Cross-Exam` (Fault-Line Arbitration Matrix + full seat-by-seat R1→R2 diff), `Evidence`, `Gates & Risk` (clickable `ARMED / PASSED / MITIGATED / TRIGGERED` state toggles + retrospective audit log), `Ledger` (sub-5ms FTS5 searchable archive), and `Calibration` (belief-shift rate, Type 1/2 door split, and seat performance).
   - **1-Click Opt-In Cortex Memory Commit & Native Artifact Reader:** Every Tier 2/3 decision writes a human-readable Markdown Decision Artifact (`council_<slug>.md`) openable directly in Antigravity's side pane, and offers explicit human-approved logging into Cortex Memory & Knowledge Graph.
-- **Hard Model Discipline (`model: inherit`):** Every counselor persona, tie-breaker, researcher, and Lead Arbiter strictly honors the user's selected model — never silently downgrading or swapping models.
+- **Hard Model Discipline (`model: inherit`):** Every counselor subagent, tie-breaker, researcher, and Lead Arbiter strictly honors the user's selected model — never silently downgrading or swapping models.
 - **Zero External Dependencies:** Pure Python 3.9+ stdlib SQLite WAL + FTS5 + stdio JSON-RPC MCP server across **macOS**, **Windows 11**, and **Linux**.
 
 ---
@@ -74,11 +74,11 @@ Invoke `/council` in plain English (or pass explicit flags like `tier=quick|deep
 
 ## Counselor Roster
 
-All 6 core counselor prompt templates live under `skills/council/references/personas/council-*.md` (loaded inline by `skills/council/scripts/council_lib.py` via `run_workflow` so they add zero permanent global subagent prompt overhead while strictly enforcing `model: inherit`).
+All 6 bundled subagents (`agents/council-*.md`) enforce `model: inherit` and `subagent: true`.
 
 ### Core 5 Seats + Lead Arbiter
 
-| Seat Key | Persona Template | Primary Lens | Signature Question |
+| Seat Key | Subagent | Primary Lens | Signature Question |
 | :--- | :--- | :--- | :--- |
 | `architect` | `council-architect` | Structural invariants, scalability, failure boundaries, compounding | *"What breaks at 10x scale or after 2 years of compounding?"* |
 | `operator` | `council-operator` | Shipping velocity, simplicity, leverage, TCO & maintenance burden | *"What is the 20% move that captures 80% of value this week?"* |

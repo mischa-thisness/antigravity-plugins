@@ -7,13 +7,13 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Deep Research icon" /></td>
-  <td><strong>Deep Research &amp; Evidence Ledger (<code>deep-research</code>)</strong> &nbsp;·&nbsp; <code>Primary-Source Audit &amp; Tactical HUD</code><br/><sub>3-tier multi-agent research engine &amp; 6-tab SEP-1865 MCP App — primary-source tool routing (web, browser, repo, free academic APIs), mandatory Disconfirmation Skeptic, anti-laundering claim audit, freshness dating &amp; pure-stdlib SQLite WAL + FTS5 ledger</sub></td>
+  <td><strong>Research (<code>deep-research</code>)</strong> &nbsp;·&nbsp; <code>Primary-Source Audit &amp; Tactical HUD</code><br/><sub>3-tier multi-agent research engine &amp; 6-tab SEP-1865 MCP App — primary-source tool routing (web, browser, repo, free academic APIs), mandatory Disconfirmation Skeptic, anti-laundering claim audit, freshness dating &amp; pure-stdlib SQLite WAL + FTS5 ledger</sub></td>
 </tr></table>
 <!-- oled-neon:plugin-header:end -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.9%2B_Zero--Pip_Stdlib-00F5D4?style=flat-square)](#verification)
-[![Personas](https://img.shields.io/badge/Personas-4_Research_Templates_(model%3A_inherit)-00E5FF?style=flat-square)](#highlights)
+[![Subagents](https://img.shields.io/badge/Subagents-4_Research_Roles_(model%3A_inherit)-00E5FF?style=flat-square)](#highlights)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS_%7C_Windows_11_%7C_Linux-222222?style=flat-square)](#verification)
 
 ---
@@ -34,9 +34,9 @@
 
 ---
 
-# Deep Research & Evidence Ledger (`deep-research`)
+# Research (`deep-research`)
 
-Subscription-only multi-agent Deep Research plugin for Google Antigravity featuring **3 adaptive tiers** (`quick` / `deep` / `swarm`), **4 primary-source modes** (`web` / `repo` / `academic` / `hybrid`), **mandatory Disconfirmation Skeptic + Epistemic Anti-Laundering Claim Audit**, reusable `run_workflow` structured orchestration, 4 `model: inherit` research persona templates under `skills/deep-research/references/personas/` (`research-scout`, `research-skeptic`, `research-auditor`, `research-synthesizer`), and a **tactical SEP-1865 MCP App Evidence Ledger HUD** backed by pure-stdlib SQLite WAL + FTS5 (`~/.config/deep-research/ledger.db`).
+Subscription-only multi-agent Deep Research plugin for Google Antigravity featuring **3 adaptive tiers** (`quick` / `deep` / `swarm`), **4 primary-source modes** (`web` / `repo` / `academic` / `hybrid`), **mandatory Disconfirmation Skeptic + Epistemic Anti-Laundering Claim Audit**, reusable `run_workflow` structured orchestration, custom research subagents, and a **tactical SEP-1865 MCP App Evidence Ledger HUD** backed by pure-stdlib SQLite WAL + FTS5 (`~/.config/deep-research/ledger.db`).
 
 ## Highlights
 
@@ -56,5 +56,3 @@ Subscription-only multi-agent Deep Research plugin for Google Antigravity featur
 python3 -m unittest discover -s plugins/deep-research/tests -p "test_*.py" -v
 agy plugin validate --strict plugins/deep-research
 ```
-
-See [CHANGELOG.md](CHANGELOG.md) for release notes and [LICENSE](../../LICENSE) (MIT).

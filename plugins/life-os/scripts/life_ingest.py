@@ -997,25 +997,74 @@ def _query_beeper_via_mesh(limit: int = 300, since_ms: int = 0) -> Optional[List
         return None
 
 
+def _messages_mesh_db_path() -> Path:
+    env = os.environ.get("MESSAGES_MESH_DATA_DIR", "").strip()
+    if env:
+        return Path(env).expanduser() / "messages.db"
+    if IS_WIN:
+        la = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(la) / "messages-mesh" / "messages.db"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "messages-mesh" / "messages.db"
+    if Path("/mnt/data/messages/messages.db").exists():
+        return Path("/mnt/data/messages/messages.db")
+    return Path.home() / ".local" / "share" / "messages-mesh" / "messages.db"
+
+
+def _query_messages_mesh_sqlite(db_path: Path, limit: int = 1000, since_ms: int = 0) -> List[Dict[str, Any]]:
+    shm = Path(str(db_path) + "-shm")
+    uri_mode = "mode=ro" if shm.exists() else "mode=ro&immutable=1"
+    c = sqlite3.connect(f"file:{db_path.as_posix()}?{uri_mode}", uri=True, timeout=8.0)
+    c.row_factory = sqlite3.Row
+    try:
+        rows = c.execute(
+            """
+            SELECT m.id AS messageID, m.thread_key AS chatID, m.sender_e164 AS senderID,
+                   m.sender_name AS senderName, m.direction AS direction, m.protocol AS protocol,
+                   m.ts_ms AS timestampMs, m.body AS text, coalesce(t.display_name, m.sender_name, m.thread_key) AS chatTitle
+            FROM messages m
+            LEFT JOIN threads t ON m.thread_key = t.thread_key
+            WHERE m.is_deleted = 0 AND m.ts_ms > ? AND trim(m.body) != ''
+            ORDER BY m.ts_ms DESC LIMIT ?
+            """,
+            (since_ms, limit),
+        ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["isSentByMe"] = d.get("direction") == "out"
+            out.append(d)
+        return out
+    finally:
+        c.close()
+
+
 def ingest_beeper(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any]:
+    mesh_db = _messages_mesh_db_path()
     db_path = _beeper_db_path()
-    existing = conn.execute("SELECT cursor FROM sync_state WHERE source = 'beeper'").fetchone()
+    existing = conn.execute("SELECT cursor FROM sync_state WHERE source IN ('messages','beeper') ORDER BY CASE WHEN source='messages' THEN 0 ELSE 1 END LIMIT 1").fetchone()
     since_ms = 0
     if not full and existing and (existing["cursor"] or "").isdigit():
         since_ms = max(0, int(existing["cursor"]) - 600_000)
 
     try:
         rows: Optional[List[Dict[str, Any]]] = None
-        via = "local_sqlite"
-        if db_path.exists():
+        via = "messages_mesh_sqlite"
+        out_source = "messages"
+        if mesh_db.exists():
+            rows = _query_messages_mesh_sqlite(mesh_db, limit=2500 if full else 500, since_ms=since_ms)
+        elif db_path.exists():
+            via = "local_beeper_sqlite"
+            out_source = "beeper"
             rows = _query_beeper_sqlite(db_path, limit=2500 if full else 400, since_ms=since_ms)
         elif IS_WIN:
             via = "mesh_m-book"
+            out_source = "beeper"
             rows = _query_beeper_via_mesh(limit=1000 if full else 300, since_ms=since_ms)
 
         if rows is None:
-            record_sync_state(conn, "beeper", "skipped", 0, error="Beeper index.db not found locally or via mesh")
-            return {"source": "beeper", "status": "skipped"}
+            record_sync_state(conn, out_source, "skipped", 0, error="messages.db not found locally")
+            return {"source": out_source, "status": "skipped"}
 
         inserted, updated = 0, 0
         max_ms = int(existing["cursor"]) if existing and (existing["cursor"] or "").isdigit() else 0
@@ -1034,15 +1083,15 @@ def ingest_beeper(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
             sender_disp = f"Me → {chat_title}" if is_me else sender_name
             st, _ = upsert_correspondence(
                 conn,
-                source="beeper",
+                source=out_source,
                 external_id=ext_id,
                 thread_id=str(r.get("chatID") or ""),
                 timestamp=str(ts_ms),
                 sender_or_owner=sender_disp,
                 recipients=chat_title,
-                title_or_subject=f"{chat_title} ({proto})" if proto and proto.lower() != "beeper" else chat_title,
+                title_or_subject=f"{chat_title} ({proto})" if proto and proto.lower() not in ("beeper", "messages") else chat_title,
                 snippet_or_body=txt,
-                labels_or_path=f"beeper,{proto.lower()}",
+                labels_or_path=f"{out_source},{proto.lower()}",
                 url="",
                 mime_type="text/plain",
                 raw_meta={"protocol": proto, "isSentByMe": is_me, "chatID": r.get("chatID"), "senderID": r.get("senderID"), "chatTitle": chat_title},
@@ -1054,11 +1103,11 @@ def ingest_beeper(conn: sqlite3.Connection, full: bool = False) -> Dict[str, Any
             else:
                 updated += 1
         conn.commit()
-        record_sync_state(conn, "beeper", "ok", inserted, cursor=str(max_ms))
-        return {"source": "beeper", "status": "ok", "via": via, "scanned": len(rows), "inserted": inserted, "updated": updated}
+        record_sync_state(conn, out_source, "ok", inserted, cursor=str(max_ms))
+        return {"source": out_source, "status": "ok", "via": via, "scanned": len(rows), "inserted": inserted, "updated": updated}
     except Exception as exc:
-        record_sync_state(conn, "beeper", "error", 0, error=str(exc))
-        return {"source": "beeper", "status": "error", "error": str(exc)}
+        record_sync_state(conn, "messages", "error", 0, error=str(exc))
+        return {"source": "messages", "status": "error", "error": str(exc)}
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-# Deep Research & Evidence Ledger Rules (`deep-research`)
+# Research Rules (`deep-research`)
 - **Subscription-Only (HARD):** Run all research exclusively on the Antigravity subscription (`search_web`, `browser`, local repo/`gh`, free public scholarly APIs, `cortex_recall`). Never call paid research APIs (`gemini-api` deep-research agents, `tavily`, `GEMINI_API_KEY`).
 - **Model Discipline (HARD):** Run every planner, scout, skeptic, citation auditor, and research editor on the user's selected model (`model="inherit"` in `run_workflow`; omit `model` in `swarm`) unless explicitly asked otherwise.
 - **Live HUD & Ledger:** Every interactive `/deep-research` run MUST initialize via `research_session_upsert`, open/refresh `open_research_hub(session_id=..., tab="observatory")`, and record the completed dossier via `research_record_dossier`.

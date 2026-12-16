@@ -44,7 +44,7 @@ BRIDGE_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Life OS — Plaid Financial Connect</title>
+<title>Life — Plaid Financial Connect</title>
 <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
 <style>
   :root {
@@ -108,7 +108,7 @@ BRIDGE_HTML = """<!DOCTYPE html>
 <body>
 <div class="wrap">
   <div class="hdr">
-    <div class="title">💰 Life OS — Plaid Financial Connect</div>
+    <div class="title">💰 Life — Plaid Financial Connect</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;" id="statusChips">
       <span class="chip">Loading...</span>
     </div>

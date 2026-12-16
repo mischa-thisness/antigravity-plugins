@@ -4,8 +4,7 @@ Read `README.md`, `CHANGELOG.md`, `mcp/README.md`, and `CONTRIBUTING.md` for arc
 
 ## Quick Orientation
 - **Public Repo (MIT):** `https://github.com/mischa-thisness/antigravity-plugins`
-- **Plugin Catalog (`plugins/`, 14 consolidated plugins · 16 MCP servers · 286 MCP tools · 32 plugin skills · 2 persistent subagents · 8 MCP Apps · 7 hook groups across 6 plugins):**
-  - **Portable (12 — macOS / Windows 11 / Linux):** `beeper-bridge`, `colab-cloud-hub` (Bitflux `v2.0.0`), `command-deck` (`v2.3.0`), `cortex` (`v2.6.0`), `council`, `deep-research`, `fastmail-bridge`, `grokbot-bridge` (`v2.3.0`), `homelab` (`v2.7.0`), `life-os` (`v3.0.0`), `pixel-bridge`, `sonos-bridge`.
+- **Plugin Catalog (`plugins/`, 14 consolidated plugins · 15 MCP servers · 266 MCP tools · 31 plugin skills · 2 persistent subagents · 8 MCP Apps · 7 hook groups across 6 plugins):**
   - **macOS Native (1):** `macos-bridge` *(includes macOS computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
   - **Windows 11 Native (1):** `windows-bridge` *(includes Windows 11 computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
 - **Cross-Platform Installer (`install.py`):** Lists, installs, checks SHA-256 sync status, and uninstalls plugins into `~/.gemini/config/plugins`, rewriting `mcp_config.json` and `hooks.json` with host-resolved `python3`/`node`/`npx` and `$HOME` paths while preserving canonical placeholders in Git.

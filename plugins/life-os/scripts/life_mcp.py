@@ -1753,9 +1753,9 @@ def _text_result(obj: Any) -> Dict[str, Any]:
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "open_life_hub",
-        "title": "Life OS",
+        "title": "Life",
         "description": (
-            "Open your interactive Life OS Real-Life, Money & Privacy Command Center in the side pane or sidebar: "
+            "Open your interactive Life MCP App (Real-Life, Money & Privacy Command Center) in the side pane or sidebar: "
             "live briefing, P0 deadlines, master to-do ledger, Money Manager & Plaid Robinhood/Chime/Venmo/PayPal portfolio dashboard, "
             "7-pillar Sovereign Privacy Command Center (155+ broker umbrellas, CCPA/DROP, 1Password & Passkey hygiene, account deletions, leaks/spam, OSINT diff, debt defense), "
             "unified Gmail/Fastmail/Beeper SMS feed, Google Drive key docs, Life Vault cases/IDs/accounts, and universal FTS5 search."
@@ -1771,8 +1771,8 @@ TOOLS: List[Dict[str, Any]] = [
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
             "com.google.antigravity/ui": {
                 "entrypoints": [
-                    {"type": "aux_pane", "title": "Life OS"},
-                    {"type": "global", "title": "Life OS"},
+                    {"type": "aux_pane", "title": "Life"},
+                    {"type": "global", "title": "Life"},
                 ]
             },
         },
@@ -3219,7 +3219,7 @@ def serve_stdio(data_dir: Path) -> None:
                         "resources": [
                             {
                                 "uri": APP_URI,
-                                "name": "Life OS — Real-Life, Money & Privacy Command Center",
+                                "name": "Life",
                                 "description": "Interactive Life OS Command Center for action items, deadlines, Money Manager, 7-pillar Privacy Command Center, Inbox Zero & Triage, Drive docs, Life Vault, and universal search",
                                 "mimeType": "text/html;profile=mcp-app",
                                 "_meta": {"ui": {"prefersBorder": False}},

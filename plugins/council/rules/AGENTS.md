@@ -1,4 +1,4 @@
-# Executive Council & Decision Ledger Rules (`council`)
+# Council Rules (`council`)
 - **Live HUD & Ledger**: Every `/council` convening MUST initialize a session via `council_session_upsert` and open/refresh the tactical Decision Ledger UI via `open_council_hub(session_id=..., tab="chamber")`, then record the full structured verdict via `council_record_verdict`.
 - **Model Discipline (HARD)**: Always use the user's selected model (`model="inherit"`, or omit `model` in `swarm`) across every counselor, researcher, tie-breaker, and Lead Arbiter unless the user explicitly asks for a different model.
 - **Default Protocol**: Use 5 core seats (`architect`, `operator`, `contrarian`, `auditor`, `advocate`) + 0–2 dynamic specialists with **Phase 0 Evidence -> Blind R1 -> Empirical Tie-Breaker -> Anonymized Cross-Exam R2 -> Arbiter Verdict** for Tier 2 Deep Council; reserve Tier 1 Quick (3 seats) for minor reversible audits and Tier 3 Swarm War Room for Type 1 irreversible decisions.

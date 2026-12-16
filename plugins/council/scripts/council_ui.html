@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Executive Council // Decision Ledger</title>
+<title>Council</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #070a10);
@@ -470,9 +470,7 @@
         </svg>
       </div>
       <div class="brand-title">
-        <span>Executive Council</span>
-        <span class="brand-sep">//</span>
-        <span class="muted">Decision Ledger</span>
+        <span>Council</span>
       </div>
       <select id="sessionSelect" class="session-select" title="Select Council Deliberation"></select>
       <span id="hdrTierPill" class="pill pill-cyan">DEEP</span>
@@ -2092,7 +2090,7 @@ document.addEventListener("keydown", (ev) => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Executive Council & Decision Ledger", version: "1.0.0" },
+      appInfo: { name: "Council", version: "1.0.0" },
       appCapabilities: {},
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;

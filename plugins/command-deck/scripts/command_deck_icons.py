@@ -476,6 +476,12 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "category": "Web, AI & Cloud",
         "iconKey": "agy-bridge",
     },
+    "messages-mesh_messages": {
+        "title": "Messages Mesh (4-Device SMS/MMS/RCS)",
+        "description": "Self-hosted dual-path SMS, MMS, and RCS sync across homelab-host, win-host, mac-host, and android-phone + OLED 3-pane Hub.",
+        "category": "Comms & Messaging",
+        "iconKey": "beeper-bridge",
+    },
     "beeper-bridge_beeper": {
         "title": "Beeper Unified Messaging",
         "description": "Search, read, draft, react, and send across Matrix, SMS/RCS, iMessage, WhatsApp, Signal, and Telegram + offline FTS5.",
@@ -670,7 +676,7 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
     },
     "sonos-bridge_sonos": {
         "title": "Sonos Beam Gen 2 Local UPnP",
-        "description": "Direct LAN UPnP/SOAP control for volume, EQ, Night Sound, Speech Enhancement, TTS announcements, and groups.",
+        "description": "Zero-cloud local UPnP/SOAP control for volume, EQ, Night Sound, Speech Enhancement, TTS announcements, and groups.",
         "category": "Media & Home",
         "iconKey": "sonos-bridge",
     },

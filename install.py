@@ -27,7 +27,6 @@ DEFAULT_LOCAL_PLUGINS = Path.home() / ".gemini" / "config" / "plugins"
 DEFAULT_GEMINI_CONFIG = Path.home() / ".gemini" / "config" / "config.json"
 
 PORTABLE_PLUGINS = [
-    "beeper-bridge",
     "colab-cloud-hub",
     "command-deck",
     "cortex",

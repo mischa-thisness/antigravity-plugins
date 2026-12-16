@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Deep Research // Evidence Ledger</title>
+<title>Research</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #070a10);
@@ -352,7 +352,7 @@
         <circle cx="12.5" cy="12.5" r="2" fill="#6366f1"/>
       </svg>
     </span>
-    <span class="brand-title">RESEARCH LEDGER <span class="brand-sep">//</span></span>
+    <span class="brand-title">Research</span>
     <select id="sessionSelect" class="session-select" aria-label="Select research dossier"></select>
     <span id="hdrTierPill" class="pill pill-cyan">STANDBY</span>
     <span id="hdrModePill" class="pill">WEB</span>
@@ -995,7 +995,7 @@ function renderObservatory() {
   if (!curBundle) {
     el.innerHTML = `
       <div class="empty-state">
-        <h2>Deep Research &amp; Evidence Ledger</h2>
+        <h2>Research</h2>
         <p>Subscription-only multi-agent research with parallel scouts, primary-source tool routing (Web · Browser · Repo · Academic), mandatory disconfirmation skeptic, and anti-laundering claim audits.</p>
         <div class="row-flex" style="margin-top:6px;">
           <button class="btn-primary" data-action="open-new">+ Start Investigation</button>
@@ -1574,7 +1574,7 @@ document.addEventListener("keydown", (ev) => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Deep Research & Evidence Ledger", version: "2.0.0" },
+      appInfo: { name: "Research", version: "2.0.0" },
       appCapabilities: {},
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;

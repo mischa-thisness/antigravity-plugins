@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Life OS — Real-Life, Money &amp; Privacy Command Center</title>
+<title>Life</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #0b0f17);
@@ -757,7 +757,7 @@
 
 <div class="hdr">
   <div class="brand">
-    <div class="brand-title"><span class="pulse-dot" id="hdrDot"></span> Life OS</div>
+    <div class="brand-title"><span class="pulse-dot" id="hdrDot"></span> Life</div>
     <span class="chip host" id="hostChip">Loading...</span>
     <span class="chip live" id="liveRunsChip" style="display:none;" onclick="switchTab('agents')"></span>
   </div>
@@ -976,7 +976,7 @@
         <option value="">All Channels</option>
         <option value="gmail">Gmail</option>
         <option value="fastmail">Fastmail</option>
-        <option value="beeper">Beeper Texts</option>
+        <option value="messages">Mesh Texts (SMS/RCS)</option>
         <option value="keep">Google Keep</option>
       </select>
       <select id="inbCat" onchange="renderInbox()">
@@ -3934,7 +3934,7 @@ function renderInbox() {
   const tr = document.getElementById("inbTriage").value;
   const feed = state.inbox_feed || [];
   const rows = feed.filter(r => {
-    if (src && r.source !== src) return false;
+    if (src && (src === "messages" ? (r.source !== "messages" && r.source !== "beeper") : r.source !== src)) return false;
     if (cat && r.category !== cat) return false;
     if (tr && r.triage_status !== tr) return false;
     if (q && !(r.title_or_subject + " " + r.sender_or_owner + " " + r.snippet_or_body + " " + r.labels_or_path).toLowerCase().includes(q)) return false;
@@ -6107,7 +6107,7 @@ async function bulkTriageVisibleInbox() {
   const cat = document.getElementById("inbCat").value;
   const ids = [];
   (state.inbox_feed || [])
-    .filter(r => r.triage_status === "new" && (!src || r.source === src) && (!cat || r.category === cat) && (!q || `${r.title_or_subject} ${r.sender_or_owner} ${r.snippet_or_body}`.toLowerCase().includes(q)))
+    .filter(r => r.triage_status === "new" && (!src || (src === "messages" ? (r.source === "messages" || r.source === "beeper") : r.source === src)) && (!cat || r.category === cat) && (!q || `${r.title_or_subject} ${r.sender_or_owner} ${r.snippet_or_body}`.toLowerCase().includes(q)))
     .slice(0, 80)
     .forEach(r => {
       if (r.thread_ids && r.thread_ids.length) r.thread_ids.forEach(id => ids.push(id));
@@ -7046,7 +7046,7 @@ function reportSize() {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Life OS Command Center", version: "3.0.0" },
+      appInfo: { name: "Life", version: "3.0.0" },
       appCapabilities: {}
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;

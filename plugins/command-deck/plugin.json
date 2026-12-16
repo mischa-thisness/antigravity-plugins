@@ -1,6 +1,6 @@
 {
   "name": "command-deck",
-  "displayName": "Command Deck & Capability Atlas",
+  "displayName": "Command",
   "version": "2.3.0",
   "description": "Searchable Capability Atlas & SEP-1865 MCP App aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, and hook — with cross-host usage analytics, lifetime & windowed Token Burn telemetry, Hex Dictation audit, context-budget pruning, and NL PreInvocation auto-routing.",
   "logo": "assets/logo.svg",

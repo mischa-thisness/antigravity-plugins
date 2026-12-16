@@ -13,11 +13,11 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Zero--Pip%20Stdlib-06B6D4?style=flat-square)](#quick-start)
-[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-58%20Tools%20%2B%2010--Tab%20UI-6E56CF?style=flat-square)](#mcp-tools-homelab_netops)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-57%20Tools%20%2B%2010--Tab%20UI-6E56CF?style=flat-square)](#mcp-tools-homelab_netops)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 [![Zero Flash Wear](https://img.shields.io/badge/Storage-Zero%20Flash%20Wear%20RAM%20PCAP-16A34A?style=flat-square)](#security--zero-flash-wear-guarantees)
 
-[Live UI Showcase](#live-mcp-app-showcase) · [Architecture](#architecture--signal-flow) · [Quick Start](#quick-start) · [Partial-Stack Support](#enable-only-what-you-own) · [MCP Tools (58)](#mcp-tools-homelab_netops) · [Skills (6)](#included-skills) · [Configuration Guide](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md)
+[Live UI Showcase](#live-mcp-app-showcase) · [Architecture](#architecture--signal-flow) · [Quick Start](#quick-start) · [Partial-Stack Support](#enable-only-what-you-own) · [MCP Tools (46)](#mcp-tools-homelab_netops) · [Skills (6)](#included-skills) · [Configuration Guide](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -37,14 +37,11 @@
 
 ## Highlights
 
-- **Adaptive 4K Multi-Column 3D Isometric Dual-Plane NOC (`v2.6.0`–`v2.7.0`):** 10-tab, 12-track modular workspace (`Auto | 2 | 3 | 4` columns, `Full 4K | 2560 px | 1920 px`, per-widget `↔` / `⤢` / `▾` frames, `⌘K` command palette, Fahrenheit-first `°F` thermal telemetry with live `°F / °C` switcher, and an 8-domain Visual Glossary). Splits the interactive 3D topology into a **Behind-Desk Back Plane** (WAN, physical hypervisor + docked Virtual Guests Software Bay, behind-desk smart home) and a **Desk Workstation Front Plane** rendered with **18 hardware-accurate 3D isometric sprites** (`298.5 KB` WebP) plus 3 live companion diagrams (6-Port 2.5GbE Patch Panel, DNS/SPAN Pipeline, and Peer Mesh Constellation).
-- **Live Real-Time RGB & Kelvin Smart Home Cockpit (`smart_home_core.py`, `Smart Home` Tab):** Pure-stdlib Home Assistant REST + WebSocket integration with physically accurate Kelvin-to-RGB optical emission on smart bulb sprites, live per-plug wattage & status LEDs, 6 scene presets, 24h/7d energy curves, 15A circuit headroom bar, Safety Locks & Auto-Off timers, per-device ESPHome configuration, hidden diagnostic entity toggles, Logbook, and HA Entity Explorer.
-- **Passive SPAN Deep Network Analytics, Time-Machine PCAP & LogsQL (`net_sensor_core.py`, `Deep Analytics` Tab):** Config-driven 6-subtab forensic sensor view integrating **Zeek LTS + FoxIO JA4+/JA4SSH**, **ntopng + nDPI**, **VictoriaLogs 90-day LogsQL** (14 presets), **rolling zstd Time-Machine PCAP ring extraction** (`tshark` dissection), RITA-style beaconing & Abuse.ch/Spamhaus IOC correlation, 360° LAN + Tailscale Device Dossiers, and confirmation-gated `mitmproxy` TLS inspection.
-- **100% Config-Driven, Zero-Secret Codebase (`~/.config/homelab/config.json`):** Every hostname, SSH alias, subnet CIDR, known device, listener baseline, Tailnet slug, and credential source lives strictly outside Git. One public codebase powers any homelab — from a single workstation running Tailscale + Peer Mesh to a full multi-gigabit stack.
-- **Auto-Discovering Hardware Collectors:** Proxmox VE telemetry dynamically enumerates physical NICs, `vmbr*` Linux bridges, storage mounts (`/` + `/mnt/pve/*`), SMART SSD health, `vzdump` archives, and VMs/LXCs via single-shot `pvesh /cluster/resources` without hardcoded interface tables.
-- **Zero-Flash-Wear Packet & Threat Lab (DFIR):** Streams live bounded binary `tcpdump` directly over SSH stdout into an in-memory Python dissector (TLS ClientHello SNI, DNS queries/answers, HTTP Host/Method, TCP flags) and correlates live OpenWrt conntrack flows with AdGuard Home DNS answers + ASN/Org/Country enrichment + Deep Analytics sensor intel — writing **zero bytes** to router NAND or hypervisor eMMC.
-- **Inline Antigravity AI Analyst & Snapshot-Guarded Executor:** 6 push-button playbooks (*Heal Safe Warnings*, *Fix Blocked App*, *Why Is It Slow?*, *AI Inspect KVM Screen*, *Audit Mesh & SSH*, *Deep Forensics & Beacons*) plus a live mode switch between **Read-Only Analyst** and **Snapshot-Guarded Executor** (auto-snapshots the router VM before firewall edits).
-- **Unified Peer Mesh Live Monitor & Ultra Fleet Switcher (`:8443` Tailscale HTTPS + OpenSSH + Android `:1822`):** Real-time visibility into in-flight remote commands, `agy -p` prompts, active SSH sessions, cross-machine file I/O, async handoffs, plugin syncing, display controls, native Android mobile edge telemetry, and multi-subscription (`U1`/`U2`) Ultra Fleet account alignment.
+- **100% Config-Driven, Zero-Secret Codebase (`~/.config/homelab/config.json`):** Every hostname, SSH alias, subnet CIDR, known device, listener baseline, Tailnet slug, and credential source lives strictly outside Git. One public codebase powers any homelab — from a single workstation running Tailscale + Peer Mesh to a full 4-node multi-gigabit stack.
+- **Auto-Discovering Hardware Collectors:** Proxmox VE telemetry dynamically enumerates physical NICs, `vmbr*` Linux bridges, storage mounts (`/` + `/mnt/pve/*`), SMART SSD health, and VMs/LXCs without requiring hardcoded PCI or interface tables.
+- **Zero-Flash-Wear Packet & Threat Lab (DFIR):** Streams live bounded binary `tcpdump` directly over SSH stdout into an in-memory Python dissector (TLS ClientHello SNI, DNS queries/answers, HTTP Host/Method, TCP flags) and correlates live OpenWrt conntrack flows with AdGuard Home DNS answers + ASN/Org/Country enrichment across 8 anomaly detectors — writing **zero bytes** to router NAND or hypervisor eMMC.
+- **Inline Antigravity AI Analyst & Snapshot-Guarded Executor:** 5 push-button playbooks (*Heal Safe Warnings*, *Fix Blocked App*, *Why Is It Slow?*, *AI Inspect KVM Screen*, *Audit Mesh & SSH*) plus a live mode switch between **Read-Only Analyst** (proposes 1-click validated chips) and **Snapshot-Guarded Executor** (auto-snapshots your router VM before firewall edits).
+- **Unified Peer Mesh Live Monitor (`:8443` Tailscale HTTPS + OpenSSH):** Real-time visibility into in-flight remote commands, `agy -p` prompts, streaming stdout/stderr, active SSH sessions, cross-machine file I/O, async handoffs, plugin syncing, display awake controls, and optional Android mobile edge telemetry.
 - **Built-In Tailscale Control Plane API v2 & Local CLI:** Inspect and manage tailnet devices, MagicDNS/Split DNS, ACL/grants HuJSON policies (with dry-run validation), auth keys, and local exit nodes from the same MCP server.
 - **Zero External Python Dependencies:** Runs entirely on Python 3.10+ standard library across **macOS**, **Windows 11**, and **Linux**.
 
@@ -130,12 +127,12 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 
 ## MCP Tools (`homelab_netops`)
 
-**58 tools** across 8 operational domains (**49** agent-callable + **9** app-only UI endpoints):
+46 tools across 6 operational domains (40 agent-callable + 6 app-only UI endpoints):
 
 ### Dashboard, Overview & Configuration (4)
 | Tool | Description |
 | :--- | :--- |
-| `open_homelab_hub` | Open the 10-tab 4K interactive Homelab NOC dashboard (`overview`, `home`, `mesh`, `sensor`, `zima`, `slate`, `nano`, `inspect`, `tune`, `services`). |
+| `open_homelab_hub` | Open the 8-tab interactive Homelab & Peer Mesh NOC dashboard (`overview`, `mesh`, `zima`, `slate`, `nano`, `inspect`, `tune`, `services`). |
 | `homelab_status` | Concise live operational status across all enabled nodes: health, Security/Performance/Reliability scores, thermals, NICs, flows, findings & recommendations. |
 | `homelab_config` | Inspect (`get`, secrets redacted), validate (`validate`), or scaffold (`scaffold`) `~/.config/homelab/config.json` from `config.example.json`. |
 | `netops_security_audit` | Run a full Security, Performance & Reliability posture audit with pass/warn/fail matrix and actionable tuning recommendations. |
@@ -181,25 +178,8 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 | `ts_tailnet_settings` / `ts_api_raw` | Read/update tailnet-wide settings or issue validated Tailscale API v2 calls. |
 | `ts_local_status` / `ts_local_control` | Inspect local `tailscale status --json`, `netcheck`, exit nodes, ping peers, or toggle exit node / `--accept-routes`. |
 
-### Deep Network Analytics — Passive SPAN Sensor (5)
-| Tool | Description |
-| :--- | :--- |
-| `netops_sensor_status` | Inspect passive SPAN sensor health, NIC drops, 8+1 service states (Zeek/JA4+, ntopng, VictoriaLogs, Vector, Grafana, PCAP ring, mitmproxy), IOC counts, and storage headroom. |
-| `netops_sensor_device` | Build a merged LAN + Tailscale 360° Forensic Device Dossier (flows, DNS queries, JA4+ TLS fingerprints, beacons, IOC hits, and recent PCAP windows). |
-| `netops_sensor_pcap` | Extract retroactive packets from the rolling zstd Time-Machine PCAP ring by IP/BPF/time window with inline `tshark` dissection and optional `.pcap` export. |
-| `netops_sensor_query` | Run interactive VictoriaLogs LogsQL queries (or 14 built-in forensic presets) against the 90-day network telemetry lake. |
-| `netops_sensor_control` | Execute key-only SSH allowlisted sensor controls (`run_intel_now`, `refresh_iocs`, `span_verify`/`span_reapply`, `zeek_status`/`zeek_deploy`, `service_action`, `pcap_prune`, `mitmproxy_start`/`stop` with `confirm=true`). |
-
-### Smart Home — Home Assistant Cockpit (4)
-| Tool | Description |
-| :--- | :--- |
-| `smarthome_status` | Inspect live Home Assistant bulbs, light groups, power-monitoring plugs, 15A circuit headroom, Wi-Fi RSSI/zero-WAN correlation, and active safety locks/timers. |
-| `smarthome_light_control` | Control smart bulb power, brightness, Kelvin warmth, RGB color, transitions, scenes, indicator LEDs, and light groups. |
-| `smarthome_plug_control` | Control smart plugs, 5-second power-cycles, Vampire-Off sweeps, Safety Locks, and Auto-Off countdown timers. |
-| `smarthome_entity_config` | Rename devices, assign Areas, toggle hidden HA diagnostic/calibration entities, update ESPHome hardware configs, inspect Logbook, or invoke HA services. |
-
-### App-Only Interactive UI Endpoints (9)
-`netops_snapshot`, `mesh_snapshot`, `netops_sensor_snapshot`, `smarthome_snapshot`, `ultra_fleet_control`, `netops_ai_investigate`, `netops_ai_playbook`, `netops_ai_job_status`, `netops_ai_job_cancel` (scoped strictly to the MCP App frontend).
+### App-Only Interactive UI Endpoints (6)
+`netops_snapshot`, `mesh_snapshot`, `netops_ai_investigate`, `netops_ai_playbook`, `netops_ai_job_status`, `netops_ai_job_cancel` (scoped strictly to the MCP App frontend).
 
 ---
 
@@ -231,7 +211,7 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 
 ## AI Authorship & Provenance
 
-This plugin — including its config-driven telemetry collectors, passive SPAN forensic engine, Home Assistant Smart Home cockpit, RAM-only packet dissector, 10-tab 4K multi-column SEP-1865 MCP App UI, Peer Mesh & Tailscale integrations, unit tests, and documentation — was generated and built by **Gemini 4 Neon (Extra High / XHigh reasoning effort)** in **Google Antigravity**, under the direction, live hardware testing, and architectural review of Mischa.
+This plugin — including its config-driven telemetry collectors, RAM-only packet dissector, 8-tab SEP-1865 MCP App UI, Peer Mesh & Tailscale integrations, unit tests, and documentation — was generated and built by **Gemini 4 Neon (Extra High / XHigh reasoning effort)** in **Google Antigravity**, under the direction, live hardware testing, and architectural review of Mischa.
 
 ---
 

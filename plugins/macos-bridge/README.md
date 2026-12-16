@@ -20,12 +20,7 @@ Native macOS AppKit/CoreAudio OS MCP bridge for Antigravity on `mac-host` (mirro
 - **`macos_reminders`** & **`macos_notes`**: List/create Apple Reminders and search/create HTML-escaped Apple Notes via safe parameterized JXA.
 - **`macos_shortcuts_list`**: List configured Apple Shortcuts (and optional `~/.local/bin` automation scripts).
 
-## Consolidated Skills & Sidecar (4 Skills)
-- [`/macos-control`](skills/macos-control/SKILL.md) — Full-spectrum zero-hijack native macOS control runbook (AppKit/AX, CoreAudio `AudioGuard`, Hammerspoon IPC, JXA, and catastrophic safety guardrails)
-- [`/computer-use`](skills/computer-use/SKILL.md) — Unified web + native macOS computer-use playbook
-- [`/heartbeat`](skills/heartbeat/SKILL.md) — On-demand or recurring proactive executive delta monitoring (Standing Intents, Council revisit gates & host health)
-- [`/messaging-gateway`](skills/messaging-gateway/SKILL.md) — Antigravity Remote Control, Remote Agents, and hardened `telegram_gateway.py` sidecar
-
-## Deterministic `PreToolUse` Circuit Breaker (`hooks.json` + `scripts/circuit_breaker.py`)
-- Ships the `macos-catastrophic-circuit-breaker` `PreToolUse` hook covering shell commands, MCP calls, and file edits.
-- Deterministically blocks catastrophic root/home recursive deletes (`rm -rf /` or `$HOME`), destructive disk formatting (`diskutil eraseDisk`), SIP/system directory tampering, and unconfirmed reboot/shutdown actions, while prompting confirmation before touching sensitive system paths, credential stores, or safety hooks.
+## Skills & Sidecar
+- `/computer-use` — Unified web + native macOS computer-use playbook
+- `/heartbeat` — On-demand or recurring proactive executive delta monitoring
+- `/messaging-gateway` — Antigravity Remote Control, Remote Agents, and hardened `telegram_gateway.py` sidecar

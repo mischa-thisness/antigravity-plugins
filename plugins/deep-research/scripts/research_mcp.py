@@ -204,8 +204,9 @@ GAP_INPUT_SCHEMA = {
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "open_research_hub",
+        "title": "Research",
         "description": (
-            "Open or live-refresh the tactical Deep Research & Evidence Ledger MCP App UI in the side pane "
+            "Open or live-refresh the Research MCP App UI in the side pane "
             "or full-page sidebar: live 5-stage pipeline telemetry, interactive SVG scout/skeptic/auditor "
             "track topology, claim verification & anti-laundering audit matrix, primary-vs-snippet source "
             "provenance table, contradiction & gap tracker, FTS5 research archive, source-hygiene analytics, "
@@ -227,8 +228,8 @@ TOOLS: List[Dict[str, Any]] = [
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
             "com.google.antigravity/ui": {
                 "entrypoints": [
-                    {"type": "aux_pane", "title": "Research Ledger"},
-                    {"type": "global", "title": "Research Ledger"},
+                    {"type": "aux_pane", "title": "Research"},
+                    {"type": "global", "title": "Research"},
                 ]
             },
         },
@@ -774,7 +775,7 @@ def serve_stdio(db_path: Optional[Path] = None) -> None:
                     "resources": [
                         {
                             "uri": APP_URI,
-                            "name": "Deep Research & Evidence Ledger",
+                            "name": "Research",
                             "description": "Tactical multi-agent research observatory: live 5-stage pipeline HUD, SVG scout/skeptic/auditor track topology, claim verification & laundering audit matrix, primary-source provenance table, contradiction & gap tracker, FTS5 archive, and source-hygiene analytics.",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": {"ui": {"prefersBorder": False}},

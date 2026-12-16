@@ -380,7 +380,8 @@ TOOLS = [
     },
     {
         "name": "open_cortex_hub",
-        "description": "Open the interactive Cortex Studio (Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, X Research Vault, Watchlist & Playbooks, Charter & Health).",
+        "title": "Cortex",
+        "description": "Open the interactive Cortex MCP App (Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, X Research Vault, Watchlist & Playbooks, Charter & Health).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -392,8 +393,8 @@ TOOLS = [
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
             "com.google.antigravity/ui": {
                 "entrypoints": [
-                    {"type": "aux_pane", "title": "Cortex Hub"},
-                    {"type": "global", "title": "Cortex Hub"},
+                    {"type": "aux_pane", "title": "Cortex"},
+                    {"type": "global", "title": "Cortex"},
                 ]
             },
         },
@@ -1600,7 +1601,7 @@ def serve_stdio(cortex_dir: Path) -> None:
                     "resources": [
                         {
                             "uri": APP_URI,
-                            "name": "Cortex — Memory, Knowledge Graph & Vault Studio",
+                            "name": "Cortex",
                             "description": "Interactive Cortex Studio UI: Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, Watchlist & Playbooks, Charter & Health",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": {"ui": {"prefersBorder": False}},

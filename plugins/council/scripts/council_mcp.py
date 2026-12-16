@@ -224,8 +224,9 @@ GATE_INPUT_SCHEMA = {
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "open_council_hub",
+        "title": "Council",
         "description": (
-            "Open or live-refresh the tactical Executive Council & Decision Ledger MCP App UI in the side pane "
+            "Open or live-refresh the Council MCP App UI in the side pane "
             "or full-page sidebar: live deliberation pipeline telemetry, interactive seat belief-delta diagram, "
             "R1->R2 cross-examination diff, Phase 0 evidence dossier, armed pre-mortem/kill-criteria gates, "
             "FTS5 Decision Ledger archive, calibration analytics, and 1-click Cortex Memory commit trigger."
@@ -246,8 +247,8 @@ TOOLS: List[Dict[str, Any]] = [
             "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
             "com.google.antigravity/ui": {
                 "entrypoints": [
-                    {"type": "aux_pane", "title": "Council Ledger"},
-                    {"type": "global", "title": "Council Ledger"},
+                    {"type": "aux_pane", "title": "Council"},
+                    {"type": "global", "title": "Council"},
                 ]
             },
         },
@@ -816,7 +817,7 @@ def serve_stdio(db_path: Optional[Path] = None) -> None:
                     "resources": [
                         {
                             "uri": APP_URI,
-                            "name": "Executive Council & Decision Ledger",
+                            "name": "Council",
                             "description": "Tactical multi-agent deliberation observatory: live pipeline HUD, belief-delta seat topology, cross-examination diff, evidence dossier, interactive kill-criteria gates, FTS5 ledger archive, and calibration telemetry.",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": {"ui": {"prefersBorder": False}},

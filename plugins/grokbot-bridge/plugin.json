@@ -2,7 +2,7 @@
   "name": "grokbot-bridge",
   "displayName": "Grok Bot <-> Antigravity Bridge",
   "version": "2.3.0",
-  "description": "Bidirectional Grok Bot <-> Antigravity MCP & webhook bridge (`127.0.0.1:18791`, Tailscale Funnel + Cloudflare Worker ingress) with 90+ mounted sibling MCP tools, local X Research Vault (FTS5 + FxTwitter + Obsidian), sandboxed agy_multimodal image/audio inference, Bearer/HMAC webhooks, grokbot:// handoffs, and an interactive Live Monitor MCP App.",
+  "description": "Bidirectional Grok Bot <-> Antigravity MCP & webhook bridge (`127.0.0.1:18791`, Tailscale Funnel + Cloudflare Worker ingress) with an interactive Live Monitor MCP App for live MCP calls, async Deep Research jobs, Bearer/HMAC webhook routines, and grokbot:// handoffs.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Grok Bot Bridge Monitor to see what Antigravity is doing for Grok Bot right now",

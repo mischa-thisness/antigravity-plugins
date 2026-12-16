@@ -1,6 +1,6 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
-  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Bitflux icon" /></td>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Colab Cloud Hub icon" /></td>
   <td><strong>Bitflux</strong> (`colab-cloud-hub` v2.0) &nbsp;·&nbsp; <code>Tokens · Colab · GCP</code><br/><sub>Dual-account AI token analytics, interactive cloud topology, live Colab GPU/High-RAM telemetry &amp; zero-overage GCP treasury</sub></td>
 </tr></table>
 
@@ -31,7 +31,7 @@ Unified **Dual-Account AI Token Quota**, **Google Colab GPU/TPU/High-RAM Compute
   - Probes all `gcloud` named configurations (`default` ↔ `ultra-secondary`) plus live **BigQuery Per-Service Spend & Credit Attribution** (`Vertex AI`, `Compute Engine`, `Cloud Run`, etc.) with `$0.00` net-billed verification.
 - **Responsive 4K-to-Mobile Viewport & Universal Legibility**:
   - Auto-scales from 1 column on phones (`360px`) and narrow side-panes to 2–3 columns on tablets/16" UHD laptops and 4-column Bento Command Walls on 32" 4K (`3840×2160`) monitors, with manual `Auto / 1c / 2c / 3c / 4c` + `Full 4K` toggles.
-  - Decluttered 2-tier navigation chrome with a collapsible **⇄ Account Routing & Safety Controls** drawer, instant `<120ms` floating glass tooltips on every metric, and a searchable **Plain-English + Technical Glossary** modal (`? Glossary`).
+  - Decluttered 2-tier navigation chrome with a collapsible **Sanctioned Account Switcher Drawer**, instant `<120ms` floating glass tooltips on every metric, and a searchable **Plain-English + Technical Glossary** modal (`? Glossary`).
 
 - **Category:** Cloud Compute & Token Analytics
 - **Version:** `2.0.0`

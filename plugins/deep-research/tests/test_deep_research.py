@@ -337,12 +337,12 @@ class TestResearchMcpProtocolAndUi(unittest.TestCase):
                 self.assertFalse(tools["open_research_hub"]["_meta"].get("antigravity/alwaysLoad", False))
                 self.assertFalse(tools["research_session_upsert"]["_meta"].get("antigravity/alwaysLoad", False))
                 self.assertEqual(tools["open_research_hub"]["_meta"]["ui"]["resourceUri"], "ui://deep-research/ledger.html")
-                self.assertEqual(len(tools["open_research_hub"]["_meta"]["com.google.antigravity/ui"]["entrypoints"]), 2)
+                self.assertEqual(tools["open_research_hub"]["_meta"]["com.google.antigravity/ui"]["entrypoints"], [{"type": "aux_pane", "title": "Research"}, {"type": "global", "title": "Research"}])
                 self.assertEqual(tools["research_ui_bootstrap"]["_meta"]["ui"]["visibility"], ["app"])
 
                 res_read = rpc({"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": "ui://deep-research/ledger.html"}})
                 self.assertEqual(res_read["result"]["contents"][0]["mimeType"], "text/html;profile=mcp-app")
-                self.assertIn("RESEARCH LEDGER", res_read["result"]["contents"][0]["text"])
+                self.assertIn("<title>Research</title>", res_read["result"]["contents"][0]["text"])
 
                 up = rpc({
                     "jsonrpc": "2.0", "id": 4, "method": "tools/call",

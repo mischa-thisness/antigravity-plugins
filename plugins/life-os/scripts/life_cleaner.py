@@ -27,6 +27,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -659,9 +660,62 @@ def _run_mac_py(script_src: str, timeout: int = 30) -> Dict[str, Any]:
     return json.loads(raw) if raw.startswith("{") else {"ok": False, "error": raw[:300]}
 
 
+def _messagesd_req(method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 8.0) -> Optional[Dict[str, Any]]:
+    url = "http://127.0.0.1:18793" + path
+    raw = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Accept": "application/json"}
+    if TOKEN_FILE.exists():
+        tok = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+    if raw is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=raw, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+
+
 def fetch_beeper_unarchived(limit: int = 60) -> List[Dict[str, Any]]:
     lim = min(max(int(limit), 1), 100)
-    # Project ONLY the compact fields needed inside mac-host so stdout is ~5-8KB (never hits 100KB mesh cap)
+    # Prefer local self-hosted messagesd (4-device messages-mesh, zero mac-host dependency)
+    md = _messagesd_req("GET", f"/v1/threads?bucket=all&limit={lim}")
+    if md and md.get("ok"):
+        out_m: List[Dict[str, Any]] = []
+        for t in md.get("threads") or []:
+            if t.get("bucket") == "archived":
+                continue
+            tk = t.get("thread_key") or ""
+            if not tk:
+                continue
+            title = (t.get("display_name") or tk).strip()
+            parts = t.get("participants") or []
+            phone = parts[0] if parts else ""
+            proto = (t.get("protocol_hint") or "sms").upper()
+            out_m.append({
+                "channel": "beeper",
+                "external_id": tk,
+                "thread_id": tk,
+                "sender": title or phone or tk,
+                "phone": phone,
+                "network": f"Messages ({proto})",
+                "subject": f"[{proto}] {title or phone}",
+                "preview": t.get("last_preview") or "",
+                "timestamp": str(t.get("last_msg_ts_ms") or ""),
+                "url": "",
+                "is_pinned": bool(t.get("pinned")),
+                "is_unread": int(t.get("unread_count") or 0) > 0,
+                "unread_count": int(t.get("unread_count") or 0),
+                "is_group": bool(t.get("is_group")),
+                "is_bot": t.get("bucket") == "codes_bots",
+                "is_self_chat": False,
+                "live": True,
+            })
+        return out_m
+
+    # Legacy fallback: Beeper Desktop via mac-host
     proj_script = f"""import json, subprocess
 p = subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'list', '--no-archived', '--limit', '{lim}', '--json'], capture_output=True, text=True)
 d = json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip().startswith('{{') else {{'success': False, 'error': (p.stderr or p.stdout)[:300]}}
@@ -725,6 +779,15 @@ print(json.dumps({{'success': d.get('success', True), 'error': d.get('error', ''
 def archive_beeper_ids(ids: List[str], mark_read: bool = True) -> Dict[str, Any]:
     if not ids:
         return {"ok": True, "archived": [], "failed": {}}
+    if _messagesd_req("GET", "/healthz"):
+        ok, fail = [], {}
+        for tid in ids:
+            res = _messagesd_req("PATCH", f"/v1/threads/{urllib.parse.quote(tid, safe='')}", {"archived": True, "mark_read": bool(mark_read)})
+            if res and res.get("ok"):
+                ok.append(tid)
+            else:
+                fail[tid] = str((res or {}).get("error") or "messagesd_archive_failed")
+        return {"ok": True, "archived": ok, "failed": fail}
     b64 = base64.b64encode(json.dumps({"ids": ids, "mark_read": bool(mark_read)}).encode("utf-8")).decode("ascii")
     runner = f"""import base64, json, subprocess
 cfg = json.loads(base64.b64decode('{b64}'))
@@ -745,6 +808,15 @@ print(json.dumps({{'ok': True, 'archived': ok, 'failed': fail}}))
 def restore_beeper_ids(ids: List[str]) -> Dict[str, Any]:
     if not ids:
         return {"ok": True, "restored": [], "failed": {}}
+    if _messagesd_req("GET", "/healthz"):
+        ok, fail = [], {}
+        for tid in ids:
+            res = _messagesd_req("PATCH", f"/v1/threads/{urllib.parse.quote(tid, safe='')}", {"archived": False})
+            if res and res.get("ok"):
+                ok.append(tid)
+            else:
+                fail[tid] = str((res or {}).get("error") or "messagesd_restore_failed")
+        return {"ok": True, "restored": ok, "failed": fail}
     b64 = base64.b64encode(json.dumps({"ids": ids}).encode("utf-8")).decode("ascii")
     runner = f"""import base64, json, subprocess
 cfg = json.loads(base64.b64decode('{b64}'))

@@ -4,6 +4,12 @@ All notable changes to **Antigravity Plugins** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-16
+
+### Changed
+- **Unified 1-Word MCP App Brand Suite (`Cortex`, `Research`, `Council`, `Life`, `Command`, `Homelab`, `Bitflux`):** Standardized `plugin.json` `displayName`, Global Sidebar & Aux Pane `_meta["com.google.antigravity/ui"]["entrypoints"]`, `resources/list` titles, HTML `<title>`s, top-bar headers, and documentation across `cortex` (**Cortex**), `deep-research` (**Research**), `council` (**Council**), `life-os` (**Life**), and `command-deck` (**Command**).
+- **Retired `beeper-bridge` (`13` Active Public Plugins · `15` MCP Servers · `266` Verified MCP Tools):** Removed retired `beeper-bridge` from the public catalog and installer (`install.py`, `antigravity_plugins_mcp.py`, `31` plugin skills + `1` Manager skill, `2` persistent subagents, `8` SEP-1865 MCP Apps).
+
 ## [Unreleased]
 
 ## [v2.5.0] — 2026-12-16

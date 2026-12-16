@@ -252,7 +252,7 @@ def _allowed_interfaces() -> Dict[str, set]:
 
 
 # ---------------------------------------------------------------------------
-# Cached IP -> ASN / Org / Country / PTR Intelligence (Non-Blocking & Cache-First)
+# Cached IP -> ASN / Org / Country / PTR Intelligence (Non-Blocking & Local-First)
 # ---------------------------------------------------------------------------
 def _load_ip_cache() -> None:
     global _IP_CACHE_LOADED

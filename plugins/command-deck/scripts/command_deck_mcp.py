@@ -272,7 +272,7 @@ def classify_domain(plugin_name: str, item_name: str = "", os_key: str = None) -
         return "macOS & Desktop"
     if any(x in key for x in ("browse", "chrome-devtools", "chrome_devtools", "onepassword", "hex-annotate")):
         return _desktop_domain(os_key)
-    if any(x in key for x in ("beeper", "fastmail")):
+    if any(x in key for x in ("messages-mesh", "beeper", "fastmail")):
         return "Comms & Messaging"
     if any(x in key for x in ("pixel-bridge", "android")):
         return "Devices & Mobile"
@@ -1080,7 +1080,7 @@ ATLAS_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Antigravity Command Deck & Capability Atlas</title>
+<title>Command</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #0d1017);
@@ -1229,7 +1229,7 @@ ATLAS_HTML = r"""<!DOCTYPE html>
 <body>
   <div class="top">
     <div class="brand-wrap">
-      <div class="brand" id="brandHeader">Command Deck</div>
+      <div class="brand" id="brandHeader">Command</div>
     </div>
     <div class="search-inline">
       <div class="search-box">
@@ -1556,7 +1556,7 @@ function updateTopBadges() {
 
   const bh = document.getElementById("brandHeader");
   if (bh) {
-    bh.innerHTML = `${iconHtml("command-deck", "kind:plugin", false)} <span>Command Deck</span>`;
+    bh.innerHTML = `${iconHtml("command-deck", "kind:plugin", false)} <span>Command</span>`;
   }
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setTxt("anaBadge", fmtNum((sum.totalSkillUses || 0) + (sum.totalModeUses || 0)));
@@ -3518,7 +3518,7 @@ async function reloadAtlas() {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Command Deck", version: "2.3.0" },
+      appInfo: { name: "Command", version: "2.3.0" },
       appCapabilities: {}
     });
     if (init) {
@@ -3549,7 +3549,8 @@ def get_tools(os_key: str = None) -> list:
     return [
         {
             "name": "open_command_deck",
-            "description": "Open the visual Command Deck & Capability Atlas in the side panel or sidebar, including live command/skill usage analytics, lifetime & windowed Token Burn telemetry (daily charts, cache hit rates, model/workspace/session breakdowns across win-host and mac-host), Hex Dictation & Prompt Audit, context-budget pruning insights, actionable rule/hook auditing, and natural-language auto-routing controls.",
+            "title": "Command",
+            "description": "Open the visual Command MCP App (Capability Atlas, live command/skill usage analytics, lifetime & windowed Token Burn telemetry across win-host and mac-host, Hex Dictation & Prompt Audit, context-budget pruning insights, rule/hook auditing, and natural-language auto-routing controls).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3574,8 +3575,8 @@ def get_tools(os_key: str = None) -> list:
                 "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
                 "com.google.antigravity/ui": {
                     "entrypoints": [
-                        {"type": "aux_pane", "title": "Command Deck"},
-                        {"type": "global", "title": "Command Deck"},
+                        {"type": "aux_pane", "title": "Command"},
+                        {"type": "global", "title": "Command"},
                     ]
                 },
             },
@@ -3959,7 +3960,7 @@ def serve_stdio() -> None:
                     "resources": [
                         {
                             "uri": APP_URI,
-                            "name": "Command Deck & Capability Atlas",
+                            "name": "Command",
                             "description": "Interactive visual directory with live usage analytics, official & bespoke icons, actionable rule/hook auditing, and natural-language auto-routing.",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": APP_UI_META,

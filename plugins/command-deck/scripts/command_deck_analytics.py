@@ -254,17 +254,18 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
     },
     # --- Evicted-from-context-budget rescue routes! ---
     {
-        "id": "beeper-messaging",
-        "skill": "beeper",
-        "label": "Beeper Unified Messaging (Rescued from Budget)",
+        "id": "mesh-messaging",
+        "skill": "messages",
+        "label": "Messages Mesh (4-Device SMS/MMS/RCS)",
         "enabled": True,
         "max_prompt_chars": 450,
         "patterns": [
-            r"\bbeeper\b",
-            r"\b(?:check|read|search|send)\s+(?:my\s+)?(?:imessages?|whatsapp|signal|rcs|texts?|text\s+messages?)\b",
+            r"\b(?:messages[\s-]?mesh|messagesd|beeper)\b",
+            r"\b(?:check|read|search|send|reply|draft)\s+(?:my\s+)?(?:rcs|sms|mms|texts?|text\s+messages?)\b",
+            r"\b(?:2fa|otp|verification)\s+code\b",
         ],
-        "examples": ["check my Beeper messages", "search my iMessages"],
-        "notes": "Rescues the evicted `beeper` skill so full Beeper Bridge instructions load automatically.",
+        "examples": ["check my text messages", "grab the latest 2FA verification code"],
+        "notes": "Routes SMS/MMS/RCS and 2FA OTP text queries to the 4-device messages-mesh skill.",
     },
     {
         "id": "sonos-beam-control",
@@ -277,7 +278,7 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
             r"\bbeam\s+(?:gen\s*2|volume|eq|night\s+mode|speech\s+enhancement|playback)\b",
         ],
         "examples": ["set Sonos volume to 30", "turn on Sonos night mode"],
-        "notes": "Rescues the evicted `sonos` skill for direct LAN UPnP control.",
+        "notes": "Rescues the evicted `sonos` skill for zero-cloud local UPnP control.",
     },
     {
         "id": "tailscale-admin-auto",
