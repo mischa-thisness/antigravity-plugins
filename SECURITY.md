@@ -15,7 +15,7 @@ If you discover a security vulnerability, credential-handling bug, or accidental
 2. **Zero-Secret Configuration Model:**
    - Plugins read credentials from environment variables first, optional owner-only (`0600`) local config files under `~/.config/<plugin>/`, or optional in-memory 1Password CLI (`op read`) lookups without writing secrets to disk.
 3. **Deterministic `PreToolUse` Guardrails:**
-   - `cortex`, `beeper-bridge`, `macos-bridge`, and `windows-bridge` ship `PreToolUse` hooks that deterministically deny catastrophic root/home wipes, destructive disk commands, and unsafe mutations.
+   - `cortex`, `macos-bridge`, and `windows-bridge` ship `PreToolUse` hooks that deterministically deny catastrophic root/home wipes, destructive disk commands, and unsafe mutations.
 4. **Zero-Hijack Computer Use:**
    - OS bridges (`macos-bridge`, `windows-bridge`) and their consolidated control skills (`/macos-control`, `/windows-control`) prioritize non-invasive API/CLI/AX/Win32 operations over seizing live pointer or keyboard focus.
 5. **Loopback & Tailnet-Only Daemons:**

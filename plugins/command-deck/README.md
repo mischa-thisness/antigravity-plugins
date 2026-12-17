@@ -1,17 +1,17 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
-  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Command Deck icon" /></td>
+  <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Command icon" /></td>
   <td><strong>Command</strong> &nbsp;·&nbsp; <code>Discovery · Analytics · Auto-Routing</code><br/><sub>Interactive Capability Atlas, Usage Frequency Analytics & Natural-Language Skill Router</sub></td>
 </tr></table>
 
 <p align="center">
-  <img src="assets/screenshot.png" alt="Command Deck Interactive MCP App Dashboard" width="100%" />
+  <img src="assets/screenshot.png" alt="Command Interactive MCP App Dashboard" width="100%" />
 </p>
 <!-- oled-neon:plugin-header:end -->
 
 # Command (v2.3.0)
 
-Aggregates every installed Antigravity plugin, built-in power mode, slash-command skill, MCP server/tool, custom subagent, rule, and lifecycle hook into one searchable **Command Deck** UI (Left Sidebar, Side Panel, `/atlas`, and terminal CLI) — now with:
+Aggregates every installed Antigravity plugin, built-in power mode, slash-command skill, MCP server/tool, custom subagent, rule, and lifecycle hook into one searchable **Command** MCP App UI (Left Sidebar, Side Panel, `/atlas`, and terminal CLI) — now with:
 
 - **Live Usage Analytics (`Analytics → Usage Analytics` & `atlas_analytics`)**: Incrementally indexes Antigravity transcripts into local SQLite (`~/.config/command-deck/analytics.db`) with byte-offset tracking, showing exact frequency & recency across **Explicit `/slash`** vs **Native Auto-Triggered** vs **Auto-Routed** skill runs, Core Modes, MCP tools, Subagents, 14-day activity timeline, **Unused Heavy Plugin** budget pruning advice, and 1-click **Peer Mesh Sync** (`win-host` ↔ `mac-host`).
 - **Token Burn Telemetry (`Analytics → Token Burn` & `atlas_token_burn`)**: Incrementally indexes exact per-LLM-call `input_tokens` (fresh), `cache_read_tokens`, `output_tokens`, `CHECKPOINT` compactions, `tool_calls_count`, Turn-1 cold-start context overhead, and peak context window depth across Desktop App, CLI, and IDE transcripts. Includes 5h/24h/7d/30d/Lifetime rollups, stacked daily charts with overlaid Cache Hit % curve, Context Depth histogram, circadian 24h/day-of-week heatmaps, Model / Workload Category / Project Workspace / Subagent Type / Root-Session-Tree breakdowns, turn-by-turn Session Deep-Dive sawtooth curves, and bidirectional gzipped Peer Mesh sync (`win-host` ↔ `mac-host`).

@@ -4,13 +4,17 @@ All notable changes to **Antigravity Plugins** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
 ## [2.6.0] - 2026-12-16
 
-### Changed
-- **Unified 1-Word MCP App Brand Suite (`Cortex`, `Research`, `Council`, `Life`, `Command`, `Homelab`, `Bitflux`):** Standardized `plugin.json` `displayName`, Global Sidebar & Aux Pane `_meta["com.google.antigravity/ui"]["entrypoints"]`, `resources/list` titles, HTML `<title>`s, top-bar headers, and documentation across `cortex` (**Cortex**), `deep-research` (**Research**), `council` (**Council**), `life-os` (**Life**), and `command-deck` (**Command**).
-- **Retired `beeper-bridge` (`13` Active Public Plugins · `15` MCP Servers · `266` Verified MCP Tools):** Removed retired `beeper-bridge` from the public catalog and installer (`install.py`, `antigravity_plugins_mcp.py`, `31` plugin skills + `1` Manager skill, `2` persistent subagents, `8` SEP-1865 MCP Apps).
+### Added
+- **Static OLED 13-Plugin / 270-Tool GitHub Pages Schema Atlas (`scripts/build_pages_atlas.py`, `.github/workflows/pages.yml`, `.github/ISSUE_TEMPLATE/session-goal.yml`):** Added a zero-dependency static `#000000` OLED searchable Schema Atlas deployed automatically to `https://mischa-thisness.github.io/antigravity-plugins/` (zero external CDNs, zero telemetry, client-side filtering across all `13` plugins, `16` MCP servers, `270` tools [`262` plugin + `8` Manager], `31` skills, and `8` SEP-1865 MCP Apps) alongside a structured session-scoped Goal Issue Form.
 
-## [Unreleased]
+### Changed
+- **Unified `pixel-bridge v2.0.0` (`28` Tools Across `pixel_mcp.py v2.0.0` + `desk_presence_mcp.py v1.4.2`):** Upgraded `pixel_mcp.py` to `v2.0.0` (`18` unified tools combining `:18434` desktop proxy with `:1822` `Homelab` Android Tailscale/Shizuku/UI-tree/AirPods/ADB tools, aligned with [`mischa-thisness/pixel`](https://github.com/mischa-thisness/pixel) `v2.0.0`) and synced `homelab` mobile peer probing to `:1822`.
+- **Unified 1-Word MCP App Brand Suite (`Cortex`, `Research`, `Council`, `Life`, `Command`, `Homelab`, `Bitflux`):** Standardized `plugin.json` `displayName`, Global Sidebar & Aux Pane `_meta["com.google.antigravity/ui"]["entrypoints"]`, `resources/list` titles, HTML `<title>`s, top-bar headers, and documentation across `cortex` (**Cortex**), `deep-research` (**Research**), `council` (**Council**), `life-os` (**Life**), and `command-deck` (**Command**).
+- **Retired `beeper-bridge` (`13` Active Public Plugins · `16` MCP Servers · `270` Verified MCP Tools):** Removed retired `beeper-bridge` from the public catalog and installer (`install.py`, `antigravity_plugins_mcp.py`, `31` plugin skills + `1` Manager skill, `2` persistent subagents, `8` SEP-1865 MCP Apps).
 
 ## [v2.5.0] — 2026-12-16
 

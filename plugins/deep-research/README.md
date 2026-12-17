@@ -20,7 +20,7 @@
 
 ## Live MCP App Showcase
 
-> Rendered live from `scripts/research_ui.html` with 100% synthetic demo telemetry — opens in Antigravity's side pane (`aux_pane`) and full-page sidebar (`global`) as **"Research Ledger"** (`ui://deep-research/ledger.html`).
+> Rendered live from `scripts/research_ui.html` with 100% synthetic demo telemetry — opens in Antigravity's side pane (`aux_pane`) and full-page sidebar (`global`) as **"Research"** (`ui://deep-research/ledger.html`).
 
 <p align="center">
   <img src="assets/screenshot.png" alt="Deep Research Evidence Ledger — Live Observatory, SVG Track Topology & Grade A Provenance Audit" width="100%" />
@@ -40,8 +40,8 @@ Subscription-only multi-agent Deep Research plugin for Google Antigravity featur
 
 ## Highlights
 
-- **Tactical Research Ledger MCP App UI (`open_research_hub`):**
-  - Auto-opens in Antigravity's side pane (`aux_pane`) and full-page sidebar (`global`) as **"Research Ledger"**.
+- **Tactical Research MCP App UI (`open_research_hub`):**
+  - Auto-opens in Antigravity's side pane (`aux_pane`) and full-page sidebar (`global`) as **"Research"**.
   - **Live 5-Stage Telemetry Pipeline:** `00 INTERNAL` -> `01 SCOUTS` -> `02 SKEPTIC & GAPS` -> `03 CLAIM AUDIT` -> `04 DOSSIER`.
   - **Interactive SVG Track & Provenance Topology:** Click any scout, skeptic, repo, academic, or auditor node to inspect its tool lane, budget usage, findings summary, open gaps, and audited claims.
   - **6 Zero-Dead-Click Views:** `Observatory`, `Claims` (filterable by verification state + `Laundering Risk` flag with 1-click audit overrides), `Sources` (Primary-vs-Snippet hygiene meter + fetch-lane filters), `Conflicts & Gaps` (side-by-side contradictions + clickable `OPEN / RESOLVED / DEFERRED` persistence + 1-click Follow-Up Pass), `Archive` (sub-5ms FTS5 search), and `Hygiene` (aggregate primary-source ratio, laundering catches, and domain analytics).

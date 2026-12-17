@@ -3,8 +3,9 @@
 Read `README.md`, `CHANGELOG.md`, `mcp/README.md`, and `CONTRIBUTING.md` for architecture, plugin standards, and setup details.
 
 ## Quick Orientation
-- **Public Repo (MIT):** `https://github.com/mischa-thisness/antigravity-plugins`
-- **Plugin Catalog (`plugins/`, 14 consolidated plugins · 15 MCP servers · 266 MCP tools · 31 plugin skills · 2 persistent subagents · 8 MCP Apps · 7 hook groups across 6 plugins):**
+- **Public Repo (MIT):** `https://github.com/mischa-thisness/antigravity-plugins` (Live Schema Atlas: `https://mischa-thisness.github.io/antigravity-plugins/`)
+- **Plugin Catalog (`plugins/`, 13 consolidated plugins · 16 MCP servers [15 plugin + 1 Manager] · 270 MCP tools [262 plugin + 8 Manager] · 31 plugin skills · 2 persistent subagents · 8 1-word SEP-1865 MCP Apps · 6 hook groups):**
+  - **Portable (11):** `colab-cloud-hub` (`Bitflux`), `command-deck` (`Command`), `cortex` (`Cortex`), `council` (`Council`), `deep-research` (`Research`), `fastmail-bridge`, `grokbot-bridge`, `homelab` (`Homelab`), `life-os` (`Life`), `pixel-bridge` (`v2.0.0`), `sonos-bridge`.
   - **macOS Native (1):** `macos-bridge` *(includes macOS computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
   - **Windows 11 Native (1):** `windows-bridge` *(includes Windows 11 computer-use runbook & `PreToolUse` catastrophic circuit breaker)*.
 - **Cross-Platform Installer (`install.py`):** Lists, installs, checks SHA-256 sync status, and uninstalls plugins into `~/.gemini/config/plugins`, rewriting `mcp_config.json` and `hooks.json` with host-resolved `python3`/`node`/`npx` and `$HOME` paths while preserving canonical placeholders in Git.
