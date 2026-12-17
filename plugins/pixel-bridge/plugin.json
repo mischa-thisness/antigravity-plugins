@@ -1,8 +1,8 @@
 {
   "name": "pixel-bridge",
   "displayName": "Pixel & DeskPresence Bridge",
-  "version": "1.2.0",
-  "description": "Cross-platform (macOS, Windows, Linux, Android 17) control for Google Pixel 10 Pro XL and 3-node DeskPresence BLE proximity: auto-healing Wireless ADB & Tailscale HTTP bridge (:1822), notifications, SMS, UI trees (Mobilerun :8080 + android-cli), scrcpy v5.0.1 (H.264 OpenGL / AV1 D3D11), AirPods handoff, rotating HMAC-SHA256 BLE lock/unlock (:18431), and Bedtime Sleep.",
+  "version": "2.0.0",
+  "description": "Cross-platform (macOS, Windows, Linux, Android 17) control for Google Pixel 10 Pro XL and 3-node DeskPresence BLE proximity: unified 18-tool pixel_mcp v2.0 (:18434 desktop + :1822 Homelab Android Tailscale bridge), auto-healing Wireless ADB, notifications, UI trees (Mobilerun :8080 + android-cli), scrcpy v5.0.1 (H.264 OpenGL / AV1 D3D11), AirPods handoff, rotating HMAC-SHA256 BLE lock/unlock (:18431), and Bedtime Sleep.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Check my Pixel 10 Pro XL status, DeskPresence BLE proximity, battery, and active notifications",
