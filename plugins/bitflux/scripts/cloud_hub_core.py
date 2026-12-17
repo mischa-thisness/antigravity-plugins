@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
-Bitflux Core Engine (`bitflux` v2.2.0).
+Bitflux Core Engine (`bitflux` v2.3.0).
 
 Pure Python 3.9+ stdlib cross-platform telemetry, live run progress parser,
-Peer Mesh aggregator, and unified Tri-Ultra (U1/U2/U3) Colab GPU/CU + GCloud Credit Treasury engine.
+Peer Mesh aggregator (with sleeping-peer fast-fail circuit breaker & wake-sync),
+Idle-GPU Orphan Watchdog, 90-Day CU Expiration Radar, `colab.log` bloat guard,
+and unified Tri-Ultra (U1/U2/U3) Colab GPU/CU + GCloud Credit Treasury engine.
 
 Works identically on Windows 11 (`win-host`) and macOS (`mac-host`).
 Also runnable directly as:
@@ -26,6 +28,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -43,7 +46,7 @@ try:
 except Exception:
     token_analytics = None  # type: ignore
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 HOME = Path.home()
 HUB_CONFIG_DIR = Path(
@@ -54,6 +57,7 @@ HUB_CONFIG_DIR = Path(
 LEGACY_HUB_CONFIG_DIR = HOME / ".config" / "colab-cloud-hub"
 CREDITS_FILE = HUB_CONFIG_DIR / "credits.json"
 EVENTS_FILE = HUB_CONFIG_DIR / "events.jsonl"
+SURPLUS_BUDGET_FILE = HUB_CONFIG_DIR / "surplus_budget.json"
 COLAB_ADC_DIR = HUB_CONFIG_DIR / "colab_adc"
 GCLOUD_ADC_DIR = HUB_CONFIG_DIR / "gcloud_adc"
 
@@ -191,7 +195,17 @@ DEFAULT_CREDITS_CONFIG: Dict[str, Any] = {
     "colab": {
         "plan_name": "Google AI Ultra",
         "cu_usd_rate": 0.10,
-        "monthly_cu_grant": 2000.0,
+        "monthly_cu_grant": 2500.0,
+        "cu_rollover_days": 90,
+        "idle_gpu_warn_min": 30,
+        "auto_stop_idle_gpu_min": 0,
+        "colab_log_max_mb": 25.0,
+        "colab_log_keep_mb": 2.0,
+        "slot_schedules": {
+            "primary": {"grant_day": 23, "monthly_cu_grant": 2500.0},
+            "secondary": {"grant_day": 15, "monthly_cu_grant": 2500.0},
+            "tertiary": {"grant_day": 16, "monthly_cu_grant": 2500.0},
+        },
         "gpu_rates_cu_hr": copy.deepcopy(DEFAULT_GPU_CU_RATES),
     },
     "gcloud": {
@@ -232,6 +246,15 @@ DEFAULT_CREDITS_CONFIG: Dict[str, Any] = {
 
 # Short-lived in-memory caches so rapid UI polling stays snappy & gentle
 _CACHE: Dict[str, Tuple[float, Any]] = {}
+# Sleeping-peer TCP fast-fail circuit breaker (60s TTL avoids 16s hang when peer laptop sleeps)
+_SLEEPING_PEERS: Dict[str, Tuple[float, str]] = {}
+_PEER_ONLINE_STATE: Dict[str, bool] = {}
+_PEER_SYNC_IN_FLIGHT: set[str] = set()
+_WATCHDOG_HUD_SENT: Dict[str, float] = {}
+_LOG_GUARD_LAST_MONO: float = 0.0
+_COLAB_CLI_LOCK = threading.Lock()
+PEER_SLEEP_CIRCUIT_TTL_SEC = 60.0
+PEER_FAST_PROBE_TIMEOUT_SEC = 2.2
 
 
 def _cache_get(key: str, ttl: float) -> Optional[Any]:
@@ -449,6 +472,10 @@ def _sync_credits_to_peers(cfg: Dict[str, Any]) -> Tuple[bool, str]:
             continue
         if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
             continue
+        reachable, why = _is_peer_reachable(pname, meta)
+        if not reachable:
+            errs.append(f"{pname}: {why}")
+            continue
         is_win_target = (meta.get("os") or "").lower() == "windows"
         peer_home = str(meta.get("home") or "").strip()
         if not peer_home:
@@ -478,6 +505,172 @@ def _sync_credits_to_peers(cfg: Dict[str, Any]) -> Tuple[bool, str]:
         except Exception as exc:
             errs.append(f"{pname}: {exc}")
     return any_ok, "; ".join(errs)
+
+
+def _peer_bitflux_target_path(meta: Dict[str, Any], *parts: str) -> str:
+    is_win_target = (meta.get("os") or "").lower() == "windows"
+    sep = "\\" if is_win_target else "/"
+    peer_home = str(meta.get("home") or "").strip()
+    if not peer_home:
+        cdir = str(meta.get("cortex_dir") or "").strip()
+        if cdir and ".gemini" in cdir:
+            peer_home = cdir.split(".gemini", 1)[0].rstrip("/\\")
+    if peer_home:
+        return sep.join([peer_home, ".config", "bitflux", *parts])
+    return "/".join(["~", ".config", "bitflux", *parts])
+
+
+def sync_tri_ultra_to_peer(
+    peer_name: str = "",
+    *,
+    include_plugin_pull: bool = False,
+    force_probe: bool = True,
+) -> Dict[str, Any]:
+    """Mirror Bitflux credits.json and isolated Tri-Ultra Colab ADC credentials to online Peer Mesh hosts.
+
+    Never echoes token/secret file contents in return payloads — reports filenames & status only.
+    """
+    peers, self_name, token = _load_mesh_peers()
+    if not peers or not token:
+        return {"ok": False, "error": "mesh_not_configured", "peers": {}}
+
+    targets = [
+        (pname, meta)
+        for pname, meta in peers.items()
+        if pname != self_name
+        and (meta.get("os") or "").lower() in ("windows", "darwin", "macos", "linux")
+        and (not peer_name or pname.lower() == peer_name.strip().lower())
+    ]
+    if not targets:
+        return {"ok": False, "error": f"Peer {peer_name!r} not found in peers.json", "peers": {}}
+
+    cfg_text = json.dumps(load_credits_config(), indent=2, ensure_ascii=False) + "\n"
+    adc_files: List[Tuple[str, str]] = []
+    for sk in ("primary", "secondary", "tertiary"):
+        ap = colab_slot_adc_path(sk)
+        if ap.is_file():
+            try:
+                adc_files.append((f"{sk}.json", ap.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+
+    results: Dict[str, Any] = {}
+    any_ok = False
+    for pname, meta in targets:
+        reachable, why = _is_peer_reachable(pname, meta, timeout=2.5, force=force_probe)
+        if not reachable:
+            results[pname] = {"ok": False, "online": False, "error": why, "synced_files": []}
+            continue
+
+        synced_files: List[str] = []
+        errors: List[str] = []
+        is_win_target = (meta.get("os") or "").lower() == "windows"
+
+        # 1. Mirror credits.json
+        try:
+            cr_path = _peer_bitflux_target_path(meta, "credits.json")
+            res = _mesh_http(
+                meta,
+                token,
+                "POST",
+                "/v1/file/write",
+                {"path": cr_path, "content": cfg_text},
+                timeout=8,
+                self_name=self_name,
+                reason="sync bitflux credits.json",
+            )
+            if res.get("ok"):
+                synced_files.append("credits.json")
+            else:
+                errors.append(f"credits.json: {res.get('error', 'write failed')}")
+        except Exception as exc:
+            errors.append(f"credits.json: {redact(str(exc))[:140]}")
+
+        # 2. Mirror isolated Tri-Ultra Colab ADC credentials (never logged)
+        written_unix_adc: List[str] = []
+        for fname, raw_json in adc_files:
+            try:
+                dst = _peer_bitflux_target_path(meta, "colab_adc", fname)
+                res = _mesh_http(
+                    meta,
+                    token,
+                    "POST",
+                    "/v1/file/write",
+                    {"path": dst, "content": raw_json},
+                    timeout=8,
+                    self_name=self_name,
+                    reason=f"sync bitflux isolated colab_adc/{fname}",
+                )
+                if res.get("ok"):
+                    synced_files.append(f"colab_adc/{fname}")
+                    if not is_win_target:
+                        written_unix_adc.append(dst)
+                else:
+                    errors.append(f"colab_adc/{fname}: {res.get('error', 'write failed')}")
+            except Exception as exc:
+                errors.append(f"colab_adc/{fname}: {redact(str(exc))[:140]}")
+
+        # Harden 0600 permissions on macOS/Linux ADC files
+        if written_unix_adc and not is_win_target:
+            try:
+                quoted = " ".join(f"'{p}'" for p in written_unix_adc)
+                _mesh_http(
+                    meta,
+                    token,
+                    "POST",
+                    "/v1/exec",
+                    {"command": f"chmod 600 {quoted}", "shell": "bash", "timeout": 8},
+                    timeout=10,
+                    self_name=self_name,
+                    reason="chmod 600 bitflux colab_adc credentials",
+                )
+            except Exception:
+                pass
+
+        # 3. Optional plugin git pull + sync.py install on peer
+        plugin_pulled = False
+        if include_plugin_pull:
+            try:
+                if is_win_target:
+                    pull_cmd = (
+                        '$r = "$env:USERPROFILE\\Projects\\antigravity-sovereign-plugins"; '
+                        'if (Test-Path $r) { Set-Location $r; git pull --ff-only; python sync.py install --plugins bitflux,command-deck }'
+                    )
+                else:
+                    pull_cmd = (
+                        'r="$HOME/Projects/antigravity-sovereign-plugins"; '
+                        '[ -d "$r" ] && cd "$r" && git pull --ff-only && '
+                        '(/opt/homebrew/bin/python3 sync.py install --plugins bitflux,command-deck || python3 sync.py install --plugins bitflux,command-deck)'
+                    )
+                pres = _mesh_http(
+                    meta,
+                    token,
+                    "POST",
+                    "/v1/exec",
+                    {"command": pull_cmd, "shell": "auto", "timeout": 35},
+                    timeout=40,
+                    self_name=self_name,
+                    reason="update bitflux plugin on peer",
+                )
+                plugin_pulled = bool(pres.get("ok") and int(pres.get("returncode", 1)) == 0)
+                if not plugin_pulled:
+                    errors.append(f"plugin_pull: {redact(str(pres.get('stderr') or pres.get('error') or 'failed'))[:160]}")
+            except Exception as exc:
+                errors.append(f"plugin_pull: {redact(str(exc))[:160]}")
+
+        ok_peer = bool(synced_files) and not errors
+        if ok_peer or synced_files:
+            any_ok = True
+        results[pname] = {
+            "ok": ok_peer,
+            "online": True,
+            "synced_files": synced_files,
+            "adc_count": sum(1 for f in synced_files if f.startswith("colab_adc/")),
+            "plugin_pulled": plugin_pulled,
+            "errors": errors,
+        }
+
+    return {"ok": any_ok, "synced_at": utc_now_iso(), "peers": results}
 
 
 # ---------------------------------------------------------------------------
@@ -563,8 +756,78 @@ def read_custom_events_local(limit: int = 60) -> List[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Colab Live Telemetry + State Map Discovery
+# Colab Live Telemetry + Log Bloat Guard + State Map Discovery
 # ---------------------------------------------------------------------------
+
+def guard_colab_log_bloat(
+    log_path: Optional[Path] = None,
+    *,
+    max_bytes: int = 25 * 1024 * 1024,
+    keep_bytes: int = 2 * 1024 * 1024,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Keep ~/.config/colab-cli/colab.log bounded (trim >25 MB down to newest 2 MB tail).
+
+    Preserves the newest complete newline-aligned tail so latest eligibleGpus,
+    eligibleTpus, and endpoint region telemetry remain intact.
+    """
+    global _LOG_GUARD_LAST_MONO
+    target = log_path or COLAB_LOG_FILE
+    now_mono = time.monotonic()
+    info: Dict[str, Any] = {
+        "exists": False,
+        "size_mb": 0.0,
+        "max_mb": round(max_bytes / (1024 * 1024), 1),
+        "keep_mb": round(keep_bytes / (1024 * 1024), 1),
+        "trimmed": False,
+        "freed_mb": 0.0,
+    }
+    try:
+        if not target.is_file():
+            return info
+        st_before = target.stat()
+        info["exists"] = True
+        info["size_mb"] = round(st_before.st_size / (1024 * 1024), 2)
+        if st_before.st_size <= max_bytes:
+            return info
+        if log_path is None and not force and (now_mono - _LOG_GUARD_LAST_MONO) < 600.0:
+            return info
+        if log_path is None:
+            _LOG_GUARD_LAST_MONO = now_mono
+
+        keep = max(64 * 1024, min(int(keep_bytes), int(max_bytes // 2)))
+        with target.open("rb") as fh:
+            fh.seek(max(0, st_before.st_size - keep))
+            tail = fh.read()
+        nl = tail.find(b"\n")
+        if nl != -1 and nl + 1 < len(tail):
+            tail = tail[nl + 1:]
+
+        tmp_path = target.with_name(f"{target.name}.trim.{os.getpid()}.tmp")
+        try:
+            tmp_path.write_bytes(tail)
+            os.replace(tmp_path, target)
+        except OSError:
+            # Windows fallback if another process holds a shared read/write handle
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except Exception:
+                pass
+            with target.open("r+b") as fh:
+                fh.seek(0)
+                fh.write(tail)
+                fh.truncate()
+
+        st_after = target.stat()
+        freed = max(0, st_before.st_size - st_after.st_size)
+        info["size_mb"] = round(st_after.st_size / (1024 * 1024), 2)
+        info["trimmed"] = freed > 0
+        info["freed_mb"] = round(freed / (1024 * 1024), 2)
+    except Exception as exc:
+        info["error"] = redact(str(exc))[:160]
+    return info
+
 
 def _parse_colab_log_metadata() -> Dict[str, Any]:
     """Extract latest ccu-info (eligibleGpus/eligibleTpus/balance) and assignment regions from colab.log."""
@@ -863,24 +1126,41 @@ def _probe_colab_invocation(
 
     whoami_cached = _cache_get(cache_whoami_key, 300.0)
 
-    def _run_usage() -> Tuple[int, str, str]:
-        return _run_cmd(base_cmd + ["usage"], timeout=10.0, extra_env=extra_env)
+    def _run_colab_safe(subcmd: List[str], timeout: float) -> Tuple[int, str, str]:
+        # On Windows, google-colab-cli locks ~/.config/colab-cli/settings.json.lock;
+        # serialize within-process calls and retry once on transient lock contention.
+        for attempt in range(2):
+            if IS_WINDOWS:
+                with _COLAB_CLI_LOCK:
+                    rc, out, err = _run_cmd(base_cmd + subcmd, timeout=timeout, extra_env=extra_env)
+            else:
+                rc, out, err = _run_cmd(base_cmd + subcmd, timeout=timeout, extra_env=extra_env)
+            if rc == 0 or ("settings.json.lock" not in err and "WinError 5" not in err and "WinError 32" not in err):
+                return rc, out, err
+            time.sleep(0.25 * (attempt + 1))
+        return rc, out, err
 
-    def _run_sessions() -> Tuple[int, str, str]:
-        return _run_cmd(base_cmd + ["sessions"], timeout=10.0, extra_env=extra_env)
+    def _run_usage() -> Tuple[int, str, str]:
+        return _run_colab_safe(["usage"], timeout=18.0)
 
     def _run_whoami() -> Tuple[int, str, str]:
         if whoami_cached is not None:
             return 0, str(whoami_cached), ""
-        return _run_cmd(base_cmd + ["whoami"], timeout=10.0, extra_env=extra_env)
+        return _run_cmd(base_cmd + ["whoami"], timeout=15.0, extra_env=extra_env)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         f_usage = pool.submit(_run_usage)
-        f_sess = pool.submit(_run_sessions)
         f_who = pool.submit(_run_whoami)
         rc_u, out_u, err_u = f_usage.result()
-        rc_s, out_s, err_s = f_sess.result()
         rc_w, out_w, err_w = f_who.result()
+
+    # Fast-path optimization: only call `colab sessions` if usage reports >0 active assignments
+    # (or if usage failed), cutting idle slot CLI spawns in half.
+    m_cnt_pre = re.search(r"Active assignments:\s*(\d+)", out_u or "", re.I) if rc_u == 0 else None
+    if rc_u == 0 and m_cnt_pre and int(m_cnt_pre.group(1)) == 0:
+        rc_s, out_s, err_s = 0, "", ""
+    else:
+        rc_s, out_s, err_s = _run_colab_safe(["sessions"], timeout=18.0)
 
     res: Dict[str, Any] = {
         "authenticated": False,
@@ -916,7 +1196,7 @@ def _probe_colab_invocation(
         if "not logged in" in err_msg.lower() or "credentials" in err_msg.lower():
             res["error"] = "Not authenticated (`bitflux-colab auth`)"
         elif err_msg:
-            res["error"] = err_msg[:300]
+            res["error"] = err_msg[-300:] if "Traceback" in err_msg else err_msg[:300]
     return res
 
 
@@ -927,6 +1207,12 @@ def collect_colab_local(credits_cfg: Dict[str, Any], force: bool = False) -> Dic
             return cached
 
     colab_bin = _find_colab_bin()
+    c_cfg = credits_cfg.get("colab") or {}
+    log_health = guard_colab_log_bloat(
+        max_bytes=int(float(c_cfg.get("colab_log_max_mb") or 25.0) * 1024 * 1024),
+        keep_bytes=int(float(c_cfg.get("colab_log_keep_mb") or 2.0) * 1024 * 1024),
+        force=force,
+    )
     log_meta = _parse_colab_log_metadata()
     state_map = _scan_colab_state_files(credits_cfg)
     acct_def = token_analytics.load_accounts_definition() if token_analytics else {
@@ -937,7 +1223,7 @@ def collect_colab_local(credits_cfg: Dict[str, Any], force: bool = False) -> Dic
         }
     }
     configured_slots = (acct_def.get("slots") or {})
-    per_slot_monthly_grant = float((credits_cfg.get("colab") or {}).get("monthly_cu_grant") or 2000.0)
+    per_slot_monthly_grant = float(c_cfg.get("monthly_cu_grant") or 2500.0)
 
     info: Dict[str, Any] = {
         "installed": bool(colab_bin),
@@ -949,6 +1235,7 @@ def collect_colab_local(credits_cfg: Dict[str, Any], force: bool = False) -> Dic
         "active_assignments_count": log_meta.get("log_assignments_count") or 0,
         "eligible_gpus": log_meta.get("eligible_gpus") or [],
         "eligible_tpus": log_meta.get("eligible_tpus") or [],
+        "colab_log_health": log_health,
         "sessions": [],
         "by_slot": {},
         "authenticated_slots": [],
@@ -2468,6 +2755,396 @@ def compute_auto_accrual(accrual_cfg: Dict[str, Any], today: Optional[dt.date] =
 
 
 # ---------------------------------------------------------------------------
+# 90-Day "Use-It-or-Lose-It" Colab CU Expiration Radar & Surplus Budget Feed
+# ---------------------------------------------------------------------------
+
+def _most_recent_grant_date(today: dt.date, grant_day: int) -> dt.date:
+    day = max(1, min(28, int(grant_day)))
+    this_month_last = calendar.monthrange(today.year, today.month)[1]
+    cand = dt.date(today.year, today.month, min(day, this_month_last))
+    if cand <= today:
+        return cand
+    return _add_months(cand, -1, preferred_day=day)
+
+
+def compute_colab_expiry_radar(
+    colab_by_slot: Dict[str, Dict[str, Any]],
+    credits_cfg: Dict[str, Any],
+    *,
+    today: Optional[dt.date] = None,
+) -> Dict[str, Any]:
+    """Model 90-day oldest-first Colab CU rollover per Ultra slot (U1/U2/U3).
+
+    Allocates each slot's verified CU balance newest-tranche-first (because Google
+    draws oldest CUs first) to identify exact tranches expiring within 21d / 30d / 45d
+    and recommend which Ultra pool to burn first.
+    """
+    today = today or dt.datetime.now(dt.timezone.utc).date()
+    c_cfg = credits_cfg.get("colab") or {}
+    default_grant = float(c_cfg.get("monthly_cu_grant") or 2500.0)
+    rollover_days = max(30, min(365, int(c_cfg.get("cu_rollover_days") or 90)))
+    gpu_rates = copy.deepcopy(DEFAULT_GPU_CU_RATES)
+    for k, v in (c_cfg.get("gpu_rates_cu_hr") or {}).items():
+        try:
+            gpu_rates[str(k)] = float(v)
+        except Exception:
+            pass
+
+    default_days = {"primary": 23, "secondary": 15, "tertiary": 16}
+    sched_cfg = c_cfg.get("slot_schedules") if isinstance(c_cfg.get("slot_schedules"), dict) else {}
+
+    per_slot: Dict[str, Dict[str, Any]] = {}
+    tot_exp_21 = 0.0
+    tot_exp_30 = 0.0
+    tot_exp_45 = 0.0
+    tot_monthly_grant = 0.0
+    next_exp_candidates: List[Tuple[int, float, str, str, str]] = []  # (days_left, -cu, slot, badge, date_iso)
+
+    for sk in ("primary", "secondary", "tertiary"):
+        sdata = colab_by_slot.get(sk)
+        if not sdata:
+            continue
+        sc = sched_cfg.get(sk) if isinstance(sched_cfg.get(sk), dict) else {}
+        grant_day = max(1, min(28, int(sc.get("grant_day") or default_days.get(sk, 15))))
+        slot_grant = float(sc.get("monthly_cu_grant") or sdata.get("monthly_cu_grant") or default_grant)
+        tot_monthly_grant += slot_grant
+        badge = str(sdata.get("badge") or {"primary": "U1", "secondary": "U2", "tertiary": "U3"}.get(sk, sk.upper()[:3]))
+        bal = sdata.get("balance_cu")
+        bal_f = max(0.0, float(bal)) if bal is not None else 0.0
+
+        latest_grant = _most_recent_grant_date(today, grant_day)
+        next_grant = _add_months(latest_grant, 1, preferred_day=grant_day)
+        days_to_next_grant = max(0, (next_grant - today).days)
+
+        # Allocate verified balance newest-first across the 4 most recent grant dates
+        tranches: List[Dict[str, Any]] = []
+        rem = bal_f
+        for back_m in range(4):
+            if rem <= 0.01:
+                break
+            g_dt = _add_months(latest_grant, -back_m, preferred_day=grant_day)
+            exp_dt = g_dt + dt.timedelta(days=rollover_days)
+            if exp_dt <= today:
+                continue
+            alloc = min(rem, slot_grant) if back_m < 3 else rem
+            rem = max(0.0, rem - alloc)
+            d_left = max(0, (exp_dt - today).days)
+            tranches.append({
+                "granted_on": g_dt.isoformat(),
+                "expires_on": exp_dt.isoformat(),
+                "days_left": d_left,
+                "remaining_cu": round(alloc, 2),
+            })
+
+        # Sort oldest-expiring first for human display
+        tranches.sort(key=lambda t: t["expires_on"])
+        exp_21 = round(sum(t["remaining_cu"] for t in tranches if t["days_left"] <= 21), 2)
+        exp_30 = round(sum(t["remaining_cu"] for t in tranches if t["days_left"] <= 30), 2)
+        exp_45 = round(sum(t["remaining_cu"] for t in tranches if t["days_left"] <= 45), 2)
+        tot_exp_21 += exp_21
+        tot_exp_30 += exp_30
+        tot_exp_45 += exp_45
+
+        earliest = tranches[0] if tranches else None
+        if earliest and earliest["remaining_cu"] > 0:
+            next_exp_candidates.append(
+                (earliest["days_left"], -earliest["remaining_cu"], sk, badge, earliest["expires_on"])
+            )
+
+        per_slot[sk] = {
+            "slot": sk,
+            "badge": badge,
+            "authenticated": bool(sdata.get("authenticated")),
+            "balance_cu": round(bal_f, 2) if bal is not None else None,
+            "monthly_cu_grant": round(slot_grant, 1),
+            "grant_day": grant_day,
+            "next_grant_date": next_grant.isoformat(),
+            "days_until_next_grant": days_to_next_grant,
+            "expiring_21d_cu": exp_21,
+            "expiring_30d_cu": exp_30,
+            "expiring_45d_cu": exp_45,
+            "next_expiry_date": earliest["expires_on"] if earliest else "",
+            "days_until_next_expiry": earliest["days_left"] if earliest else None,
+            "next_expiry_cu": earliest["remaining_cu"] if earliest else 0.0,
+            "tranches": tranches,
+        }
+
+    next_exp_candidates.sort()
+    if next_exp_candidates:
+        d_left, neg_cu, rec_slot, rec_badge, next_exp_date = next_exp_candidates[0]
+        next_exp_cu = round(-neg_cu, 2)
+    else:
+        d_left, rec_slot, rec_badge, next_exp_date, next_exp_cu = None, "primary", "U1", "", 0.0
+
+    def _equiv_hours(cu_val: float) -> Dict[str, float]:
+        return {
+            "g4_hours": round(cu_val / float(gpu_rates.get("G4") or 10.05), 1),
+            "h100_hours": round(cu_val / float(gpu_rates.get("H100") or 14.50), 1),
+            "a100_hours": round(cu_val / float(gpu_rates.get("A100") or 11.77), 1),
+            "l4_hours": round(cu_val / float(gpu_rates.get("L4") or 2.33), 1),
+        }
+
+    daily_sustainable = round((tot_monthly_grant or (3 * default_grant)) / 30.0, 1)
+    urgency = "high" if tot_exp_21 > 0 else ("medium" if tot_exp_30 > 0 else ("upcoming" if tot_exp_45 > 0 else "healthy"))
+    return {
+        "as_of": today.isoformat(),
+        "rollover_days": rollover_days,
+        "urgency": urgency,
+        "daily_sustainable_cu": daily_sustainable,
+        "daily_sustainable_gpu_hours": _equiv_hours(daily_sustainable),
+        "expiring_21d_cu": round(tot_exp_21, 2),
+        "expiring_30d_cu": round(tot_exp_30, 2),
+        "expiring_45d_cu": round(tot_exp_45, 2),
+        "next_expiry_slot": rec_slot,
+        "next_expiry_badge": rec_badge,
+        "next_expiry_date": next_exp_date,
+        "days_until_next_expiry": d_left,
+        "next_expiry_cu": next_exp_cu,
+        "recommended_burn_slot": rec_slot,
+        "recommended_burn_badge": rec_badge,
+        "recommended_cli_flag": f"--slot {rec_badge.lower()}",
+        "expiring_30d_gpu_hours": _equiv_hours(tot_exp_30),
+        "next_expiry_gpu_hours": _equiv_hours(next_exp_cu),
+        "by_slot": per_slot,
+    }
+
+
+def write_surplus_budget_file(
+    treasury: Dict[str, Any],
+    colab_info: Dict[str, Any],
+    *,
+    watchdog: Optional[Dict[str, Any]] = None,
+    target_path: Optional[Path] = None,
+) -> Optional[Path]:
+    """Emit zero-PII machine-readable surplus budget feed (~/.config/bitflux/surplus_budget.json)
+    for autonomous compute consumers (PhysProof Forge, Everything Port Townsend, etc.).
+    """
+    dst = target_path or SURPLUS_BUDGET_FILE
+    try:
+        c_tr = treasury.get("colab") or {}
+        radar = c_tr.get("expiry_radar") or {}
+        by_slot_tr = c_tr.get("by_slot") or {}
+        by_slot_rad = radar.get("by_slot") or {}
+
+        pools_clean: Dict[str, Any] = {}
+        idle_badges: List[str] = []
+        for sk in ("primary", "secondary", "tertiary"):
+            st = by_slot_tr.get(sk)
+            if not st:
+                continue
+            badge = str(st.get("badge") or {"primary": "U1", "secondary": "U2", "tertiary": "U3"}[sk])
+            active_cnt = int(st.get("active_sessions_count") or 0)
+            if st.get("authenticated") and active_cnt == 0:
+                idle_badges.append(badge)
+            sr = by_slot_rad.get(sk) or {}
+            pools_clean[badge] = {
+                "slot": sk,
+                "badge": badge,
+                "authenticated": bool(st.get("authenticated")),
+                "balance_cu": st.get("balance_cu"),
+                "monthly_cu_grant": st.get("monthly_cu_grant"),
+                "active_vms": active_cnt,
+                "live_burn_cu_hr": st.get("live_burn_cu_hr", 0.0),
+                "ready_for_gpu": bool(st.get("authenticated") and active_cnt == 0),
+                "expiring_30d_cu": sr.get("expiring_30d_cu", 0.0),
+                "next_expiry_date": sr.get("next_expiry_date", ""),
+                "days_until_next_expiry": sr.get("days_until_next_expiry"),
+                "next_expiry_cu": sr.get("next_expiry_cu", 0.0),
+                "next_grant_date": sr.get("next_grant_date", ""),
+                "days_until_next_grant": sr.get("days_until_next_grant"),
+            }
+
+        payload = {
+            "schema_version": 1,
+            "generated_at": utc_now_iso(),
+            "zero_pii": True,
+            "total_balance_cu": c_tr.get("balance_cu"),
+            "total_equiv_usd": c_tr.get("equiv_usd"),
+            "total_monthly_cu_grant": c_tr.get("total_monthly_cu_grant"),
+            "live_pools_count": len(c_tr.get("authenticated_slots") or []),
+            "total_pools_configured": c_tr.get("total_slots_configured", 3),
+            "live_burn_cu_hr": c_tr.get("live_burn_cu_hr", 0.0),
+            "daily_sustainable_cu": radar.get("daily_sustainable_cu", 250.0),
+            "daily_sustainable_gpu_hours": radar.get("daily_sustainable_gpu_hours") or {},
+            "urgency": radar.get("urgency", "healthy"),
+            "expiring_21d_cu": radar.get("expiring_21d_cu", 0.0),
+            "expiring_30d_cu": radar.get("expiring_30d_cu", 0.0),
+            "expiring_45d_cu": radar.get("expiring_45d_cu", 0.0),
+            "next_expiry_badge": radar.get("next_expiry_badge", "U1"),
+            "next_expiry_date": radar.get("next_expiry_date", ""),
+            "days_until_next_expiry": radar.get("days_until_next_expiry"),
+            "next_expiry_cu": radar.get("next_expiry_cu", 0.0),
+            "next_expiry_gpu_hours": radar.get("next_expiry_gpu_hours") or {},
+            "recommended_burn_slot": radar.get("recommended_burn_slot", "primary"),
+            "recommended_burn_badge": radar.get("recommended_burn_badge", "U1"),
+            "recommended_cli_flag": radar.get("recommended_cli_flag", "--slot auto"),
+            "idle_pools_ready_for_parallel_gpu": idle_badges,
+            "active_idle_gpu_alerts": len((watchdog or {}).get("alerts") or []),
+            "pools": pools_clean,
+        }
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, dst)
+        return dst
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Idle-GPU Orphan Watchdog (Protects G4/H100/A100/L4/TPU CUs; Ignores CPU VMs)
+# ---------------------------------------------------------------------------
+
+def _parse_iso_ts(text: str) -> Optional[float]:
+    s = (text or "").strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        d = dt.datetime.fromisoformat(s)
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=dt.timezone.utc)
+        return d.timestamp()
+    except Exception:
+        return None
+
+
+def _maybe_notify_idle_gpu_hud(alert: Dict[str, Any]) -> None:
+    """Flash throttled non-activating Windows Agent HUD warning for an idle high-burn GPU VM."""
+    if not IS_WINDOWS:
+        return
+    key = f"{alert.get('account_badge','U1')}::{alert.get('session','')}"
+    now_m = time.monotonic()
+    if (now_m - _WATCHDOG_HUD_SENT.get(key, 0.0)) < 1200.0:
+        return
+    hud_script = HOME / ".gemini" / "config" / "plugins" / "windows-bridge" / "scripts" / "agent_hud.py"
+    if not hud_script.is_file():
+        return
+    _WATCHDOG_HUD_SENT[key] = now_m
+    title = f"Idle {alert.get('hardware','GPU')} VM: {alert.get('session','')} [{alert.get('account_badge','U1')}]"
+    msg = f"Idle {alert.get('idle_minutes', 0):.0f}m @ {alert.get('est_cu_hr', 0):.2f} CU/hr — stop in Bitflux to save CUs"
+    try:
+        py = shutil.which("python") or sys.executable
+        subprocess.Popen(
+            [py, str(hud_script), "--title", title, "--message", msg, "--duration", "5.0", "--tone", "warn"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except Exception:
+        pass
+
+
+def evaluate_idle_gpu_watchdog(
+    sessions: List[Dict[str, Any]],
+    runs: List[Dict[str, Any]],
+    active_procs: List[Dict[str, Any]],
+    credits_cfg: Dict[str, Any],
+    *,
+    now_ts: Optional[float] = None,
+    notify: bool = True,
+    allow_auto_stop: bool = False,
+) -> Dict[str, Any]:
+    """Flag high-burn GPU/TPU sessions idle >= warn_min while ignoring low-burn CPU High-RAM builds."""
+    c_cfg = credits_cfg.get("colab") or {}
+    warn_min = max(5, int(c_cfg.get("idle_gpu_warn_min") or 30))
+    auto_stop_min = max(0, int(c_cfg.get("auto_stop_idle_gpu_min") or 0))
+    now_epoch = float(now_ts if now_ts is not None else time.time())
+
+    gpu_hw_set = {"G4", "H100", "A100", "L4", "T4", "V6E1", "V5E1"}
+    proc_cmds = [str(p.get("command") or "").lower() for p in (active_procs or [])]
+
+    alerts: List[Dict[str, Any]] = []
+    monitored_gpu_count = 0
+    ignored_cpu_count = 0
+
+    for s in sessions or []:
+        hw = str(s.get("hardware") or "").upper()
+        variant = str(s.get("variant") or "").upper()
+        est_cu_hr = float(s.get("est_cu_hr") or 0.0)
+        is_gpu_or_tpu = (variant in ("GPU", "TPU")) or (hw in gpu_hw_set) or (est_cu_hr >= 1.5)
+        if not is_gpu_or_tpu:
+            ignored_cpu_count += 1
+            continue
+
+        monitored_gpu_count += 1
+        sname = str(s.get("name") or s.get("endpoint") or "").strip()
+        sname_low = sname.lower()
+
+        # Active local/peer runner PID => zero idle time
+        if sname_low and any(sname_low in cmd for cmd in proc_cmds):
+            continue
+
+        activity_ts: List[float] = []
+        ts_exec = _parse_iso_ts(str(s.get("last_exec_at") or ""))
+        if ts_exec:
+            activity_ts.append(ts_exec)
+
+        for r in runs or []:
+            if str(r.get("session") or "").lower() == sname_low:
+                if r.get("pid"):
+                    activity_ts.append(now_epoch)
+                r_ts = _parse_iso_ts(str(r.get("updated_at") or ""))
+                if r_ts:
+                    activity_ts.append(r_ts)
+
+        hist_f = COLAB_HISTORY_DIR / f"{sname}.jsonl"
+        if hist_f.is_file():
+            try:
+                activity_ts.append(hist_f.stat().st_mtime)
+            except Exception:
+                pass
+
+        if not activity_ts:
+            continue
+        last_act = max(activity_ts)
+        idle_min = max(0.0, (now_epoch - last_act) / 60.0)
+        if idle_min < float(warn_min):
+            continue
+
+        severity = "critical" if (idle_min >= max(60.0, warn_min * 2.0) or est_cu_hr >= 10.0) else "warning"
+        alert: Dict[str, Any] = {
+            "session": sname,
+            "endpoint": str(s.get("endpoint") or ""),
+            "hardware": str(s.get("hardware") or "GPU"),
+            "account_slot": str(s.get("account_slot") or "primary"),
+            "account_badge": str(s.get("account_badge") or "U1"),
+            "host": str(s.get("host") or self_host()),
+            "config_path": str(s.get("config_path") or ""),
+            "est_cu_hr": round(est_cu_hr, 2),
+            "est_usd_hr": round(float(s.get("est_usd_hr") or est_cu_hr * 0.10), 2),
+            "idle_minutes": round(idle_min, 1),
+            "wasted_cu_est": round((idle_min / 60.0) * est_cu_hr, 2),
+            "last_activity_at": iso_from_ts(last_act),
+            "severity": severity,
+            "auto_stopped": False,
+        }
+        if allow_auto_stop and auto_stop_min > 0 and idle_min >= float(auto_stop_min):
+            stop_res = stop_colab_session(
+                sname,
+                host=alert["host"],
+                config_path=alert["config_path"],
+                slot=alert["account_slot"],
+            )
+            alert["auto_stopped"] = bool(stop_res.get("ok"))
+        if notify and not alert["auto_stopped"]:
+            _maybe_notify_idle_gpu_hud(alert)
+        alerts.append(alert)
+
+    return {
+        "warn_threshold_min": warn_min,
+        "auto_stop_threshold_min": auto_stop_min,
+        "monitored_gpu_sessions": monitored_gpu_count,
+        "ignored_cpu_sessions": ignored_cpu_count,
+        "alerts": alerts,
+        "has_alerts": len(alerts) > 0,
+        "total_idle_burn_cu_hr": round(sum(float(a.get("est_cu_hr") or 0.0) for a in alerts), 2),
+        "checked_at": utc_now_iso(),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Unified Combined Credit Treasury (Colab CUs + GCloud Credits)
 # ---------------------------------------------------------------------------
 
@@ -2480,7 +3157,7 @@ def compute_treasury(
     g_cfg = credits_cfg.get("gcloud") or {}
 
     cu_usd_rate = float(c_cfg.get("cu_usd_rate") or 0.10)
-    monthly_cu_grant = float(c_cfg.get("monthly_cu_grant") or 2000.0)
+    monthly_cu_grant = float(c_cfg.get("monthly_cu_grant") or 2500.0)
     gpu_rates = copy.deepcopy(DEFAULT_GPU_CU_RATES)
     for k, v in (c_cfg.get("gpu_rates_cu_hr") or {}).items():
         try:
@@ -2635,6 +3312,7 @@ def compute_treasury(
     total_monthly_cu_grant = round(total_slots_cfg * monthly_cu_grant, 1)
     auth_colab_slots = list(colab_info.get("authenticated_slots") or [])
     pending_colab_slots = list(colab_info.get("pending_auth_slots") or [])
+    expiry_radar = compute_colab_expiry_radar(colab_by_slot_out, credits_cfg, today=today)
 
     # Per-slot GCloud credit pool breakdown (U1 / U2 / U3)
     gcloud_by_slot_out: Dict[str, Dict[str, Any]] = {}
@@ -2644,6 +3322,8 @@ def compute_treasury(
     for sk, gdata in raw_gc_slots.items():
         st = str(gdata.get("credit_claim_status") or "needs_gcloud_login")
         is_primary_ledger = (sk == "primary")
+        if is_primary_ledger and (bq_live or g_remaining_usd > 0 or g_total_granted > 0):
+            st = "active_billing"
         slot_rem = g_remaining_usd if is_primary_ledger else 0.0
         slot_granted = g_total_granted if is_primary_ledger else 0.0
         slot_spend = round(effective_spend, 2) if is_primary_ledger else 0.0
@@ -2701,6 +3381,8 @@ def compute_treasury(
             "eligible_tpus": colab_info.get("eligible_tpus") or [],
             "runway_by_gpu": runway_by_gpu,
             "by_slot": colab_by_slot_out,
+            "expiry_radar": expiry_radar,
+            "colab_log_health": colab_info.get("colab_log_health") or {},
         },
         "gcloud": {
             "monthly_ai_ultra_credit_usd": g_monthly_static,
@@ -2844,7 +3526,48 @@ def _peer_script_command(peer_meta: Dict[str, Any], extra_args: str) -> str:
     )
 
 
-def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, self_name: str) -> Dict[str, Any]:
+def _is_peer_reachable(
+    peer_name: str,
+    peer_meta: Dict[str, Any],
+    *,
+    timeout: float = PEER_FAST_PROBE_TIMEOUT_SEC,
+    force: bool = False,
+) -> Tuple[bool, str]:
+    """Fast-fail TCP reachability check with 60s sleeping-peer circuit breaker."""
+    now_m = time.monotonic()
+    if not force:
+        cached = _SLEEPING_PEERS.get(peer_name)
+        if cached and (now_m - cached[0]) < PEER_SLEEP_CIRCUIT_TTL_SEC:
+            return False, f"sleeping peer (circuit-breaker cached: {cached[1]})"
+
+    url = str(peer_meta.get("url") or "").strip()
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if not host:
+        return False, "invalid peer url"
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            pass
+        _SLEEPING_PEERS.pop(peer_name, None)
+        return True, ""
+    except OSError as exc:
+        reason = redact(str(exc))[:100]
+        _SLEEPING_PEERS[peer_name] = (now_m, reason)
+        return False, f"peer sleeping/unreachable ({reason})"
+
+
+def _fetch_peer_snapshot(
+    peer_name: str,
+    peer_meta: Dict[str, Any],
+    token: str,
+    self_name: str,
+    *,
+    force: bool = False,
+) -> Dict[str, Any]:
+    reachable, why = _is_peer_reachable(peer_name, peer_meta, force=force)
+    if not reachable:
+        return {"ok": False, "host": peer_name, "sleeping": True, "error": why}
     cmd = _peer_script_command(peer_meta, "--local-snapshot --skip-colab-api")
     try:
         res = _mesh_http(
@@ -2852,8 +3575,8 @@ def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, 
             token,
             "POST",
             "/v1/exec",
-            {"command": cmd, "shell": "auto", "timeout": 15},
-            timeout=16,
+            {"command": cmd, "shell": "auto", "timeout": 12},
+            timeout=14,
             self_name=self_name,
             reason="poll peer bitflux telemetry",
         )
@@ -2863,7 +3586,26 @@ def _fetch_peer_snapshot(peer_name: str, peer_meta: Dict[str, Any], token: str, 
         parsed["ok"] = True
         return parsed
     except Exception as exc:
+        _SLEEPING_PEERS[peer_name] = (time.monotonic(), redact(str(exc))[:100])
         return {"ok": False, "host": peer_name, "error": redact(str(exc))[:200]}
+
+
+def _maybe_trigger_wake_sync(peer_name: str, is_online: bool) -> None:
+    """Automatically mirror Tri-Ultra ADC & credits.json when a sleeping peer comes back online."""
+    prev = _PEER_ONLINE_STATE.get(peer_name)
+    _PEER_ONLINE_STATE[peer_name] = is_online
+    if prev is False and is_online and peer_name not in _PEER_SYNC_IN_FLIGHT:
+        _PEER_SYNC_IN_FLIGHT.add(peer_name)
+
+        def _bg() -> None:
+            try:
+                sync_tri_ultra_to_peer(peer_name, include_plugin_pull=False, force_probe=False)
+            except Exception:
+                pass
+            finally:
+                _PEER_SYNC_IN_FLIGHT.discard(peer_name)
+
+        threading.Thread(target=_bg, name=f"bitflux-wakesync-{peer_name}", daemon=True).start()
 
 
 def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> Dict[str, Any]:
@@ -2890,7 +3632,7 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
                     continue
                 if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
                     continue
-                f_peers[pname] = pool.submit(_fetch_peer_snapshot, pname, meta, token, self_name)
+                f_peers[pname] = pool.submit(_fetch_peer_snapshot, pname, meta, token, self_name, force=False)
 
         local_snap = f_local.result()
         if f_fleet is not None:
@@ -2900,9 +3642,12 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
                 pass
         for pname, fut in f_peers.items():
             try:
-                peer_snapshots[pname] = fut.result(timeout=18)
+                ps_res = fut.result(timeout=16)
+                peer_snapshots[pname] = ps_res
+                _maybe_trigger_wake_sync(pname, bool(ps_res.get("ok")))
             except Exception as exc:
                 peer_snapshots[pname] = {"ok": False, "host": pname, "error": str(exc)[:200]}
+                _maybe_trigger_wake_sync(pname, False)
 
     # Merge endpoint -> session name/host/config_path across ALL peers
     merged_ep_map: Dict[str, Dict[str, Any]] = {}
@@ -3044,6 +3789,15 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
         all_procs.extend(snap.get("active_processes") or [])
 
     treasury = compute_treasury(colab_info, gcloud_info, credits_cfg)
+    watchdog = evaluate_idle_gpu_watchdog(
+        enriched_sessions,
+        merged_runs,
+        all_procs,
+        credits_cfg,
+        notify=True,
+        allow_auto_stop=bool((credits_cfg.get("colab") or {}).get("auto_stop_idle_gpu_min") or 0),
+    )
+    surplus_path = write_surplus_budget_file(treasury, colab_info, watchdog=watchdog)
 
     analytics_payload: Dict[str, Any] = {}
     if token_analytics is not None:
@@ -3088,6 +3842,8 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
         "generated_at": utc_now_iso(),
         "hosts": hosts_summary,
         "treasury": treasury,
+        "watchdog": watchdog,
+        "surplus_budget_path": str(surplus_path) if surplus_path else "",
         "analytics": analytics_payload,
         "colab": colab_info,
         "gcloud": gcloud_info,

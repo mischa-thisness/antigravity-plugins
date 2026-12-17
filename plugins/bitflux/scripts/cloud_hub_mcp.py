@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bitflux — Multi-Ultra (U1/U2/U3) Token, Colab & GCloud MCP Server + SEP-1865 Live App (`bitflux_cloud` v2.2.0).
+Bitflux — Multi-Ultra (U1/U2/U3) Token, Colab & GCloud MCP Server + SEP-1865 Live App (`bitflux_cloud` v2.3.0).
 
 Pure Python 3.9+ stdlib stdio MCP server supporting both newline-delimited JSON-RPC
 and Content-Length framed transport. Exposes:
@@ -112,7 +112,7 @@ def _open_cloud_browser(url: str) -> bool:
         return False
 
 SERVER_NAME = "bitflux_cloud"
-SERVER_VERSION = "2.2.0"
+SERVER_VERSION = "2.3.0"
 APP_URI = "ui://bitflux/app.html"
 UI_HTML_PATH = SCRIPT_DIR / "cloud_hub_ui.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -318,7 +318,7 @@ TOOLS: List[Dict[str, Any]] = [
                 },
                 "clear_console_verified": {"type": "boolean", "description": "Clear stored console-verified snapshot to revert to accrual/BigQuery calculation."},
                 "cu_usd_rate": {"type": "number", "description": "USD equivalent per Colab Compute Unit (default 0.10)."},
-                "monthly_cu_grant": {"type": "number", "description": "Monthly Colab CU allowance (default 2000 for Google AI Ultra)."},
+                "monthly_cu_grant": {"type": "number", "description": "Monthly Colab CU allowance (default 2500 for Google AI Ultra)."},
                 "plan_name": {"type": "string", "description": "Colab subscription label (default 'Google AI Ultra')."},
                 "watch_dirs": {"type": "array", "items": {"type": "string"}, "description": "Extra project root directories to scan for Colab/GCloud logs."},
                 "watched_logs": {"type": "array", "items": {"type": "string"}, "description": "Extra explicit log file paths to monitor."},
@@ -365,6 +365,7 @@ TOOLS: List[Dict[str, Any]] = [
                         "poll_session",
                         "refresh_hud",
                         "toggle_ai_credits",
+                        "sync_peer",
                     ],
                 },
                 "target": {"type": "string", "enum": ["primary", "secondary", "tertiary"]},
@@ -495,6 +496,8 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "generated_at": snap.get("generated_at"),
             "hosts": snap.get("hosts"),
             "treasury": snap.get("treasury"),
+            "watchdog": snap.get("watchdog"),
+            "surplus_budget_path": snap.get("surplus_budget_path"),
             "active_colab_sessions": (snap.get("colab") or {}).get("sessions") or [],
             "gcloud": {
                 "authenticated": (snap.get("gcloud") or {}).get("authenticated"),
@@ -831,6 +834,9 @@ def _handle_cloud_switch_account(args: Dict[str, Any]) -> Dict[str, Any]:
         res = _run_ultra_cli(["ai-credits", st_arg, "--json"], timeout=10.0)
         core._CACHE.clear()
         return res
+
+    if action == "sync_peer":
+        return core.sync_tri_ultra_to_peer("", include_plugin_pull=False, force_probe=True)
 
     if action == "start_gcloud_login":
         _run_ultra_cli(["cloud", "--target", target, "--json"], timeout=15.0)

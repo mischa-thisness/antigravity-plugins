@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic unit and hygiene test suite for Bitflux (`bitflux` v2.2.0)."""
+"""Hermetic unit and hygiene test suite for Bitflux (`bitflux` v2.3.0)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -204,6 +204,10 @@ class TestBitfluxV2(unittest.TestCase):
         sw = next(t for t in mcp_srv.TOOLS if t["name"] == "cloud_switch_account")
         self.assertIn("tertiary", sw["inputSchema"]["properties"]["target"]["enum"])
         self.assertIn("start_colab_adc_login", sw["inputSchema"]["properties"]["action"]["enum"])
+        self.assertIn("sync_peer", sw["inputSchema"]["properties"]["action"]["enum"])
+        self.assertIn("triUltraSwarmMatrix", html)
+        self.assertIn("cuExpiryRadarCard", html)
+        self.assertIn("watchdogBanner", html)
 
     def test_tri_ultra_colab_and_gcloud_treasury_accounting(self) -> None:
         colab_info = {
@@ -301,6 +305,161 @@ class TestBitfluxV2(unittest.TestCase):
             res = core._collect_bigquery_billing("gcloud", gcloud_info, credits_cfg, force=True)
         self.assertEqual(captured.get("account"), "u1@example.com")
         self.assertEqual(res.get("account"), "u1@example.com")
+
+    def test_sleeping_peer_fast_fail_circuit_breaker(self) -> None:
+        core._SLEEPING_PEERS.clear()
+        peer_meta = {"url": "https://sleeping-peer.example.invalid:8443"}
+        with mock.patch("socket.create_connection", side_effect=OSError("timed out")) as m_conn:
+            ok1, why1 = core._is_peer_reachable("sleep-host", peer_meta, timeout=0.1)
+            self.assertFalse(ok1)
+            self.assertIn("sleeping", why1)
+            self.assertEqual(m_conn.call_count, 1)
+            # Second call within TTL must hit circuit breaker cache with zero new socket calls
+            ok2, why2 = core._is_peer_reachable("sleep-host", peer_meta, timeout=0.1)
+            self.assertFalse(ok2)
+            self.assertIn("circuit-breaker", why2)
+            self.assertEqual(m_conn.call_count, 1)
+        core._SLEEPING_PEERS.clear()
+
+    def test_colab_log_bloat_guard_trims_preserving_tail(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            log_f = pathlib.Path(td) / "colab.log"
+            filler = ("2026-12-01 INFO filler line " + ("x" * 180) + "\n") * 2000
+            tail_json = '{"currentBalance": 4994.19, "eligibleGpus": ["H100", "G4", "A100", "L4", "T4"]}\n'
+            log_f.write_text(filler + tail_json, encoding="utf-8")
+            self.assertGreater(log_f.stat().st_size, 250_000)
+
+            res = core.guard_colab_log_bloat(log_f, max_bytes=200_000, keep_bytes=80_000, force=True)
+            self.assertTrue(res["trimmed"])
+            self.assertGreater(res["freed_mb"], 0.0)
+            self.assertLessEqual(log_f.stat().st_size, 80_000)
+            content = log_f.read_text(encoding="utf-8")
+            self.assertIn('"eligibleGpus": ["H100", "G4", "A100", "L4", "T4"]', content)
+
+    def test_idle_gpu_watchdog_flags_gpu_and_exempts_cpu_high_ram(self) -> None:
+        now_dt = dt.datetime(2026, 12, 17, 18, 0, 0, tzinfo=dt.timezone.utc)
+        now_ts = now_dt.timestamp()
+        idle_45m = (now_dt - dt.timedelta(minutes=45)).isoformat().replace("+00:00", "Z")
+        idle_120m = (now_dt - dt.timedelta(minutes=120)).isoformat().replace("+00:00", "Z")
+        sessions = [
+            {
+                "name": "exp-orphan-g4",
+                "endpoint": "m-g4-1",
+                "hardware": "G4",
+                "variant": "GPU",
+                "est_cu_hr": 10.05,
+                "est_usd_hr": 1.01,
+                "account_slot": "secondary",
+                "account_badge": "U2",
+                "host": "win-host",
+                "last_exec_at": idle_45m,
+            },
+            {
+                "name": "physproof-gut-pci",
+                "endpoint": "m-cpu-1",
+                "hardware": "CPU",
+                "variant": "DEFAULT",
+                "est_cu_hr": 0.26,
+                "est_usd_hr": 0.03,
+                "account_slot": "primary",
+                "account_badge": "U1",
+                "host": "win-host",
+                "last_exec_at": idle_120m,
+            },
+            {
+                "name": "exp-active-h100",
+                "endpoint": "m-h100-1",
+                "hardware": "H100",
+                "variant": "GPU",
+                "est_cu_hr": 14.50,
+                "est_usd_hr": 1.45,
+                "account_slot": "tertiary",
+                "account_badge": "U3",
+                "host": "win-host",
+                "last_exec_at": idle_45m,
+            },
+        ]
+        active_procs = [{"pid": 999, "command": "python run.py -s exp-active-h100"}]
+        wd = core.evaluate_idle_gpu_watchdog(
+            sessions,
+            [],
+            active_procs,
+            {"colab": {"idle_gpu_warn_min": 30}},
+            now_ts=now_ts,
+            notify=False,
+        )
+        self.assertTrue(wd["has_alerts"])
+        self.assertEqual(wd["ignored_cpu_sessions"], 1)
+        self.assertEqual(wd["monitored_gpu_sessions"], 2)
+        self.assertEqual(len(wd["alerts"]), 1)
+        self.assertEqual(wd["alerts"][0]["session"], "exp-orphan-g4")
+        self.assertEqual(wd["alerts"][0]["severity"], "critical")
+
+    def test_90_day_cu_expiry_radar_and_zero_pii_surplus_budget(self) -> None:
+        today = dt.date(2026, 12, 17)
+        by_slot = {
+            "primary": {"slot": "primary", "badge": "U1", "authenticated": True, "balance_cu": 4994.19, "monthly_cu_grant": 2500.0, "active_sessions_count": 1, "live_burn_cu_hr": 0.26},
+            "secondary": {"slot": "secondary", "badge": "U2", "authenticated": True, "balance_cu": 2500.0, "monthly_cu_grant": 2500.0, "active_sessions_count": 0, "live_burn_cu_hr": 0.0},
+            "tertiary": {"slot": "tertiary", "badge": "U3", "authenticated": True, "balance_cu": 2500.0, "monthly_cu_grant": 2500.0, "active_sessions_count": 0, "live_burn_cu_hr": 0.0},
+        }
+        radar = core.compute_colab_expiry_radar(by_slot, core.DEFAULT_CREDITS_CONFIG, today=today)
+        self.assertEqual(radar["recommended_burn_slot"], "primary")
+        self.assertEqual(radar["recommended_burn_badge"], "U1")
+        self.assertEqual(radar["daily_sustainable_cu"], 250.0)
+        self.assertEqual(radar["next_expiry_date"], "2027-01-21")
+        self.assertEqual(radar["days_until_next_expiry"], 35)
+        self.assertAlmostEqual(radar["next_expiry_cu"], 2494.19, places=2)
+        self.assertGreater(radar["next_expiry_gpu_hours"]["g4_hours"], 200.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_f = pathlib.Path(td) / "surplus_budget.json"
+            tr = {
+                "colab": {
+                    "balance_cu": 9994.19,
+                    "equiv_usd": 999.42,
+                    "total_monthly_cu_grant": 7500.0,
+                    "authenticated_slots": ["primary", "secondary", "tertiary"],
+                    "total_slots_configured": 3,
+                    "live_burn_cu_hr": 0.26,
+                    "by_slot": by_slot,
+                    "expiry_radar": radar,
+                }
+            }
+            written = core.write_surplus_budget_file(tr, {}, target_path=out_f)
+            self.assertEqual(written, out_f)
+            raw = out_f.read_text(encoding="utf-8")
+            self.assertNotIn("@", raw)
+            data = json.loads(raw)
+            self.assertTrue(data["zero_pii"])
+            self.assertEqual(data["idle_pools_ready_for_parallel_gpu"], ["U2", "U3"])
+            self.assertEqual(data["recommended_cli_flag"], "--slot u1")
+
+    def test_bitflux_colab_zero_flag_autostream_and_gcp_guard_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fake_telem = pathlib.Path(td) / "compute_telem.py"
+            fake_telem.write_text("# stub\n", encoding="utf-8")
+            cmd, env_ovr, mode = bf_colab.build_colab_invocation(
+                "u2",
+                ["exec", "-s", "physproof-w3", "-f", "build.py"],
+                colab_bin="colab",
+                telem_script=fake_telem,
+            )
+            self.assertEqual(mode, "physproof_autostream:secondary")
+            self.assertEqual(cmd[1], str(fake_telem))
+            self.assertIn("colab-exec", cmd)
+            self.assertIn("--slot", cmd)
+            self.assertIn("u2", cmd)
+            self.assertEqual(env_ovr.get("BITFLUX_AUTOSTREAM_ACTIVE"), "1")
+
+            # Non-PhysProof sessions must NOT be intercepted
+            self.assertIsNone(bf_colab.parse_autostream_exec_args(["exec", "-s", "pt-nb09-optix", "-f", "render.py"]))
+            # Explicit --no-stream opts out cleanly
+            self.assertIsNone(bf_colab.parse_autostream_exec_args(["exec", "-s", "physproof-w3", "-f", "build.py"], no_stream=True))
+
+        plan = bf_colab.build_gcp_guard_plan("u2", "my-gcp-project-u2", "012345-ABCDEF-678901")
+        self.assertEqual(plan["gcloud_config"], "ultra-secondary")
+        self.assertTrue(any("--budget-amount=1USD" in c for _, c in plan["commands"]))
+        self.assertTrue(any("billing_export" in " ".join(c) for _, c in plan["commands"]))
 
     def test_zero_pii_and_no_hardcoded_user_paths(self) -> None:
         forbidden = re.compile(

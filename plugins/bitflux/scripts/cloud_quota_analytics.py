@@ -1078,7 +1078,7 @@ def _enrich_account_cards(
                 "rate_cu_hr": colab_rate_val,
                 "active_sessions_count": len(colab_sessions_here),
                 "active_sessions": [s.get("name") for s in colab_sessions_here],
-                "monthly_grant_cu": 2000,
+                "monthly_grant_cu": int(round(float((colab_slot_live or {}).get("monthly_cu_grant") or (treasury.get("colab") or {}).get("monthly_cu_grant") or 2500))),
             },
             "gcloud": {
                 "active_on_this_account": gcloud_is_here,
@@ -1250,8 +1250,11 @@ def _build_smart_suggestions(
     })
 
     # 6. Colab CU Pool & GCloud Credit Synergy
-    c_bal = float((treasury.get("colab") or {}).get("balance_cu") or 0.0)
-    c_rate = float((treasury.get("colab") or {}).get("live_burn_cu_hr") or 0.0)
+    c_tr = treasury.get("colab") or {}
+    c_bal = float(c_tr.get("balance_cu") or 0.0)
+    c_rate = float(c_tr.get("live_burn_cu_hr") or 0.0)
+    per_slot_cu = int(round(float(c_tr.get("monthly_cu_grant") or 2500.0)))
+    tot_monthly_cu = int(round(float(c_tr.get("total_monthly_cu_grant") or (len(accounts) * per_slot_cu))))
     g_rem = float((treasury.get("gcloud") or {}).get("remaining_usd") or 0.0)
     acc = ((treasury.get("gcloud") or {}).get("auto_accrual") or {})
     active_sess = len(colab_info.get("sessions") or [])
@@ -1269,13 +1272,48 @@ def _build_smart_suggestions(
                 f"Your {active_sess} active Colab High-RAM VMs cost just {c_rate:.2f} CU/hr (${c_rate * 0.10:.2f}/hr), while LLM chat turns waiting on builds consume valuable AI tokens."
             ),
             "technical_detail": (
-                f"Offload heavy `lake build`, LiDAR, and OptiX jobs to Colab (`U1` holds {c_bal:,.1f} CU; "
-                f"{len(accounts)}× Ultra subscriptions provide {len(accounts) * 2000:,} CU/mo combined) "
+                f"Offload heavy `lake build`, LiDAR, and OptiX jobs to Colab ({c_bal:,.1f} CU live; "
+                f"{len(accounts)}× Ultra subscriptions provide {tot_monthly_cu:,} CU/mo combined) "
                 f"and use single background wait scripts instead of repeated short `colab exec` polling turns. "
                 + (f"Next +${acc.get('monthly_grant_usd', 100):.0f} GCP credit arrives {acc.get('next_grant_date')} ({acc.get('days_until_next_grant')}d)." if acc.get("enabled") else "")
             ),
             "action_label": "Zero-Token Build Guard Active",
             "action_copy": "",
+        })
+
+    # 7. 90-Day "Use-It-or-Lose-It" Colab CU Expiration Radar
+    radar = c_tr.get("expiry_radar") or {}
+    exp_30 = float(radar.get("expiring_30d_cu") or 0.0)
+    next_cu = float(radar.get("next_expiry_cu") or 0.0)
+    next_days = radar.get("days_until_next_expiry")
+    rec_badge = str(radar.get("recommended_burn_badge") or "U1")
+    rec_flag = str(radar.get("recommended_cli_flag") or "--slot u1")
+    daily_sust = float(radar.get("daily_sustainable_cu") or 250.0)
+    next_hrs = radar.get("next_expiry_gpu_hours") or {}
+    if next_cu > 0 and next_days is not None:
+        prio = "high" if float(radar.get("expiring_21d_cu") or 0.0) > 0 else ("medium" if exp_30 > 0 else "info")
+        g4_h = float(next_hrs.get("g4_hours") or 0.0)
+        h100_h = float(next_hrs.get("h100_hours") or 0.0)
+        suggestions.append({
+            "id": "colab-90d-expiry-radar",
+            "priority": prio,
+            "icon": "bolt",
+            "category": "90-Day CU Rollover Radar",
+            "est_savings": f"{next_cu:,.0f} CU (~{g4_h:.0f}h G4 / {h100_h:.0f}h H100)",
+            "title": (
+                f"{rec_badge} Oldest Tranche ({next_cu:,.0f} CU) Expires in {next_days}d ({radar.get('next_expiry_date')}) — Burn {rec_badge} First"
+            ),
+            "plain_english": (
+                f"Colab Ultra CUs roll over for 90 days oldest-first. Your 3× Ultra pools regenerate {daily_sust:.0f} CU/day "
+                f"(~{daily_sust / 10.05:.1f}h G4/day) — launch GPU sweeps on {rec_badge} first so zero prepaid compute expires unused."
+            ),
+            "technical_detail": (
+                f"Expiring <=30d: {exp_30:,.1f} CU | Next tranche ({rec_badge}): {next_cu:,.1f} CU on {radar.get('next_expiry_date')} "
+                f"({g4_h:.0f}h G4 96GB · {h100_h:.0f}h H100 · {float(next_hrs.get('a100_hours') or 0.0):.0f}h A100). "
+                f"Zero-PII feed written to `~/.config/bitflux/surplus_budget.json` for Forge & Port Townsend schedulers."
+            ),
+            "action_label": f"Copy `bitflux-colab {rec_flag}`",
+            "action_copy": f"bitflux-colab {rec_flag} new -s gpu-sweep --gpu G4",
         })
 
     return suggestions

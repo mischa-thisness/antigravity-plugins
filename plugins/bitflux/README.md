@@ -1,7 +1,7 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Bitflux icon" /></td>
-  <td><strong>Bitflux</strong> (`bitflux` v2.2) &nbsp;·&nbsp; <code>Tokens · Colab · GCP</code><br/><sub>Tri-Ultra (U1/U2/U3) AI token analytics, simultaneous Colab GPU/CU treasury, interactive cloud topology &amp; zero-overage GCP BigQuery guard</sub></td>
+  <td><strong>Bitflux</strong> (`bitflux` v2.3) &nbsp;·&nbsp; <code>Tokens · Colab · GCP</code><br/><sub>Tri-Ultra (U1/U2/U3) AI token analytics, simultaneous Colab GPU/CU treasury, 90-day expiry radar, idle-GPU watchdog &amp; zero-overage GCP BigQuery guard</sub></td>
 </tr></table>
 
 <p align="center">
@@ -13,11 +13,25 @@
 </p>
 <!-- oled-neon:plugin-header:end -->
 
-# Bitflux (`bitflux` v2.2.0)
+# Bitflux (`bitflux` v2.3.0)
 
 Unified **Tri-Ultra (`U1` / `U2` / `U3`) AI Token Quota**, **Simultaneous Multi-Account Google Colab GPU/TPU/High-RAM Compute Units**, and **Google Cloud (`gcloud`) Multi-Slot Billing & Credit Guard** Mission Control MCP App across local and Peer Mesh workstations.
 
-## What's New in v2.2.0
+## What's New in v2.3.0
+
+- **8× Faster Refresh When Peers Sleep + Auto Wake-Sync**:
+  - `2.2s` TCP fast-fail reachability probe + `60s` sleeping-peer circuit-breaker cache eliminates `15–18s` stalls when a Peer Mesh laptop is asleep.
+  - Automatically mirrors `credits.json` and isolated `colab_adc/{primary,secondary,tertiary}.json` (`chmod 0600`) when a sleeping peer comes back online (`bitflux-colab sync-peer [peer] [--pull-plugin]`).
+- **90-Day "Use-It-or-Lose-It" CU Expiration Radar & Zero-PII Surplus Feed**:
+  - Models Google AI Ultra's `2,500 CU/mo` (`7,500 CU/mo` = `250 CU/day` across 3× Ultra) oldest-first 90-day rollover per slot, showing exact expiring tranches + equivalent free G4/H100/A100/L4 hours.
+  - Emits zero-PII machine-readable `~/.config/bitflux/surplus_budget.json` so autonomous compute schedulers burn the oldest expiring Ultra pool first.
+- **Idle-GPU Orphan Watchdog & `colab.log` Bloat Guard**:
+  - Flags high-burn GPU/TPU sessions (`G4`, `H100`, `A100`, `L4`, `T4`, `TPU`) idle `≥ 30 min` with a throttled Windows HUD alert, UI alert banner, and 1-click **Stop Idle GPU Now** — while strictly exempting low-burn CPU High-RAM builds.
+  - Automatically rotates `~/.config/colab-cli/colab.log` to a newline-aligned `2 MB` tail whenever it exceeds `25 MB`, preserving latest GPU/TPU & region telemetry.
+- **Live 3-Vault Optical Topology Beams & 3× Parallel GPU Swarm Launcher**:
+  - Stamps live CU balances on every Ultra Vault (`U1`/`U2`/`U3`), scales directional optical pulse speed by live burn velocity, renders a **3× Parallel GPU Swarm Concurrency Board**, and adds **Zero-Flag Auto-Stream** (`bitflux-colab exec` → `physproof-live` telemetry) plus **1-Click `$100/mo` GCP Credit Claim + `$1.00` Cap Guard CLI** (`bitflux-colab setup-gcp-guard`).
+
+## Highlights from v2.2.0
 
 - **Simultaneous Tri-Ultra (`U1` / `U2` / `U3`) Colab GPU & CU Treasury (`bitflux-colab`)**:
   - Measures live Colab Compute Units, eligible GPU/TPU accelerators (`H100`, `G4 RTX PRO 6000 96GB`, `A100`, `L4`, `T4`, `TPU v6e-1`, `V5E1`), active runtimes, and hourly burn rates across all three Google AI Ultra subscriptions simultaneously using isolated per-slot `--auth adc` credentials (`~/.config/bitflux/colab_adc/<slot>.json`) and isolated session stores (`~/.config/bitflux/colab_sessions_<slot>.json`) — zero logout of `U1`, zero disruption to running sessions.
@@ -44,5 +58,5 @@ Unified **Tri-Ultra (`U1` / `U2` / `U3`) AI Token Quota**, **Simultaneous Multi-
   - Decluttered 2-tier navigation chrome with a collapsible **Sanctioned Account Switcher Drawer**, instant `<120ms` floating glass tooltips on every metric, and a searchable **Plain-English + Technical Glossary** modal (`? Glossary`).
 
 - **Category:** Cloud Compute & Token Analytics
-- **Version:** `2.2.0`
+- **Version:** `2.3.0`
 - **License:** MIT

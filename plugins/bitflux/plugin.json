@@ -1,7 +1,7 @@
 {
   "name": "bitflux",
   "displayName": "Bitflux",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Bitflux — Unified Tri-Ultra (U1/U2/U3) AI Token Quota, simultaneous Google Colab GPU/TPU/High-RAM Compute Unit treasury, and multi-slot Google Cloud (gcloud) BigQuery dashboard across Peer Mesh workstations.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
