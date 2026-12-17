@@ -67,7 +67,7 @@ SHOWCASE_APPS: List[Dict[str, str]] = [
     },
     {
         "word": "Bitflux",
-        "plugin": "colab-cloud-hub",
+        "plugin": "bitflux",
         "tool": "open_cloud_hub",
         "accent": "#FF2A6D",
         "tagline": "Dual-account AI token analytics, quota countdowns, Google Colab GPU/High-RAM telemetry & GCloud credits.",

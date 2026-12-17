@@ -500,11 +500,11 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "category": "Web, AI & Cloud",
         "iconKey": "cloudflare",
     },
-    "colab-cloud-hub_cloud": {
-        "title": "Colab & GCloud Mission Control",
-        "description": "Live Google Colab GPU/CPU sessions, project run progress, GCloud VM/Cloud Run fleet, and combined CU + GCP credits.",
+    "bitflux_cloud": {
+        "title": "Bitflux (Tokens, Colab & GCP)",
+        "description": "Tri-Ultra (U1/U2/U3) AI token analytics, simultaneous Google Colab GPU/CPU sessions & CU pools, and multi-slot GCloud BigQuery treasury.",
         "category": "Data & GCP",
-        "iconKey": "colab-cloud-hub",
+        "iconKey": "bitflux",
     },
     "command-deck_atlas": {
         "title": "Command Deck & Capability Atlas",

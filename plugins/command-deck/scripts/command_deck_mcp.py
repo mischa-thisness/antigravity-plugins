@@ -220,10 +220,10 @@ def get_starter_cards(os_key: str = None) -> list:
         },
         {
             "group": "7. Cloud, Compute, Web, Repos & Visuals",
-            "iconKey": "colab-cloud-hub",
-            "subtitle": "Colab/GCloud GPUs, Cloudflare Workers, Browser agent, Grok Bot bridge, Hex Annotate & repo sync.",
+            "iconKey": "bitflux",
+            "subtitle": "Bitflux Tri-Ultra tokens/Colab/GCP GPUs, Cloudflare Workers, Browser agent, Grok Bot bridge, Hex Annotate & repo sync.",
             "items": [
-                {"label": "Colab GPU sessions & GCP credit runway", "cmd": "/cloud-hub", "iconKey": "colab-cloud-hub", "cue": "Say 'check my colab credits'", "prompt": "Open the Colab & GCloud Hub and show active sessions plus credit balance."},
+                {"label": "Bitflux Tri-Ultra tokens, Colab GPU & GCP runway", "cmd": "/bitflux", "iconKey": "bitflux", "cue": "Say 'open bitflux' or 'check my colab credits'", "prompt": "Open Bitflux and show Tri-Ultra token quotas, active Colab GPU sessions, and combined credit balance."},
                 {"label": "Sync all mischa-thisness GitHub repos", "cmd": "/sync-repos", "iconKey": "skill:sync-repos", "cue": "Auto-routed: 'sync all my repos'", "prompt": "Safely fetch and fast-forward pull all my GitHub repos across win-host and mac-host."},
                 {"label": "Grok Bot Sovereign Bridge & webhooks", "cmd": "/grokbot-bridge", "iconKey": "grokbot-bridge", "cue": "Say 'check Grok Bot'", "prompt": "Check end-to-end health of the Grok Bot <-> Antigravity bridge."},
                 {"label": "Live authenticated web browser agent", "cmd": "/browser", "iconKey": "mode:/browser", "cue": "Client mode or web prompt", "prompt": "/browser Open the target web app and complete the workflow."},
@@ -286,7 +286,7 @@ def classify_domain(plugin_name: str, item_name: str = "", os_key: str = None) -
         return "Science & Math"
     if any(x in key for x in ("keep-bridge", "gmail", "gcal", "gdoc", "gdriv", "gsheet", "gslide", "notion", "life-os")):
         return "Google & Notion"
-    if any(x in key for x in ("data-agent-kit", "bigquery", "bigtable", "spanner", "alloydb", "cloudsql", "firestore", "spark", "dbt", "airflow", "composer", "gcs", "google-cloud", "google_maps", "google-developer", "colab-cloud-hub")):
+    if any(x in key for x in ("data-agent-kit", "bigquery", "bigtable", "spanner", "alloydb", "cloudsql", "firestore", "spark", "dbt", "airflow", "composer", "gcs", "google-cloud", "google_maps", "google-developer", "bitflux", "colab-cloud-hub")):
         return "Data & GCP"
     if any(x in key for x in ("vercel", "cloudflare", "wrangler", "gemini-api", "antigravity-sdk", "grokbot", "agy-bridge", "firebase", "stripe", "modern-web", "sync-repos")):
         return "Web, AI & Cloud"

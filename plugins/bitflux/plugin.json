@@ -1,0 +1,17 @@
+{
+  "name": "bitflux",
+  "displayName": "Bitflux",
+  "version": "2.2.0",
+  "description": "Bitflux — Unified Tri-Ultra (U1/U2/U3) AI Token Quota, simultaneous Google Colab GPU/TPU/High-RAM Compute Unit treasury, and multi-slot Google Cloud (gcloud) BigQuery dashboard across Peer Mesh workstations.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Bitflux to inspect my Tri-Ultra (U1/U2/U3) token quotas, Colab GPU CUs, and GCloud credits",
+    "Show my combined Google Colab Compute Units and GCloud credit balance across U1, U2, and U3",
+    "Which projects are using the most AI tokens and Colab GPU compute right now?"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

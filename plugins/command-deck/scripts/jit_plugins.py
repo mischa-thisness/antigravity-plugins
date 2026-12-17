@@ -175,6 +175,77 @@ JIT_CATALOG: List[Dict[str, Any]] = [
         },
         "default_skill": "notion-knowledge-capture",
     },
+    {
+        "plugin": "gdocs",
+        "label": "Google Docs CLI (read, create, edit, export)",
+        "has_mcp": False,
+        "patterns": [
+            r"\bdocs\.google\.com/document\b",
+            r"\bgoogle\s+docs?\b",
+            r"\bgdocs\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "gdocs",
+    },
+    {
+        "plugin": "gsheets",
+        "label": "Google Sheets CLI (read, write, format, CSV)",
+        "has_mcp": False,
+        "patterns": [
+            r"\bdocs\.google\.com/spreadsheets\b",
+            r"\bsheets\.google\.com\b",
+            r"\bgoogle\s+sheets?\b",
+            r"\bgsheets\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "gsheets",
+    },
+    {
+        "plugin": "gslides",
+        "label": "Google Slides CLI (presentations, decks, export)",
+        "has_mcp": False,
+        "patterns": [
+            r"\bdocs\.google\.com/presentation\b",
+            r"\bslides\.google\.com\b",
+            r"\bgoogle\s+slides?\b",
+            r"\bgslides\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "gslides",
+    },
+    {
+        "plugin": "chrome-devtools-plugin",
+        "label": "Chrome DevTools Debugging Playbooks (a11y, LCP, cookies, heap)",
+        "has_mcp": False,
+        "patterns": [
+            r"\b(?:largest\s+contentful\s+paint|core\s+web\s+vitals|\blcp\b)\b",
+            r"\b(?:heap\s+snapshot|memory\s+leak)\b",
+            r"\b(?:a11y|accessibility)\s+(?:audit|debug|debugging)\b",
+            r"\bcookie\s+(?:consent|debugging|samesite|partitioned)\b",
+            r"\bdevtools\s+(?:comment|selection|panel|audit|debugging)\b",
+        ],
+        "skill_hints": {
+            r"lcp|largest\s+contentful|core\s+web\s+vitals": "debug-optimize-lcp",
+            r"heap|memory\s+leak": "memory-leak-debugging",
+            r"a11y|accessibility": "a11y-debugging",
+            r"cookie|samesite|partitioned": "cookie-debugging",
+            r"comment|selection|inspect": "inspect-in-devtools",
+            r"troubleshoot|connection\s+fail": "troubleshooting",
+        },
+        "default_skill": "chrome-devtools",
+    },
+    {
+        "plugin": "sonos-bridge",
+        "label": "Sonos Beam Gen 2 Local UPnP/SOAP Control",
+        "has_mcp": True,
+        "patterns": [
+            r"\bsonos\b",
+            r"\bbeam\s+(?:gen\s*2|volume|eq|night\s+(?:mode|sound)|speech\s+enhancement|playback|spdif|optical|favorite|chime)\b",
+            r"\bbeamwin\b",
+        ],
+        "skill_hints": {},
+        "default_skill": "sonos",
+    },
 ]
 
 

@@ -82,9 +82,9 @@ PLUGIN_CONFIG_MAP: Dict[str, Dict[str, str]] = {
         "target": ".config/sonos-beam/config.json",
         "format": "json",
     },
-    "colab-cloud-hub": {
+    "bitflux": {
         "example": "",
-        "target": ".config/colab-cloud-hub/credits.json",
+        "target": ".config/bitflux/credits.json",
         "format": "json",
     },
 }
