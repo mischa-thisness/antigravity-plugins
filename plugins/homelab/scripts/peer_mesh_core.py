@@ -797,7 +797,7 @@ def _resolve_local_adb_serial_for_peer(meta: dict) -> tuple[str | None, bool]:
 
 
 def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force: bool = True) -> dict:
-    """On-demand deep telemetry probe: HTTP :1821/status -> local ADB dumpsys+DeskBeacon -> Termux SSH fallback."""
+    """On-demand deep telemetry probe: HTTP :1822/status -> local ADB dumpsys+Homelab -> Termux SSH fallback."""
     now = time.time()
     with _MOBILE_CACHE_LOCK:
         cached = _MOBILE_TEL_CACHE.get(pname)
@@ -819,7 +819,7 @@ def _deep_probe_mobile(cfg: dict, mesh_token: str, pname: str, meta: dict, force
             "echo '===BAT==='; dumpsys battery | grep -E 'level:|status:|temperature:|powered:'; "
             "echo '===PWR==='; dumpsys power | grep -m1 'mWakefulness='; "
             "echo '===FG==='; dumpsys activity activities 2>/dev/null | grep -m1 -E 'mResumedActivity|topResumedActivity' || true; "
-            "echo '===DB==='; cat /sdcard/Android/data/us.thisness.deskbeacon/files/status.json 2>/dev/null || true"
+            "echo '===DB==='; cat /sdcard/Android/data/us.thisness.sovereigndeck/files/status.json 2>/dev/null || true"
         )
         try:
             proc = subprocess.run(
