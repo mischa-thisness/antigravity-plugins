@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Bitflux — Dual-Ultra Token, Colab & GCloud MCP Server + SEP-1865 Live App (`colab-cloud-hub_cloud` v2.0.0).
+Bitflux — Multi-Ultra (U1/U2/U3) Token, Colab & GCloud MCP Server + SEP-1865 Live App (`colab-cloud-hub_cloud` v2.1.0).
 
 Pure Python 3.9+ stdlib stdio MCP server supporting both newline-delimited JSON-RPC
 and Content-Length framed transport. Exposes:
@@ -112,7 +112,7 @@ def _open_cloud_browser(url: str) -> bool:
         return False
 
 SERVER_NAME = "colab-cloud-hub_cloud"
-SERVER_VERSION = "2.0.0"
+SERVER_VERSION = "2.1.0"
 APP_URI = "ui://colab-cloud-hub/app.html"
 UI_HTML_PATH = SCRIPT_DIR / "cloud_hub_ui.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -134,7 +134,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "open_cloud_hub",
         "description": (
             "Open the interactive Bitflux dashboard in the side pane or sidebar: "
-            "dual-account (U1/U2) AI token usage & quota reset analytics, interactive topology flow map, "
+            "multi-account (U1/U2/U3) AI token usage & quota reset analytics, interactive topology flow map, "
             "smart token optimizer, live Colab GPU/CPU sessions & project run progress bars across "
             "Peer Mesh workstations, live log tail viewer, GCloud fleet & BigQuery service spend, and "
             "combined Colab Compute Units + Google Cloud credits treasury."
@@ -195,7 +195,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "cloud_token_analytics",
         "description": (
-            "Return dual-account (U1 Primary & U2 Secondary) Antigravity AI token usage analytics, "
+            "Return multi-account (U1 Primary, U2 Secondary & U3 Tertiary) Antigravity AI token usage analytics, "
             "7-day weekly & 5-hour burst quota remaining, reset countdowns, token burn velocity, "
             "per-project unified AI Token + Colab Compute rankings, model-tier & context-depth breakdowns, "
             "and quantified Smart Token Optimization recommendations."
@@ -346,7 +346,7 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "cloud_switch_account",
         "description": (
-            "App-only sanctioned Ultra Cloud subscription switcher (gcloud named configs U1/U2, "
+            "App-only sanctioned Ultra Cloud subscription switcher (gcloud named configs U1/U2/U3, "
             "interactive gcloud/colab-cli OAuth login, and Nano HUD refresh)."
         ),
         "inputSchema": {
@@ -356,7 +356,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": ["status", "switch_gcloud", "start_gcloud_login", "start_colab_reauth", "submit_code", "poll_session", "refresh_hud", "toggle_ai_credits"],
                 },
-                "target": {"type": "string", "enum": ["primary", "secondary"]},
+                "target": {"type": "string", "enum": ["primary", "secondary", "tertiary"]},
                 "enabled": {"type": "boolean"},
                 "force": {"type": "boolean"},
                 "session_id": {"type": "string"},
@@ -953,7 +953,7 @@ def main() -> int:
                     },
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                     "instructions": (
-                        "Bitflux v2.0 MCP App: dual-account AI token & quota analytics, "
+                        "Bitflux v2.1 MCP App: multi-account (U1/U2/U3) AI token & quota analytics, "
                         "interactive topology diagram, smart token optimizer, live Colab GPU/CPU sessions & project "
                         "run progress across Peer Mesh workstations, GCloud fleet telemetry, and combined credit treasury."
                     ),

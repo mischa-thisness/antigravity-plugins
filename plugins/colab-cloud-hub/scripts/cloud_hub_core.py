@@ -43,7 +43,7 @@ try:
 except Exception:
     token_analytics = None  # type: ignore
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 HOME = Path.home()
 HUB_CONFIG_DIR = HOME / ".config" / "colab-cloud-hub"
@@ -1510,15 +1510,23 @@ def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, An
                     if cproj.lower() == "none":
                         cproj = ""
                     is_act = bool(c.get("is_active"))
-                    slot_key = token_analytics.resolve_slot_for_email(cacct, acct_def) if (token_analytics and cacct) else ("primary" if cname == "default" else "secondary")
+                    slot_key = (
+                        token_analytics.resolve_slot_for_email(cacct, acct_def)
+                        if (token_analytics and cacct)
+                        else ("primary" if cname == "default" else ("tertiary" if "tertiary" in cname.lower() else "secondary"))
+                    )
+                    if slot_key == "other":
+                        slot_key = "primary" if cname == "default" else ("tertiary" if "tertiary" in cname.lower() else "secondary")
                     s_meta = ((acct_def.get("slots") or {}).get(slot_key)) or {}
+                    def_badge = {"primary": "U1", "secondary": "U2", "tertiary": "U3"}.get(slot_key, "AGY")
+                    def_label = {"primary": "Primary Ultra", "secondary": "Secondary Ultra", "tertiary": "Tertiary Ultra"}.get(slot_key, slot_key.title())
                     info["configurations"].append({
                         "name": cname,
                         "is_active": is_act,
                         "account": cacct,
                         "slot": slot_key,
-                        "badge": str(s_meta.get("badge") or ("U1" if slot_key == "primary" else "U2")),
-                        "label": str(s_meta.get("label") or ("Primary Ultra" if slot_key == "primary" else "Secondary Ultra")),
+                        "badge": str(s_meta.get("badge") or def_badge),
+                        "label": str(s_meta.get("label") or def_label),
                         "project": cproj,
                         "region": str(c_comp.get("region") or ""),
                         "credentialed": bool(cacct and cacct.lower() in authed_set),
@@ -2398,8 +2406,10 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
     acct_def = token_analytics.load_accounts_definition() if token_analytics else {"slots": {}}
     colab_acct_email = str(colab_info.get("account") or "").strip()
     colab_slot = token_analytics.resolve_slot_for_email(colab_acct_email, acct_def) if (token_analytics and colab_acct_email) else "primary"
+    if colab_slot == "other":
+        colab_slot = "primary"
     colab_slot_meta = ((acct_def.get("slots") or {}).get(colab_slot)) or {}
-    colab_badge = str(colab_slot_meta.get("badge") or ("U2" if colab_slot == "secondary" else "U1"))
+    colab_badge = str(colab_slot_meta.get("badge") or {"primary": "U1", "secondary": "U2", "tertiary": "U3"}.get(colab_slot, "U1"))
     if not colab_acct_email and colab_slot_meta.get("email"):
         colab_acct_email = str(colab_slot_meta["email"])
         colab_info["account"] = colab_acct_email

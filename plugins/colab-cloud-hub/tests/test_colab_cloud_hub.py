@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic unit and hygiene test suite for Bitflux (`colab-cloud-hub` v2.0.0)."""
+"""Hermetic unit and hygiene test suite for Bitflux (`colab-cloud-hub` v2.1.0)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -93,8 +93,10 @@ class TestColabCloudHubV2(unittest.TestCase):
             )
             now = dt.datetime.now(dt.timezone.utc)
             t_u1 = (now - dt.timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            t_switch = (now - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            t_u2 = (now - dt.timedelta(minutes=25)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            t_switch2 = (now - dt.timedelta(hours=1, minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            t_u2 = (now - dt.timedelta(minutes=50)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            t_switch3 = (now - dt.timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            t_u3 = (now - dt.timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
             con.execute("INSERT INTO token_sessions VALUES ('c1', 'PhysProof', 'Interactive Chat', 'Proof Run')")
             con.execute("INSERT INTO token_sessions VALUES ('c2', '(No Workspace)', 'Interactive Chat', 'Scratch')")
@@ -110,13 +112,18 @@ class TestColabCloudHubV2(unittest.TestCase):
                 "INSERT INTO token_events VALUES ('c2', 1, 'PLANNER_RESPONSE', 'host-a', 'app', 'gemini-4-neon-xhigh', 30000, 90000, 3000, 1, ?)",
                 (t_u2,),
             )
+            con.execute(
+                "INSERT INTO token_events VALUES ('c1', 3, 'PLANNER_RESPONSE', 'host-a', 'app', 'gemini-4-neon-xhigh', 15000, 200000, 2500, 3, ?)",
+                (t_u3,),
+            )
             con.commit()
             con.close()
 
             intervals = {
                 "host-a": [
-                    {"slot": "primary", "start": "2026-01-01T00:00:00Z", "end": t_switch},
-                    {"slot": "secondary", "start": t_switch, "end": ""},
+                    {"slot": "primary", "start": "2026-01-01T00:00:00Z", "end": t_switch2},
+                    {"slot": "secondary", "start": t_switch2, "end": t_switch3},
+                    {"slot": "tertiary", "start": t_switch3, "end": ""},
                 ]
             }
             colab_sessions = [{"name": "physproof-w1", "project": "PhysProof", "est_cu_hr": 0.26}]
@@ -127,15 +134,17 @@ class TestColabCloudHubV2(unittest.TestCase):
             w5 = tok["windows"]["5h"]
             self.assertEqual(w5["u1_total"], 322000)
             self.assertEqual(w5["u2_total"], 161500 + 123000)
-            self.assertEqual(w5["calls"], 3)
+            self.assertEqual(w5["u3_total"], 217500)
+            self.assertEqual(w5["calls"], 4)
 
             phys = next(p for p in tok["by_project"] if p["key"] == "PhysProof")
             self.assertEqual(phys["active_colab_vms"], 1)
             self.assertAlmostEqual(phys["colab_cu_hr"], 0.26)
             self.assertEqual(phys["u1_total"], 322000)
             self.assertEqual(phys["u2_total"], 161500)
+            self.assertEqual(phys["u3_total"], 217500)
 
-            # Verify deterministic post-reset 100% rollover for standby account
+            # Verify deterministic post-reset 100% rollover and Tri-Ultra (U1/U2/U3) cards
             past_5h = (now - dt.timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
             fut_7d = (now + dt.timedelta(days=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
             ledger = {
@@ -151,19 +160,30 @@ class TestColabCloudHubV2(unittest.TestCase):
                     "secondary": {
                         "badge": "U2",
                         "label": "Secondary Ultra",
-                        "weekly_left_pct": 95.0,
+                        "weekly_left_pct": 12.0,
                         "weekly_reset": fut_7d,
-                        "five_h_left_pct": 88.0,
+                        "five_h_left_pct": 18.0,
+                        "five_h_reset": fut_7d,
+                    },
+                    "tertiary": {
+                        "badge": "U3",
+                        "label": "Tertiary Ultra",
+                        "weekly_left_pct": 98.0,
+                        "weekly_reset": fut_7d,
+                        "five_h_left_pct": 95.0,
                         "five_h_reset": fut_7d,
                     },
                 }
             }
             acct_def = {"primary_reserve_pct": 2.0, "slots": ledger["slots"]}
             cards = cta._enrich_account_cards(ledger, acct_def, {"nodes": {}}, tok, {}, {}, {})
+            self.assertEqual([c["badge"] for c in cards], ["U1", "U2", "U3"])
             u1_card = next(c for c in cards if c["slot"] == "primary")
+            u3_card = next(c for c in cards if c["slot"] == "tertiary")
             self.assertEqual(u1_card["usable_weekly_left_pct"], 4.0)
             self.assertEqual(u1_card["five_h_left_pct"], 100.0)
             self.assertTrue(u1_card["five_h_auto_reset"])
+            self.assertEqual(u3_card["tokens_5h"], 217500)
 
             sugs = cta._build_smart_suggestions(cards, tok, {"sessions": colab_sessions}, {}, {"colab": {"balance_cu": 5000, "live_burn_cu_hr": 0.26}}, {"nodes": {}})
             self.assertGreaterEqual(len(sugs), 4)
@@ -171,16 +191,19 @@ class TestColabCloudHubV2(unittest.TestCase):
     def test_mcp_ui_resource_and_sprites_bundle(self) -> None:
         html = mcp_srv._load_ui_html()
         self.assertIn("data:image/webp;base64,", html)
-        self.assertIn("Interactive Dual-Ultra Token &amp; Cloud Compute Flow Map", html)
+        self.assertIn("ultra_vault_u3", html)
+        self.assertIn("Interactive Multi-Ultra Token &amp; Cloud Compute Flow Map", html)
         self.assertIn("GLOSSARY_ITEMS", html)
         self.assertLess(len(html.encode("utf-8")), 2 * 1024 * 1024)
         tool_names = {t["name"] for t in mcp_srv.TOOLS}
         self.assertIn("cloud_token_analytics", tool_names)
         self.assertIn("open_cloud_hub", tool_names)
+        sw = next(t for t in mcp_srv.TOOLS if t["name"] == "cloud_switch_account")
+        self.assertIn("tertiary", sw["inputSchema"]["properties"]["target"]["enum"])
 
     def test_zero_pii_and_no_hardcoded_user_paths(self) -> None:
         forbidden = re.compile(
-            r"(@gmail\.com|abba\.chiasm|C:\\Users\\[A-Za-z]|/Users/[A-Za-z]|100\.124\.|100\.79\.|whsec_[0-9A-Za-z]{8,}|crsr_[0-9A-Za-z]{8,})",
+            r"(@gmail\.com|abba\.chiasm|chiasm\.abba|C:\\Users\\[A-Za-z]|/Users/[A-Za-z]|100\.124\.|100\.79\.|whsec_[0-9A-Za-z]{8,}|crsr_[0-9A-Za-z]{8,})",
             re.IGNORECASE,
         )
         for p in PLUGIN_DIR.rglob("*"):

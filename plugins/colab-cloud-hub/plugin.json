@@ -1,12 +1,12 @@
 {
   "name": "colab-cloud-hub",
   "displayName": "Bitflux",
-  "version": "2.0.0",
-  "description": "Bitflux — Unified dual-account AI Token Quota, Google Colab GPU/High-RAM, and Google Cloud (gcloud) dashboard across Peer Mesh workstations: responsive 4K-to-mobile UI, interactive topology map, U1/U2 token burn & reset analytics, smart token optimizer, BigQuery service spend, and plain-English glossary.",
+  "version": "2.1.0",
+  "description": "Bitflux — Unified multi-account (U1/U2/U3) AI Token Quota, Google Colab GPU/High-RAM, and Google Cloud (gcloud) dashboard across Peer Mesh workstations: responsive 4K-to-mobile UI, interactive topology map, Tri-Ultra token burn & reset analytics, smart token optimizer, BigQuery service spend, and plain-English glossary.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open Bitflux to inspect my dual-account token quotas, Colab compute, and GCloud credits",
-    "Show my dual-account token usage breakdown, quota resets, and smart optimization tips",
+    "Open Bitflux to inspect my multi-account token quotas, Colab compute, and GCloud credits",
+    "Show my U1/U2/U3 token usage breakdown, quota resets, and smart optimization tips",
     "Which projects are using the most AI tokens and Colab compute right now?",
     "Show my combined Google Colab Compute Units and GCloud credit balance with GPU runway"
   ],

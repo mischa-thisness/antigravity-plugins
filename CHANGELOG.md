@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Bitflux (`colab-cloud-hub` `v2.1.0`) & Homelab (`homelab`) Tri-Ultra (`U1` / `U2` / `U3`) Support (`plugins/colab-cloud-hub/`, `plugins/homelab/`):**
+  - Extended `cloud_quota_analytics.py`, `cloud_hub_core.py`, `cloud_hub_mcp.py`, and `cloud_hub_ui.html` to support 3+ Google AI Ultra subscriptions (`primary` `U1` Emerald, `secondary` `U2` Violet, `tertiary` `U3` Neon Rose) across 7D/5H quota meters, switch-interval token attribution (`5h`/`24h`/`7d`/`30d`, per-project matrix, 14d/24h stacked charts), dynamic 3-vault interactive Topology Flow Map, `gcloud` (`default` / `ultra-secondary` / `ultra-tertiary`) & Colab pool routing buttons, and a matching transparent isometric `U3` vault sprite (`assets/sprites/ultra_vault_u3.png`, 7 WebP sprites bundled).
+  - Hardened `resolve_slot_for_email()` so unmapped accounts return `"other"` instead of overwriting `primary` (`U1`) quota snapshots in `account_ledger.json`.
+  - Extended Homelab's `ultra_fleet_control` MCP schema and **Mesh** tab UI with **`Auto-Sync → U3`** (`tertiary`) fleet alignment support and Neon Rose `U3` badges.
+
 ## [2.6.0] - 2026-12-16
 
 ### Added

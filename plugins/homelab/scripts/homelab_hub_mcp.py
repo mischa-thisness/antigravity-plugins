@@ -409,7 +409,7 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "action": {"type": "string", "enum": ["status", "start_switch", "submit_code", "poll_session", "auto_sync_fleet", "toggle_ai_credits", "refresh_hud"]},
                 "node": {"type": "string"},
-                "target": {"type": "string", "enum": ["primary", "secondary"]},
+                "target": {"type": "string", "enum": ["primary", "secondary", "tertiary"]},
                 "mode": {"type": "string", "enum": ["no_browser", "browser"]},
                 "auto_open": {"type": "boolean"},
                 "watch_clipboard": {"type": "boolean"},

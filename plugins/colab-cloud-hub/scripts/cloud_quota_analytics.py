@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Dual-Account AI Token & Quota Analytics Engine (`colab-cloud-hub` v2.0.0).
+Multi-Account (Tri-Ultra U1/U2/U3) AI Token & Quota Analytics Engine (`colab-cloud-hub` v2.1.0).
 
 Pure Python 3.9+ stdlib module providing:
-  - Multi-account ("primary" U1 / "secondary" U2) Antigravity quota, 7D & 5H reset
+  - Multi-account ("primary" U1 / "secondary" U2 / "tertiary" U3) Antigravity quota, 7D & 5H reset
     countdowns, deterministic post-reset rollover, reserve-floor protection, and
     4-node fleet alignment tracking (`~/.config/colab-cloud-hub/account_ledger.json`).
   - Switch-interval attribution mapping every indexed LLM turn in
     `~/.config/command-deck/analytics.db` (or raw local Antigravity JSONL transcripts
-    as fallback) to its active account slot (`primary` vs `secondary`).
+    as fallback) to its active account slot (`primary` / `secondary` / `tertiary`).
   - Windowed token breakdowns (`5h`, `24h`, `7d`, `30d`), live burn velocity,
     per-project unified Token + Cloud Compute matrix, model-tier quota weight analysis,
     context-depth histograms, 24h hourly & 14d daily series, and data-driven
@@ -198,34 +198,45 @@ def _estimate_usd(model_id: str, inp: int, cache: int, out: int) -> float:
     return (inp * r_in + cache * r_ca + out * r_out) / 1_000_000.0
 
 
+SLOT_ORDER: Tuple[str, ...] = ("primary", "secondary", "tertiary")
+SLOT_DEFAULTS: Dict[str, Tuple[str, str, str, str]] = {
+    # slot_key: (badge, label, role, default_gcloud_config)
+    "primary": ("U1", "Primary Ultra", "Primary Subscription · Colab & GCP Main", "default"),
+    "secondary": ("U2", "Secondary Ultra", "Secondary Overflow Subscription", "ultra-secondary"),
+    "tertiary": ("U3", "Tertiary Ultra", "Tertiary Overflow Subscription", "ultra-tertiary"),
+}
+SLOT_PREFIX: Dict[str, str] = {"primary": "u1", "secondary": "u2", "tertiary": "u3"}
+
+
+def _ordered_slot_keys(slots_dict: Dict[str, Any]) -> List[str]:
+    keys = [k for k in SLOT_ORDER if k in slots_dict]
+    for k in slots_dict:
+        if k not in keys:
+            keys.append(k)
+    return keys or ["primary", "secondary"]
+
+
 def load_accounts_definition() -> Dict[str, Any]:
     """Load configured Ultra account slots from ~/.config/homelab/ultra_accounts.json or local fallback."""
     cfg = _read_json(SLOTS_CFG_HOMELAB) or _read_json(SLOTS_CFG_LOCAL)
     slots_in = cfg.get("slots") if isinstance(cfg.get("slots"), dict) else {}
-    p_in = slots_in.get("primary") if isinstance(slots_in.get("primary"), dict) else {}
-    s_in = slots_in.get("secondary") if isinstance(slots_in.get("secondary"), dict) else {}
+    out_slots: Dict[str, Dict[str, Any]] = {}
+    for slot_key in SLOT_ORDER:
+        def_badge, def_label, def_role, def_gc = SLOT_DEFAULTS[slot_key]
+        raw = slots_in.get(slot_key) if isinstance(slots_in.get(slot_key), dict) else {}
+        if slot_key in ("primary", "secondary") or raw:
+            out_slots[slot_key] = {
+                "slot": slot_key,
+                "badge": str(raw.get("badge") or def_badge),
+                "label": str(raw.get("label") or def_label),
+                "role": str(raw.get("role") or def_role),
+                "email": str(raw.get("email") or "").strip(),
+                "gcloud_config": str(raw.get("gcloud_config") or def_gc),
+                "gcloud_project": str(raw.get("gcloud_project") or ""),
+            }
     return {
         "primary_reserve_pct": float(cfg.get("primary_reserve_pct", 2.0)),
-        "slots": {
-            "primary": {
-                "slot": "primary",
-                "badge": str(p_in.get("badge") or "U1"),
-                "label": str(p_in.get("label") or "Primary Ultra"),
-                "role": str(p_in.get("role") or "Primary Subscription · Colab & GCP Main"),
-                "email": str(p_in.get("email") or "").strip(),
-                "gcloud_config": str(p_in.get("gcloud_config") or "default"),
-                "gcloud_project": str(p_in.get("gcloud_project") or ""),
-            },
-            "secondary": {
-                "slot": "secondary",
-                "badge": str(s_in.get("badge") or "U2"),
-                "label": str(s_in.get("label") or "Secondary Ultra"),
-                "role": str(s_in.get("role") or "Secondary Overflow Subscription"),
-                "email": str(s_in.get("email") or "").strip(),
-                "gcloud_config": str(s_in.get("gcloud_config") or "ultra-secondary"),
-                "gcloud_project": str(s_in.get("gcloud_project") or ""),
-            },
-        },
+        "slots": out_slots,
     }
 
 
@@ -234,11 +245,12 @@ def resolve_slot_for_email(email: str, acct_def: Optional[Dict[str, Any]] = None
     if not em:
         return "unknown"
     acct_def = acct_def or load_accounts_definition()
-    for slot_key in ("primary", "secondary"):
-        s_em = str(((acct_def.get("slots") or {}).get(slot_key) or {}).get("email") or "").strip().lower()
+    slots = acct_def.get("slots") or {}
+    for slot_key in _ordered_slot_keys(slots):
+        s_em = str((slots.get(slot_key) or {}).get("email") or "").strip().lower()
         if s_em and s_em == em:
             return slot_key
-    return "primary"
+    return "other"
 
 
 def _probe_fleet_quotas(acct_def: Dict[str, Any], force: bool = False) -> Dict[str, Any]:
@@ -304,10 +316,11 @@ def _probe_fleet_quotas(acct_def: Dict[str, Any], force: bool = False) -> Dict[s
         if p_st.returncode == 0 and (email or "signed in" in comb.lower()):
             slot_key = resolve_slot_for_email(email, acct_def)
             s_cfg = (acct_def.get("slots") or {}).get(slot_key) or {}
+            def_badge = SLOT_DEFAULTS.get(slot_key, ("AGY", "", "", ""))[0]
             node_info["authenticated"] = True
             node_info["account"] = email
             node_info["slot"] = slot_key
-            node_info["badge"] = s_cfg.get("badge") or ("U1" if slot_key == "primary" else "U2")
+            node_info["badge"] = s_cfg.get("badge") or def_badge
             p_us = subprocess.run(
                 [agy_bin, "usage", "--json"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -360,18 +373,21 @@ def _update_account_ledger(
 
     now_iso = _utc_now_iso()
     nodes = fleet_probe.get("nodes") if isinstance(fleet_probe.get("nodes"), dict) else {}
+    configured_slots = _ordered_slot_keys(acct_def.get("slots") or {})
+    valid_slots = set(configured_slots)
 
     # Initialize slot records cleanly
-    for slot_key in ("primary", "secondary"):
+    for slot_key in configured_slots:
         s_def = (acct_def.get("slots") or {}).get(slot_key) or {}
+        def_badge, def_label, def_role, def_gc = SLOT_DEFAULTS.get(slot_key, (slot_key.upper()[:3], slot_key.title(), "", f"ultra-{slot_key}"))
         cur = ledger["slots"].setdefault(slot_key, {})
         cur["slot"] = slot_key
-        cur["badge"] = s_def.get("badge") or ("U1" if slot_key == "primary" else "U2")
-        cur["label"] = s_def.get("label") or ("Primary Ultra" if slot_key == "primary" else "Secondary Ultra")
-        cur["role"] = s_def.get("role") or ""
+        cur["badge"] = s_def.get("badge") or def_badge
+        cur["label"] = s_def.get("label") or def_label
+        cur["role"] = s_def.get("role") or def_role
         if s_def.get("email"):
             cur["email"] = s_def["email"]
-        cur["gcloud_config"] = s_def.get("gcloud_config") or ("default" if slot_key == "primary" else "ultra-secondary")
+        cur["gcloud_config"] = s_def.get("gcloud_config") or def_gc
         if s_def.get("gcloud_project"):
             cur["gcloud_project"] = s_def["gcloud_project"]
 
@@ -380,9 +396,9 @@ def _update_account_ledger(
         if not isinstance(n, dict) or not n.get("ok") or not n.get("authenticated"):
             continue
         slot_key = str(n.get("slot") or "")
-        if slot_key not in ("primary", "secondary"):
+        if slot_key not in valid_slots:
             slot_key = resolve_slot_for_email(str(n.get("account") or ""), acct_def)
-        if slot_key not in ("primary", "secondary"):
+        if slot_key not in valid_slots:
             continue
 
         rec = ledger["slots"][slot_key]
@@ -414,9 +430,9 @@ def _update_account_ledger(
 
         ivs: List[Dict[str, str]] = ledger["host_intervals"].setdefault(host_name, [])
         if not ivs:
-            if slot_key == "secondary" and inferred_start < now_iso:
+            if slot_key != "primary" and inferred_start < now_iso:
                 ivs.append({"slot": "primary", "start": "2026-01-01T00:00:00Z", "end": inferred_start})
-                ivs.append({"slot": "secondary", "start": inferred_start, "end": ""})
+                ivs.append({"slot": slot_key, "start": inferred_start, "end": ""})
             else:
                 ivs.append({"slot": slot_key, "start": "2026-01-01T00:00:00Z", "end": ""})
         else:
@@ -430,7 +446,7 @@ def _update_account_ledger(
     active_meta = _read_json(ACTIVE_SLOT_FILE)
     colab_email = str(colab_info.get("account") or "")
     colab_slot = resolve_slot_for_email(colab_email, acct_def) if colab_email else str(active_meta.get("colab_slot") or "primary")
-    if colab_slot in ("primary", "secondary") and colab_info.get("authenticated"):
+    if colab_slot in valid_slots and colab_info.get("authenticated"):
         c_rec = ledger["slots"][colab_slot]
         if colab_info.get("balance_cu") is not None:
             c_rec["colab_balance_cu"] = float(colab_info["balance_cu"])
@@ -441,7 +457,7 @@ def _update_account_ledger(
 
     gc_email = str(gcloud_info.get("account") or "")
     gc_slot = resolve_slot_for_email(gc_email, acct_def) if gc_email else str(active_meta.get("gcloud_slot") or "primary")
-    if gc_slot in ("primary", "secondary") and gcloud_info.get("authenticated"):
+    if gc_slot in valid_slots and gcloud_info.get("authenticated"):
         g_rec = ledger["slots"][gc_slot]
         g_tr = (treasury.get("gcloud") or {})
         g_rec["gcloud_remaining_usd"] = float(g_tr.get("remaining_usd") or 0.0)
@@ -499,7 +515,7 @@ def _query_token_db(
     colab_sessions: List[Dict[str, Any]],
     colab_runs: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Query 30-day token events from analytics.db with exact U1/U2 account attribution."""
+    """Query 30-day token events from analytics.db with exact U1/U2/U3 account attribution."""
     _refresh_command_deck_index_fast()
     now = _utc_now()
     cut_30d = (now - dt.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -520,10 +536,13 @@ def _query_token_db(
             "total": 0,
             "u1_total": 0,
             "u2_total": 0,
+            "u3_total": 0,
             "u1_non_cached": 0,
             "u2_non_cached": 0,
+            "u3_non_cached": 0,
             "u1_calls": 0,
             "u2_calls": 0,
+            "u3_calls": 0,
             "est_usd": 0.0,
             "peak_ctx": 0,
             "sessions_set": set(),
@@ -537,7 +556,7 @@ def _query_token_db(
     by_category_7d: Dict[str, Dict[str, Any]] = defaultdict(empty_bucket)
     by_host_7d: Dict[str, Dict[str, Any]] = defaultdict(empty_bucket)
     ctx_hist_7d = [
-        {"label": lbl, "min": lo, "max": hi, "calls": 0, "total": 0, "non_cached": 0, "u1_total": 0, "u2_total": 0}
+        {"label": lbl, "min": lo, "max": hi, "calls": 0, "total": 0, "non_cached": 0, "u1_total": 0, "u2_total": 0, "u3_total": 0}
         for (lbl, lo, hi) in CONTEXT_BUCKETS
     ]
 
@@ -549,7 +568,8 @@ def _query_token_db(
         hourly_map[hk] = {
             "hour_utc": hk,
             "label": h_dt.astimezone().strftime("%I%p").lstrip("0") or "12AM",
-            "u1_total": 0, "u2_total": 0, "u1_non_cached": 0, "u2_non_cached": 0,
+            "u1_total": 0, "u2_total": 0, "u3_total": 0,
+            "u1_non_cached": 0, "u2_non_cached": 0, "u3_non_cached": 0,
             "input": 0, "cache": 0, "output": 0, "calls": 0,
         }
 
@@ -560,7 +580,8 @@ def _query_token_db(
         daily_map[dk] = {
             "date": dk,
             "label": d_dt.strftime("%b %d"),
-            "u1_total": 0, "u2_total": 0, "u1_non_cached": 0, "u2_non_cached": 0,
+            "u1_total": 0, "u2_total": 0, "u3_total": 0,
+            "u1_non_cached": 0, "u2_non_cached": 0, "u3_non_cached": 0,
             "input": 0, "cache": 0, "output": 0, "calls": 0,
         }
 
@@ -583,14 +604,10 @@ def _query_token_db(
         if ctx > b["peak_ctx"]:
             b["peak_ctx"] = ctx
         b["sessions_set"].add(cid)
-        if slot == "secondary":
-            b["u2_total"] += tot
-            b["u2_non_cached"] += nc
-            b["u2_calls"] += 1
-        else:
-            b["u1_total"] += tot
-            b["u1_non_cached"] += nc
-            b["u1_calls"] += 1
+        pref = SLOT_PREFIX.get(slot, "u1")
+        b[f"{pref}_total"] += tot
+        b[f"{pref}_non_cached"] += nc
+        b[f"{pref}_calls"] += 1
 
     if db_available:
         try:
@@ -643,12 +660,9 @@ def _query_token_db(
                             dbk["input"] += inp
                             dbk["cache"] += ca
                             dbk["output"] += out
-                            if slot == "secondary":
-                                dbk["u2_total"] += tot
-                                dbk["u2_non_cached"] += (inp + out)
-                            else:
-                                dbk["u1_total"] += tot
-                                dbk["u1_non_cached"] += (inp + out)
+                            pref = SLOT_PREFIX.get(slot, "u1")
+                            dbk[f"{pref}_total"] += tot
+                            dbk[f"{pref}_non_cached"] += (inp + out)
 
                 if ts >= cut_7d:
                     _accumulate(windows["7d"], cid, slot, inp, ca, out, tc, is_comp, ctx, usd)
@@ -662,10 +676,8 @@ def _query_token_db(
                             cb["calls"] += 1
                             cb["total"] += tot
                             cb["non_cached"] += (inp + out)
-                            if slot == "secondary":
-                                cb["u2_total"] += tot
-                            else:
-                                cb["u1_total"] += tot
+                            pref = SLOT_PREFIX.get(slot, "u1")
+                            cb[f"{pref}_total"] += tot
                             break
 
                     ss = session_stats_7d.get(cid)
@@ -692,12 +704,9 @@ def _query_token_db(
                             hbk["input"] += inp
                             hbk["cache"] += ca
                             hbk["output"] += out
-                            if slot == "secondary":
-                                hbk["u2_total"] += tot
-                                hbk["u2_non_cached"] += (inp + out)
-                            else:
-                                hbk["u1_total"] += tot
-                                hbk["u1_non_cached"] += (inp + out)
+                            pref = SLOT_PREFIX.get(slot, "u1")
+                            hbk[f"{pref}_total"] += tot
+                            hbk[f"{pref}_non_cached"] += (inp + out)
 
                 if ts >= cut_5h:
                     _accumulate(windows["5h"], cid, slot, inp, ca, out, tc, is_comp, ctx, usd)
@@ -723,12 +732,16 @@ def _query_token_db(
             "total": tot,
             "u1_total": b["u1_total"],
             "u2_total": b["u2_total"],
+            "u3_total": b["u3_total"],
             "u1_non_cached": b["u1_non_cached"],
             "u2_non_cached": b["u2_non_cached"],
+            "u3_non_cached": b["u3_non_cached"],
             "u1_calls": b["u1_calls"],
             "u2_calls": b["u2_calls"],
+            "u3_calls": b["u3_calls"],
             "u1_share_pct": round(100.0 * b["u1_total"] / tot, 1) if tot > 0 else 0.0,
             "u2_share_pct": round(100.0 * b["u2_total"] / tot, 1) if tot > 0 else 0.0,
+            "u3_share_pct": round(100.0 * b["u3_total"] / tot, 1) if tot > 0 else 0.0,
             "cache_hit_pct": hit_pct,
             "cache_reuse_x": reuse_x,
             "peak_ctx": b["peak_ctx"],
@@ -783,8 +796,10 @@ def _query_token_db(
                 "total": tot,
                 "u1_total": b["u1_total"],
                 "u2_total": b["u2_total"],
+                "u3_total": b["u3_total"],
                 "u1_non_cached": b["u1_non_cached"],
                 "u2_non_cached": b["u2_non_cached"],
+                "u3_non_cached": b["u3_non_cached"],
                 "share_pct": round(100.0 * tot / grand_tot, 1) if grand_tot > 0 else 0.0,
                 "non_cached_share_pct": round(100.0 * nc / grand_nc, 1) if grand_nc > 0 else 0.0,
                 "cache_hit_pct": hit,
@@ -867,7 +882,7 @@ def _enrich_account_cards(
     gcloud_info: Dict[str, Any],
     treasury: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
-    """Build rich side-by-side U1 & U2 account status, quota, reset, token & compute cards."""
+    """Build rich side-by-side U1, U2 & U3 account status, quota, reset, token & compute cards."""
     now = _utc_now()
     reserve_pct = float(acct_def.get("primary_reserve_pct", 2.0))
     nodes = fleet_probe.get("nodes") if isinstance(fleet_probe.get("nodes"), dict) else {}
@@ -876,9 +891,10 @@ def _enrich_account_cards(
     w5 = (token_data.get("windows") or {}).get("5h") or {}
 
     cards: List[Dict[str, Any]] = []
-    for slot_key in ("primary", "secondary"):
+    for slot_key in _ordered_slot_keys(acct_def.get("slots") or {}):
         rec = copy.deepcopy(((ledger.get("slots") or {}).get(slot_key)) or {})
-        badge = str(rec.get("badge") or ("U1" if slot_key == "primary" else "U2"))
+        def_badge, def_label, def_role, def_gc = SLOT_DEFAULTS.get(slot_key, (slot_key.upper()[:3], slot_key.title(), "", f"ultra-{slot_key}"))
+        badge = str(rec.get("badge") or def_badge)
         email = str(rec.get("email") or "")
 
         # Determine which fleet nodes are currently signed into this slot
@@ -945,7 +961,7 @@ def _enrich_account_cards(
                 pacing_label = "Full Quota Ready" if eff_wk >= 95 else "Healthy Headroom"
                 pacing_tone = "ok"
 
-        tok_prefix = "u1" if slot_key == "primary" else "u2"
+        tok_prefix = SLOT_PREFIX.get(slot_key, "u1")
         # Check which cloud tools currently belong to this slot
         colab_is_here = (
             (email and str(colab_info.get("account") or "").lower() == email.lower())
@@ -962,8 +978,8 @@ def _enrich_account_cards(
         cards.append({
             "slot": slot_key,
             "badge": badge,
-            "label": rec.get("label") or ("Primary Ultra" if slot_key == "primary" else "Secondary Ultra"),
-            "role": rec.get("role") or "",
+            "label": rec.get("label") or def_label,
+            "role": rec.get("role") or def_role,
             "email": email,
             "is_active_agy": len(active_nodes) > 0,
             "active_nodes": active_nodes,
@@ -1003,7 +1019,7 @@ def _enrich_account_cards(
             },
             "gcloud": {
                 "active_on_this_account": gcloud_is_here,
-                "config_name": rec.get("gcloud_config") or ("default" if slot_key == "primary" else "ultra-secondary"),
+                "config_name": rec.get("gcloud_config") or def_gc,
                 "project": (gcloud_info.get("project") if gcloud_is_here else rec.get("gcloud_project")) or "",
                 "remaining_usd": g_tr.get("remaining_usd") if gcloud_is_here else rec.get("gcloud_remaining_usd"),
                 "live_vm_burn_usd_hr": gcloud_info.get("live_vm_burn_usd_hr", 0.0) if gcloud_is_here else 0.0,
@@ -1080,36 +1096,45 @@ def _build_smart_suggestions(
             "action_copy": "Reserve Neon (XHigh) for hard proofs/councils; use Carbon (High) for UI/builds and Flash for browser tasks.",
         })
 
-    # 3. Dual-Account (U1 + U2) Reserve Floor, AI Credits Overdraft & Fleet Alignment
-    u1 = next((a for a in accounts if a["slot"] == "primary"), None)
-    u2 = next((a for a in accounts if a["slot"] == "secondary"), None)
-    if u1 and u2:
-        any_credits_on = bool(u1.get("use_ai_credits") or u2.get("use_ai_credits"))
-        u1_wk = u1.get("weekly_left_pct")
-        u2_wk = u2.get("weekly_left_pct")
+    # 3. Multi-Account (U1 / U2 / U3) Reserve Floor, AI Credits Overdraft & Fleet Alignment
+    if len(accounts) >= 2:
+        any_credits_on = any(bool(a.get("use_ai_credits")) for a in accounts)
+        active_accts = [a for a in accounts if a.get("is_active_agy")]
+        primary_acct = next((a for a in accounts if a["slot"] == "primary"), accounts[0])
+        lead = active_accts[-1] if active_accts else accounts[-1]
         nodes = fleet_probe.get("nodes") or {}
         out_nodes = [k for k, v in nodes.items() if isinstance(v, dict) and not v.get("authenticated")]
+        pool_label = "Tri-Ultra Pacing" if len(accounts) >= 3 else "Dual-Account Pacing"
+        summary_parts = [
+            f"{a['badge']} {a['weekly_left_pct']:.1f}%" if a.get("weekly_left_pct") is not None else f"{a['badge']} —"
+            for a in accounts
+        ]
+        reset_parts = [
+            f"{a['badge']} resets {a.get('weekly_reset_local') or a.get('weekly_reset_human') or '—'}"
+            + (f" ({', '.join(a.get('active_nodes') or [])})" if a.get("active_nodes") else "")
+            for a in accounts
+        ]
         suggestions.append({
-            "id": "dual-ultra-orchestration",
+            "id": "multi-ultra-orchestration",
             "priority": "medium" if any_credits_on else "ok",
             "icon": "shield",
-            "category": "Dual-Account Pacing",
+            "category": pool_label,
             "est_savings": "$0 Overage + Reserve Protected",
             "title": (
-                f"U1 Parked at {u1_wk if u1_wk is not None else '—'}% (Resets in {u1.get('weekly_reset_human')}) · "
-                f"U2 Active at {u2_wk if u2_wk is not None else '—'}%"
+                " · ".join(summary_parts)
+                + (f" · Active: {lead['badge']}" if active_accts else "")
                 + (" · AI Credits Overdraft ON" if any_credits_on else "")
             ),
             "plain_english": (
-                f"Your primary account ({u1['badge']}) is safely preserving its {u1['reserve_floor_pct']:.0f}% reserve floor while active work runs on {u2['badge']}."
-                + (" Note: 'Use AI Credits' overdraft is currently ON — toggle it OFF if you want a hard $0 stop when weekly quota reaches 0%." if any_credits_on else "")
+                f"Managing {len(accounts)} Google AI Ultra subscriptions ({' / '.join(a['badge'] for a in accounts)}). "
+                f"Primary ({primary_acct['badge']}) preserves its {primary_acct['reserve_floor_pct']:.0f}% reserve floor while active work runs on {', '.join(a['badge'] for a in active_accts) or lead['badge']}."
+                + (" Note: 'Use AI Credits' overdraft is currently ON — toggle it OFF for a hard $0 stop at 0% quota." if any_credits_on else "")
             ),
             "technical_detail": (
-                f"U1 resets {u1.get('weekly_reset_local') or 'soon'}; U2 resets {u2.get('weekly_reset_local') or 'in 7d'} "
-                f"(active on {', '.join(u2.get('active_nodes') or ['none'])})."
+                " · ".join(reset_parts) + "."
                 + (f" Signed-out edge nodes ({', '.join(out_nodes)}) consume 0 background tokens until needed." if out_nodes else "")
             ),
-            "action_label": "Switch back to U1 after reset" if (u1_wk is not None and u1_wk <= 10) else "Dual-Pool Balanced",
+            "action_label": f"{len(accounts)}-Pool Balanced",
             "action_copy": "",
         })
 
@@ -1180,7 +1205,8 @@ def _build_smart_suggestions(
                 f"Your {active_sess} active Colab High-RAM VMs cost just {c_rate:.2f} CU/hr (${c_rate * 0.10:.2f}/hr), while LLM chat turns waiting on builds consume valuable AI tokens."
             ),
             "technical_detail": (
-                f"Offload heavy `lake build`, LiDAR, and OptiX jobs to Colab (`U1` holds {c_bal:,.1f} CU; `U2` adds a second 2,000 CU/mo Ultra pool) "
+                f"Offload heavy `lake build`, LiDAR, and OptiX jobs to Colab (`U1` holds {c_bal:,.1f} CU; "
+                f"{len(accounts)}× Ultra subscriptions provide {len(accounts) * 2000:,} CU/mo combined) "
                 f"and use single background wait scripts instead of repeated short `colab exec` polling turns. "
                 + (f"Next +${acc.get('monthly_grant_usd', 100):.0f} GCP credit arrives {acc.get('next_grant_date')} ({acc.get('days_until_next_grant')}d)." if acc.get("enabled") else "")
             ),

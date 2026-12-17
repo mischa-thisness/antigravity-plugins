@@ -311,6 +311,7 @@
   .p-err { background: var(--err-soft); color: var(--pill-err-fg); border-color: rgba(239,68,68,0.3); }
   .p-cyan { background: var(--cyan-soft); color: var(--pill-cyan-fg); border-color: rgba(56,189,248,0.28); }
   .p-violet { background: var(--violet-soft); color: var(--pill-violet-fg); border-color: rgba(167,139,250,0.28); }
+  .p-rose { background: rgba(236, 72, 153, 0.18); color: #f9a8d4; border-color: rgba(236, 72, 153, 0.35); }
   .p-teal { background: var(--teal-soft); color: var(--pill-teal-fg); border-color: rgba(20,184,166,0.28); }
   .p-indigo { background: rgba(129, 140, 248, 0.18); color: var(--pill-indigo-fg); border-color: rgba(129,140,248,0.28); }
   .p-dim { background: rgba(148, 163, 184, 0.12); color: var(--muted); }
@@ -1830,7 +1831,8 @@
                       <span id="ultraFleetBadge" class="pill p-cyan">Click Sync Ultra</span>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      <button id="btnUltraAutoU2" class="btn btn-sm" onclick="startUltraAutoSync('secondary')" data-tip="Auto-open official Google OAuth + auto-catch Copy click across out-of-sync nodes -> Ultra 2">⚡ Auto-Sync → U2</button>
+                      <button id="btnUltraAutoU3" class="btn btn-sm" onclick="startUltraAutoSync('tertiary')" data-tip="Auto-open official Google OAuth + auto-catch Copy click across out-of-sync nodes -> Ultra 3">⚡ Auto-Sync → U3</button>
+                      <button id="btnUltraAutoU2" class="btn-ghost btn-sm" onclick="startUltraAutoSync('secondary')" data-tip="Auto-open official Google OAuth + auto-catch Copy click across out-of-sync nodes -> Ultra 2">⚡ Auto-Sync → U2</button>
                       <button id="btnUltraAutoU1" class="btn-ghost btn-sm" onclick="startUltraAutoSync('primary')" data-tip="Auto-open official Google OAuth + auto-catch Copy click across out-of-sync nodes -> Ultra 1">⚡ Auto-Sync → U1</button>
                       <button id="btnUltraSync" class="btn-ghost btn-sm" onclick="refreshUltraFleet()">↻ Sync Ultra</button>
                       <button id="btnUltraNano" class="btn-ghost btn-sm" onclick="refreshUltraNanoHud()">🖥 Flip Nano HUD</button>
@@ -6686,10 +6688,10 @@ function renderUltraFleet() {
   }
   const aligned = Boolean(ultraFleetData.fleet_aligned);
   const slots = ultraFleetData.active_slots || [];
-  badge.className = "pill " + (!aligned ? "p-err" : (slots.includes("secondary") ? "p-violet" : "p-ok"));
+  badge.className = "pill " + (!aligned ? "p-err" : (slots.includes("tertiary") ? "p-rose" : (slots.includes("secondary") ? "p-violet" : "p-ok")));
   badge.textContent = !aligned
     ? "SPLIT ACCOUNTS"
-    : (slots.includes("secondary") ? "ALIGNED · ULTRA 2" : "ALIGNED · ULTRA 1");
+    : (slots.includes("tertiary") ? "ALIGNED · ULTRA 3" : (slots.includes("secondary") ? "ALIGNED · ULTRA 2" : "ALIGNED · ULTRA 1"));
 
   const nodes = ultraFleetData.nodes || {};
   const selfHost = ultraFleetData.self || "";
@@ -6699,7 +6701,7 @@ function renderUltraFleet() {
     const bdg = n.badge || (n.ok ? "AGY" : "OFF");
     const wk = (n.weekly_left_pct !== null && n.weekly_left_pct !== undefined) ? `${n.weekly_left_pct}%` : "—";
     const h5 = (n.five_h_left_pct !== null && n.five_h_left_pct !== undefined) ? `${n.five_h_left_pct}%` : "—";
-    const pillCls = n.reserve_warn ? "p-err" : (bdg === "U2" ? "p-violet" : (n.ok && n.authenticated ? "p-ok" : "p-warn"));
+    const pillCls = n.reserve_warn ? "p-err" : (bdg === "U3" ? "p-rose" : (bdg === "U2" ? "p-violet" : (n.ok && n.authenticated ? "p-ok" : "p-warn")));
     const sub = n.ok
       ? `7D <strong>${esc(wk)}</strong> · 5H ${esc(h5)}${n.use_ai_credits === true ? " · Credits ON" : (n.use_ai_credits === false ? " · Credits OFF" : "")}`
       : esc(n.error || "offline");
@@ -6801,7 +6803,7 @@ async function startUltraAutoSync(target) {
   const urlBox = document.getElementById("ultraAuthUrlBox");
   const msg = document.getElementById("ultraAuthMsg");
   if (dr) dr.style.display = "block";
-  if (title) title.textContent = `Auto-Sync Fleet → ${ultraSyncTarget === "secondary" ? "ULTRA 2" : "ULTRA 1"}…`;
+  if (title) title.textContent = `Auto-Sync Fleet → ${ultraSyncTarget === "tertiary" ? "ULTRA 3" : (ultraSyncTarget === "secondary" ? "ULTRA 2" : "ULTRA 1")}…`;
   if (urlBox) urlBox.textContent = "Probing 4 nodes for out-of-sync accounts…";
   if (msg) msg.textContent = "";
   try {
