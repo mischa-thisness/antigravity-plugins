@@ -1,0 +1,63 @@
+name: Deploy Antigravity Plugins Schema Atlas (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugins/**"
+      - "mcp/**"
+      - "skills/**"
+      - "docs/assets/**"
+      - "scripts/build_pages_atlas.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Static OLED 13-Plugin / 266-Tool Schema Atlas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Run Manager MCP self-test & build static atlas
+        run: |
+          python mcp/antigravity_plugins_mcp.py --self-test
+          python scripts/build_pages_atlas.py --repo . --out _site
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

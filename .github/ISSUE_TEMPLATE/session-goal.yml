@@ -1,0 +1,60 @@
+name: Single-Session /goal Slice
+description: Propose or track a focused single-session /goal enhancement across one plugin or the Manager MCP server.
+title: "[goal][plugin]: "
+labels: ["session-goal", "enhancement"]
+body:
+  - type: dropdown
+    id: target_plugin
+    attributes:
+      label: Target Plugin / Surface
+      description: Select the primary plugin or Manager MCP surface for this single-session /goal.
+      options:
+        - "antigravity-plugins-manager (mcp/ & install.py)"
+        - "colab-cloud-hub (Bitflux)"
+        - "command-deck (Command)"
+        - "cortex (Cortex)"
+        - "council (Council)"
+        - "deep-research (Research)"
+        - "fastmail-bridge"
+        - "grokbot-bridge (Bridge)"
+        - "homelab (Homelab)"
+        - "life-os (Life)"
+        - "macos-bridge"
+        - "pixel-bridge"
+        - "sonos-bridge"
+        - "windows-bridge"
+        - "Cross-Plugin / CI / Pages Atlas"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform_scope
+    attributes:
+      label: Platform Parity Scope
+      options:
+        - "Portable (macOS + Windows 11 + Linux)"
+        - "macOS only (macos-bridge)"
+        - "Windows 11 only (windows-bridge)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Single-Session Scope & Files
+      description: List exact MCP tools, skills, hooks, or UI views in scope (fits one focused /goal window).
+    validations:
+      required: true
+
+  - type: textarea
+    id: verification
+    attributes:
+      label: Binary Done & Hygiene Criteria
+      description: Required verification gates before merge.
+      placeholder: |
+        - [ ] `python mcp/antigravity_plugins_mcp.py --self-test` passes
+        - [ ] Plugin unit tests (`plugins/*/tests`) and `install.py` smoke test pass
+        - [ ] Zero PII, zero hardcoded host paths, zero raw secrets, MIT license preserved
+        - [ ] `python scripts/build_pages_atlas.py --out _site` builds cleanly
+    validations:
+      required: true
