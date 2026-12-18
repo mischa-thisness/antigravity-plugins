@@ -469,6 +469,10 @@ class TestBitfluxV2(unittest.TestCase):
             "project": "proj-u3",
             "live_vm_burn_usd_hr": 0.0,
             "bigquery_billing": {"enabled": True, "status": "live", "total_promo_credits_used_usd": 87.30, "mtd_gross_usd": 87.30},
+            "bigquery_billing_by_slot": {
+                "secondary": {"enabled": True, "status": "live", "total_promo_credits_used_usd": 12.50, "mtd_gross_usd": 12.50},
+                "tertiary": {"enabled": True, "status": "awaiting_first_export", "total_promo_credits_used_usd": 0.0},
+            },
             "by_slot": {
                 "primary": {"slot": "primary", "badge": "U1", "label": "ULTRA 1", "config_name": "default", "is_active": False, "account": "u1@example.com", "credentialed": True, "project": "proj-u1", "projects": ["proj-u1"], "open_billing_accounts_count": 2, "credit_claim_status": "active_billing", "potential_monthly_grant_usd": 100.0},
                 "secondary": {"slot": "secondary", "badge": "U2", "label": "ULTRA 2", "config_name": "ultra-secondary", "is_active": False, "account": "u2@example.com", "credentialed": True, "project": "proj-u2", "projects": ["proj-u2"], "open_billing_accounts_count": 1, "credit_claim_status": "active_billing", "potential_monthly_grant_usd": 100.0},
@@ -491,11 +495,11 @@ class TestBitfluxV2(unittest.TestCase):
         tr = core.compute_treasury(colab_info, gcloud_info, credits_cfg)
         self.assertEqual(tr["gcloud"]["claimed_slots_count"], 3)
         self.assertEqual(tr["gcloud"]["claimable_slots_count"], 0)
-        self.assertAlmostEqual(tr["gcloud"]["remaining_usd"], 222.70, places=2)
+        self.assertAlmostEqual(tr["gcloud"]["remaining_usd"], 210.20, places=2)
         self.assertAlmostEqual(tr["gcloud"]["by_slot"]["primary"]["remaining_usd"], 22.70, places=2)
-        self.assertAlmostEqual(tr["gcloud"]["by_slot"]["secondary"]["remaining_usd"], 100.0, places=2)
+        self.assertAlmostEqual(tr["gcloud"]["by_slot"]["secondary"]["remaining_usd"], 87.50, places=2)
         self.assertAlmostEqual(tr["gcloud"]["by_slot"]["tertiary"]["remaining_usd"], 100.0, places=2)
-        self.assertAlmostEqual(tr["combined"]["total_usd_equiv"], 1222.10, places=2)
+        self.assertAlmostEqual(tr["combined"]["total_usd_equiv"], 1209.60, places=2)
 
     def test_zero_pii_and_no_hardcoded_user_paths(self) -> None:
         forbidden = re.compile(

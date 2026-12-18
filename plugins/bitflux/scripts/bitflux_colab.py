@@ -97,9 +97,22 @@ def normalize_slot(raw: str) -> str:
     return SLOT_ALIASES[key]
 
 
-def select_best_slot(colab_info: Dict[str, Any]) -> Tuple[str, str]:
-    """Choose the authenticated Ultra slot with the highest verified CU balance (tie-break: fewest active VMs)."""
+def select_best_slot(colab_info: Dict[str, Any], *, credits_cfg: Optional[Dict[str, Any]] = None) -> Tuple[str, str]:
+    """Choose the best authenticated Ultra slot: prioritize soonest expiring tranche (<=45d),
+    then highest verified CU balance (tie-break: fewest active VMs).
+    """
     by_slot = colab_info.get("by_slot") or {}
+    cfg = credits_cfg if credits_cfg is not None else core.load_credits_config()
+    try:
+        radar = core.compute_colab_expiry_radar(by_slot, cfg)
+        rec_sk = str(radar.get("recommended_burn_slot") or "")
+        days_left = radar.get("days_until_next_expiry")
+        exp_cu = float(radar.get("next_expiry_cu") or 0.0)
+        if rec_sk and rec_sk in by_slot and by_slot[rec_sk].get("authenticated") and days_left is not None and int(days_left) <= 45 and exp_cu >= 100.0:
+            return rec_sk, f"auto_expiry_first({rec_sk}:{exp_cu:.0f}CU_exp_{days_left}d)"
+    except Exception:
+        pass
+
     candidates: List[Tuple[float, int, int, str]] = []
     order_rank = {"primary": 0, "secondary": 1, "tertiary": 2}
     for sk, info in by_slot.items():

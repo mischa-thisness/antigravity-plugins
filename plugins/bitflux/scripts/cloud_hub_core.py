@@ -2338,6 +2338,18 @@ def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, An
 
     # Live BigQuery Cloud Billing Export auto-poller (pure stdlib REST API v2, pinned to owning account!)
     info["bigquery_billing"] = _collect_bigquery_billing(gcloud_bin, info, credits_cfg, force=force)
+    bq_by_slot: Dict[str, Dict[str, Any]] = {"primary": info["bigquery_billing"]}
+    slot_ledgers = ((credits_cfg.get("gcloud") or {}).get("slot_ledgers")) or {}
+    if isinstance(slot_ledgers, dict):
+        for sk in ("secondary", "tertiary"):
+            sl = slot_ledgers.get(sk)
+            if not isinstance(sl, dict):
+                continue
+            sbq = sl.get("bigquery_billing")
+            if isinstance(sbq, dict) and sbq.get("enabled"):
+                sub_cfg = {"gcloud": {"billing_project_id": sl.get("project_id") or "", "bigquery_billing": sbq}}
+                bq_by_slot[sk] = _collect_bigquery_billing(gcloud_bin, info, sub_cfg, force=force)
+    info["bigquery_billing_by_slot"] = bq_by_slot
     return _cache_set("gcloud_local", info)
 
 
@@ -2469,8 +2481,9 @@ def _collect_bigquery_billing(
     if not enabled:
         return base
 
+    bq_cache_key = f"bq_billing_live:{project_id or 'default'}"
     if not force:
-        cached = _cache_get("bq_billing_live", float(refresh_min * 60))
+        cached = _cache_get(bq_cache_key, float(refresh_min * 60))
         if cached is not None:
             return cached
 
@@ -2533,7 +2546,7 @@ def _collect_bigquery_billing(
                     "No BigQuery billing export dataset found yet. Enable Billing -> Billing export -> BigQuery export "
                     "in Cloud Console, then enter the dataset name."
                 )
-            return _cache_set("bq_billing_live", base)
+            return _cache_set(bq_cache_key, base)
 
         for part in (project_id, dataset, table):
             if not _BQ_IDENT_RE.match(part):
@@ -2674,7 +2687,7 @@ LIMIT 12
         base["status"] = "error"
         base["error"] = redact(str(exc))[:240]
 
-    return _cache_set("bq_billing_live", base)
+    return _cache_set(bq_cache_key, base)
 
 
 # ---------------------------------------------------------------------------
@@ -3327,7 +3340,7 @@ def compute_treasury(
     extra_cv_credits: List[Dict[str, Any]] = []
     extra_formula_parts: List[str] = []
 
-    def _eval_extra_slot_ledger(sl_cfg: Dict[str, Any]) -> Tuple[float, float, float, List[Dict[str, Any]]]:
+    def _eval_extra_slot_ledger(sl_cfg: Dict[str, Any], slot_bq: Optional[Dict[str, Any]] = None) -> Tuple[float, float, float, List[Dict[str, Any]]]:
         sl_acc = compute_auto_accrual(sl_cfg.get("auto_accrual") or {}, today=today)
         sl_cv = sl_cfg.get("console_verified") or {}
         sl_cv_at = str(sl_cv.get("verified_at") or "").strip()
@@ -3335,6 +3348,11 @@ def compute_treasury(
         sl_cv_rem = sl_cv.get("total_remaining_usd")
         sl_promo = max(0.0, float(sl_cfg.get("promo_trial_credit_usd") or 0.0))
         sl_spend = max(0.0, float(sl_cfg.get("manual_mtd_spend_usd") or 0.0))
+        if isinstance(slot_bq, dict) and slot_bq.get("status") == "live":
+            bq_used = float(slot_bq.get("total_promo_credits_used_usd") or 0.0)
+            if bq_used == 0.0 and float(slot_bq.get("mtd_gross_usd") or 0.0) > 0.0:
+                bq_used = float(slot_bq.get("mtd_gross_usd") or 0.0)
+            sl_spend = max(0.0, bq_used)
         if sl_cv_at and (sl_cv_rem is not None or sl_cv_items):
             v_dt = _parse_iso_date(sl_cv_at) or today
             if sl_cv_items:
@@ -3369,7 +3387,8 @@ def compute_treasury(
             slot_granted = g_total_granted
             slot_spend = round(effective_spend, 2)
         elif sl_cfg:
-            slot_rem, slot_granted, slot_spend, sl_items = _eval_extra_slot_ledger(sl_cfg)
+            slot_bq = ((gcloud_info.get("bigquery_billing_by_slot") or {}).get(sk)) if isinstance(gcloud_info.get("bigquery_billing_by_slot"), dict) else None
+            slot_rem, slot_granted, slot_spend, sl_items = _eval_extra_slot_ledger(sl_cfg, slot_bq)
             if slot_rem > 0 or slot_granted > 0 or int(gdata.get("open_billing_accounts_count") or 0) > 0:
                 st = "active_billing"
             extra_slots_rem += slot_rem
@@ -3397,6 +3416,7 @@ def compute_treasury(
             "project": gdata.get("project") or (str(sl_cfg.get("project_id") or "") if sl_cfg else ""),
             "projects": gdata.get("projects") or [],
             "billing_account_id": str(sl_cfg.get("billing_account_id") or "") if sl_cfg else "",
+            "cache_bucket": str((sl_cfg.get("cache_bucket") if sl_cfg else g_cfg.get("cache_bucket")) or "") if (sl_cfg or is_primary_ledger) else "",
             "open_billing_accounts_count": int(gdata.get("open_billing_accounts_count") or 0),
             "credit_claim_status": st,
             "remaining_usd": slot_rem,
