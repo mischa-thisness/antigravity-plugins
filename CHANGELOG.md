@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Strict Tier-0 Isolation, Drift Audit Hardening & Turn-0 Rule Slimming (`plugins/{cortex,bitflux,council,deep-research,grokbot-bridge,homelab,life-os,macos-bridge,pixel-bridge,windows-bridge}/`):**
+  - Tightened `cortex` `session_boot.py` Tier-0 injection strictly to `memory_tier = 'core'` while deterministically injecting workspace-matched `pinned = 1` non-core rows inside their target repo block.
+  - Upgraded `cortex` `presession_audit.py` with Tier-0 retired-token & `>340`-char truncation checks and plugin-count-aware Turn-0 budget scaling.
+  - Synced `windows-bridge` and `macos-bridge` control ladders with routed external Chrome for Testing (`agent_chrome` primary, `browser` fallback) and trimmed ~430 redundant tokens across always-on plugin `rules/AGENTS.md` files.
+
 ### Added
 - **Homelab (`homelab` `v2.8.0`–`v2.9.0`) — UniFi Flex Mini 2.5G Switch & DOCSIS 3.1 Modem Telemetry, Cross-Layer Intelligence, Plug Fingerprinting & Jitter-Free Refresh (`plugins/homelab/`, `install.py`):**
   - Added config-driven Ubiquiti UniFi 2.5GbE Managed Switch & DOCSIS 3.1 Cable Modem integration (`scripts/unifi_switch_core.py`, 3 new MCP tools = `61` total, 5 posture checks, 2 new photorealistic 3D renders `unifi_flex_mini.png` + `cable_modem.png` for 20 total WebP sprites), clickable physical 5-port RJ45 faceplate with live `↓/↑ Mbps` and Broadcast Storm Guard badges, Port-to-Destination Ethernet Flow Map, dedicated Downstream Router Live Traffic card, and per-channel upstream RF diagnostics.

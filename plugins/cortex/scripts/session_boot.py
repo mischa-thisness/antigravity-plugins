@@ -183,7 +183,7 @@ def main() -> None:
                     f"""SELECT id, category, title, content, importance
                        FROM memories
                        WHERE superseded_by IS NULL {expiry_sql}
-                         AND (memory_tier = 'core' OR (pinned = 1 AND category = 'preference'))
+                         AND memory_tier = 'core'
                        ORDER BY importance DESC, pinned DESC, updated_at DESC
                        LIMIT ?""",
                     (tier0_cap,),
@@ -198,6 +198,25 @@ def main() -> None:
             life_header, life_items = "", []
 
             if ws_name:
+                if ws_mems_cap > 0:
+                    pinned_ws_rows = conn.execute(
+                        f"""SELECT id, category, memory_tier, title, content, tags, importance, pinned, workspace_hint
+                            FROM memories
+                            WHERE superseded_by IS NULL {expiry_sql}
+                              AND memory_tier != 'core' AND pinned = 1 AND workspace_hint != ''
+                            ORDER BY importance DESC, updated_at DESC""",
+                    ).fetchall()
+                    ws_aliases = settings.get("workspace_aliases")
+                    for pm in pinned_ws_rows:
+                        if len(ws_mems) >= ws_mems_cap:
+                            break
+                        pmd = dict(pm)
+                        pm_ws = cortex_runtime.normalize_workspace_name(str(pmd.get("workspace_hint") or ""), ws_aliases)
+                        pmid = int(pmd["id"])
+                        if pm_ws == ws_name and pmid not in injected_mem_ids:
+                            if cortex_runtime.is_memory_allowed_for_visibility(pmd, visibility, ws_name):
+                                ws_mems.append(pmd)
+                                injected_mem_ids.add(pmid)
                 ws_query = ws_name.replace("-", " ").replace("_", " ")
                 merged_hints = dict(cortex_engine.WORKSPACE_ENTITY_HINTS)
                 merged_hints.update(settings.get("workspace_entity_hints") or {})

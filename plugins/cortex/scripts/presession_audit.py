@@ -47,9 +47,12 @@ RETIRED_TOKENS = (
     "privacy-counsel",
     "pulse-intelligence",
     "peer-mesh_mesh",
-    "homelab-host",
+    "colab-cloud-hub",
     "Tasker/Termux",
     "HEARTBEAT.md",
+    "Beeper Desktop",
+    "beeper-bridge",
+    "built-in browser over personal chrome",
 )
 DATE_RE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 MCP_GRANT_RE = re.compile(r"mcp\(([a-zA-Z0-9_-]+)/([a-zA-Z0-9_-]+)\)")
@@ -96,8 +99,9 @@ def _audit_plugin_rules(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 if tok > 400:
                     flags.append(f"Rule {pdir.name}/{rf.name} exceeds 400 tok ({tok} tok)")
     total_tok = total_chars // 4
-    if total_tok > 2800:
-        flags.append(f"Total enabled plugin rules exceed 2800 tok ({total_tok} tok)")
+    rules_cap = max(2800, min(3200, len(rules) * 260))
+    if total_tok > rules_cap:
+        flags.append(f"Total enabled plugin rules exceed {rules_cap} tok ({total_tok} tok)")
     return {
         "total_chars": total_chars,
         "total_est_tokens": total_tok,
@@ -177,11 +181,11 @@ def _audit_cortex_db(prune_safe: bool, tier0_cap: int = 5) -> Dict[str, Any]:
     conn.row_factory = sqlite3.Row
     try:
         expiry_sql = "AND (valid_until IS NULL OR valid_until = '' OR date(valid_until) >= date('now'))"
-        tier0 = conn.execute(
-            f"""SELECT id, category, memory_tier, pinned, title, length(content) AS clen
+        tier0_raw = conn.execute(
+            f"""SELECT id, category, memory_tier, pinned, title, content, length(content) AS clen
                 FROM memories
                 WHERE superseded_by IS NULL {expiry_sql}
-                  AND (memory_tier = 'core' OR (pinned = 1 AND category = 'preference'))
+                  AND memory_tier = 'core'
                 ORDER BY importance DESC, id ASC"""
         ).fetchall()
         expired_working = conn.execute(
@@ -194,6 +198,18 @@ def _audit_cortex_db(prune_safe: bool, tier0_cap: int = 5) -> Dict[str, Any]:
         active_cnt = conn.execute("SELECT COUNT(*) FROM memories WHERE superseded_by IS NULL").fetchone()[0]
     finally:
         conn.close()
+
+    tier0 = []
+    for r in tier0_raw:
+        rd = dict(r)
+        txt_blob = f"{rd.get('title', '')}\n{rd.get('content', '')}"
+        stale_hits = [tok for tok in RETIRED_TOKENS if tok.lower() in txt_blob.lower()]
+        if stale_hits:
+            flags.append(f"Tier-0 M#{rd['id']} contains stale/retired references: {', '.join(stale_hits)}")
+        if int(rd.get("clen") or 0) > 340:
+            flags.append(f"Tier-0 M#{rd['id']} exceeds 340-char SessionStart snippet cap ({rd['clen']} chars — will truncate)")
+        rd.pop("content", None)
+        tier0.append(rd)
 
     if len(tier0) > tier0_cap:
         flags.append(f"Tier-0 core guardrails exceeded cap of {tier0_cap} ({len(tier0)} rows)")
@@ -236,7 +252,7 @@ def _audit_cortex_db(prune_safe: bool, tier0_cap: int = 5) -> Dict[str, Any]:
     return {
         "active_memories": active_cnt,
         "tier0_count": len(tier0),
-        "tier0": [dict(r) for r in tier0],
+        "tier0": tier0,
         "active_intents": intent_summaries,
         "expired_timed_memories": len(expired_working),
         "stale_recall_state_files": stale_recall,
@@ -424,9 +440,11 @@ def main() -> int:
 
     ss_tok = sum(h.get("injected_est_tokens", 0) for h in hooks["hooks"] if h.get("enabled") and h.get("event") == "SessionStart")
     total_turn0_tok = rules["total_est_tokens"] + ss_tok
+    rules_cap = max(2800, min(3200, rules["count"] * 260))
+    turn0_ceiling = max(4500, rules_cap + 1880)
     all_flags = rules["flags"] + profile["flags"] + db["flags"] + hooks["flags"] + sidecars["flags"]
-    if total_turn0_tok > 4500:
-        all_flags.append(f"Combined Turn-0 custom budget exceeds 4500 tok (~{total_turn0_tok} tok)")
+    if total_turn0_tok > turn0_ceiling:
+        all_flags.append(f"Combined Turn-0 custom budget exceeds {turn0_ceiling} tok (~{total_turn0_tok} tok)")
 
     report = {
         "host": platform.node(),
@@ -436,7 +454,7 @@ def main() -> int:
             "plugin_rules_est_tokens": rules["total_est_tokens"],
             "session_start_est_tokens": ss_tok,
             "combined_turn0_est_tokens": total_turn0_tok,
-            "budget_ceiling_tokens": 4500,
+            "budget_ceiling_tokens": turn0_ceiling,
             "status": "HEALTHY" if not all_flags else "ATTENTION",
             "flag_count": len(all_flags),
         },

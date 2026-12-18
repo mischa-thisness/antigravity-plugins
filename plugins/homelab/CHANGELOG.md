@@ -4,6 +4,11 @@ All notable changes to **Homelab (`homelab`)** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Turn-0 Plugin Rule Slimming (`rules/AGENTS.md`):** Trimmed always-on `rules/AGENTS.md` (`472 → 350 tok`) while retaining full `tab="unifi"`, `netops_unifi_*`, `netops_sensor_*`, and zero-flash-wear guardrails.
+
 ## [2.9.0] - 2026-12-17
 
 ### Fixed
