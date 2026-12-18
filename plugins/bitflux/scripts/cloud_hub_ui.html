@@ -2113,8 +2113,12 @@ function renderTopologyDiagram() {
   const spProj = CLOUD_SPRITES.project_observatory || "";
 
   const colabBySlot = c.by_slot || (state.colab && state.colab.by_slot) || {};
+  const gcloudBySlot = g.by_slot || (state.gcloud && state.gcloud.by_slot) || {};
   const colabAuthSlotIds = accts
     .filter(a => (colabBySlot[a.slot] && colabBySlot[a.slot].authenticated) || (a.colab && a.colab.active_on_this_account))
+    .map(a => slotCss(a.slot));
+  const gcloudActiveSlotIds = accts
+    .filter(a => (gcloudBySlot[a.slot] && gcloudBySlot[a.slot].credit_claim_status === "active_billing") || (a.gcloud && a.gcloud.active_on_this_account))
     .map(a => slotCss(a.slot));
   const colabOwner = accts.find(a => a.colab && a.colab.active_on_this_account) || accts[0];
   const gcloudOwner = accts.find(a => a.gcloud && a.gcloud.active_on_this_account) || accts[0];
@@ -2125,6 +2129,7 @@ function renderTopologyDiagram() {
   const svgH = has3 ? 432 : 415;
   const colabAuthCnt = colabAuthSlotIds.length || ((c.authenticated_slots || []).length) || 1;
   const colabTotCnt = c.total_slots_configured || accts.length || 3;
+  const gcloudLiveCnt = g.claimed_slots_count || gcloudActiveSlotIds.length || 1;
 
   topoNodesMeta = {};
   accts.forEach(a => {
@@ -2169,10 +2174,10 @@ function renderTopologyDiagram() {
     actionLabel: "Manage Colab VMs & 3× Swarm →"
   };
   topoNodesMeta.gcloud_pool = {
-    title: `Google Cloud Fleet & $1.00 Kill-Switch [${g.project || "my-gcp-project"}]`,
+    title: `Tri-Ultra Google Cloud Fleet (${gcloudLiveCnt}/${colabTotCnt} Active · $1.00 Cap)`,
     badge: "p-gcloud",
-    plain: `${fmtUsd(g.remaining_usd)} free credit remaining (${g.balance_formula || "BigQuery live"}). Net out-of-pocket cost: $0.00, protected by automated $1.00 net-spend billing shutoff.`,
-    links: [gcloudOwnerId, "gcloud_pool", ...projs.map((_, i) => "proj_" + i)],
+    plain: `${fmtUsd(g.remaining_usd)} combined free credit remaining (${g.balance_formula || "BigQuery live"}). Net out-of-pocket cost: $0.00 across ${gcloudLiveCnt} active billing pools (${fmtUsd(g.potential_tri_ultra_monthly_usd || 300)}/mo capacity).`,
+    links: [...(gcloudActiveSlotIds.length ? gcloudActiveSlotIds : [gcloudOwnerId]), "gcloud_pool", ...projs.map((_, i) => "proj_" + i)],
     actionTab: "gcloud",
     actionLabel: "Open GCloud Fleet →"
   };
@@ -2264,10 +2269,11 @@ function renderTopologyDiagram() {
         <path class="t-edge ${isBurning ? 'flow-anim' : 'flow-anim-slow'}" style="animation-duration:${colabDur}s;" data-from="${nid}" data-to="colab_pool" d="M 310 ${vc.midY + 4} C 372 ${vc.midY + 4}, 372 ${targetColabY}, 435 ${targetColabY}" fill="none" stroke="${isBurning ? '#fcd34d' : colLt}" stroke-dasharray="${isBurning ? '8 7' : '5 10'}" stroke-width="${isBurning ? '2.3' : '1.7'}"/>
       `;
     }
-    if (nid === gcloudOwnerId) {
+    if (gcloudActiveSlotIds.includes(nid) || nid === gcloudOwnerId) {
+      const targetGcY = 332 + idx * 14;
       out += `
-        <path class="t-edge" data-from="${nid}" data-to="gcloud_pool" d="M 310 ${vc.midY + 18} C 365 ${vc.midY + 18}, 368 348, 435 348" fill="none" stroke="#38bdf8" stroke-opacity="0.40" stroke-width="2.2"/>
-        <path class="t-edge flow-anim-slow" data-from="${nid}" data-to="gcloud_pool" d="M 310 ${vc.midY + 18} C 365 ${vc.midY + 18}, 368 348, 435 348" fill="none" stroke="#7dd3fc" stroke-dasharray="5 11" stroke-width="1.8"/>
+        <path class="t-edge" data-from="${nid}" data-to="gcloud_pool" d="M 310 ${vc.midY + 18} C 365 ${vc.midY + 18}, 368 ${targetGcY}, 435 ${targetGcY}" fill="none" stroke="#38bdf8" stroke-opacity="0.42" stroke-width="2.1"/>
+        <path class="t-edge flow-anim-slow" data-from="${nid}" data-to="gcloud_pool" d="M 310 ${vc.midY + 18} C 365 ${vc.midY + 18}, 368 ${targetGcY}, 435 ${targetGcY}" fill="none" stroke="#7dd3fc" stroke-dasharray="5 11" stroke-width="1.7"/>
       `;
     }
     return out;
@@ -2360,9 +2366,9 @@ function renderTopologyDiagram() {
         <g class="t-lift">
           <rect x="435" y="298" width="295" height="98" rx="13" fill="#0c1726" stroke="#38bdf8" stroke-opacity="0.52" stroke-width="1.6"/>
           ${spGcloud ? `<image href="${spGcloud}" x="444" y="309" width="76" height="76"/>` : ""}
-          <text x="530" y="326" fill="#7dd3fc" font-size="13" font-weight="800">GCloud &amp; $1 Kill-Switch</text>
+          <text x="530" y="326" fill="#7dd3fc" font-size="12.8" font-weight="800">Tri-Ultra GCloud (${gcloudLiveCnt}/${colabTotCnt} Live)</text>
           <text x="530" y="346" fill="#f8fafc" font-size="11.5" font-weight="700">${fmtUsd(g.remaining_usd)} Free Credit Left</text>
-          <text x="530" y="364" fill="#6ee7b7" font-size="10.6" font-weight="700">$0.00 Net Billed · BigQuery Live</text>
+          <text x="530" y="364" fill="#6ee7b7" font-size="10.6" font-weight="700">$0.00 Net Billed · ${fmtUsd(g.potential_tri_ultra_monthly_usd || 300)}/mo</text>
           <text x="530" y="381" fill="#94a3b8" font-size="10.3">Project: ${esc(g.project || "my-gcp-project")}</text>
         </g>
       </g>

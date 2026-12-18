@@ -461,6 +461,42 @@ class TestBitfluxV2(unittest.TestCase):
         self.assertTrue(any("--budget-amount=1USD" in c for _, c in plan["commands"]))
         self.assertTrue(any("billing_export" in " ".join(c) for _, c in plan["commands"]))
 
+    def test_tri_ultra_multi_slot_gcloud_ledger_aggregation(self) -> None:
+        colab_info = {"authenticated": True, "balance_cu": 9994.0, "usage_rate_cu_hr": 0.26, "total_slots_configured": 3, "authenticated_slots": ["primary", "secondary", "tertiary"], "by_slot": {}}
+        gcloud_info = {
+            "authenticated": True,
+            "account": "u3@example.com",
+            "project": "proj-u3",
+            "live_vm_burn_usd_hr": 0.0,
+            "bigquery_billing": {"enabled": True, "status": "live", "total_promo_credits_used_usd": 87.30, "mtd_gross_usd": 87.30},
+            "by_slot": {
+                "primary": {"slot": "primary", "badge": "U1", "label": "ULTRA 1", "config_name": "default", "is_active": False, "account": "u1@example.com", "credentialed": True, "project": "proj-u1", "projects": ["proj-u1"], "open_billing_accounts_count": 2, "credit_claim_status": "active_billing", "potential_monthly_grant_usd": 100.0},
+                "secondary": {"slot": "secondary", "badge": "U2", "label": "ULTRA 2", "config_name": "ultra-secondary", "is_active": False, "account": "u2@example.com", "credentialed": True, "project": "proj-u2", "projects": ["proj-u2"], "open_billing_accounts_count": 1, "credit_claim_status": "active_billing", "potential_monthly_grant_usd": 100.0},
+                "tertiary": {"slot": "tertiary", "badge": "U3", "label": "ULTRA 3", "config_name": "ultra-tertiary", "is_active": True, "account": "u3@example.com", "credentialed": True, "project": "proj-u3", "projects": ["proj-u3"], "open_billing_accounts_count": 1, "credit_claim_status": "active_billing", "potential_monthly_grant_usd": 100.0},
+            },
+        }
+        credits_cfg = {
+            "colab": {"plan_name": "Google AI Ultra", "cu_usd_rate": 0.10, "monthly_cu_grant": 2500.0},
+            "gcloud": {
+                "currency": "USD",
+                "console_verified": {"verified_at": "2026-11-30T00:00:00Z", "total_remaining_usd": 110.0, "credits": []},
+                "auto_accrual": {"enabled": False},
+                "bigquery_billing": {"enabled": True, "project_id": "proj-u1"},
+                "slot_ledgers": {
+                    "secondary": {"billing_account_id": "000002-000002-000002", "project_id": "proj-u2", "console_verified": {"verified_at": "2026-12-17T00:00:00Z", "total_remaining_usd": 100.0, "credits": []}},
+                    "tertiary": {"billing_account_id": "000003-000003-000003", "project_id": "proj-u3", "console_verified": {"verified_at": "2026-12-17T00:00:00Z", "total_remaining_usd": 100.0, "credits": []}},
+                },
+            },
+        }
+        tr = core.compute_treasury(colab_info, gcloud_info, credits_cfg)
+        self.assertEqual(tr["gcloud"]["claimed_slots_count"], 3)
+        self.assertEqual(tr["gcloud"]["claimable_slots_count"], 0)
+        self.assertAlmostEqual(tr["gcloud"]["remaining_usd"], 222.70, places=2)
+        self.assertAlmostEqual(tr["gcloud"]["by_slot"]["primary"]["remaining_usd"], 22.70, places=2)
+        self.assertAlmostEqual(tr["gcloud"]["by_slot"]["secondary"]["remaining_usd"], 100.0, places=2)
+        self.assertAlmostEqual(tr["gcloud"]["by_slot"]["tertiary"]["remaining_usd"], 100.0, places=2)
+        self.assertAlmostEqual(tr["combined"]["total_usd_equiv"], 1222.10, places=2)
+
     def test_zero_pii_and_no_hardcoded_user_paths(self) -> None:
         forbidden = re.compile(
             r"(@gmail\.com|abba\.chiasm|chiasm\.abba|C:\\Users\\[A-Za-z]|/Users/[A-Za-z]|100\.124\.|100\.79\.|whsec_[0-9A-Za-z]{8,}|crsr_[0-9A-Za-z]{8,})",

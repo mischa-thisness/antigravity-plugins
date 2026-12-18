@@ -239,6 +239,7 @@ DEFAULT_CREDITS_CONFIG: Dict[str, Any] = {
             "total_remaining_usd": None,
             "credits": [],
         },
+        "slot_ledgers": {},
     },
     "watch_dirs": [],
     "watched_logs": [],
@@ -3314,19 +3315,73 @@ def compute_treasury(
     pending_colab_slots = list(colab_info.get("pending_auth_slots") or [])
     expiry_radar = compute_colab_expiry_radar(colab_by_slot_out, credits_cfg, today=today)
 
-    # Per-slot GCloud credit pool breakdown (U1 / U2 / U3)
+    # Per-slot GCloud credit pool breakdown & multi-slot ledger aggregation (U1 / U2 / U3)
+    slot_ledgers_cfg = g_cfg.get("slot_ledgers") if isinstance(g_cfg.get("slot_ledgers"), dict) else {}
     gcloud_by_slot_out: Dict[str, Dict[str, Any]] = {}
     raw_gc_slots = gcloud_info.get("by_slot") if isinstance(gcloud_info.get("by_slot"), dict) else {}
     claimed_gc_slots = 0
     claimable_gc_slots = 0
+    extra_slots_rem = 0.0
+    extra_slots_granted = 0.0
+    extra_slots_spend = 0.0
+    extra_cv_credits: List[Dict[str, Any]] = []
+    extra_formula_parts: List[str] = []
+
+    def _eval_extra_slot_ledger(sl_cfg: Dict[str, Any]) -> Tuple[float, float, float, List[Dict[str, Any]]]:
+        sl_acc = compute_auto_accrual(sl_cfg.get("auto_accrual") or {}, today=today)
+        sl_cv = sl_cfg.get("console_verified") or {}
+        sl_cv_at = str(sl_cv.get("verified_at") or "").strip()
+        sl_cv_items = sl_cv.get("credits") if isinstance(sl_cv.get("credits"), list) else []
+        sl_cv_rem = sl_cv.get("total_remaining_usd")
+        sl_promo = max(0.0, float(sl_cfg.get("promo_trial_credit_usd") or 0.0))
+        sl_spend = max(0.0, float(sl_cfg.get("manual_mtd_spend_usd") or 0.0))
+        if sl_cv_at and (sl_cv_rem is not None or sl_cv_items):
+            v_dt = _parse_iso_date(sl_cv_at) or today
+            if sl_cv_items:
+                base_v = sum(
+                    max(0.0, float(it.get("remaining_usd") or 0.0))
+                    for it in sl_cv_items
+                    if not (_parse_iso_date(str(it.get("expires_at") or "")) and _parse_iso_date(str(it.get("expires_at") or "")) <= today)  # type: ignore[operator]
+                )
+            else:
+                base_v = max(0.0, float(sl_cv_rem or 0.0))
+            post_v = 0.0
+            if sl_acc["enabled"]:
+                for tr_i in sl_acc["tranches"]:
+                    td = _parse_iso_date(tr_i["granted_on"])
+                    if td and td > v_dt:
+                        post_v += float(tr_i["amount_usd"] or 0.0)
+            granted = round(base_v + post_v + sl_promo, 2)
+        else:
+            rec_p = sl_acc["accrued_active_usd"] if sl_acc["enabled"] else max(0.0, float(sl_cfg.get("monthly_ai_ultra_credit_usd") or 0.0))
+            granted = round(rec_p + sl_promo, 2)
+        rem = round(max(0.0, granted - sl_spend), 2)
+        return rem, granted, round(sl_spend, 2), sl_cv_items
+
     for sk, gdata in raw_gc_slots.items():
         st = str(gdata.get("credit_claim_status") or "needs_gcloud_login")
         is_primary_ledger = (sk == "primary")
-        if is_primary_ledger and (bq_live or g_remaining_usd > 0 or g_total_granted > 0):
-            st = "active_billing"
-        slot_rem = g_remaining_usd if is_primary_ledger else 0.0
-        slot_granted = g_total_granted if is_primary_ledger else 0.0
-        slot_spend = round(effective_spend, 2) if is_primary_ledger else 0.0
+        sl_cfg = slot_ledgers_cfg.get(sk) if isinstance(slot_ledgers_cfg.get(sk), dict) else None
+        if is_primary_ledger:
+            if bq_live or g_remaining_usd > 0 or g_total_granted > 0:
+                st = "active_billing"
+            slot_rem = g_remaining_usd
+            slot_granted = g_total_granted
+            slot_spend = round(effective_spend, 2)
+        elif sl_cfg:
+            slot_rem, slot_granted, slot_spend, sl_items = _eval_extra_slot_ledger(sl_cfg)
+            if slot_rem > 0 or slot_granted > 0 or int(gdata.get("open_billing_accounts_count") or 0) > 0:
+                st = "active_billing"
+            extra_slots_rem += slot_rem
+            extra_slots_granted += slot_granted
+            extra_slots_spend += slot_spend
+            extra_cv_credits.extend(sl_items)
+            if slot_rem > 0:
+                extra_formula_parts.append(f"+ {gdata.get('badge') or sk.upper()} ${slot_rem:.2f}")
+        else:
+            slot_rem = 0.0
+            slot_granted = 0.0
+            slot_spend = 0.0
         if st == "active_billing":
             claimed_gc_slots += 1
         else:
@@ -3339,8 +3394,9 @@ def compute_treasury(
             "is_active": bool(gdata.get("is_active")),
             "account": gdata.get("account") or "",
             "credentialed": bool(gdata.get("credentialed")),
-            "project": gdata.get("project") or "",
+            "project": gdata.get("project") or (str(sl_cfg.get("project_id") or "") if sl_cfg else ""),
             "projects": gdata.get("projects") or [],
+            "billing_account_id": str(sl_cfg.get("billing_account_id") or "") if sl_cfg else "",
             "open_billing_accounts_count": int(gdata.get("open_billing_accounts_count") or 0),
             "credit_claim_status": st,
             "remaining_usd": slot_rem,
@@ -3350,6 +3406,19 @@ def compute_treasury(
             "running_vms_count": int(gdata.get("running_vms_count") or 0),
             "live_vm_burn_usd_hr": float(gdata.get("live_vm_burn_usd_hr") or 0.0),
         }
+
+    # Combine U1 + any verified U2/U3 slot ledgers into unified GCloud & Combined totals
+    if extra_slots_granted > 0 or extra_slots_rem > 0:
+        g_total_granted = round(g_total_granted + extra_slots_granted, 2)
+        g_remaining_usd = round(g_remaining_usd + extra_slots_rem, 2)
+        effective_spend = round(effective_spend + extra_slots_spend, 2)
+        combined_total_usd = round(colab_equiv_usd + g_remaining_usd, 2)
+        combined_runway_hr = round(combined_total_usd / combined_burn_usd_hr, 1) if combined_burn_usd_hr > 0 else None
+        g_runway_hr = round(g_remaining_usd / g_live_burn_usd_hr, 1) if (g_live_burn_usd_hr > 0 and g_remaining_usd > 0) else None
+        if extra_formula_parts:
+            formula = f"U1 ({formula}) " + " ".join(extra_formula_parts)
+        if extra_cv_credits:
+            cv_credits = list(cv_credits) + extra_cv_credits
 
     potential_monthly_gcp_usd = round(max(1, len(gcloud_by_slot_out) or total_slots_cfg) * 100.0, 2)
 
