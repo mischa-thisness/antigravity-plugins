@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Homelab — Unified Network Command, Deep Analytics Sensor, Smart Home, Peer Mesh Monitor & Tailscale MCP App Server (`homelab_netops` v2.5.0 — SEP-1865).
+Homelab — Unified Network Command, UniFi VLAN Switch, Deep Analytics Sensor, Smart Home, Peer Mesh Monitor & Tailscale MCP App Server (`homelab_netops` v2.9.0 — SEP-1865).
 
 Pure Python 3.10+ stdlib stdio MCP server supporting both newline-delimited JSON-RPC
 and Content-Length framed transport. Exposes an interactive side-pane + global sidebar
@@ -41,9 +41,10 @@ import peer_mesh_core as mesh_mod  # noqa: E402
 import smart_home_core as sh_mod  # noqa: E402
 import tailscale_core as ts_mod  # noqa: E402
 import ultra_fleet_core as ultra_mod  # noqa: E402
+import unifi_switch_core as unifi_mod  # noqa: E402
 
 SERVER_NAME = "homelab_netops"
-SERVER_VERSION = "2.5.0"
+SERVER_VERSION = "2.9.0"
 APP_URI = "ui://homelab/dashboard.html"
 UI_HTML_PATH = Path(os.environ.get("HOMELAB_HUB_UI_HTML") or (SCRIPT_DIR / "dashboard_ui.html"))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -76,8 +77,8 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {
                 "tab": {
                     "type": "string",
-                    "enum": ["overview", "home", "mesh", "zima", "slate", "nano", "sensor", "inspect", "tune", "services"],
-                    "description": "Optional initial tab (default: overview; use 'sensor' for Deep Analytics SPAN/Zeek/JA4+/Time-Machine PCAP/LogsQL, 'home' for Smart Home bulbs/plugs, 'mesh' for Peer Mesh Live Monitor).",
+                    "enum": ["overview", "home", "mesh", "zima", "unifi", "slate", "nano", "sensor", "inspect", "tune", "services"],
+                    "description": "Optional initial tab (default: overview; use 'unifi' for Ubiquiti Flex Mini 2.5G switch & Cable Modem, 'sensor' for Deep Analytics SPAN/Zeek/JA4+/Time-Machine PCAP/LogsQL, 'home' for Smart Home bulbs/plugs, 'mesh' for Peer Mesh Live Monitor).",
                 },
                 "mesh_peer": {
                     "type": "string",
@@ -421,8 +422,9 @@ TOOLS: List[Dict[str, Any]] = [
         },
         "_meta": APP_ONLY,
     },
-] + ns_mod.TOOLS + sh_mod.TOOLS + mesh_mod.TOOLS + ts_mod.TOOLS
+] + unifi_mod.TOOLS + ns_mod.TOOLS + sh_mod.TOOLS + mesh_mod.TOOLS + ts_mod.TOOLS
 
+UNIFI_TOOL_NAMES = set(unifi_mod.TOOL_NAMES)
 NS_TOOL_NAMES = set(ns_mod.TOOL_NAMES)
 SH_TOOL_NAMES = set(sh_mod.TOOL_NAMES)
 MESH_TOOL_NAMES = {t["name"] for t in mesh_mod.TOOLS}
@@ -436,7 +438,7 @@ def _collect_unified_snapshot(
     mesh_limit: int = 60,
     force_mobile: bool = False,
 ) -> Dict[str, Any]:
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         f_hl = pool.submit(core.build_full_snapshot, force, include_asn)
         f_mesh = pool.submit(
             mesh_mod.get_safe_mesh_snapshot,
@@ -449,6 +451,7 @@ def _collect_unified_snapshot(
         )
         f_sh = pool.submit(sh_mod.collect_smart_home, force, True, 24)
         f_ns = pool.submit(ns_mod.collect_net_sensor, force, None)
+        f_us = pool.submit(unifi_mod.collect_unifi_switch, force)
         snap = dict(f_hl.result())
         snap["mesh"] = f_mesh.result()
         sh_data = f_sh.result()
@@ -460,7 +463,37 @@ def _collect_unified_snapshot(
         )
         ns_data = f_ns.result()
         snap["net_sensor"] = ns_data
-        if ns_data and ns_data.get("enabled"):
+        us_data = f_us.result()
+        # Cross-correlate UniFi downstream router (e.g. VLAN 30 eero) with OpenWrt interface counters & backstop WAN Mbps
+        if us_data and us_data.get("enabled"):
+            dr = us_data.get("downstream_router")
+            z_ifaces = {i.get("iface"): i for i in ((snap.get("zima") or {}).get("interfaces") or []) if i.get("iface")}
+            if isinstance(dr, dict) and dr.get("enabled"):
+                dif = z_ifaces.get(dr.get("iface") or "eth0.30")
+                p2 = next((p for p in (us_data.get("ports") or []) if int(p.get("native_vlan") or 0) == int(dr.get("vlan") or 30)), None)
+                if p2:
+                    dr["port_idx"] = p2.get("port_idx")
+                    dr["speed_mbps"] = p2.get("speed_mbps")
+                    dr["up"] = p2.get("up")
+                    dr["dl_mbps"] = p2.get("into_device_mbps")
+                    dr["ul_mbps"] = p2.get("from_device_mbps")
+                    dr["dl_bytes"] = p2.get("into_device_bytes")
+                    dr["ul_bytes"] = p2.get("from_device_bytes")
+                if dif:
+                    dr["router_iface_rx_bytes"] = dif.get("rx_bytes")
+                    dr["router_iface_tx_bytes"] = dif.get("tx_bytes")
+                    if dif.get("tx_mbps") is not None and not dr.get("dl_mbps"):
+                        dr["dl_mbps"] = dif.get("tx_mbps")
+                    if dif.get("rx_mbps") is not None and not dr.get("ul_mbps"):
+                        dr["ul_mbps"] = dif.get("rx_mbps")
+            p1 = next((p for p in (us_data.get("ports") or []) if int(p.get("native_vlan") or 0) == 10), None)
+            if p1 and isinstance(snap.get("summary"), dict):
+                if snap["summary"].get("wan_rx_mbps") is None:
+                    snap["summary"]["wan_rx_mbps"] = p1.get("rx_mbps")
+                if snap["summary"].get("wan_tx_mbps") is None:
+                    snap["summary"]["wan_tx_mbps"] = p1.get("tx_mbps")
+        snap["unifi_switch"] = us_data
+        if (ns_data and ns_data.get("enabled")) or (us_data and us_data.get("enabled")):
             snap["posture"] = core.evaluate_posture(
                 snap.get("pve") or {},
                 snap.get("zima") or {},
@@ -468,8 +501,9 @@ def _collect_unified_snapshot(
                 snap.get("nano") or {},
                 (snap.get("inspection") or {}).get("findings") or [],
                 net_sensor=ns_data,
+                unifi_switch=us_data,
             )
-            if ns_data.get("listeners"):
+            if ns_data and ns_data.get("listeners"):
                 base_listeners = [l for l in (snap.get("all_listeners") or []) if l.get("node") != "sensor"]
                 snap["all_listeners"] = base_listeners + list(ns_data["listeners"])
     return snap
@@ -567,6 +601,9 @@ def _compact_status_text(snap: Dict[str, Any]) -> str:
     ns_line = ns_mod.format_sensor_summary_line(snap.get("net_sensor") or {})
     if ns_line:
         lines.append(ns_line)
+    us_line = unifi_mod.format_unifi_summary_line(snap.get("unifi_switch") or {})
+    if us_line:
+        lines.append(us_line)
     lines.append(
         f"Findings: {s.get('findings_total')} total ({s.get('findings_high')} high), Unexpected listeners: {s.get('unexpected_listeners')}"
     )
@@ -672,6 +709,16 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "summary": (snap.get("net_sensor") or {}).get("summary"),
                 "urls": (snap.get("net_sensor") or {}).get("urls"),
             },
+            "unifi_switch": {
+                "enabled": bool((snap.get("unifi_switch") or {}).get("enabled")),
+                "online": bool((snap.get("unifi_switch") or {}).get("online")),
+                "rtt_ms": (snap.get("unifi_switch") or {}).get("rtt_ms"),
+                "switch": (snap.get("unifi_switch") or {}).get("switch"),
+                "ports": (snap.get("unifi_switch") or {}).get("ports"),
+                "summary": (snap.get("unifi_switch") or {}).get("summary"),
+                "cable_modem": (snap.get("unifi_switch") or {}).get("cable_modem"),
+                "downstream_router": (snap.get("unifi_switch") or {}).get("downstream_router"),
+            },
             "findings": (snap.get("inspection") or {}).get("findings") or [],
         }
         return {
@@ -772,7 +819,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     if name == "netops_security_audit":
-        snap = core.build_full_snapshot(force=bool(args.get("force", True)), include_asn=True)
+        snap = _collect_unified_snapshot(force=bool(args.get("force", True)), include_asn=True)
         payload = {
             "ok": True,
             "generated_at": snap.get("generated_at"),
@@ -795,6 +842,16 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "services": (snap.get("net_sensor") or {}).get("services"),
                 "summary": (snap.get("net_sensor") or {}).get("summary"),
                 "urls": (snap.get("net_sensor") or {}).get("urls"),
+            },
+            "unifi_switch": {
+                "enabled": bool((snap.get("unifi_switch") or {}).get("enabled")),
+                "online": bool((snap.get("unifi_switch") or {}).get("online")),
+                "rtt_ms": (snap.get("unifi_switch") or {}).get("rtt_ms"),
+                "switch": (snap.get("unifi_switch") or {}).get("switch"),
+                "ports": (snap.get("unifi_switch") or {}).get("ports"),
+                "summary": (snap.get("unifi_switch") or {}).get("summary"),
+                "cable_modem": (snap.get("unifi_switch") or {}).get("cable_modem"),
+                "downstream_router": (snap.get("unifi_switch") or {}).get("downstream_router"),
             },
             "findings": (snap.get("inspection") or {}).get("findings") or [],
         }
@@ -868,6 +925,9 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "structuredContent": res,
             "isError": res.get("ok") is False,
         }
+
+    if name in UNIFI_TOOL_NAMES:
+        return unifi_mod.handle_tool(name, args)
 
     if name in NS_TOOL_NAMES:
         return ns_mod.handle_tool(name, args)

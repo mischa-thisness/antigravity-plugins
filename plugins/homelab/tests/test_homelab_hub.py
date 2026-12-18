@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for Homelab, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab` v2.5.0)."""
+"""Unit tests for Homelab, UniFi VLAN Switch, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab` v2.8.0)."""
 from __future__ import annotations
 
 import json
@@ -20,6 +20,7 @@ import net_sensor_core as ns_mod  # noqa: E402
 import netops_core as core  # noqa: E402
 import netops_inspect as inspect_mod  # noqa: E402
 import smart_home_core as sh_mod  # noqa: E402
+import unifi_switch_core as unifi_mod  # noqa: E402
 
 
 class TestHomelabConfig(unittest.TestCase):
@@ -43,6 +44,11 @@ class TestHomelabConfig(unittest.TestCase):
             "HOMELAB_SENSOR_IP",
             "HOMELAB_SENSOR_URL",
             "HOMELAB_SENSOR_VLOGS_URL",
+            "HOMELAB_UNIFI_URL",
+            "UNIFI_CONTROLLER_URL",
+            "UNIFI_USER",
+            "UNIFI_PASS",
+            "HOMELAB_MODEM_URL",
         ):
             os.environ.pop(k, None)
         hcfg.invalidate_cache()
@@ -349,6 +355,93 @@ class TestHomelabConfig(unittest.TestCase):
         self.assertEqual(ids_bad.get("sec_sensor_ioc"), "fail")
         self.assertEqual(ids_bad.get("sec_sensor_mitmproxy"), "warn")
 
+    def test_unifi_switch_defaults_safety_gates_and_posture(self) -> None:
+        self.assertFalse(unifi_mod.is_enabled())
+        snap = unifi_mod.collect_unifi_switch(force=True)
+        self.assertFalse(snap["enabled"])
+        self.assertFalse(snap["online"])
+
+        self.cfg_path.write_text(
+            json.dumps(
+                {
+                    "stack": {"name": "Lab Switch", "lan_cidr": "10.60.0.0/24"},
+                    "unifi_switch": {
+                        "enabled": True,
+                        "label": "Modem-Room Flex 2.5G",
+                        "controller_url": "https://10.60.0.9:8443",
+                        "site": "default",
+                        "switch_ip": "10.60.99.2",
+                        "controller_ctid": 105,
+                        "cable_modem": {"enabled": True, "url": "http://192.168.100.1"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        hcfg.invalidate_cache()
+        self.assertTrue(unifi_mod.is_enabled())
+        val = hcfg.validate_config()
+        self.assertTrue(val["ok"])
+
+        # Confirmation gates must reject unconfirmed destructive actions cleanly
+        g_reboot = unifi_mod.control_unifi_switch("restart_switch", confirm=False)
+        self.assertFalse(g_reboot["ok"])
+        self.assertIn("confirm=true", g_reboot["error"])
+
+        g_ctrl = unifi_mod.control_unifi_switch("controller_service", op="stop", confirm=False)
+        self.assertFalse(g_ctrl["ok"])
+        self.assertIn("confirm=true", g_ctrl["error"])
+
+        g_del = unifi_mod.control_unifi_switch("delete_vlan", vlan=30, confirm=False)
+        self.assertFalse(g_del["ok"])
+        self.assertIn("confirm=true", g_del["error"])
+
+        g_port_off = unifi_mod.control_unifi_switch("configure_port", port_idx=1, enable=False, confirm=False)
+        self.assertFalse(g_port_off["ok"])
+        self.assertIn("confirm=true", g_port_off["error"])
+
+        # Posture checks: healthy vs upstream TX warning & auto-upgrade warning
+        healthy_uf = {
+            "enabled": True,
+            "online": True,
+            "controller_online": True,
+            "rtt_ms": 14.2,
+            "label": "Modem-Room Flex 2.5G",
+            "switch": {"name": "Modem-Room-Flex-2.5G", "model": "USW-Flex-2.5G-5", "version": "2.1.8", "state": 1, "ip": "10.60.99.2"},
+            "site_settings": {"auto_upgrade": False},
+            "ports": [
+                {"port_idx": 1, "name": "Modem WAN", "up": True, "speed_mbps": 2500, "rx_errors": 0, "tx_errors": 0, "rx_dropped": 0, "tx_dropped": 0},
+                {"port_idx": 2, "name": "Downstream AP", "up": True, "speed_mbps": 2500, "rx_errors": 0, "tx_errors": 0, "rx_dropped": 0, "tx_dropped": 0},
+                {"port_idx": 3, "name": "Router Trunk", "up": True, "speed_mbps": 2500, "rx_errors": 0, "tx_errors": 0, "rx_dropped": 0, "tx_dropped": 0},
+            ],
+            "summary": {"ports_up": 3, "ports_total": 5, "max_speed_mbps": 2500, "total_errors": 0, "total_dropped": 0},
+            "cable_modem": {
+                "enabled": True,
+                "online": True,
+                "label": "DOCSIS 3.1 Modem",
+                "link_speed": "2500Mbps",
+                "link_duplex": "Full",
+                "downstream": {"channels": 32, "snr_min_db": 37.6, "snr_max_db": 39.0, "uncorrectables": 0},
+                "upstream": {"channels": 4, "power_max_dbmv": 45.5, "tx_power_warn": False},
+            },
+        }
+        p_ok = core.evaluate_posture({"enabled": False}, {"enabled": False}, {"enabled": False}, {"enabled": False}, [], unifi_switch=healthy_uf)
+        ids_ok = {c["id"]: c["status"] for c in p_ok["checks"]}
+        self.assertEqual(ids_ok.get("rel_unifi_online"), "pass")
+        self.assertEqual(ids_ok.get("perf_unifi_errors"), "pass")
+        self.assertEqual(ids_ok.get("rel_unifi_auto_upgrade"), "pass")
+        self.assertEqual(ids_ok.get("rel_modem_rf_ds"), "pass")
+        self.assertEqual(ids_ok.get("perf_modem_rf_us"), "pass")
+
+        warn_uf = json.loads(json.dumps(healthy_uf))
+        warn_uf["site_settings"]["auto_upgrade"] = True
+        warn_uf["cable_modem"]["upstream"]["power_max_dbmv"] = 51.0
+        warn_uf["cable_modem"]["upstream"]["tx_power_warn"] = True
+        p_warn = core.evaluate_posture({"enabled": False}, {"enabled": False}, {"enabled": False}, {"enabled": False}, [], unifi_switch=warn_uf)
+        ids_warn = {c["id"]: c["status"] for c in p_warn["checks"]}
+        self.assertEqual(ids_warn.get("rel_unifi_auto_upgrade"), "warn")
+        self.assertEqual(ids_warn.get("perf_modem_rf_us"), "warn")
+
 
 class TestMcpStdioProtocol(unittest.TestCase):
     def test_mcp_initialize_tools_and_config_tool(self) -> None:
@@ -388,21 +481,27 @@ class TestMcpStdioProtocol(unittest.TestCase):
             self.assertIn("netops_sensor_pcap", tools)
             self.assertIn("netops_sensor_query", tools)
             self.assertIn("netops_sensor_control", tools)
+            self.assertIn("netops_unifi_status", tools)
+            self.assertIn("netops_unifi_control", tools)
             self.assertIn("peer_activity", tools)
             self.assertIn("ts_devices_list", tools)
-            self.assertGreaterEqual(len(tools), 56)
+            self.assertGreaterEqual(len(tools), 59)
             cfg_sc = resps[2]["result"]["structuredContent"]
             self.assertIn("enabled_nodes", cfg_sc)
             html = resps[3]["result"]["contents"][0]["text"]
             self.assertIn("<!doctype html>", html.lower())
             self.assertIn("pane-home", html)
             self.assertIn("pane-sensor", html)
+            self.assertIn("pane-unifi", html)
             self.assertIn("hlGlossaryBackdrop", html)
             self.assertIn("hlSmartTip", html)
             self.assertIn("ovPatchPanel", html)
             self.assertIn("meshConstellationWrap", html)
             self.assertIn("deep_sensor", html)
             self.assertIn("dns_shield_prism", html)
+            self.assertIn("unifi_flex_mini", html)
+            self.assertIn("cable_modem", html)
+            self.assertIn("nano-zima-hid", html)
 
 
 if __name__ == "__main__":

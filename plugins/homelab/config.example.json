@@ -242,6 +242,38 @@
     "default_window_hours": 24,
     "pixel_peer_label": "android-phone"
   },
+  "unifi_switch": {
+    "enabled": false,
+    "label": "Ubiquiti UniFi Flex Mini 2.5G",
+    "tab_label": "UniFi Switch",
+    "controller_url": "https://192.168.1.9:8443",
+    "web_url": "https://192.168.1.9:8443",
+    "site": "default",
+    "switch_mac": "",
+    "switch_ip": "192.168.99.2",
+    "ctid": 105,
+    "pve_ssh_host": "pve",
+    "username": "admin",
+    "username_env": "UNIFI_USERNAME",
+    "password_env": "UNIFI_PASSWORD",
+    "creds_file": "~/.config/homelab/unifi_creds.json",
+    "op_item_id": "",
+    "verify_tls": false,
+    "cable_modem": {
+      "enabled": false,
+      "kind": "hitron-docsis",
+      "label": "DOCSIS 3.1 Cable Modem",
+      "ip": "192.168.100.1",
+      "web_url": "http://192.168.100.1"
+    },
+    "downstream_router": {
+      "enabled": false,
+      "label": "House Wi-Fi Router",
+      "ip": "",
+      "vlan": 30,
+      "iface": "eth0.30"
+    }
+  },
   "known_devices": {
     "192.168.1.1": {
       "name": "router",

@@ -84,6 +84,10 @@ ALLOWED_CHIP_TOOLS: Dict[str, Optional[set]] = {
     "netops_sensor_pcap": None,
     "netops_sensor_device": None,
     "netops_sensor_query": None,
+    "netops_unifi_control": {
+        "configure_port", "create_vlan", "delete_vlan", "set_switch_settings",
+        "set_auto_upgrade", "locate", "check_firmware", "restart_switch", "controller_service",
+    },
 }
 
 ACTION_BLOCK_RE = re.compile(r"```homelab-actions\s*([\s\S]*?)```", re.I)

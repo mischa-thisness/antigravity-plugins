@@ -275,17 +275,36 @@ def _load_service_creds(
     return out
 
 
+def _find_ssh() -> str:
+    """Resolve OpenSSH binary reliably across Windows, macOS, and Linux even with minimal MCP PATH."""
+    if os.name == "nt":
+        for cand in (
+            r"C:\Program Files\OpenSSH\ssh.exe",
+            r"C:\Windows\System32\OpenSSH\ssh.exe",
+        ):
+            if os.path.isfile(cand):
+                return cand
+    found = shutil.which("ssh")
+    if found:
+        return found
+    for cand in ("/usr/bin/ssh", "/usr/local/bin/ssh"):
+        if os.path.isfile(cand):
+            return cand
+    return "ssh"
+
+
 def ssh_exec(host: str, script: str, timeout: float = 10.0, shell: str = "sh", fallbacks: Optional[List[str]] = None) -> Dict[str, Any]:
     """Run an LF-normalized script over batch key-only SSH using raw UTF-8 binary stdin (prevents Windows CRLF injection into BusyBox ash)."""
     candidates = [host] + [h for h in (fallbacks or []) if h and h != host]
     payload_bytes = (script.replace("\r\n", "\n").rstrip("\n") + "\n").encode("utf-8")
     infra_key = hcfg.get_ssh_identity_file()
+    ssh_bin = _find_ssh()
     last_err = ""
     for h in candidates:
         t0 = time.perf_counter()
         try:
             cmd = [
-                "ssh",
+                ssh_bin,
                 "-o", "ConnectTimeout=4",
                 "-o", "BatchMode=yes",
                 "-o", "LogLevel=ERROR",
@@ -899,7 +918,9 @@ for line in lscpu.splitlines():
     elif "CPU MHz:" in line or "CPU(s) scaling MHz:" in line:
         cpu_mhz = line.split(":", 1)[1].strip()
 
-# NICs (auto-discover physical NICs and vmbr* bridges; skip lo, tap*, fw*, veth*, tailscale*)
+# NICs (auto-discover physical NICs and vmbr* bridges; capture t0 counters for zero-delay cold-start rate delta)
+import time as _time
+_nic_t0 = _time.monotonic()
 nics = []
 _skip_pfx = ("lo", "tap", "fwbr", "fwpr", "fwln", "veth", "docker", "br-", "virbr")
 _net_names = sorted(
@@ -1175,6 +1196,25 @@ journal_usage = run(["journalctl", "--disk-usage"])
 listeners = run(["ss", "-tulnp"])
 services = [l.split()[0] for l in run(["systemctl", "list-units", "--type=service", "--state=running", "--no-pager", "--no-legend"]).splitlines() if l.strip()]
 
+# Compute zero-delay in-probe NIC rate delta using elapsed time since _nic_t0 (~0.5-1.2s natural probe window)
+_nic_dt = _time.monotonic() - _nic_t0
+if _nic_dt >= 0.25:
+    for _n in nics:
+        _b = Path(f"/sys/class/net/{_n['iface']}")
+        try:
+            _rx2 = int(rd(_b / "statistics/rx_bytes", str(_n["rx_bytes"])))
+            _tx2 = int(rd(_b / "statistics/tx_bytes", str(_n["tx_bytes"])))
+            _rxp2 = int(rd(_b / "statistics/rx_packets", str(_n["rx_packets"])))
+            _txp2 = int(rd(_b / "statistics/tx_packets", str(_n["tx_packets"])))
+            _n["sample_rx_mbps"] = round(max(0, _rx2 - _n["rx_bytes"]) * 8.0 / (_nic_dt * 1_000_000.0), 3)
+            _n["sample_tx_mbps"] = round(max(0, _tx2 - _n["tx_bytes"]) * 8.0 / (_nic_dt * 1_000_000.0), 3)
+            _n["sample_rx_pps"] = round(max(0, _rxp2 - _n["rx_packets"]) / _nic_dt, 1)
+            _n["sample_tx_pps"] = round(max(0, _txp2 - _n["tx_packets"]) / _nic_dt, 1)
+            _n["rx_bytes"], _n["tx_bytes"] = _rx2, _tx2
+            _n["rx_packets"], _n["tx_packets"] = _rxp2, _txp2
+        except Exception:
+            pass
+
 print(json.dumps({
     "hostname": run(["hostname"]),
     "kernel": run(["uname", "-r"]),
@@ -1272,6 +1312,11 @@ def collect_pve() -> Dict[str, Any]:
         rx_m, tx_m, rx_p, tx_p = _calc_net_rates(
             "pve", ifname, int(n["rx_bytes"]), int(n["tx_bytes"]), now, int(n.get("rx_packets") or 0), int(n.get("tx_packets") or 0)
         )
+        if rx_m is None and n.get("sample_rx_mbps") is not None:
+            rx_m = n.get("sample_rx_mbps")
+            tx_m = n.get("sample_tx_mbps")
+            rx_p = n.get("sample_rx_pps")
+            tx_p = n.get("sample_tx_pps")
         enriched_nics.append({
             **n,
             "port_label": meta.get("port", ifname),
@@ -1721,6 +1766,11 @@ def collect_zima() -> Dict[str, Any]:
     allow_ifaces = {x for x in (nc.get("wan_if"), nc.get("lan_if"), nc.get("iot_if"), nc.get("tailscale_if")) if x}
     if not allow_ifaces:
         allow_ifaces = {"eth0", "eth1", "eth1.20", "tailscale0"}
+    # Also include Router-on-a-Stick downstream VLAN interface (e.g. eth0.30) & management eth0 when present
+    uf_down_if = str(((hcfg.get_unifi_switch_cfg().get("downstream_router") or {}).get("iface") or "")).strip()
+    if uf_down_if:
+        allow_ifaces.add(uf_down_if)
+    allow_ifaces.add("eth0")
     ifaces = _parse_netdev(sec.get("NETDEV", ""), "zima", now, allow=allow_ifaces)
     ts = _parse_tailscale_json(sec.get("TS", ""))
     listeners = _parse_listeners(sec.get("LISTEN", ""), "zima")
@@ -1963,9 +2013,10 @@ def _parse_wlanconfig_sta(raw: str, iface: str, band: str) -> List[Dict[str, Any
         if m:
             if cur:
                 stations.append(cur)
-            # Extract MODE and ASSOCTIME from tail of summary row
+            # Extract MODE and ASSOCTIME from tail of summary row (skip leading 17-char MAC so all-digit MAC octets never match HH:MM:SS!)
             mode_m = re.search(r"(IEEE80211_MODE_\S+)", line)
-            assoc_m = re.search(r"\b(\d{2}:\d{2}:\d{2})\b", line)
+            tail_str = line[18:]
+            assoc_m = re.search(r"(?:^|\s)(\d{1,4}:\d{2}:\d{2})(?:\s|$)", tail_str)
             cur = {
                 "iface": iface,
                 "band": band,
@@ -2413,6 +2464,7 @@ def evaluate_posture(
     nano: Dict[str, Any],
     findings: List[Dict[str, Any]],
     net_sensor: Optional[Dict[str, Any]] = None,
+    unifi_switch: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     checks: List[Dict[str, Any]] = []
     recommendations: List[Dict[str, Any]] = []
@@ -2709,6 +2761,68 @@ def evaluate_posture(
                     "net-mitmproxy (:8080 proxy / :8081 UI) is active. Stop it when finished inspecting HTTPS bodies.",
                     weight=8,
                     tune={"tool": "netops_sensor_control", "label": "Stop mitmproxy TLS Lab", "args": {"action": "mitmproxy_stop"}},
+                )
+
+    # --- UBIQUITI UNIFI SWITCH & CABLE MODEM (when configured) ---
+    if unifi_switch and unifi_switch.get("enabled"):
+        us_sw = unifi_switch.get("switch") or {}
+        us_sm = unifi_switch.get("summary") or {}
+        us_lbl = str(us_sw.get("name") or unifi_switch.get("label") or "UniFi Switch")
+        add_check(
+            "rel_unifi_online", "reliability", "unifi",
+            "pass" if unifi_switch.get("online") else "fail",
+            f"{us_lbl} Reachable",
+            f"Connected v{us_sw.get('version') or '?'} ({us_sw.get('ip')}) · {us_sm.get('ports_up', 0)}/{us_sm.get('ports_total', 0)} ports UP ({unifi_switch.get('rtt_ms')} ms)"
+            if unifi_switch.get("online")
+            else f"UNREACHABLE: {unifi_switch.get('error') or 'controller/switch offline'}",
+            weight=12,
+        )
+        if unifi_switch.get("online"):
+            tot_err = int(us_sm.get("total_errors") or 0) + int(us_sm.get("total_dropped") or 0)
+            add_check(
+                "perf_unifi_errors", "performance", "unifi",
+                "pass" if tot_err == 0 else "warn",
+                f"{us_lbl} Port Errors & 2.5GbE Links",
+                f"{us_sm.get('ports_up', 0)} active port(s) @ up to {us_sm.get('max_speed_mbps', 0)}M · {us_sm.get('total_errors', 0)} errors / {us_sm.get('total_dropped', 0)} drops",
+                weight=10,
+            )
+            auto_up = bool((unifi_switch.get("site_settings") or {}).get("auto_upgrade", False))
+            add_check(
+                "rel_unifi_auto_upgrade", "reliability", "unifi",
+                "warn" if auto_up else "pass",
+                "UniFi Switch Auto-Upgrade Guard",
+                "Auto-upgrade is ON — disable so WAN/modem switch never reboots unexpectedly at night." if auto_up else "Auto-upgrade OFF (manual maintenance window only)",
+                weight=6,
+                tune={"tool": "netops_unifi_control", "label": "Disable Auto-Upgrade", "args": {"action": "set_auto_upgrade", "enabled": False}} if auto_up else None,
+            )
+        cm = unifi_switch.get("cable_modem") or {}
+        if cm.get("enabled"):
+            if cm.get("online"):
+                ds = cm.get("downstream") or {}
+                us_rf = cm.get("upstream") or {}
+                uncorr = int(ds.get("uncorrectables") or 0)
+                add_check(
+                    "rel_modem_rf_ds", "reliability", "unifi",
+                    "pass" if uncorr == 0 else "warn",
+                    f"{cm.get('label') or 'Cable Modem'} Downstream RF",
+                    f"{cm.get('link_speed') or '?'} {cm.get('link_duplex') or ''} · {ds.get('channels', 0)}ch SNR {ds.get('snr_min_db')}–{ds.get('snr_max_db')} dB · {uncorr} uncorrectables",
+                    weight=8,
+                )
+                us_warn = bool(us_rf.get("tx_power_warn"))
+                add_check(
+                    "perf_modem_rf_us", "performance", "unifi",
+                    "warn" if us_warn else "pass",
+                    f"{cm.get('label') or 'Cable Modem'} Upstream TX Power",
+                    f"{us_rf.get('channels', 0)}ch @ {us_rf.get('power_max_dbmv')} dBmV"
+                    + (" (high >=50.5 dBmV — check/remove unused coax splitters)" if us_warn else " (healthy DOCSIS return range)"),
+                    weight=8,
+                )
+            else:
+                add_check(
+                    "rel_modem_online", "reliability", "unifi", "warn",
+                    f"{cm.get('label') or 'Cable Modem'} Diagnostics",
+                    f"Modem telemetry at {cm.get('ip')} did not respond.",
+                    weight=6,
                 )
 
     # Calculate 0-100 scores per pillar (None if no checks exist for that pillar when hardware is unconfigured)

@@ -4,11 +4,37 @@ All notable changes to **Homelab (`homelab`)** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.9.0] - 2026-12-17
+
+### Fixed
+- **Zero-PATH Bulletproof SSH & Ultra Fleet Execution (`scripts/netops_core.py`, `scripts/ultra_fleet_core.py`, `install.py`):**
+  - Resolved absolute `ssh.exe` (`C:\Program Files\OpenSSH\ssh.exe` → `System32\OpenSSH` → `PATH`), `sys.executable`, and `agy` binary paths internally so Proxmox VE, OpenWrt, Slate 7, Packet Lab, and Ultra Fleet never fail with `[WinError 2]` or false Offline states even inside stripped MCP subprocess environments.
+  - Added `C:\Program Files\OpenSSH` to Windows plugin installer `PATH` injection in `install.py`.
+- **Zero-Null Header Stats & Instant Cold-Start Live Throughput (`scripts/netops_core.py`, `scripts/unifi_switch_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/dashboard_ui.html`):**
+  - Added zero-delay in-probe NIC delta sampling across `PVE_COLLECT_PY` and UniFi switch poll-delta blending so `wan_rx_mbps`, `wan_tx_mbps`, `lan_rx_mbps`, `lan_tx_mbps`, and all per-port switch rates report live `Mbps` on the very first poll (no `null/100` gauges or fake `Idle`).
+- **Slate 7 Wireless Client Parser & Radio Summary (`scripts/netops_core.py`, `scripts/dashboard_ui.html`):**
+  - Fixed `_parse_wlanconfig_sta()` `assoc_time` regex matching middle MAC address octets (e.g. `95:12:61`) by scanning after column 18 with whitespace boundaries, and fixed radio header summary to report exact distinct devices, radio links, and MLO links.
+- **Zero Footer Overlap & Jitter-Free Poll Refresh Stability (`scripts/dashboard_ui.html`):**
+  - Replaced viewport-crushing `html, body { height: 100% }` + `min-height: 0` card clipping with fluid document flow so module content never overlaps `.footer-note`.
+  - Stabilized 10-second background polls with `tabular-nums`, fixed KPI card heights, active-tab-only background re-rendering, `window.scrollY` preservation, and focus-guards on active form inputs (Smart Home + UniFi Port Editor).
 
 ### Added
+- **Cross-Layer Homelab Intelligence & Synthesis (`Overview` tab):** Added a 6-card live synthesis panel deriving non-obvious operational insights across WAN/downstream traffic share, room electrical & smart plug load fingerprints, DOCSIS 3.1 RF + CAKE headroom, privacy/DNS/zero-drop SPAN, hardware longevity, and Peer Mesh posture; removed the redundant `⚡ Traffic Flow` toggle from the Live Homelab Map header.
+- **Smart Home Plug Identification, Load-Share Bar & Zero-Outage LED Flash (`Smart Home` tab):** Added a live plug wattage breakdown bar, automatic hardware load & Wi-Fi RSSI fingerprinting clues on each plug card, 1-click inline **`🏷 Rename`** (`smarthome_entity_config(update_device)`), and **`🔴 Flash LED`** (toggles each KAUF plug's red indicator LED for 5s with zero power interruption).
+- **UniFi Switch Live Port-to-Destination Flow Map & Dedicated Downstream Router Traffic Card (`UniFi Switch` tab):** Added live `↓/↑ Mbps` directly on each physical RJ45 faceplate tile, a 5-port visual Port-to-Destination flow grid, and a dedicated **Downstream Router Live Traffic** card displaying real-time `→ Into` vs `← From` Mbps, session GB, and `%` share of WAN volume (cross-correlated with OpenWrt VLAN subinterface counters).
+- **Enlarged Peer Mesh Constellation & Exportable Audit Analytics (`Peer Mesh` tab):** Expanded the Tailscale Constellation SVG (`840×302`) with rich 3-line per-peer telemetry badges, added a live Audit Analytics summary strip (Filtered Events, Success Rate, Avg/P95 Latency, Top Category, Busiest Route), and added 1-click **`⬇ CSV`**, **`⬇ JSON`**, and **`📋 Copy`** export actions.
+- **Tune & Audit Impact Badges & Switch/Modem Card (`Tune & Audit` tab):** Added honest recommendation badges (marking `flow_offloading: OFF` as already optimal for Packet Lab visibility), active cooling preset highlights, a UniFi Switch & Cable Modem tuning card, and a pass/warn/fail matrix verdict badge.
+
+## [2.8.0] - 2026-12-17
+
+### Added
+- **Ubiquiti UniFi 2.5GbE Managed VLAN Switch & DOCSIS 3.1 Cable Modem Integration (`scripts/unifi_switch_core.py`, `assets/sprites/unifi_flex_mini.png`, `UniFi Switch` tab):**
+  - Added config-driven (`unifi_switch.*` in `~/.config/homelab/config.json`) live telemetry, visual topology integration, posture scoring, and full port/VLAN/switch configuration via pure-stdlib UniFi Network Server REST API + optional Hitron/DOCSIS 3.1 cable modem JSON telemetry (`192.168.100.1`).
+  - **3 New MCP Tools (61 total):** `netops_unifi_status`, `netops_unifi_snapshot` (app-only fast refresh), and confirmation-gated `netops_unifi_control` (`configure_port`, `set_switch_settings`, `set_auto_upgrade`, `locate`, `check_firmware`, `create_vlan`, `delete_vlan`, `restart_switch`, `controller_service`).
+  - **19th & 20th Isometric 3D Hardware Renders & Interactive 5-Port Faceplate (`scripts/dashboard_ui.html`):** Added hardware-accurate studio renders `unifi_flex_mini.png` (`USW-Flex-2.5G-5` matte-white seamless front faceplate + USB-C + PoE IN) and `cable_modem.png` (`Hitron CODA56` upright waffle-grille tower) embedded as WebP base64 into `ISO_SPRITES`, upgraded the 3D Isometric NOC Back Plane with dedicated Cable Modem → Flex Mini 2.5G → ZimaBoard Trunk + Port 2 isolated downstream arrows, added `LXC 105` UniFi Controller to the Virtual Guests Bay, aligned NanoKVM-Pro wired LAN + USB HID links directly to ZimaBoard 2, and added the dedicated **`UniFi Switch`** tab (`open_homelab_hub(tab="unifi")`, hotkey `U`, `⌘K` palette, header `UNIFI` chip) featuring a clickable physical 5-port RJ45 faceplate (with Broadcast Storm Guard badges), live Port Config Editor, global switch toggles, VLAN Registry CRUD, and Hitron CODA56 per-channel RF diagnostics.
+  - **5 New Posture & Audit Checks (`scripts/netops_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/netops_ai.py`):** Added `rel_unifi_online`, `perf_unifi_errors`, `rel_unifi_auto_upgrade`, `rel_modem_rf_ds`, and `perf_modem_rf_us` checks across `homelab_status`, `netops_security_audit`, and AI Action Chips allowlist.
 - **4-Node Ultra Fleet Account Switcher & Zero-Paste Clipboard OAuth (`scripts/ultra_fleet_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/dashboard_ui.html`):**
-  - Added app-only `ultra_fleet_control` (`58` MCP tools total) and the **Ultra Fleet Account Switcher** card in the **Mesh** tab for config-driven multi-subscription (`U1`/`U2`) quota & alignment tracking across desktop, headless Linux, and Android peers.
+  - Added app-only `ultra_fleet_control` and the **Ultra Fleet Account Switcher** card in the **Mesh** tab for config-driven multi-subscription (`U1`/`U2`) quota & alignment tracking across desktop, headless Linux, and Android peers.
   - Added 1-click **`Auto-Sync → U2 / U1`** sequential wizard with native host browser launch (`os.startfile` / `open`), scoped Win32/`pbpaste` Google OAuth clipboard auto-catching, automatic systemd/mobile daemon restart, `useAiCredits` toggles, and instant NanoKVM-Pro HUD refresh (`POST /action refresh_ai`).
 
 ## [2.7.0] - 2026-12-15

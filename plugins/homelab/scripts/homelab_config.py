@@ -227,6 +227,38 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "default_window_hours": 24,
         "pixel_peer_label": "Mobile Edge",
     },
+    "unifi_switch": {
+        "enabled": False,
+        "label": "Ubiquiti UniFi Flex Mini 2.5G",
+        "tab_label": "UniFi Switch",
+        "controller_url": "",
+        "web_url": "",
+        "site": "default",
+        "switch_mac": "",
+        "switch_ip": "",
+        "ctid": 105,
+        "pve_ssh_host": "",
+        "username": "admin",
+        "username_env": "UNIFI_USERNAME",
+        "password_env": "UNIFI_PASSWORD",
+        "creds_file": "~/.config/homelab/unifi_creds.json",
+        "op_item_id": "",
+        "verify_tls": False,
+        "cable_modem": {
+            "enabled": False,
+            "kind": "hitron-docsis",
+            "label": "DOCSIS 3.1 Cable Modem",
+            "ip": "192.168.100.1",
+            "web_url": "http://192.168.100.1",
+        },
+        "downstream_router": {
+            "enabled": False,
+            "label": "House Wi-Fi Router",
+            "ip": "",
+            "vlan": 30,
+            "iface": "eth0.30",
+        },
+    },
     "known_devices": {},
     "ai": {
         "snapshot_vm_before_fw_edit": True,
@@ -346,6 +378,15 @@ def _apply_env_overrides(cfg: Dict[str, Any]) -> Dict[str, Any]:
         ns["ip"] = env["HOMELAB_SENSOR_IP"].strip()
         ns["enabled"] = True
 
+    us = cfg["unifi_switch"]
+    if env.get("HOMELAB_UNIFI_URL") or env.get("UNIFI_CONTROLLER_URL"):
+        us["controller_url"] = (env.get("HOMELAB_UNIFI_URL") or env.get("UNIFI_CONTROLLER_URL") or "").strip().rstrip("/")
+        if not us.get("web_url"):
+            us["web_url"] = us["controller_url"]
+        us["enabled"] = True
+    if env.get("UNIFI_OP_ITEM_ID"):
+        us["op_item_id"] = env["UNIFI_OP_ITEM_ID"].strip()
+
     return cfg
 
 
@@ -447,6 +488,11 @@ def get_net_sensor_cfg() -> Dict[str, Any]:
     return dict(cfg.get("net_sensor") or {})
 
 
+def get_unifi_switch_cfg() -> Dict[str, Any]:
+    cfg = load_config()
+    return dict(cfg.get("unifi_switch") or {})
+
+
 def get_ssh_identity_file() -> Optional[Path]:
     cfg = load_config()
     raw = str((cfg.get("auth") or {}).get("ssh_identity_file") or "").strip()
@@ -509,6 +555,7 @@ def get_public_ui_meta() -> Dict[str, Any]:
     ts = cfg.get("tailscale") or {}
     sh = cfg.get("smart_home") or {}
     ns = cfg.get("net_sensor") or {}
+    us = cfg.get("unifi_switch") or {}
     meta = cfg.get("_meta") or {}
 
     hv_ip = str(hv.get("ip") or "")
@@ -623,7 +670,21 @@ def get_public_ui_meta() -> Dict[str, Any]:
             "span_dst_iface": str(ns.get("span_dst_iface") or "veth104i1"),
             "pixel_peer_label": str(ns.get("pixel_peer_label") or "Mobile Edge"),
         },
-        "any_hardware_enabled": any(bool(x.get("enabled")) for x in (hv, rt, ap, kvm)) or bool(sh.get("enabled")) or bool(ns.get("enabled")),
+        "unifi_switch": {
+            "enabled": bool(us.get("enabled", False)),
+            "label": str(us.get("label") or "Ubiquiti UniFi Flex Mini 2.5G"),
+            "tab_label": str(us.get("tab_label") or "UniFi Switch"),
+            "controller_url": str(us.get("controller_url") or ""),
+            "web_url": str(us.get("web_url") or us.get("controller_url") or ""),
+            "switch_ip": str(us.get("switch_ip") or ""),
+            "switch_mac": str(us.get("switch_mac") or ""),
+            "ctid": us.get("ctid"),
+            "cable_modem_enabled": bool((us.get("cable_modem") or {}).get("enabled", False)),
+            "cable_modem_label": str((us.get("cable_modem") or {}).get("label") or "DOCSIS 3.1 Cable Modem"),
+            "cable_modem_url": str((us.get("cable_modem") or {}).get("web_url") or ""),
+            "downstream_router_label": str((us.get("downstream_router") or {}).get("label") or "House Wi-Fi Router"),
+        },
+        "any_hardware_enabled": any(bool(x.get("enabled")) for x in (hv, rt, ap, kvm)) or bool(sh.get("enabled")) or bool(ns.get("enabled")) or bool(us.get("enabled")),
     }
 
 
@@ -806,6 +867,20 @@ def validate_config(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
             "net_sensor_control",
             has_ctrl,
             f"pve/ctid={ns.get('ctid')}" if (ns.get("pve_ssh_host") or not ns.get("ssh_host")) else f"ssh={ns.get('ssh_host')}",
+            level="warn",
+        )
+
+    us = c.get("unifi_switch") or {}
+    if us.get("enabled"):
+        has_url = bool(us.get("controller_url") or us.get("web_url"))
+        has_env = bool(os.environ.get(us.get("password_env", "UNIFI_PASSWORD")))
+        has_file = expand_path(us.get("creds_file", "")).is_file()
+        has_op = bool(us.get("op_item_id"))
+        rec("unifi_controller_url", has_url, str(us.get("controller_url") or "Missing unifi_switch.controller_url"), level="error")
+        rec(
+            "unifi_auth",
+            has_env or has_file or has_op,
+            "env" if has_env else ("creds_file" if has_file else ("1password" if has_op else "Set UNIFI_PASSWORD, creds_file, or unifi_switch.op_item_id")),
             level="warn",
         )
 

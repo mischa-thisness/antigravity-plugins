@@ -27,6 +27,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -172,12 +173,68 @@ def _http_json(
         return 0, {"error": str(e)}
 
 
+def _find_python() -> str:
+    """Return the exact running Python interpreter (never a bare 'python3' Windows Store stub)."""
+    if sys.executable and Path(sys.executable).is_file():
+        return sys.executable
+    for cand in ("python", "python3"):
+        found = shutil.which(cand)
+        if found and "windowsapps" not in found.lower():
+            return found
+    return sys.executable or "python"
+
+
+def _find_ssh() -> str:
+    """Resolve OpenSSH binary reliably even when MCP server PATH is minimal on Windows."""
+    if IS_WIN:
+        for cand in (
+            r"C:\Program Files\OpenSSH\ssh.exe",
+            r"C:\Windows\System32\OpenSSH\ssh.exe",
+        ):
+            if Path(cand).is_file():
+                return cand
+    found = shutil.which("ssh")
+    if found:
+        return found
+    for cand in ("/usr/bin/ssh", "/usr/local/bin/ssh"):
+        if Path(cand).is_file():
+            return cand
+    return "ssh"
+
+
+def _find_agy() -> str:
+    found = shutil.which("agy")
+    if found:
+        return found
+    if IS_WIN:
+        for cand in (
+            HOME / "AppData" / "Local" / "agy" / "bin" / "agy.exe",
+            HOME / ".local" / "bin" / "agy.exe",
+        ):
+            if cand.is_file():
+                return str(cand)
+    else:
+        for cand in (HOME / ".local" / "bin" / "agy", Path("/usr/local/bin/agy")):
+            if cand.is_file():
+                return str(cand)
+    return "agy"
+
+
 def _run_ultra_switch(args: list[str], timeout: float = 28.0) -> Dict[str, Any]:
     if not ULTRA_SWITCH_SCRIPT.is_file():
         return {"ok": False, "error": f"missing_ultra_switch_script: {ULTRA_SWITCH_SCRIPT}"}
-    py = shutil.which("python") or shutil.which("python3") or "python3"
+    py = _find_python()
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
+    if IS_WIN:
+        extra = [
+            r"C:\Program Files\OpenSSH",
+            r"C:\Windows\System32\OpenSSH",
+            str(HOME / "AppData" / "Local" / "agy" / "bin"),
+            str(HOME / ".local" / "bin"),
+        ]
+        cur_p = env.get("PATH", "")
+        env["PATH"] = ";".join([d for d in extra if Path(d).is_dir() and d.lower() not in cur_p.lower()] + ([cur_p] if cur_p else []))
     env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
     try:
         p = subprocess.run(
@@ -338,7 +395,7 @@ def _start_interactive_agy_switch(
 
     # Desktop quick loopback browser flow for local machine when explicitly requested
     if node == self_node and mode == "browser":
-        agy = shutil.which("agy") or "agy"
+        agy = _find_agy()
         env = os.environ.copy()
         env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         r_lo = subprocess.run([agy, "logout"], capture_output=True, text=True, timeout=15, creationflags=NO_WIN, env=env)
@@ -355,7 +412,7 @@ def _start_interactive_agy_switch(
 
     # Managed interactive `agy logout && agy login --no-browser` session (local or over SSH)
     if node == self_node:
-        agy = shutil.which("agy") or "agy"
+        agy = _find_agy()
         env = os.environ.copy()
         env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         r_lo = subprocess.run([agy, "logout"], capture_output=True, text=True, timeout=15, creationflags=NO_WIN, env=env)
@@ -363,7 +420,7 @@ def _start_interactive_agy_switch(
             return {"ok": False, "node": node, "error": f"agy logout failed: {(r_lo.stderr or r_lo.stdout).strip()}"}
         cmd = [agy, "login", "--no-browser"]
     else:
-        ssh_bin = shutil.which("ssh") or "ssh"
+        ssh_bin = _find_ssh()
         if node == "homelab-host":
             remote_cmd = (
                 "export PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\" "
@@ -563,7 +620,7 @@ def _submit_interactive_code(node: str, session_id: str, code: str) -> Dict[str,
     # Automatically restart homelab-host always-on remote-control daemon after clean sign-in
     daemon_restarted = False
     if ok and node == "homelab-host":
-        ssh_bin = shutil.which("ssh") or "ssh"
+        ssh_bin = _find_ssh()
         r_d = subprocess.run(
             [
                 ssh_bin,
@@ -651,7 +708,7 @@ def _toggle_ai_credits(node: str, enabled: bool) -> Dict[str, Any]:
     state_arg = "on" if enabled else "off"
     if node == _self_node_name():
         return _run_ultra_switch(["ai-credits", state_arg, "--json"], timeout=10.0)
-    ssh_bin = shutil.which("ssh") or "ssh"
+    ssh_bin = _find_ssh()
     r = subprocess.run(
         [ssh_bin, "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", node, f"python3 ~/.local/bin/ultra-switch.py ai-credits {state_arg} --json"],
         capture_output=True,

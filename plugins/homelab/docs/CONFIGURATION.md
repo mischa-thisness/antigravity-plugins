@@ -83,6 +83,12 @@ Used for CIDR scope classification (`homelab-lan`, `iot-vlan`, `upstream-lan`, `
 - **Authenticated Control Path:** All operational controls (`run_intel_now`, `refresh_iocs`, `service_action`, `span_verify`/`span_reapply`, `pcap_prune`, `sync_devices`, `zeek_deploy`, `mitmproxy_start`/`mitmproxy_stop`) execute strictly over key-only SSH (`pct exec <ctid>` on Proxmox or direct `ssh_host`) with allowlists and `confirm=true` gates.
 - Optional environment variable overrides: `HOMELAB_SENSOR_IP`, `HOMELAB_SENSOR_URL`, `HOMELAB_SENSOR_VLOGS_URL`.
 
+#### G. Ubiquiti UniFi Managed VLAN Switch & DOCSIS Cable Modem (`unifi_switch`)
+- Set `"enabled": true`, `"controller_url"` (e.g. `"https://192.168.1.9:8443"`), `"site": "default"`, `"switch_ip"` (optional filter when multiple UniFi switches exist), and optional `"controller_ctid"` / `"pve_ssh_host"` for LXC controller restart.
+- Optional `"cable_modem"` sub-object (`"enabled": true`, `"url": "http://192.168.100.1"`, `"type": "hitron"`) polls local DOCSIS 3.1 Downstream/Upstream RF SNR, power levels, and uncorrectable codewords directly from your cable modem's LAN status page.
+- Optional `"downstream_router"` sub-object (`"enabled": true`, `"label": "Downstream Wi-Fi"`, `"ip": "192.168.30.7"`, `"vlan": 30`) surfaces Router-on-a-Stick downstream gateway reachability alongside the switch faceplate.
+- Supply UniFi Network Server local admin credentials via `UNIFI_USER`/`UNIFI_PASS`, owner-only `~/.config/homelab/unifi_creds.json` (`{"username": "...", "password": "..."}`), or optional `unifi_switch.op_item_id`.
+
 ### Known Devices & Expected Listeners (`known_devices`, `expected_listeners`)
 - `known_devices`: Map LAN/IoT IP addresses to friendly names, roles, and connection media (`{"name": "workstation", "role": "Linux Desktop", "medium": "Wired 2.5GbE"}`). Any unlisted DHCP/ARP client still appears cleanly via its DHCP lease hostname or IP.
 - `expected_listeners`: Per-node baseline of expected open listening ports (`pve`, `zima`, `slate`, `nano`) so `netops_security_audit` and `netops_threat_hunt` flag any unexpected socket immediately.
@@ -169,3 +175,6 @@ Set `nodes.zima.enabled: true` with `nodes.pve.enabled: false`, `nodes.slate.ena
 | `HA_URL` / `HOMELAB_HA_URL` | `smart_home.base_url` (auto-enables `smart_home`) |
 | `HA_TOKEN` / `HOMELAB_HA_TOKEN` | Home Assistant Long-Lived Access Token |
 | `HA_OP_ITEM_ID` | Optional 1Password item ID for Home Assistant credentials |
+| `HOMELAB_UNIFI_URL` / `UNIFI_CONTROLLER_URL` | `unifi_switch.controller_url` (auto-enables `unifi_switch`) |
+| `UNIFI_USER` / `UNIFI_PASS` | UniFi Network Server local admin credentials |
+| `HOMELAB_MODEM_URL` | `unifi_switch.cable_modem.url` |

@@ -6,10 +6,11 @@ description: >-
   flow/DNS threat hunting, and safe tuning.
 ---
 
-# Homelab, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab` v2.5.0)
+# Homelab, UniFi VLAN Switch, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab` v2.8.0)
 
 Config-driven multi-host NOC dashboard, Home Assistant Smart Home cockpit, Peer Mesh Live Monitor, packet examiner, threat hunter, Tailscale control plane, and live tuning workbench powered by `~/.config/homelab/config.json`:
 
+- **Ubiquiti UniFi Managed VLAN Switch & DOCSIS Cable Modem (`unifi_switch`)**: Live 2.5GbE port faceplate, per-port speed/RX/TX/errors/drops, VLAN registry CRUD, Native/Tagged VLAN & STP & Broadcast Storm Guard editor, Flow Control/Jumbo/LED/Auto-Upgrade Guard toggles, confirmed switch/controller restarts (`netops_unifi_status`, `netops_unifi_control`), plus optional Hitron DOCSIS 3.1 Downstream/Upstream RF health telemetry.
 - **Deep Network Analytics Sensor (`net_sensor` — Passive SPAN LXC / Appliance):** Full visibility and controllability over your passive SPAN analytics stack — zero-drop `tc clsact` + `act_mirred` mirror health & 60m sparkline, 8 core services (`zeek` + FoxIO `JA4+`/`JA4SSH`, `ntopng` + `nDPI`, `victorialogs` 90-day LogsQL lake, `vector`, `grafana-server` + 4 dashboard deep links, `net-pcap` 80GB rolling zstd Time-Machine ring, `net-collectors`, `net-api`), on-demand `net-mitmproxy` TLS lab switch, RITA-style beaconing / Abuse.ch Feodo + Spamhaus DROP IOC feeds / high-upload exfil / first-seen domain & JA4+ watchlist / unanswered S0 SYN scans, retroactive Time-Machine PCAP extraction (`netops_sensor_pcap`), merged LAN+Tailscale Device 360° dossiers (`netops_sensor_device`), mobile telemetry fusion (`pixel-telemetry`), interactive VictoriaLogs LogsQL Explorer (`netops_sensor_query`), and confirmation-gated SSH controls (`netops_sensor_control`).
 - **Smart Home (`smart_home` — Home Assistant REST + WebSocket):** Full Home Assistant-level visibility and configuration for smart bulbs, light groups, and power-monitoring smart plugs — live brightness/Kelvin/RGB/transition/scene presets, 24h power sparklines, 15A circuit headroom, Safety Locks & Auto-Off timers (synced via `~/.config/homelab/lights_prefs.json`), 5s power-cycle, Vampire-Off sweep, per-device ESPHome hardware config (Boot State, Power-On State, Button Config, Default Fade, LED Config/Brightness), 1-click enable/disable of hidden HA diagnostic/calibration entities, inline device rename & Area assignment, full HA Entity Explorer & Logbook, and cross-correlated Wi-Fi RSSI + zero-WAN local-only verification.
 - **Proxmox VE Hypervisor (`nodes.hypervisor`)**: Auto-discovered physical NIC matrix with live RX/TX Mbps/pps & optional per-die thermal probes, storage pool & SMART wear monitoring, eMMC/SSD flash guardrails, VM/LXC hardware configs, and 1-click snapshots.
@@ -25,7 +26,10 @@ Config-driven multi-host NOC dashboard, Home Assistant Smart Home cockpit, Peer 
 3. Verify with `homelab_config(action="validate")`.
 
 ## Playbook
-1. **Visual NOC, Deep Analytics & Smart Home Dashboard**: Call `open_homelab_hub()` (or `open_homelab_hub(tab="sensor"|"home"|"mesh"|"zima"|"slate"|"nano"|"inspect"|"tune"|"services")`).
+1. **Visual NOC, UniFi Switch, Deep Analytics & Smart Home Dashboard**: Call `open_homelab_hub()` (or `open_homelab_hub(tab="unifi"|"sensor"|"home"|"mesh"|"zima"|"slate"|"nano"|"inspect"|"tune"|"services")`).
+2. **Ubiquiti UniFi Switch & Cable Modem (`unifi_switch`)**:
+   - Inspect live port speeds, VLAN tags, errors/drops, controller health, and DOCSIS 3.1 Downstream/Upstream RF levels: `netops_unifi_status(force=true)`.
+   - Edit port Native/Tagged VLANs, STP, Broadcast Storm Guard, Flow Control, Jumbo Frames, LED, Auto-Upgrade Guard, or VLANs (destructive ops require `confirm=true`): `netops_unifi_control(...)`.
 2. **Deep Network Analytics & Time-Machine PCAP (`net_sensor`)**:
    - Inspect live SPAN drops/pps/Mbps, 8+1 services, 19 VictoriaLogs streams, RITA beacons, IOCs, JA4+ fingerprints, and mobile fusion: `netops_sensor_status(hours=24)`.
    - Pull a merged LAN + Tailscale 360° forensic dossier for any host: `netops_sensor_device(device="...", hours=24)`.

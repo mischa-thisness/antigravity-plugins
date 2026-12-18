@@ -132,6 +132,7 @@ def resolve_bins(
                     r"C:\Program Files\Tailscale",
                     r"C:\Program Files\1Password CLI",
                     r"C:\Program Files\Git\cmd",
+                    r"C:\Program Files\OpenSSH",
                     r"C:\Windows\System32\WindowsPowerShell\v1.0",
                     r"C:\Windows\System32",
                     r"C:\Windows\System32\OpenSSH",
