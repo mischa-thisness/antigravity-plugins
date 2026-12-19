@@ -4,9 +4,20 @@ All notable changes to **Homelab (`homelab`)** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.10.0] - 2026-12-19
 
-### Changed
+### Added
+- **Studio-Grade Realistic 3D Hardware Renders (`assets/sprites/unifi_flex_mini.png`, `assets/sprites/wan_eero.png`):**
+  - Replaced the flat matte Flex Mini 2.5G sprite with a photorealistic 3D isometric studio render of the Ubiquiti `USW-Flex-2.5G-5` featuring brushed-steel shielded 2.5GbE RJ45 ports, active emerald-cyan link LEDs on Ports 1–3, recessed Ubiquiti `U` emblem, royal-blue front status LED, and USB-C power port with crisp dark/light-theme alpha matting.
+  - Upgraded `wan_eero.png` to a photorealistic 3D isometric studio render of the eero Pro 6E mesh router (pillowed porcelain-white glossy top, embossed silver wordmark, tapered satin sides, vented charcoal base, and glowing front status pinhole LED).
+- **Live Internet Backbone & 3D Home Router Topology Map (`scripts/dashboard_ui.html`):**
+  - Upgraded the 3D Isometric NOC Modem Room Back Plane (`1240×774`) with an explicit live **`INTERNET · ISP WAN`** backbone node (live status badge, WAN IP, ping RTT, packet loss, CAKE SQM bandwidth, and live `↓/↑ Mbps`) connected via an animated **`DOCSIS 3.1`** coax conduit into the cable modem, **`P1 · 2.5G V10`** into the Flex Mini 2.5G, **`P3 · 2.5G Trunk`** + **`🌐 V10+V30 Live`** badge into ZimaBoard 2, and an animated bidirectional **`P2 · 2.5G · VLAN 30 Eero-Feed`** conduit straight into a full 3D isometric **Home Router (eero Pro 6E)** node + live telemetry card (replacing the previous 25px pill stub).
+- **Deep Live Home Router & Internet Uplink Connection Statistics (`scripts/unifi_switch_core.py`, `scripts/homelab_hub_mcp.py`, `scripts/dashboard_ui.html`):**
+  - Added batched OpenWrt edge telemetry (`_fetch_router_edge_telemetry` + `_parse_router_edge_telemetry`) collecting live ISP WAN IP/gateway, external ping RTT/jitter/loss, CAKE SQM `pk_delay`/bandwidth, plus downstream home router hop latency/jitter/loss, ARP neighbor state, DHCP hostname & lease remaining TTL, active NAT flow count & TCP/UDP/established breakdown, top active services/ports, directional & combined `%` share of house WAN volume, and live `nftables` RFC1918 isolation firewall counters.
+  - Expanded the **`UniFi Switch`** tab with a dedicated full-width **Home Router Connection** analytics panel (3D eero sprite, 4 live KPI cards, Home Router vs. Homelab WAN share bar, top active services pills, 1-click `Inspect Flows` jump, and verified `nftables` isolation audit strip) plus live Internet trunk telemetry in the Switch/Controller card and Overview synthesis card.
+
+### Fixed
+- **Tailscale / Remote-WAN Cable Modem Reachability Fallback (`scripts/unifi_switch_core.py`):** Added automatic batched SSH fallback via the configured OpenWrt router (`probe_via: "router_ssh"`) whenever direct HTTP to `192.168.100.1` is intercepted by a Tailscale exit node or remote WAN route, keeping DOCSIS 3.1 RF diagnostics 100% online everywhere.
 - **Turn-0 Plugin Rule Slimming (`rules/AGENTS.md`):** Trimmed always-on `rules/AGENTS.md` (`472 → 350 tok`) while retaining full `tab="unifi"`, `netops_unifi_*`, `netops_sensor_*`, and zero-flash-wear guardrails.
 
 ## [2.9.0] - 2026-12-17

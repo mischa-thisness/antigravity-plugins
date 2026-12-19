@@ -41,6 +41,7 @@ _LOCK = threading.RLock()
 _SNAP_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
 _SNAP_TTL = 8.0
 _PORT_PREV: Dict[int, Tuple[float, int, int]] = {}
+_IFACE_PREV: Dict[str, Tuple[float, int, int, int, int]] = {}
 
 _AUTH_LOCK = threading.RLock()
 _CLIENT_STATE: Dict[str, Any] = {"base_url": "", "cj": None, "logged_in_ts": 0.0}
@@ -50,6 +51,31 @@ _SSL_UNVERIFIED.check_hostname = False
 _SSL_UNVERIFIED.verify_mode = ssl.CERT_NONE
 
 _MAC_RE = re.compile(r"^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$")
+_SAFE_IFACE_RE = re.compile(r"^[a-zA-Z0-9._-]{1,32}$")
+_SAFE_IP_RE = re.compile(r"^[0-9a-fA-F:.]{3,45}$")
+
+_COMMON_PORTS: Dict[int, str] = {
+    22: "SSH",
+    53: "DNS",
+    67: "DHCP",
+    68: "DHCP",
+    80: "HTTP",
+    123: "NTP",
+    443: "HTTPS",
+    500: "IKEv2",
+    853: "DoT",
+    993: "IMAPS",
+    1935: "RTMP",
+    3478: "STUN",
+    4500: "IPsec",
+    5222: "XMPP",
+    5223: "APNs",
+    5228: "FCM",
+    5353: "mDNS",
+    8080: "HTTP-Alt",
+    8443: "HTTPS-Alt",
+    41641: "Tailscale",
+}
 
 MODEL_AND_APP = {"ui": {"visibility": ["model", "app"]}}
 APP_ONLY = {"ui": {"visibility": ["app"]}}
@@ -196,25 +222,67 @@ def _fetch_hitron_modem(mcfg: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     def _get_json(ep: str) -> Any:
-        req = urllib.request.Request(f"{base}/data/{ep}", headers={"User-Agent": "HomelabNOC/2.6"})
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
+        req = urllib.request.Request(f"{base}/data/{ep}", headers={"User-Agent": "HomelabNOC/2.10"})
+        with urllib.request.urlopen(req, timeout=1.2) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
 
     endpoints = ("getLinkStatus.asp", "getSysInfo.asp", "getCmDocsisWan.asp", "getCMInit.asp", "system_model.asp", "dsinfo.asp", "usinfo.asp", "dsofdminfo.asp")
     fetched: Dict[str, Any] = {}
+    probe_via = "direct"
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         futs = {ep: pool.submit(_get_json, ep) for ep in endpoints}
         for ep, fut in futs.items():
             try:
-                fetched[ep] = fut.result(timeout=3.2)
+                fetched[ep] = fut.result(timeout=1.6)
             except Exception:
                 fetched[ep] = None
 
+    # Fallback via configured OpenWrt router when direct LAN route to 192.168.100.1 is
+    # intercepted by a Tailscale exit node or remote WAN session.
+    if not any(fetched.values()) and _SAFE_IP_RE.match(ip):
+        rcfg = hcfg.get_node_cfg("router")
+        rhost = str(mcfg.get("router_ssh_host") or (rcfg.get("ssh_host") if rcfg.get("enabled") else "") or "").strip()
+        if rhost:
+            ep_list = " ".join(endpoints)
+            cmd = (
+                f"for ep in {ep_list}; do "
+                f"printf '===EP:%s===\\n' \"$ep\"; "
+                f"(curl -sS --max-time 2 \"http://{ip}/data/$ep\" 2>/dev/null || wget -qO- -T 2 \"http://{ip}/data/$ep\" 2>/dev/null || true); "
+                f"printf '\\n'; done"
+            )
+            sh = core.ssh_exec(rhost, cmd, timeout=8.0)
+            if sh.get("ok") and sh.get("stdout"):
+                probe_via = "router_ssh"
+                cur_ep = None
+                buf: List[str] = []
+                for ln in sh["stdout"].splitlines():
+                    if ln.startswith("===EP:") and ln.endswith("==="):
+                        if cur_ep and buf:
+                            raw_txt = "\n".join(buf).strip()
+                            if raw_txt:
+                                try:
+                                    fetched[cur_ep] = json.loads(raw_txt)
+                                except Exception:
+                                    pass
+                        cur_ep = ln[6:-3].strip()
+                        buf = []
+                    elif cur_ep is not None:
+                        buf.append(ln)
+                if cur_ep and buf:
+                    raw_txt = "\n".join(buf).strip()
+                    if raw_txt:
+                        try:
+                            fetched[cur_ep] = json.loads(raw_txt)
+                        except Exception:
+                            pass
+
     if not any(fetched.values()):
+        out["probe_via"] = probe_via
         out["rtt_ms"] = round((time.monotonic() - t0) * 1000.0, 1)
         return out
 
     out["online"] = True
+    out["probe_via"] = probe_via
     out["rtt_ms"] = round((time.monotonic() - t0) * 1000.0, 1)
 
     link_list = fetched.get("getLinkStatus.asp")
@@ -447,6 +515,380 @@ def _normalize_ports(
     return ports
 
 
+def _parse_ip_link_stats(raw: str) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    if not raw:
+        return out
+    m_hdr = re.search(r"mtu\s+(\d+)\s+qdisc\s+(\S+)\s+state\s+(\S+)", raw)
+    if m_hdr:
+        out["mtu"] = int(m_hdr.group(1))
+        out["qdisc"] = m_hdr.group(2)
+        out["operstate"] = m_hdr.group(3)
+    m_rx = re.search(r"RX:\s+bytes\s+packets\s+errors\s+dropped[^\n]*\n\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", raw)
+    if m_rx:
+        out["rx_bytes"] = int(m_rx.group(1))
+        out["rx_packets"] = int(m_rx.group(2))
+        out["rx_errors"] = int(m_rx.group(3))
+        out["rx_dropped"] = int(m_rx.group(4))
+    m_tx = re.search(r"TX:\s+bytes\s+packets\s+errors\s+dropped[^\n]*\n\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)", raw)
+    if m_tx:
+        out["tx_bytes"] = int(m_tx.group(1))
+        out["tx_packets"] = int(m_tx.group(2))
+        out["tx_errors"] = int(m_tx.group(3))
+        out["tx_dropped"] = int(m_tx.group(4))
+    return out
+
+
+def _parse_ping_stats(raw: str) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    if not raw:
+        return out
+    m_loss = re.search(r"(\d+)\s+packets transmitted,\s+(\d+)\s+(?:packets\s+)?received,\s+(\d+)%\s+packet loss", raw)
+    if m_loss:
+        out["tx_pkts"] = int(m_loss.group(1))
+        out["rx_pkts"] = int(m_loss.group(2))
+        out["packet_loss_pct"] = int(m_loss.group(3))
+    m_rtt = re.search(r"round-trip\s+min/avg/max(?:/\S+)?\s*=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)", raw)
+    if not m_rtt:
+        m_rtt = re.search(r"rtt\s+min/avg/max/\S+\s*=\s*([0-9.]+)/([0-9.]+)/([0-9.]+)", raw)
+    if m_rtt:
+        rmin = round(float(m_rtt.group(1)), 2)
+        ravg = round(float(m_rtt.group(2)), 2)
+        rmax = round(float(m_rtt.group(3)), 2)
+        out["rtt_min_ms"] = rmin
+        out["rtt_avg_ms"] = ravg
+        out["rtt_max_ms"] = rmax
+        out["jitter_ms"] = round(max(0.0, rmax - rmin), 2)
+    return out
+
+
+def _parse_cake_qdisc(raw: str) -> Dict[str, Any]:
+    if not raw or "qdisc cake" not in raw:
+        return {"enabled": False}
+    out: Dict[str, Any] = {"enabled": True, "qdisc": "cake"}
+    m_bw = re.search(r"bandwidth\s+(\S+)", raw)
+    if m_bw:
+        out["bandwidth"] = m_bw.group(1)
+    m_sent = re.search(r"Sent\s+(\d+)\s+bytes\s+(\d+)\s+pkt\s+\(dropped\s+(\d+),\s+overlimits\s+(\d+)", raw)
+    if m_sent:
+        out["sent_bytes"] = int(m_sent.group(1))
+        out["sent_pkts"] = int(m_sent.group(2))
+        out["drops"] = int(m_sent.group(3))
+        out["overlimits"] = int(m_sent.group(4))
+    m_bl = re.search(r"backlog\s+(\d+)b\s+(\d+)p", raw)
+    if m_bl:
+        out["backlog_bytes"] = int(m_bl.group(1))
+        out["backlog_pkts"] = int(m_bl.group(2))
+    m_pk = re.search(r"pk_delay\s+([0-9.]+)(us|ms|s)", raw)
+    if m_pk:
+        v = float(m_pk.group(1))
+        unit = m_pk.group(2)
+        out["pk_delay_ms"] = round(v / 1000.0 if unit == "us" else (v * 1000.0 if unit == "s" else v), 2)
+    m_av = re.search(r"av_delay\s+([0-9.]+)(us|ms|s)", raw)
+    if m_av:
+        v = float(m_av.group(1))
+        unit = m_av.group(2)
+        out["av_delay_ms"] = round(v / 1000.0 if unit == "us" else (v * 1000.0 if unit == "s" else v), 2)
+    return out
+
+
+def _parse_router_edge_telemetry(
+    raw: str,
+    wan_if: str,
+    dr_if: str,
+    dr_ip: str,
+    now_wall: Optional[float] = None,
+    now_mono: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Parse batched OpenWrt WAN (`eth0.10`) + downstream router (`eth0.30`) telemetry."""
+    secs: Dict[str, str] = {}
+    cur = None
+    buf: List[str] = []
+    for ln in (raw or "").splitlines():
+        if ln.startswith("===SEC:") and ln.endswith("==="):
+            if cur is not None:
+                secs[cur] = "\n".join(buf).strip()
+            cur = ln[7:-3].strip()
+            buf = []
+        elif cur is not None:
+            buf.append(ln)
+    if cur is not None:
+        secs[cur] = "\n".join(buf).strip()
+
+    now_w = float(now_wall if now_wall is not None else time.time())
+    now_m = float(now_mono if now_mono is not None else time.monotonic())
+
+    def _iface_rates(key: str, rx_b: int, tx_b: int, rx_p: int, tx_p: int) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
+        with _LOCK:
+            prev = _IFACE_PREV.get(key)
+            _IFACE_PREV[key] = (now_m, rx_b, tx_b, rx_p, tx_p)
+        if prev and 0.8 <= (now_m - prev[0]) <= 180.0:
+            dt = now_m - prev[0]
+            rx_m = round(max(0, rx_b - prev[1]) * 8.0 / (dt * 1_000_000.0), 2)
+            tx_m = round(max(0, tx_b - prev[2]) * 8.0 / (dt * 1_000_000.0), 2)
+            rx_pps = round(max(0, rx_p - prev[3]) / dt, 1)
+            tx_pps = round(max(0, tx_p - prev[4]) / dt, 1)
+            return rx_m, tx_m, rx_pps, tx_pps
+        return None, None, None, None
+
+    # --- 1. Internet / ISP WAN uplink ---
+    wan_link = _parse_ip_link_stats(secs.get("WAN_LINK", ""))
+    wan_ping = _parse_ping_stats(secs.get("WAN_PING", ""))
+    wan_cake = _parse_cake_qdisc(secs.get("WAN_CAKE", ""))
+    wan_ip = ""
+    m_wip = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?)\b", secs.get("WAN_ADDR", ""))
+    if m_wip:
+        wan_ip = m_wip.group(1)
+    wan_gw = ""
+    m_wgw = re.search(r"default\s+via\s+(\S+)", secs.get("WAN_ROUTE", ""))
+    if m_wgw:
+        wan_gw = m_wgw.group(1)
+    wan_rx_m = wan_tx_m = wan_rx_pps = wan_tx_pps = None
+    if "rx_bytes" in wan_link and "tx_bytes" in wan_link:
+        wan_rx_m, wan_tx_m, wan_rx_pps, wan_tx_pps = _iface_rates(
+            f"wan:{wan_if}",
+            wan_link["rx_bytes"],
+            wan_link["tx_bytes"],
+            wan_link.get("rx_packets", 0),
+            wan_link.get("tx_packets", 0),
+        )
+    wan_oper = str(wan_link.get("operstate") or "")
+    wan_online = bool(
+        (wan_ping.get("rx_pkts", 0) > 0)
+        or (wan_oper == "UP" and bool(wan_gw))
+    )
+    internet_uplink: Dict[str, Any] = {
+        "online": wan_online,
+        "iface": wan_if,
+        "operstate": wan_oper or ("UP" if wan_online else "UNKNOWN"),
+        "mtu": wan_link.get("mtu"),
+        "wan_ip": wan_ip,
+        "gateway_ip": wan_gw,
+        "ping_target": "1.1.1.1",
+        "rtt_min_ms": wan_ping.get("rtt_min_ms"),
+        "rtt_avg_ms": wan_ping.get("rtt_avg_ms"),
+        "rtt_max_ms": wan_ping.get("rtt_max_ms"),
+        "jitter_ms": wan_ping.get("jitter_ms"),
+        "packet_loss_pct": wan_ping.get("packet_loss_pct"),
+        "rx_bytes": wan_link.get("rx_bytes"),
+        "tx_bytes": wan_link.get("tx_bytes"),
+        "rx_packets": wan_link.get("rx_packets"),
+        "tx_packets": wan_link.get("tx_packets"),
+        "rx_errors": wan_link.get("rx_errors", 0),
+        "tx_errors": wan_link.get("tx_errors", 0),
+        "rx_dropped": wan_link.get("rx_dropped", 0),
+        "tx_dropped": wan_link.get("tx_dropped", 0),
+        "rx_mbps": wan_rx_m,
+        "tx_mbps": wan_tx_m,
+        "rx_pps": wan_rx_pps,
+        "tx_pps": wan_tx_pps,
+        "sqm_cake": wan_cake,
+    }
+
+    # --- 2. Downstream home router connection (e.g. VLAN 30 / eth0.30) ---
+    dr_link = _parse_ip_link_stats(secs.get("DR_LINK", ""))
+    dr_ping = _parse_ping_stats(secs.get("DR_PING", ""))
+    dr_gw = ""
+    m_dgw = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?\b", secs.get("DR_ADDR", ""))
+    if m_dgw:
+        dr_gw = m_dgw.group(1)
+
+    dr_mac = ""
+    dr_arp_state = ""
+    resolved_dr_ip = dr_ip
+    for nln in (secs.get("DR_NEIGH", "") or "").splitlines():
+        parts = nln.split()
+        if not parts:
+            continue
+        nip = parts[0]
+        if dr_ip and nip != dr_ip:
+            continue
+        if not resolved_dr_ip and re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", nip):
+            resolved_dr_ip = nip
+        if "lladdr" in parts:
+            li = parts.index("lladdr")
+            if li + 1 < len(parts):
+                dr_mac = parts[li + 1].lower()
+        dr_arp_state = parts[-1].upper()
+        break
+
+    dhcp_hostname = ""
+    dhcp_exp_s: Optional[int] = None
+    for dln in (secs.get("DR_DHCP", "") or "").splitlines():
+        parts = dln.split()
+        if len(parts) >= 4:
+            exp_ts, lmac, lip, hname = parts[0], parts[1].lower(), parts[2], parts[3]
+            if (resolved_dr_ip and lip == resolved_dr_ip) or (dr_mac and lmac == dr_mac):
+                dhcp_hostname = "" if hname == "*" else hname
+                if not dr_mac:
+                    dr_mac = lmac
+                try:
+                    exp_int = int(exp_ts)
+                    dhcp_exp_s = max(0, int(exp_int - now_w)) if exp_int > 0 else None
+                except ValueError:
+                    pass
+                break
+
+    # On router iface eth0.30: router TX -> into downstream router (DL for downstream);
+    # router RX <- from downstream router (UL from downstream).
+    dr_ul_m = dr_dl_m = dr_ul_pps = dr_dl_pps = None
+    if "rx_bytes" in dr_link and "tx_bytes" in dr_link:
+        dr_ul_m, dr_dl_m, dr_ul_pps, dr_dl_pps = _iface_rates(
+            f"dr:{dr_if}",
+            dr_link["rx_bytes"],
+            dr_link["tx_bytes"],
+            dr_link.get("rx_packets", 0),
+            dr_link.get("tx_packets", 0),
+        )
+
+    # Active conntrack flows from downstream router IP
+    ct_lines = [ln for ln in (secs.get("DR_CT", "") or "").splitlines() if ln.strip()]
+    tcp_n = udp_n = icmp_n = other_n = est_n = 0
+    port_counts: Dict[int, int] = {}
+    for ln in ct_lines:
+        low = ln.lower()
+        if " tcp " in f" {low} " or low.startswith("tcp "):
+            tcp_n += 1
+        elif " udp " in f" {low} " or low.startswith("udp "):
+            udp_n += 1
+        elif " icmp" in f" {low} " or low.startswith("icmp"):
+            icmp_n += 1
+        else:
+            other_n += 1
+        if "established" in low or "[assured]" in low:
+            est_n += 1
+        m_dp = re.search(r"\bdport=(\d+)\b", ln)
+        if m_dp:
+            dp = int(m_dp.group(1))
+            port_counts[dp] = port_counts.get(dp, 0) + 1
+
+    top_ports = [
+        {"port": pt, "service": _COMMON_PORTS.get(pt, f"Port {pt}"), "count": cnt}
+        for pt, cnt in sorted(port_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+    ]
+    total_ct = None
+    m_ct_tot = re.search(r"\d+", secs.get("CT_TOTAL", ""))
+    if m_ct_tot:
+        total_ct = int(m_ct_tot.group(0))
+    active_flows = len(ct_lines)
+    flows_share_pct = round((active_flows / total_ct) * 100.0, 1) if (total_ct and total_ct > 0) else None
+
+    # Parse nftables isolation firewall counters
+    nft_raw = secs.get("NFT_EERO", "")
+    fw_stats: Dict[str, Any] = {
+        "isolation_verified": False,
+        "rfc1918_blocked_pkts": 0,
+        "rfc1918_blocked_bytes": 0,
+        "input_dropped_pkts": 0,
+        "input_dropped_bytes": 0,
+        "lan_to_eero_blocked_pkts": 0,
+        "lan_to_eero_blocked_bytes": 0,
+        "dhcp_allowed_pkts": 0,
+        "icmp_allowed_pkts": 0,
+    }
+    for ln in nft_raw.splitlines():
+        m_cnt = re.search(r"counter\s+packets\s+(\d+)\s+bytes\s+(\d+)", ln)
+        if not m_cnt:
+            continue
+        pkts, bts = int(m_cnt.group(1)), int(m_cnt.group(2))
+        if "Drop-Eero-to-RFC1918" in ln or ("RFC1918" in ln and "drop_to_wan" in ln and "LAN" not in ln):
+            fw_stats["isolation_verified"] = True
+            fw_stats["rfc1918_blocked_pkts"] += pkts
+            fw_stats["rfc1918_blocked_bytes"] += bts
+        elif "Drop-LAN-to-HouseEero-RFC1918" in ln or ("LAN" in ln and "Eero" in ln and "RFC1918" in ln):
+            fw_stats["lan_to_eero_blocked_pkts"] += pkts
+            fw_stats["lan_to_eero_blocked_bytes"] += bts
+        elif f'iifname "{dr_if}"' in ln and " drop " in f" {ln} ":
+            fw_stats["input_dropped_pkts"] += pkts
+            fw_stats["input_dropped_bytes"] += bts
+        elif "Allow-Eero-DHCP" in ln:
+            fw_stats["dhcp_allowed_pkts"] += pkts
+        elif "Allow-Eero-ICMP" in ln:
+            fw_stats["icmp_allowed_pkts"] += pkts
+
+    dr_edge: Dict[str, Any] = {
+        "online": bool((dr_ping.get("rx_pkts", 0) > 0) or dr_arp_state in ("REACHABLE", "DELAY", "PROBE")),
+        "ip": resolved_dr_ip,
+        "gateway_ip": dr_gw,
+        "mac": dr_mac,
+        "arp_state": dr_arp_state or ("UNKNOWN" if not dr_mac else "REACHABLE"),
+        "dhcp_hostname": dhcp_hostname,
+        "dhcp_lease_expires_in_s": dhcp_exp_s,
+        "operstate": str(dr_link.get("operstate") or ""),
+        "mtu": dr_link.get("mtu"),
+        "rtt_min_ms": dr_ping.get("rtt_min_ms"),
+        "rtt_avg_ms": dr_ping.get("rtt_avg_ms"),
+        "rtt_max_ms": dr_ping.get("rtt_max_ms"),
+        "jitter_ms": dr_ping.get("jitter_ms"),
+        "packet_loss_pct": dr_ping.get("packet_loss_pct"),
+        "iface_dl_bytes": dr_link.get("tx_bytes"),
+        "iface_ul_bytes": dr_link.get("rx_bytes"),
+        "iface_dl_packets": dr_link.get("tx_packets"),
+        "iface_ul_packets": dr_link.get("rx_packets"),
+        "iface_rx_errors": dr_link.get("rx_errors", 0),
+        "iface_tx_errors": dr_link.get("tx_errors", 0),
+        "iface_rx_dropped": dr_link.get("rx_dropped", 0),
+        "iface_tx_dropped": dr_link.get("tx_dropped", 0),
+        "iface_dl_mbps": dr_dl_m,
+        "iface_ul_mbps": dr_ul_m,
+        "dl_pps": dr_dl_pps,
+        "ul_pps": dr_ul_pps,
+        "active_flows": active_flows,
+        "total_router_flows": total_ct,
+        "flows_share_pct": flows_share_pct,
+        "tcp_flows": tcp_n,
+        "udp_flows": udp_n,
+        "icmp_flows": icmp_n,
+        "other_flows": other_n,
+        "established_flows": est_n,
+        "top_ports": top_ports,
+        **fw_stats,
+    }
+    return {"ok": True, "internet_uplink": internet_uplink, "downstream_edge": dr_edge}
+
+
+def _fetch_router_edge_telemetry(cfg: Dict[str, Any], dcfg: Dict[str, Any]) -> Dict[str, Any]:
+    rcfg = hcfg.get_node_cfg("router")
+    rhost = str(cfg.get("router_ssh_host") or (rcfg.get("ssh_host") if rcfg.get("enabled") else "") or "").strip()
+    if not rhost:
+        return {"ok": False}
+    wan_if = str(rcfg.get("wan_if") or "eth0.10").strip()
+    dr_if = str(dcfg.get("iface") or "eth0.30").strip()
+    dr_ip = str(dcfg.get("ip") or "").strip()
+    if not _SAFE_IFACE_RE.match(wan_if):
+        wan_if = "eth0.10"
+    if not _SAFE_IFACE_RE.match(dr_if):
+        dr_if = "eth0.30"
+    if dr_ip and not _SAFE_IP_RE.match(dr_ip):
+        dr_ip = ""
+
+    parts = [
+        f"echo '===SEC:WAN_ADDR==='; ip -br addr show dev {wan_if} 2>/dev/null || true",
+        f"echo '===SEC:WAN_LINK==='; ip -s link show dev {wan_if} 2>/dev/null || true",
+        "echo '===SEC:WAN_ROUTE==='; ip route show default 2>/dev/null || true",
+        "echo '===SEC:WAN_PING==='; ping -c 2 -W 1 -q 1.1.1.1 2>/dev/null || true",
+        f"echo '===SEC:WAN_CAKE==='; tc -s qdisc show dev {wan_if} 2>/dev/null | head -n 20 || true",
+        "echo '===SEC:CT_TOTAL==='; cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || conntrack -C 2>/dev/null || true",
+    ]
+    if dcfg.get("enabled"):
+        parts.extend([
+            f"echo '===SEC:DR_ADDR==='; ip -br addr show dev {dr_if} 2>/dev/null || true",
+            f"echo '===SEC:DR_LINK==='; ip -s link show dev {dr_if} 2>/dev/null || true",
+            f"echo '===SEC:DR_NEIGH==='; ip neigh show dev {dr_if} 2>/dev/null || true",
+            "echo '===SEC:DR_DHCP==='; cat /tmp/dhcp.leases 2>/dev/null || true",
+            f"echo '===SEC:NFT_EERO==='; nft list ruleset 2>/dev/null | grep -iE 'eero|{dr_if}|RFC1918' | head -n 40 || true",
+        ])
+        if dr_ip:
+            parts.extend([
+                f"echo '===SEC:DR_PING==='; ping -c 2 -W 1 -q {dr_ip} 2>/dev/null || true",
+                f"echo '===SEC:DR_CT==='; grep 'src={dr_ip} ' /proc/net/nf_conntrack 2>/dev/null || conntrack -L -s {dr_ip} 2>/dev/null || true",
+            ])
+    sh = core.ssh_exec(rhost, "\n".join(parts), timeout=8.0)
+    if not sh.get("ok") or not sh.get("stdout"):
+        return {"ok": False}
+    return _parse_router_edge_telemetry(sh["stdout"], wan_if=wan_if, dr_if=dr_if, dr_ip=dr_ip)
+
+
 def collect_unifi_switch(force: bool = False) -> Dict[str, Any]:
     cfg = _us_cfg()
     if not cfg.get("enabled", False):
@@ -470,15 +912,17 @@ def collect_unifi_switch(force: bool = False) -> Dict[str, Any]:
     mcfg = dict(cfg.get("cable_modem") or {})
     dcfg = dict(cfg.get("downstream_router") or {})
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         f_dev = pool.submit(_unifi_request, f"/api/s/{site}/stat/device" + (f"/{mac}" if mac else ""), None, "GET", 8.0, cfg)
         f_net = pool.submit(_unifi_request, f"/api/s/{site}/rest/networkconf", None, "GET", 8.0, cfg)
         f_set = pool.submit(_unifi_request, f"/api/s/{site}/get/setting", None, "GET", 8.0, cfg)
         f_mod = pool.submit(_fetch_hitron_modem, mcfg)
+        f_edge = pool.submit(_fetch_router_edge_telemetry, cfg, dcfg)
         dev_code, dev_resp = f_dev.result()
         net_code, net_resp = f_net.result()
         set_code, set_resp = f_set.result()
         modem_data = f_mod.result()
+        edge_data = f_edge.result()
 
     rtt_ms = round((time.monotonic() - t0) * 1000.0, 1)
     controller_online = dev_code == 200 and isinstance(dev_resp, dict)
@@ -531,6 +975,88 @@ def collect_unifi_switch(force: bool = False) -> Dict[str, Any]:
     max_speed = max((p["speed_mbps"] for p in up_ports), default=0)
 
     switch_online = bool(dev and int(dev.get("state") or 0) == 1)
+
+    # Correlate switch ports with live OpenWrt Internet uplink & downstream router stats
+    wan_port = next((p for p in ports if int(p.get("native_vlan") or 0) == 10), None)
+    trunk_port = next((p for p in ports if p.get("is_trunk") and p.get("up")), None) or next((p for p in ports if p.get("is_trunk")), None)
+    dr_vlan = int(dcfg.get("vlan") or 30)
+    dr_port = next((p for p in ports if int(p.get("native_vlan") or 0) == dr_vlan), None)
+
+    internet_uplink: Dict[str, Any] = dict((edge_data.get("internet_uplink") if isinstance(edge_data, dict) else None) or {})
+    if wan_port:
+        internet_uplink["wan_port_idx"] = wan_port["port_idx"]
+        internet_uplink["wan_port_speed_mbps"] = wan_port["speed_mbps"]
+        internet_uplink["wan_port_up"] = wan_port["up"]
+        internet_uplink["wan_port_rx_bytes"] = wan_port["rx_bytes"]
+        internet_uplink["wan_port_tx_bytes"] = wan_port["tx_bytes"]
+        if internet_uplink.get("rx_mbps") is None:
+            internet_uplink["rx_mbps"] = wan_port["rx_mbps"]
+        if internet_uplink.get("tx_mbps") is None:
+            internet_uplink["tx_mbps"] = wan_port["tx_mbps"]
+    if trunk_port:
+        internet_uplink["trunk_port_idx"] = trunk_port["port_idx"]
+        internet_uplink["trunk_speed_mbps"] = trunk_port["speed_mbps"]
+        internet_uplink["trunk_up"] = trunk_port["up"]
+        internet_uplink["trunk_vlans"] = [trunk_port["native_vlan"]] + [int(t["vlan"]) for t in (trunk_port.get("tagged_vlans") or [])]
+    if not internet_uplink.get("online") and bool(wan_port and wan_port.get("up") and modem_data.get("online")):
+        internet_uplink["online"] = True
+
+    dr_edge: Dict[str, Any] = dict((edge_data.get("downstream_edge") if isinstance(edge_data, dict) else None) or {})
+    dr_out: Dict[str, Any] = {
+        "enabled": bool(dcfg.get("enabled", False)),
+        "label": str(dcfg.get("label") or "Downstream Router"),
+        "ip": str(dr_edge.get("ip") or dcfg.get("ip") or ""),
+        "vlan": dr_vlan,
+        "iface": str(dcfg.get("iface") or "eth0.30"),
+    }
+    if dr_out["enabled"]:
+        dr_out.update(dr_edge)
+        dr_out["enabled"] = True
+        dr_out["label"] = str(dcfg.get("label") or "Downstream Router")
+        dr_out["vlan"] = dr_vlan
+        dr_out["iface"] = str(dcfg.get("iface") or "eth0.30")
+        if dr_port:
+            dr_out["port_idx"] = dr_port["port_idx"]
+            dr_out["speed_mbps"] = dr_port["speed_mbps"]
+            dr_out["full_duplex"] = dr_port["full_duplex"]
+            dr_out["up"] = dr_port["up"]
+            dr_out["stp_port_mode"] = dr_port["stp_port_mode"]
+            dr_out["stormctrl_bcast_enabled"] = dr_port["stormctrl_bcast_enabled"]
+            dr_out["stormctrl_bcast_rate"] = dr_port["stormctrl_bcast_rate"]
+            dr_out["port_rx_errors"] = dr_port["rx_errors"]
+            dr_out["port_tx_errors"] = dr_port["tx_errors"]
+            dr_out["port_rx_dropped"] = dr_port["rx_dropped"]
+            dr_out["port_tx_dropped"] = dr_port["tx_dropped"]
+            # Prefer non-zero live rate between switch port and router iface
+            p_dl = float(dr_port.get("into_device_mbps") or 0.0)
+            p_ul = float(dr_port.get("from_device_mbps") or 0.0)
+            i_dl = float(dr_edge.get("iface_dl_mbps") or 0.0)
+            i_ul = float(dr_edge.get("iface_ul_mbps") or 0.0)
+            dr_out["dl_mbps"] = round(max(p_dl, i_dl), 2)
+            dr_out["ul_mbps"] = round(max(p_ul, i_ul), 2)
+            dr_out["dl_bytes"] = dr_port["into_device_bytes"]
+            dr_out["ul_bytes"] = dr_port["from_device_bytes"]
+            dr_out["dl_packets"] = dr_port["tx_packets"]
+            dr_out["ul_packets"] = dr_port["rx_packets"]
+        else:
+            dr_out["dl_mbps"] = dr_edge.get("iface_dl_mbps") or 0.0
+            dr_out["ul_mbps"] = dr_edge.get("iface_ul_mbps") or 0.0
+            dr_out["dl_bytes"] = dr_edge.get("iface_dl_bytes") or 0
+            dr_out["ul_bytes"] = dr_edge.get("iface_ul_bytes") or 0
+            dr_out["dl_packets"] = dr_edge.get("iface_dl_packets") or 0
+            dr_out["ul_packets"] = dr_edge.get("iface_ul_packets") or 0
+
+        # Compute directional & combined share of whole-house WAN volume
+        wan_dl_b = int((wan_port.get("rx_bytes") if wan_port else 0) or internet_uplink.get("rx_bytes") or 0)
+        wan_ul_b = int((wan_port.get("tx_bytes") if wan_port else 0) or internet_uplink.get("tx_bytes") or 0)
+        dr_dl_b = int(dr_out.get("dl_bytes") or 0)
+        dr_ul_b = int(dr_out.get("ul_bytes") or 0)
+        dr_out["wan_dl_share_pct"] = min(100, round((dr_dl_b / wan_dl_b) * 100)) if wan_dl_b > 0 else None
+        dr_out["wan_ul_share_pct"] = min(100, round((dr_ul_b / wan_ul_b) * 100)) if wan_ul_b > 0 else None
+        wan_tot_b = wan_dl_b + wan_ul_b
+        dr_out["wan_total_share_pct"] = min(100, round(((dr_dl_b + dr_ul_b) / wan_tot_b) * 100)) if wan_tot_b > 0 else None
+        dr_out["online"] = bool(dr_out.get("online") or (dr_port and dr_port.get("up")))
+
     result: Dict[str, Any] = {
         "enabled": True,
         "online": switch_online,
@@ -571,13 +1097,8 @@ def collect_unifi_switch(force: bool = False) -> Dict[str, Any]:
         "networks": networks,
         "site_settings": site_settings,
         "cable_modem": modem_data,
-        "downstream_router": {
-            "enabled": bool(dcfg.get("enabled", False)),
-            "label": str(dcfg.get("label") or "Downstream Router"),
-            "ip": str(dcfg.get("ip") or ""),
-            "vlan": int(dcfg.get("vlan") or 30),
-            "iface": str(dcfg.get("iface") or "eth0.30"),
-        },
+        "internet_uplink": internet_uplink,
+        "downstream_router": dr_out,
         "summary": {
             "ports_up": len(up_ports),
             "ports_total": len(ports),
@@ -591,6 +1112,11 @@ def collect_unifi_switch(force: bool = False) -> Dict[str, Any]:
             "modem_online": bool(modem_data.get("online")),
             "modem_speed_mbps": int(modem_data.get("link_speed_mbps") or 0),
             "modem_us_power_warn": bool((modem_data.get("upstream") or {}).get("tx_power_warn")),
+            "internet_online": bool(internet_uplink.get("online")),
+            "internet_rtt_ms": internet_uplink.get("rtt_avg_ms"),
+            "downstream_online": bool(dr_out.get("online")) if dr_out.get("enabled") else False,
+            "downstream_rtt_ms": dr_out.get("rtt_avg_ms") if dr_out.get("enabled") else None,
+            "downstream_flows": dr_out.get("active_flows") if dr_out.get("enabled") else 0,
         },
     }
 

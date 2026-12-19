@@ -1,7 +1,7 @@
 {
   "name": "homelab",
   "displayName": "Homelab",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "license": "MIT",
   "description": "Config-driven 61-tool, 11-tab 4K multi-column MCP App unifying Proxmox VE, OpenWrt + AdGuard Home, Ubiquiti UniFi Flex Mini 2.5G VLAN Switch & DOCSIS 3.1 Cable Modem RF telemetry, passive SPAN Deep Network Analytics (Zeek + FoxIO JA4+, ntopng + nDPI, VictoriaLogs 90d LogsQL lake, Grafana, 80GB Time-Machine PCAP ring & RITA beaconing/IOCs), GL.iNet Wi-Fi 7 AP, Home Assistant live-RGB smart bulbs & power-monitoring plugs, Sipeed NanoKVM-Pro OOB KVM, 20 photorealistic Nano Banana 3D hardware renders, desk-accurate spatial NOC with virtual guest bay, 4 interactive diagrams, smart tooltips, visual glossary, Tailscale v2, and Peer Mesh.",
   "logo": "assets/logo.svg",

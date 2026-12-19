@@ -442,6 +442,87 @@ class TestHomelabConfig(unittest.TestCase):
         self.assertEqual(ids_warn.get("rel_unifi_auto_upgrade"), "warn")
         self.assertEqual(ids_warn.get("perf_modem_rf_us"), "warn")
 
+    def test_parse_router_edge_telemetry_internet_and_downstream(self) -> None:
+        raw = "\n".join([
+            "===SEC:WAN_ADDR===",
+            "eth0.10@eth0     UP             198.51.100.42/24",
+            "===SEC:WAN_LINK===",
+            "17: eth0.10@eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc cake state UP mode DEFAULT group default qlen 1000",
+            "    RX:   bytes  packets errors dropped  missed   mcast",
+            "    80000000000 45000000      0       0       0    1000",
+            "    TX:   bytes  packets errors dropped carrier collsns",
+            "    12000000000 25000000      0       0       0       0",
+            "===SEC:WAN_ROUTE===",
+            "default via 198.51.100.1 dev eth0.10 proto static metric 10",
+            "===SEC:WAN_PING===",
+            "2 packets transmitted, 2 packets received, 0% packet loss",
+            "round-trip min/avg/max = 14.200/16.400/18.600 ms",
+            "===SEC:WAN_CAKE===",
+            "qdisc cake 800e: root refcnt 2 bandwidth 9500Kbit besteffort dual-srchost nat",
+            " Sent 1000000 bytes 1000 pkt (dropped 12, overlimits 34 requeues 0)",
+            " backlog 0b 0p requeues 0",
+            "  pk_delay 6.25ms",
+            "  av_delay 2.10ms",
+            "===SEC:CT_TOTAL===",
+            "200",
+            "===SEC:DR_ADDR===",
+            "eth0.30@eth0     UP             10.60.30.1/24",
+            "===SEC:DR_LINK===",
+            "18: eth0.30@eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group default qlen 1000",
+            "    RX:   bytes  packets errors dropped  missed   mcast",
+            "     4000000000  7000000      0       0       0     500",
+            "    TX:   bytes  packets errors dropped carrier collsns",
+            "    32000000000 15000000      0       0       0       0",
+            "===SEC:DR_NEIGH===",
+            "10.60.30.7 lladdr aa:bb:cc:dd:ee:ff REACHABLE",
+            "===SEC:DR_DHCP===",
+            "1700043200 aa:bb:cc:dd:ee:ff 10.60.30.7 eero *",
+            "===SEC:DR_PING===",
+            "2 packets transmitted, 2 packets received, 0% packet loss",
+            "round-trip min/avg/max = 0.510/0.610/0.710 ms",
+            "===SEC:DR_CT===",
+            "ipv4 2 tcp 6 7000 ESTABLISHED src=10.60.30.7 dst=1.1.1.1 sport=50000 dport=443 [ASSURED]",
+            "ipv4 2 tcp 6 7000 ESTABLISHED src=10.60.30.7 dst=8.8.8.8 sport=50001 dport=443 [ASSURED]",
+            "ipv4 2 udp 17 120 src=10.60.30.7 dst=1.1.1.1 sport=50002 dport=53",
+            "===SEC:NFT_EERO===",
+            'ip daddr { 10.0.0.0/8 } counter packets 512 bytes 42000 jump drop_to_wan comment "!fw4: Drop-Eero-to-RFC1918"',
+            'iifname "eth0.30" counter packets 200 bytes 18000 drop comment "!fw4: drop eero_feed"',
+            'ip daddr { 10.0.0.0/8 } counter packets 999 bytes 88000 jump drop_to_wan comment "!fw4: Drop-LAN-to-HouseEero-RFC1918"',
+            'udp sport 68 udp dport 67 counter packets 4 bytes 1200 accept comment "!fw4: Allow-Eero-DHCP"',
+            'meta l4proto icmp counter packets 11 bytes 900 accept comment "!fw4: Allow-Eero-ICMP"',
+        ])
+        parsed = unifi_mod._parse_router_edge_telemetry(raw, "eth0.10", "eth0.30", "10.60.30.7", now_wall=1700000000.0, now_mono=100.0)
+        self.assertTrue(parsed["ok"])
+        inet = parsed["internet_uplink"]
+        self.assertTrue(inet["online"])
+        self.assertEqual(inet["wan_ip"], "198.51.100.42/24")
+        self.assertEqual(inet["gateway_ip"], "198.51.100.1")
+        self.assertEqual(inet["rtt_avg_ms"], 16.4)
+        self.assertEqual(inet["jitter_ms"], 4.4)
+        self.assertTrue(inet["sqm_cake"]["enabled"])
+        self.assertEqual(inet["sqm_cake"]["bandwidth"], "9500Kbit")
+        self.assertEqual(inet["sqm_cake"]["pk_delay_ms"], 6.25)
+
+        dr = parsed["downstream_edge"]
+        self.assertTrue(dr["online"])
+        self.assertEqual(dr["mac"], "aa:bb:cc:dd:ee:ff")
+        self.assertEqual(dr["arp_state"], "REACHABLE")
+        self.assertEqual(dr["dhcp_hostname"], "eero")
+        self.assertEqual(dr["dhcp_lease_expires_in_s"], 43200)
+        self.assertEqual(dr["rtt_avg_ms"], 0.61)
+        self.assertEqual(dr["active_flows"], 3)
+        self.assertEqual(dr["tcp_flows"], 2)
+        self.assertEqual(dr["udp_flows"], 1)
+        self.assertEqual(dr["flows_share_pct"], 1.5)
+        self.assertEqual(dr["top_ports"][0]["port"], 443)
+        self.assertEqual(dr["top_ports"][0]["count"], 2)
+        self.assertTrue(dr["isolation_verified"])
+        self.assertEqual(dr["rfc1918_blocked_pkts"], 512)
+        self.assertEqual(dr["input_dropped_pkts"], 200)
+        self.assertEqual(dr["lan_to_eero_blocked_pkts"], 999)
+        self.assertEqual(dr["dhcp_allowed_pkts"], 4)
+        self.assertEqual(dr["icmp_allowed_pkts"], 11)
+
 
 class TestMcpStdioProtocol(unittest.TestCase):
     def test_mcp_initialize_tools_and_config_tool(self) -> None:
@@ -501,6 +582,9 @@ class TestMcpStdioProtocol(unittest.TestCase):
             self.assertIn("dns_shield_prism", html)
             self.assertIn("unifi_flex_mini", html)
             self.assertIn("cable_modem", html)
+            self.assertIn("wan_eero", html)
+            self.assertIn("internet-modem", html)
+            self.assertIn("uf-eero-panel", html)
             self.assertIn("nano-zima-hid", html)
 
 
