@@ -341,17 +341,21 @@ def _extract_tools_from_script(script_path: Path, _seen: Optional[set[Path]] = N
     found: Dict[str, str] = {}
 
     # JSON / Python dict style: "name": "foo_bar", ("title": ...), "description": "..."
+    # Exclude MCP prompt argument dicts which follow description with boolean "required": True/False.
     for m in re.finditer(
-        r'"name"\s*:\s*"([a-z][a-z0-9_]+)"\s*,\s*(?:"title"\s*:\s*"[^"]*"\s*,\s*)?"description"\s*:\s*"([^"]*)"',
+        r'"name"\s*:\s*"([a-z][a-z0-9_]+)"\s*,\s*(?:"title"\s*:\s*"[^"]*"\s*,\s*)?"description"\s*:\s*"([^"]*)"(?!\s*,\s*"required"\s*:\s*(?:True|False|true|false))',
         txt,
     ):
         found.setdefault(m.group(1), m.group(2))
 
-    # Python dict without description adjacent
+    # Python dict without description adjacent (skip prompt argument dicts with boolean "required")
     for m in re.finditer(
         r'"name"\s*:\s*"([a-z][a-z0-9_]+)"\s*,\s*(?:"title"|"description"|"inputSchema")',
         txt,
     ):
+        tail = txt[m.end() : m.end() + 260]
+        if re.search(r'"required"\s*:\s*(?:True|False|true|false)', tail) and '"inputSchema"' not in tail:
+            continue
         found.setdefault(m.group(1), "")
 
     # Helper constructor style: _tool("foo_bar", "Title", "Description", ...)

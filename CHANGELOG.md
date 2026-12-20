@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
+- **M-Gemini Attribution, Exact Tool Extractor Fix, `desk_presence_mcp` 11-Tool Parity & Visual Refresh (`README.md`, `AGENTS.md`, `llms.txt`, `mcp/`, `plugins/homelab/README.md`, `plugins/pixel-bridge/`, `scripts/build_pages_atlas.py`, `docs/assets/`):**
+  - Fixed `_extract_tools_from_script` in `mcp/antigravity_plugins_mcp.py` so MCP prompt argument dicts (`"required": True/False`) are never counted as tools, and synced `plugins/pixel-bridge/scripts/desk_presence_mcp.py` to `v1.5.0` (11 tools including `presence_dock_return`) — aligning live extracted counts at **13 plugins · 15 MCP servers (14 plugin + 1 Manager) · 270 real MCP tools (262 plugin + 8 Manager)**.
+  - Added upfront and harmonized **M-Gemini** (`Mischa + Gemini`) provenance, a plain-English opener, added `life-os` and `fastmail-bridge` to `llms.txt`, updated `homelab` (`v2.10.0`, 61 tools, 11 tabs) and `bitflux` (`v2.3.0`, Tri-Ultra `U1`/`U2`/`U3`) copy in `README.md`, `plugins/homelab/README.md`, and `scripts/build_pages_atlas.py`, and refreshed `docs/assets/{hero-banner,social-preview,architecture}.png`.
 - **Strict Tier-0 Isolation, Drift Audit Hardening & Turn-0 Rule Slimming (`plugins/{cortex,bitflux,council,deep-research,grokbot-bridge,homelab,life-os,macos-bridge,pixel-bridge,windows-bridge}/`):**
   - Tightened `cortex` `session_boot.py` Tier-0 injection strictly to `memory_tier = 'core'` while deterministically injecting workspace-matched `pinned = 1` non-core rows inside their target repo block.
   - Upgraded `cortex` `presession_audit.py` with Tier-0 retired-token & `>340`-char truncation checks and plugin-count-aware Turn-0 budget scaling.

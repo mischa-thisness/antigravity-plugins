@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build the static OLED (#000000) Antigravity Plugins 13-Plugin / 266-Tool Schema Atlas Portal.
+"""Build the static OLED (#000000) Antigravity Plugins 13-Plugin / 270-Tool Schema Atlas Portal.
 
 Reads all 13 plugins/*/plugin.json, mcp_config.json, README.md, skills/*/SKILL.md, agents/*.md,
 hooks.json, rules/*.md, and mcp/antigravity_plugins_mcp.py (8 Manager MCP tools) to emit:
   - <out>/index.html        (OLED #000000 Interactive Schema Atlas & 1-Word App Showcase)
-  - <out>/catalog.json      (Machine-readable 13-plugin / 266-tool / 31-skill schema catalog)
+  - <out>/catalog.json      (Machine-readable 13-plugin / 270-tool / 31-skill schema catalog)
   - <out>/.nojekyll
   - <out>/assets/...        (Copied docs/assets/ visuals and per-plugin icons/screenshots)
 """
@@ -63,14 +63,14 @@ SHOWCASE_APPS: List[Dict[str, str]] = [
         "plugin": "homelab",
         "tool": "open_homelab_hub",
         "accent": "#FFB800",
-        "tagline": "58-tool 3D isometric NOC: Proxmox VE, OpenWrt + AdGuard, Passive SPAN Zeek/JA4+, Smart Home & Tailscale.",
+        "tagline": "61-tool 11-tab 3D isometric NOC: Proxmox VE, OpenWrt + AdGuard, UniFi 2.5G + DOCSIS 3.1, Passive SPAN Zeek/JA4+, Smart Home & Tailscale.",
     },
     {
         "word": "Bitflux",
         "plugin": "bitflux",
         "tool": "open_cloud_hub",
         "accent": "#FF2A6D",
-        "tagline": "Dual-account AI token analytics, quota countdowns, Google Colab GPU/High-RAM telemetry & GCloud credits.",
+        "tagline": "Tri-Ultra (U1/U2/U3) AI token analytics, 90-day CU Radar, simultaneous Google Colab GPU/High-RAM telemetry & GCloud credits.",
     },
     {
         "word": "Bridge",
@@ -790,7 +790,7 @@ def render_index_html(catalog: Dict[str, Any]) -> str:
         <div id="view-tabs" class="pill-row"></div>
       </div>
       <div class="controls-bar">
-        <input id="search-input" class="search-input" type="search" placeholder="Instant search across 266 tools, 31 skills, 13 plugins (e.g. tailscale, council, cortex, plaid, sonos)..." aria-label="Search schema atlas" />
+        <input id="search-input" class="search-input" type="search" placeholder="Instant search across {t['tools']} tools, {t['skills']} skills, {t['plugins']} plugins (e.g. tailscale, council, cortex, plaid, sonos)..." aria-label="Search schema atlas" />
         <div id="platform-pills" class="pill-row"></div>
       </div>
       <div id="plugin-pills" class="pill-row" style="margin-bottom: 0.9rem;"></div>
@@ -1107,7 +1107,7 @@ def build_atlas(repo_root: Path, out_dir: Path) -> Dict[str, Any]:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Build static OLED Antigravity Plugins 13-Plugin / 266-Tool Schema Atlas."
+        description="Build static OLED Antigravity Plugins 13-Plugin / 270-Tool Schema Atlas."
     )
     parser.add_argument("--repo", type=Path, default=DEFAULT_REPO_ROOT, help="antigravity-plugins repo root")
     parser.add_argument("--out", type=Path, default=Path("_site"), help="Output directory")

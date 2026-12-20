@@ -48,7 +48,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-SERVER_VERSION = "1.4.2"
+SERVER_VERSION = "1.5.0"
 DEFAULT_PORT = 18431
 MAX_REQUEST_BYTES = 262_144
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -813,6 +813,30 @@ def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict
                     pass
         return True, {"ok": True, "action": act, "sleep_mode": nxt, "queued_command": cmd}
 
+    if name == "presence_dock_return":
+        exit_sleep = bool(args.get("exit_sleep_mode", True))
+        resume_media = bool(args.get("resume_media", True))
+        st = _read_sleep_state()
+        was_sleeping = bool(st.get("sleep_mode_active", False))
+        if exit_sleep and was_sleeping:
+            _write_sleep_state(active=False, pending_cmd="off")
+        _append_event(f"dock_return:exit_sleep={exit_sleep}:resume_media={resume_media}:agent_mcp_standalone")
+        woke = False
+        if not dry_run:
+            woke, _ = _execute_os_power_action("wake", dry_run=False)
+        else:
+            woke = True
+        return True, {
+            "ok": True,
+            "mode": "standalone_fallback",
+            "dock_return_triggered": True,
+            "exit_sleep_mode": exit_sleep,
+            "was_sleeping": was_sleeping,
+            "sleep_mode": False if exit_sleep else was_sleeping,
+            "resume_media_requested": resume_media,
+            "display_woke": woke,
+        }
+
     if name == "presence_pause":
         act = str(args.get("action", "status") or "status").strip().lower()
         now_ms = int(time.time() * 1000)
@@ -1097,6 +1121,16 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
         idempotent=False,
     ),
     _tool(
+        "presence_dock_return",
+        "Trigger Wireless-Dock Return Wake",
+        "Signal immediate phone return to desk wireless dock: latches 30s wake window, wakes displays, optionally exits Bedtime Sleep Mode, and resumes paused media outside 23:00-07:00 quiet hours.",
+        {
+            "exit_sleep_mode": {"type": "boolean"},
+            "resume_media": {"type": "boolean"},
+        },
+        idempotent=False,
+    ),
+    _tool(
         "presence_pause",
         "Pause or Resume Proximity Automation",
         "Inspect, temporarily pause (optionally for duration_minutes), or resume proximity walk-away lock and walk-back wake automation.",
@@ -1275,6 +1309,7 @@ def build_openapi_schema(port: int) -> Dict[str, Any]:
             },
             "/api/v1/diagnostics": {"get": {"summary": "Run BLE, service, and config diagnostics"}},
             "/api/v1/sleep-mode": {"post": {"summary": "Get, enable, disable, or toggle Bedtime Sleep Mode"}},
+            "/api/v1/dock-return": {"post": {"summary": "Trigger immediate wireless-dock return wake and optional quiet-hours-guarded media resume"}},
             "/api/v1/pause": {"post": {"summary": "Pause (timed or indefinite) or resume proximity automation"}},
             "/api/v1/thresholds": {"post": {"summary": "Inspect or tune RSSI & timer thresholds"}},
             "/api/v1/power": {"post": {"summary": "Execute lock, display_off, wake, or gated unlock"}},
@@ -1562,6 +1597,7 @@ def _make_http_handler(session_id: str):
 
             tool_map = {
                 "api/v1/sleep-mode": "presence_sleep_mode",
+                "api/v1/dock-return": "presence_dock_return",
                 "api/v1/pause": "presence_pause",
                 "api/v1/thresholds": "presence_thresholds",
                 "api/v1/power": "presence_power_action",
@@ -1706,7 +1742,7 @@ def run_self_test() -> int:
 
             r_tools = handle_standalone_rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}) or {}
             tools = r_tools.get("result", {}).get("tools", [])
-            expect(len(tools) == 10 and all("annotations" in t for t in tools), f"tools/list exposes all 10 tools with annotations ({len(tools)})")
+            expect(len(tools) == 11 and all("annotations" in t for t in tools), f"tools/list exposes all 11 tools with annotations ({len(tools)})")
 
             r_res = handle_standalone_rpc({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}) or {}
             expect(len(r_res.get("result", {}).get("resources", [])) == 4, "resources/list exposes 4 resources")
@@ -1722,12 +1758,14 @@ def run_self_test() -> int:
             r_pget = handle_standalone_rpc({"jsonrpc": "2.0", "id": 7, "method": "prompts/get", "params": {"name": "bedtime-lockdown"}}) or {}
             expect(bool(r_pget.get("result", {}).get("messages")), "prompts/get bedtime-lockdown returns guidance")
 
-            # 2) Exercise all 10 tools
+            # 2) Exercise all 11 tools
             ok, st = execute_standalone_tool("presence_status", {"include_peers": True})
             expect(ok and st.get("node") == "test-workstation" and st.get("secret_loaded") is True, "presence_status reads isolated state")
 
             ok, sm = execute_standalone_tool("presence_sleep_mode", {"action": "enable"})
             expect(ok and sm.get("sleep_mode") is True, "presence_sleep_mode enable works")
+            ok, dr = execute_standalone_tool("presence_dock_return", {"exit_sleep_mode": True, "resume_media": True})
+            expect(ok and dr.get("dock_return_triggered") is True and dr.get("sleep_mode") is False, "presence_dock_return exits sleep mode and wakes display in dry-run")
             ok, sm2 = execute_standalone_tool("presence_sleep_mode", {"action": "disable"})
             expect(ok and sm2.get("sleep_mode") is False, "presence_sleep_mode disable works")
 

@@ -1,6 +1,6 @@
 # MCP & AI Agent Integration (`antigravity-plugins` v1.1.0)
 
-`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 13-plugin suite (**15** plugin MCP servers, **262** plugin tools + **8** manager tools = **270** tools total, **31** plugin skills, **2** persistent specialist subagents, **8** 1-word interactive SEP-1865 MCP Apps, and **6** hook groups) searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
+`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 13-plugin suite (**14** plugin MCP servers + **1** Manager = **15** total, **262** plugin tools + **8** manager tools = **270** tools total, **31** plugin skills, **2** persistent specialist subagents, **8** 1-word interactive SEP-1865 MCP Apps, and **6** hook groups) searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
 
 - **Stdio MCP (Default, Zero Dependencies):** `python3 mcp/antigravity_plugins_mcp.py`
 - **Streamable HTTP MCP (`--http`):** `POST http://127.0.0.1:18437/mcp`

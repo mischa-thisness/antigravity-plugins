@@ -15,11 +15,13 @@
 [![Plugins](https://img.shields.io/badge/Plugins-13_Consolidated_%C2%B7_270_Tools-00FF94?style=flat-square)](#plugin-catalog)
 [![Schema Atlas](https://img.shields.io/badge/Live_Atlas-GitHub_Pages-FF6B2B?style=flat-square)](https://mischa-thisness.github.io/antigravity-plugins/)
 
-A suite of **13 consolidated, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**16 MCP servers** — 15 plugin servers + 1 Manager, **270 MCP tools** — 262 plugin + 8 manager, **31 plugin skills**, **2 persistent specialist subagents**, **8 1-word interactive SEP-1865 MCP Apps** — **`Cortex`**, **`Research`**, **`Council`**, **`Life`**, **`Command`**, **`Homelab`**, **`Bitflux`**, and **Grok Bot Bridge**, and **6 deterministic safety/boot hook groups**) — spanning hybrid-RRF persistent memory, adversarial multi-agent executive council & decision ledger, primary-source deep research & anti-laundering evidence ledger, real-life/Plaid/privacy operations, config-driven Homelab 3D NOC + Passive SPAN Deep Analytics + Smart Home + Peer Mesh + Tailscale administration, Bitflux dual-account AI token & cloud GPU/Colab telemetry, native OS suites, communications, and hardware bridges — plus a **zero-dependency stdlib MCP / REST / OpenAPI / SSE Plugin Manager** and a [**live searchable GitHub Pages Schema Atlas**](https://mischa-thisness.github.io/antigravity-plugins/).
+A suite of **13 consolidated, cross-platform plugins** for [Google Antigravity](https://antigravity.google) (**15 MCP servers** — 14 plugin servers + 1 Manager, **270 MCP tools** — 262 plugin + 8 manager, **31 plugin skills**, **2 persistent specialist subagents**, **8 1-word interactive SEP-1865 MCP Apps** — **`Cortex`**, **`Research`**, **`Council`**, **`Life`**, **`Command`**, **`Homelab`**, **`Bitflux`**, and **`Bridge`**, and **6 deterministic safety/boot hook groups**) — spanning hybrid-RRF persistent memory, adversarial multi-agent executive council & decision ledger, primary-source deep research & anti-laundering evidence ledger, real-life/Plaid/privacy operations, config-driven Homelab `v2.10.0` 3D NOC + UniFi Flex Mini 2.5G & DOCSIS 3.1 + Passive SPAN Deep Analytics + Smart Home + Peer Mesh + Tailscale administration, Bitflux `v2.3.0` Tri-Ultra (`U1`/`U2`/`U3`) AI token & cloud GPU/Colab telemetry, native OS suites, communications, and hardware bridges — plus a **zero-dependency stdlib MCP / REST / OpenAPI / SSE Plugin Manager** and a [**live searchable GitHub Pages Schema Atlas**](https://mischa-thisness.github.io/antigravity-plugins/).
+
+*In plain English: a modular plugin ecosystem that equips Google Antigravity with persistent cross-session memory, structured multi-agent decision councils, deep web/code research, personal finance/privacy tracking, a 3D homelab & network NOC, Tri-Ultra cloud GPU telemetry, and native macOS/Windows/Android hardware bridges — all installed with one zero-dependency Python script.*
 
 [Live Schema Atlas](https://mischa-thisness.github.io/antigravity-plugins/) · [Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Changelog](CHANGELOG.md)
 
-Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. Licensed under the [MIT License](LICENSE).
+**Built by M-Gemini** — architected, directed, and live-tested across macOS, Windows 11, Linux, and homelab hardware by **Mischa** ([`@mischa-thisness`](https://github.com/mischa-thisness)) in direct collaboration with **Gemini** (Google Antigravity), which composed and audited the codebase alongside him · [AI Authorship & Provenance](#ai-authorship--provenance) · Licensed under the [MIT License](LICENSE).
 
 ---
 
@@ -33,7 +35,7 @@ Built with full feature parity across **macOS**, **Windows 11**, and **Linux**. 
 </p>
 
 <p align="center">
-  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Council, Homelab v2.7, Bitflux v2.0 (Colab & GCloud) & Grok Bot Bridge Interactive MCP Apps" width="100%" />
+  <img src="docs/assets/showcase-mcp-apps-2.png" alt="Council, Homelab v2.10, Bitflux v2.3 (Tri-Ultra Colab & GCloud) & Bridge Interactive MCP Apps" width="100%" />
 </p>
 <!-- oled-neon:showcase:end -->
 
@@ -162,10 +164,10 @@ See [mcp/README.md](mcp/README.md) for full client setup, environment variables,
 ### Homelab NOC, Mesh, Cloud & Hardware Bridges
 | Plugin | Platform | Summary |
 | :--- | :---: | :--- |
-| <img src="plugins/homelab/assets/icon.png" width="28" height="28" align="absmiddle" alt="homelab" /> &nbsp;[`homelab`](plugins/homelab/) | Portable | **`v2.7.0` — 58-tool, 10-tab 4K multi-column 3D Isometric Dual-Plane NOC & Smart Home MCP App** (`~/.config/homelab/config.json`): 18 hardware-accurate isometric sprites, live real-time RGB/Kelvin smart bulbs, Passive SPAN Deep Network Analytics (Zeek + JA4+, ntopng, VictoriaLogs LogsQL, Time-Machine zstd PCAP ring), Proxmox VE auto-discovery, OpenWrt + AdGuard Home, GL.iNet Wi-Fi 7 AP, Home Assistant Smart Home, Sipeed NanoKVM-Pro OOB, RAM-only stdout `tcpdump` & AI Threat Hunt, live Tailscale Peer Mesh Monitor (`:8443` + SSH + mobile edge + Ultra Fleet switcher), and Tailscale Control Plane API v2 + local CLI. *(Renamed from `homelab-hub`; consolidates `peer-mesh` and `tailscale-admin`.)* |
-| <img src="plugins/bitflux/assets/icon.png" width="28" height="28" align="absmiddle" alt="bitflux" /> &nbsp;[`bitflux`](plugins/bitflux/) | Portable | **Bitflux (`v2.2.0`)** — Tri-Ultra (`U1`/`U2`/`U3`) AI token usage & quota analytics, simultaneous Google Colab GPU/TPU/High-RAM CU treasury (`bitflux-colab`), multi-slot `gcloud` & account-pinned BigQuery billing, responsive 4K-to-mobile Bento UI, interactive isometric topology, Smart Optimizer, remote log tailing, and zero-waste session teardown. |
-| <img src="plugins/grokbot-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="grokbot-bridge" /> &nbsp;[`grokbot-bridge`](plugins/grokbot-bridge/) | Portable | **`v2.3.0`** — Bidirectional Grok Bot <-> Antigravity bridge with authenticated local MCP HTTP daemon (`:18791`), **X Research Vault** (SQLite FTS5 + concurrent FxTwitter hydration + Obsidian mirror), **90+ dynamically mounted sibling MCP tools** (`life-os`, `homelab`, `cortex`), sandboxed **`agy_multimodal`** image/audio runner, optional Cloudflare Worker failover proxy, webhook triggers, `grokbot://` chat handoff, and interactive Bridge Monitor UI. |
-| <img src="plugins/pixel-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="pixel-bridge" /> &nbsp;[`pixel-bridge`](plugins/pixel-bridge/) | Portable | **`v2.0.0`** — Unified 18-tool `pixel_mcp` (`:18434` desktop proxy + `:1822` `Homelab` Android Tailscale bridge, Shizuku UID 2000, Wireless ADB self-heal, UI trees, AirPods handoff, `scrcpy v5.0.1`) & 10-tool `desk_presence_mcp` (`:18431` rotating HMAC-SHA256 BLE proximity & Bedtime Sleep Mode), paired with [`mischa-thisness/pixel`](https://github.com/mischa-thisness/pixel) `v2.0.0`. |
+| <img src="plugins/homelab/assets/icon.png" width="28" height="28" align="absmiddle" alt="homelab" /> &nbsp;[`homelab`](plugins/homelab/) | Portable | **`v2.10.0` — 61-tool, 11-tab 4K multi-column 3D Isometric Dual-Plane NOC & Smart Home MCP App** (`~/.config/homelab/config.json`): 20 photorealistic isometric sprites, live Internet WAN + eero Pro 6E Home Router telemetry, Ubiquiti UniFi Flex Mini 2.5G VLAN Switch & DOCSIS 3.1 Cable Modem RF diagnostics, live real-time RGB/Kelvin smart bulbs, Passive SPAN Deep Network Analytics (Zeek + JA4+, ntopng, VictoriaLogs LogsQL, Time-Machine zstd PCAP ring), Proxmox VE auto-discovery, OpenWrt + AdGuard Home, GL.iNet Wi-Fi 7 AP, Home Assistant Smart Home, Sipeed NanoKVM-Pro OOB, RAM-only stdout `tcpdump` & AI Threat Hunt, live Tailscale Peer Mesh Monitor (`:8443` + SSH + mobile edge + Ultra Fleet switcher), and Tailscale Control Plane API v2 + local CLI. *(Renamed from `homelab-hub`; consolidates `peer-mesh` and `tailscale-admin`.)* |
+| <img src="plugins/bitflux/assets/icon.png" width="28" height="28" align="absmiddle" alt="bitflux" /> &nbsp;[`bitflux`](plugins/bitflux/) | Portable | **Bitflux (`v2.3.0`)** — Tri-Ultra (`U1`/`U2`/`U3`) AI token usage & quota analytics, simultaneous Google Colab GPU/TPU/High-RAM CU treasury (`bitflux-colab`, 90-day CU Expiration Radar, Idle-GPU Orphan Watchdog), sleeping-peer fast-fail & wake-sync, multi-slot `gcloud` & account-pinned BigQuery billing, responsive 4K-to-mobile Bento UI, live 3-vault optical topology, Smart Optimizer, remote log tailing, and zero-waste session teardown. |
+| <img src="plugins/grokbot-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="grokbot-bridge" /> &nbsp;[`grokbot-bridge`](plugins/grokbot-bridge/) | Portable | **`v2.3.0`** — Bidirectional Grok Bot <-> Antigravity bridge (`Bridge` MCP App) with authenticated local MCP HTTP daemon (`:18791`), **X Research Vault** (SQLite FTS5 + concurrent FxTwitter hydration + Obsidian mirror), **90+ dynamically mounted sibling MCP tools** (`life-os`, `homelab`, `cortex`), sandboxed **`agy_multimodal`** image/audio runner, optional Cloudflare Worker failover proxy, webhook triggers, `grokbot://` chat handoff, and interactive Bridge Monitor UI. |
+| <img src="plugins/pixel-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="pixel-bridge" /> &nbsp;[`pixel-bridge`](plugins/pixel-bridge/) | Portable | **`v2.0.0`** — Unified 18-tool `pixel_mcp` (`:18434` desktop proxy + `:1822` `Homelab` Android Tailscale bridge, Shizuku UID 2000, Wireless ADB self-heal, UI trees, AirPods handoff, `scrcpy v5.0.1`) & 11-tool `desk_presence_mcp` (`:18431` rotating HMAC-SHA256 BLE proximity, wireless-dock return wake & Bedtime Sleep Mode), paired with [`mischa-thisness/pixel`](https://github.com/mischa-thisness/pixel) `v2.0.0`. |
 | <img src="plugins/sonos-bridge/assets/icon.png" width="28" height="28" align="absmiddle" alt="sonos-bridge" /> &nbsp;[`sonos-bridge`](plugins/sonos-bridge/) | Portable | Pure-stdlib UPnP/SOAP Sonos controller on port `1400` (volume/ramp, EQ, Night Sound, Speech Enhancement, SPDIF optical routing, Favorites, multi-room grouping, TTS/chime announcements, and optional CLI enhancers). |
 
 ### Native OS Bridges & Safety Suites
@@ -197,15 +199,20 @@ antigravity-plugins/
 ├── skills/
 │   └── antigravity-plugins/SKILL.md     # Portable cross-agent skill definition
 ├── plugins/                             # 13 consolidated Antigravity plugins (plugin.json, MCP servers, skills, agents, hooks)
-│   ├── bitflux/                         # Bitflux Tri-Ultra AI Token, Colab GPU & GCloud MCP App (v2.2.0)
+│   ├── bitflux/                         # Bitflux Tri-Ultra AI Token, Colab GPU & GCloud MCP App (v2.3.0)
 │   ├── command-deck/                    # Command MCP App — Capability Atlas, Token Burn & Hex Dictation Audit (v2.3.0)
 │   ├── cortex/                          # Cortex MCP App — Bicameral Memory & 60fps Knowledge Graph Studio (v2.6.0)
 │   ├── council/                         # Council MCP App (v1.0.0)
 │   ├── deep-research/                   # Research MCP App (v2.0.0)
-│   ├── grokbot-bridge/                  # Bidirectional Bridge, X Research Vault & agy_multimodal (v2.3.0)
-│   ├── homelab/                         # Homelab MCP App — 58-Tool 4K 3D Isometric NOC, Deep SPAN, Smart Home & Mesh (v2.7.0)
+│   ├── fastmail-bridge/                 # RFC 8620/8621 Fastmail JMAP MCP Server
+│   ├── grokbot-bridge/                  # Bridge MCP App, X Research Vault & agy_multimodal (v2.3.0)
+│   ├── homelab/                         # Homelab MCP App — 61-Tool 11-Tab 4K 3D NOC, UniFi/DOCSIS, SPAN & Mesh (v2.10.0)
 │   ├── life-os/                         # Life MCP App — Tasks, Plaid Money Manager & 7-Pillar Privacy (v3.0.0)
-│   └── pixel-bridge/                    # Unified 18-Tool Pixel + 10-Tool DeskPresence BLE Bridge (v2.0.0)
+│   ├── macos-bridge/                    # Native macOS Telemetry, AudioGuard, Runbook & PreToolUse Circuit Breaker
+│   ├── pixel-bridge/                    # Unified 18-Tool Pixel + 11-Tool DeskPresence BLE Bridge (v2.0.0)
+│   ├── sonos-bridge/                    # Pure-Stdlib Sonos UPnP/SOAP :1400 Controller
+│   └── windows-bridge/                  # Native Windows 11 Telemetry, AudioGuard, Runbook & PreToolUse Circuit Breaker
+├── docs/assets/                         # Hero banner, social preview, architecture blueprint & MCP App showcases
 ├── scripts/
 │   └── build_pages_atlas.py             # Zero-dep static OLED GitHub Pages Schema Atlas generator
 ├── .github/
@@ -293,7 +300,7 @@ Every plugin ships config-driven with zero hardcoded accounts, IPs, device seria
 
 ## AI Authorship & Provenance
 
-This project — including its native platform implementations, embedded & stdio MCP/REST/OpenAPI/SSE server, CLI tooling, test suites, CI workflows, and documentation — was generated and built by **Gemini 4 Neon (Extra High / XHigh reasoning effort)** in **Google Antigravity**, under the direction, testing, and architectural review of Mischa.
+Antigravity Plugins is built collaboratively by **M-Gemini** — **Mischa** ([`@mischa-thisness`](https://github.com/mischa-thisness), plugin architecture, live homelab/mesh/cloud hardware testing, and review) and **Gemini** via **Google Antigravity** (composing and auditing all 13 plugins, 15 MCP servers, 8 SEP-1865 MCP App UIs, safety hook groups, the zero-dependency Plugin Manager, the GitHub Pages Schema Atlas generator, unit tests, CI workflows, and documentation).
 
 ---
 
