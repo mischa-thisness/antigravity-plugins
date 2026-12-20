@@ -6,7 +6,7 @@ description: >-
   flow/DNS threat hunting, and safe tuning.
 ---
 
-# Homelab, UniFi VLAN Switch, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab` v2.8.0)
+# Homelab, UniFi VLAN Switch, Deep Analytics Sensor, Smart Home, Peer Mesh & Tailscale (`homelab` v2.10.0)
 
 Config-driven multi-host NOC dashboard, Home Assistant Smart Home cockpit, Peer Mesh Live Monitor, packet examiner, threat hunter, Tailscale control plane, and live tuning workbench powered by `~/.config/homelab/config.json`:
 

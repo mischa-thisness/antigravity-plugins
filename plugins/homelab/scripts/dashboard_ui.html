@@ -5757,117 +5757,283 @@ function renderOverview() {
   } else {
     const wrap = document.getElementById("topoWrap");
     wrap.classList.add("classic-mode");
-    wrap.innerHTML = `
-    <svg class="topo-svg" viewBox="0 0 980 326" xmlns="http://www.w3.org/2000/svg">
-      <!-- TOP-ROW ORTHOGONAL LINKS -->
-      <line x1="176" y1="68" x2="294" y2="68" stroke="#64748b" stroke-width="2.6"/>
-      <rect x="190" y="54" width="90" height="20" rx="10" fill="#0f172a" stroke="#475569" stroke-width="1"/>
-      <text x="235" y="67.5" fill="#cbd5e1" font-size="9.5" font-weight="700" text-anchor="middle">WAN Uplink</text>
+    const uf = ufState || state.unifi_switch || {};
+    const ufOn = Boolean(uf.enabled);
+    const ufSw = uf.switch || {};
+    const ufSm = uf.summary || {};
+    const ufCm = uf.cable_modem || {};
+    const ufIn = uf.internet_uplink || {};
+    const ufDr = uf.downstream_router || {};
+    const ufCake = ufIn.sqm_cake || {};
+    const inetLive = Boolean(ufIn.online || (ufCm.online && uf.online));
+    const inetIpShort = String(ufIn.wan_ip || "").split("/")[0];
+    const drDlM = Number(ufDr.dl_mbps || 0), drUlM = Number(ufDr.ul_mbps || 0);
+    const drBlk = ufDr.rfc1918_blocked_pkts ? (ufDr.rfc1918_blocked_pkts >= 1000 ? (ufDr.rfc1918_blocked_pkts / 1000).toFixed(1) + "k" : String(ufDr.rfc1918_blocked_pkts)) : "";
+    const cCoreCpu = fmtTemp(pve.cpu?.package_temp_c);
+    const cCoreNic = fmtTemp(pve.peak_nic_temp_c);
+    const cCoreTitle = coreTitle.replace(/\s*\+\s*.*$/, "").slice(0, 26);
 
-      <line x1="598" y1="68" x2="710" y2="68" stroke="${cSlate}" stroke-width="2.8"/>
-      <rect x="608" y="54" width="92" height="20" rx="10" fill="#0f172a" stroke="${cSlate}" stroke-width="1"/>
-      <text x="654" y="67.5" fill="#6ee7b7" font-size="9.5" font-weight="700" text-anchor="middle">LAN Trunk</text>
+    if (ufOn) {
+      wrap.innerHTML = `
+      <svg class="topo-svg" viewBox="0 0 1120 342" xmlns="http://www.w3.org/2000/svg">
+        <!-- TOP-ROW ORTHOGONAL LINKS: INTERNET/MODEM -> FLEX MINI 2.5G -> ZIMABOARD -> SLATE 7 -->
+        <line x1="214" y1="68" x2="274" y2="68" stroke="${ufCm.online ? '#38bdf8' : '#ef4444'}" stroke-width="2.6"/>
+        <rect x="218" y="47" width="52" height="17" rx="8.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+        <text x="244" y="58.5" fill="#7dd3fc" font-size="8.2" font-weight="800" text-anchor="middle">P1 V10</text>
 
-      <!-- DOWNSTREAM ORTHOGONAL BUSES (ZERO CROSSINGS!) -->
-      <path d="M 356 122 L 356 146 L 128 146 L 128 188" fill="none" stroke="#38bdf8" stroke-width="2.4"/>
-      <rect x="150" y="136" width="118" height="20" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
-      <text x="209" y="149.5" fill="#7dd3fc" font-size="9.5" font-weight="700" text-anchor="middle">Wired LAN · Mesh</text>
+        <line x1="470" y1="68" x2="558" y2="68" stroke="${inetLive ? '#38bdf8' : '#64748b'}" stroke-width="2.8"/>
+        <rect x="475" y="45" width="78" height="17" rx="8.5" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+        <text x="514" y="56.5" fill="#7dd3fc" font-size="8.2" font-weight="800" text-anchor="middle">P3 2.5G Trunk</text>
+        <rect x="476" y="75" width="76" height="16" rx="8" fill="#0f172a" stroke="${inetLive ? '#10b981' : '#ef4444'}" stroke-width="1"/>
+        <text x="514" y="86" fill="${inetLive ? '#6ee7b7' : '#fca5a5'}" font-size="7.7" font-weight="800" text-anchor="middle">${inetLive ? '🌐 V10+V30 Live' : 'WAN Down'}</text>
 
-      <path d="M 410 122 L 410 156 L 356 156 L 356 188" fill="none" stroke="#38bdf8" stroke-width="2.2"/>
-      <rect x="334" y="146" width="84" height="20" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
-      <text x="376" y="159.5" fill="#7dd3fc" font-size="9.5" font-weight="700" text-anchor="middle">LAN Devices</text>
+        <line x1="836" y1="68" x2="896" y2="68" stroke="${cSlate}" stroke-width="2.8"/>
+        <rect x="838" y="54" width="56" height="18" rx="9" fill="#0f172a" stroke="${cSlate}" stroke-width="1"/>
+        <text x="866" y="66" fill="#6ee7b7" font-size="8.2" font-weight="800" text-anchor="middle">2.5G AP</text>
 
-      <path d="M 780 122 L 780 146 L 578 146 L 578 188" fill="none" stroke="${cSlate}" stroke-width="2.4" stroke-dasharray="5 3"/>
-      <rect x="622" y="136" width="106" height="20" rx="10" fill="#0f172a" stroke="${cSlate}" stroke-width="1"/>
-      <text x="675" y="149.5" fill="#6ee7b7" font-size="9.5" font-weight="700" text-anchor="middle">Wireless Clients</text>
+        <!-- FLEX MINI PORT 2 -> HOME EERO PRO 6E (VLAN 30) -->
+        ${ufDr.enabled ? `
+        <path d="M 340 120 L 340 154 L 116 154 L 116 196" fill="none" stroke="#14b8a6" stroke-width="2.5"/>
+        <rect x="148" y="144" width="138" height="20" rx="10" fill="#0f172a" stroke="#14b8a6" stroke-width="1"/>
+        <text x="217" y="157.5" fill="#5eead4" font-size="8.6" font-weight="800" text-anchor="middle">P${ufDr.port_idx || 2} · 2.5G · VLAN ${ufDr.vlan || 30} Eero-Feed</text>` : ""}
 
-      <path d="M 548 122 L 548 166 L 836 166 L 836 188" fill="none" stroke="${cNano}" stroke-width="2.2" stroke-dasharray="4 3"/>
-      <rect x="692" y="156" width="136" height="20" rx="10" fill="#0f172a" stroke="${cNano}" stroke-width="1"/>
-      <text x="760" y="169.5" fill="#ddd6fe" font-size="9.5" font-weight="700" text-anchor="middle">nic3 1G + USB HID</text>
+        <!-- DOWNSTREAM ORTHOGONAL BUSES FROM ZIMABOARD & SLATE 7 (ZERO CROSSINGS!) -->
+        <path d="M 604 122 L 604 150 L 348 150 L 348 196" fill="none" stroke="#38bdf8" stroke-width="2.3"/>
+        <rect x="412" y="140" width="114" height="20" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+        <text x="469" y="153.5" fill="#7dd3fc" font-size="8.6" font-weight="700" text-anchor="middle">Wired LAN · Mesh</text>
 
-      ${(nano.wifi && nano.wifi.signal_dbm != null) ? `
-      <path d="M 52 114 L 52 168 L 8 168 L 8 302 L 842 302 L 842 268" fill="none" stroke="${cNano}" stroke-width="2" stroke-dasharray="6 4"/>
-      <rect x="315" y="291" width="260" height="22" rx="11" fill="#0f172a" stroke="${cNano}" stroke-width="1.2"/>
-      <text x="445" y="305.5" fill="#ddd6fe" font-size="9.5" font-weight="700" text-anchor="middle">${esc(oobBusLbl)}</text>` : ""}
+        <path d="M 664 122 L 664 162 L 558 162 L 558 196" fill="none" stroke="#38bdf8" stroke-width="2.2"/>
+        <rect x="572" y="152" width="84" height="20" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+        <text x="614" y="165.5" fill="#7dd3fc" font-size="8.6" font-weight="700" text-anchor="middle">LAN Devices</text>
 
-      <!-- NODE 1: Upstream Gateway / UniFi Switch -->
-      <g style="cursor:pointer" onclick="${(ufState && ufState.enabled) ? "switchTab('unifi')" : "switchTab('inspect');switchInspectSub('flows')"}">
-        <rect x="16" y="22" width="160" height="92" rx="11" fill="#131c2e" stroke="${(ufState && ufState.enabled) ? (ufState.online ? '#38bdf8' : '#ef4444') : '#64748b'}" stroke-width="1.8"/>
-        <circle cx="38" cy="44" r="9" fill="none" stroke="${(ufState && ufState.enabled) ? '#38bdf8' : '#94a3b8'}" stroke-width="1.6"/>
-        <path d="M29 44h18M38 35a12 12 0 0 1 0 18M38 35a12 12 0 0 0 0 18" fill="none" stroke="${(ufState && ufState.enabled) ? '#38bdf8' : '#94a3b8'}" stroke-width="1.2"/>
-        <text x="55" y="48" fill="#f1f5f9" font-size="11.2" font-weight="800">${esc((ufState && ufState.enabled) ? ((ufState.switch && ufState.switch.name) || "Flex Mini 2.5G").slice(0, 16) : (meta.upstream_label || "Upstream WAN").slice(0, 16))}</text>
-        <text x="96" y="70" fill="#7dd3fc" font-size="9.8" text-anchor="middle">${esc((ufState && ufState.enabled) ? `${(ufState.summary||{}).ports_up||0}/${(ufState.summary||{}).ports_total||5} @ 2.5G · V10/30` : (wanGw ? ("Gateway " + wanGw.ip) : "ISP / Modem Uplink"))}</text>
-        <text x="96" y="86" fill="#cbd5e1" font-size="9.5" text-anchor="middle">${esc((ufState && ufState.enabled) ? ((ufState.cable_modem && ufState.cable_modem.online) ? `Modem ${ufState.cable_modem.link_speed}` : "Router-on-a-Stick") : "Upstream WAN + OOB")}</text>
-        <text x="96" y="102" fill="#64748b" font-size="9" text-anchor="middle">${esc((ufState && ufState.enabled) ? "Click → Switch & Modem" : "RFC1918 isolated from LAN")}</text>
-      </g>
+        <path d="M 960 122 L 960 150 L 766 150 L 766 196" fill="none" stroke="${cSlate}" stroke-width="2.3" stroke-dasharray="5 3"/>
+        <rect x="798" y="140" width="106" height="20" rx="10" fill="#0f172a" stroke="${cSlate}" stroke-width="1"/>
+        <text x="851" y="153.5" fill="#6ee7b7" font-size="8.6" font-weight="700" text-anchor="middle">Wireless Clients</text>
 
-      <!-- NODE 2: Core Hypervisor + Router -->
-      <g style="cursor:pointer" onclick="switchTab('zima')">
-        <rect x="294" y="14" width="304" height="108" rx="12" fill="#0f172a" stroke="${cZima}" stroke-width="2.2"/>
-        <rect x="310" y="27" width="18" height="14" rx="2.5" fill="none" stroke="${cZima}" stroke-width="1.6"/>
-        <line x1="310" y1="34" x2="328" y2="34" stroke="${cZima}" stroke-width="1.3"/>
-        <circle cx="314" cy="30.5" r="1.2" fill="#10b981"/>
-        <circle cx="314" cy="37.5" r="1.2" fill="#38bdf8"/>
-        <text x="336" y="38" fill="#f1f5f9" font-size="12.2" font-weight="800">${esc(coreTitle.slice(0, 32))}</text>
-        <text x="446" y="57" fill="#7dd3fc" font-size="9.6" font-weight="600" text-anchor="middle">${esc(coreSub.slice(0, 56))}</text>
-        <text x="446" y="74" fill="#cbd5e1" font-size="10" text-anchor="middle">CPU ${esc(pve.cpu?.package_temp_c ?? '—')}°C · NICs ${esc(pve.peak_nic_temp_c ?? '—')}°C · RAM ${esc(pve.mem?.used_gb ?? '—')}/${esc(pve.mem?.total_gb ?? '—')} GB</text>
-        <text x="446" y="91" fill="#6ee7b7" font-size="10" text-anchor="middle">AdGuard ${esc(agh.block_pct ?? '—')}% blk · ${esc(zima.conntrack?.count ?? 0)} flows · ${esc(smartModel)}</text>
-        <text x="446" y="108" fill="#94a3b8" font-size="9.2" text-anchor="middle">${nicCount ? nicCount + '× Physical NICs' : 'Router + Hypervisor'} · ${esc(meta.lan_cidr || 'LAN')} · ${esc(meta.iot_vlan_label || 'IoT VLAN')}</text>
-      </g>
+        <path d="M 792 122 L 792 172 L 994 172 L 994 196" fill="none" stroke="${cNano}" stroke-width="2.2" stroke-dasharray="4 3"/>
+        <rect x="836" y="162" width="134" height="20" rx="10" fill="#0f172a" stroke="${cNano}" stroke-width="1"/>
+        <text x="903" y="175.5" fill="#ddd6fe" font-size="8.6" font-weight="700" text-anchor="middle">nic3 1G + USB HID</text>
 
-      <!-- NODE 3: Wi-Fi AP -->
-      <g style="cursor:pointer" onclick="switchTab('slate')">
-        <rect x="710" y="14" width="254" height="108" rx="12" fill="#0f172a" stroke="${cSlate}" stroke-width="2.2"/>
-        <path d="M726 35a12 12 0 0 1 16 0M729 39a7 7 0 0 1 10 0" fill="none" stroke="${cSlate}" stroke-width="1.7" stroke-linecap="round"/>
-        <circle cx="734" cy="43" r="1.5" fill="${cSlate}"/>
-        <text x="749" y="38" fill="#f1f5f9" font-size="12" font-weight="800">${esc(apTitle.slice(0, 24))}</text>
-        <text x="837" y="57" fill="#6ee7b7" font-size="10" font-weight="600" text-anchor="middle">${esc(apIp)} · ${esc(apModeTxt)}</text>
-        <text x="837" y="74" fill="#cbd5e1" font-size="10" text-anchor="middle">Wi-Fi Link: ${esc(mlRate)}</text>
-        <text x="837" y="91" fill="${slTempCol}" font-size="10" font-weight="600" text-anchor="middle">TSENS ${esc(slTemp)} · Fan ${esc(slate.fan?.cur_state ?? 0)}/255 · NAND ${esc(slate.nand_overlay_pct ?? '—')}%</text>
-        <text x="837" y="108" fill="#94a3b8" font-size="9.2" text-anchor="middle">br-lan + zero-IP br-iot · Hardware Offload</text>
-      </g>
+        <!-- NODE 0: Internet Backbone + DOCSIS 3.1 Cable Modem -->
+        <g style="cursor:pointer" onclick="switchTab('unifi')">
+          <rect x="14" y="14" width="200" height="108" rx="11" fill="#131c2e" stroke="${inetLive ? '#10b981' : '#ef4444'}" stroke-width="1.9"/>
+          <circle cx="34" cy="34" r="8" fill="none" stroke="${inetLive ? '#34d399' : '#f87171'}" stroke-width="1.5"/>
+          <path d="M26 34h16M34 26a11 11 0 0 1 0 16M34 26a11 11 0 0 0 0 16" fill="none" stroke="${inetLive ? '#34d399' : '#f87171'}" stroke-width="1.1"/>
+          <text x="48" y="38" fill="#f1f5f9" font-size="11" font-weight="800">INTERNET · ISP WAN</text>
+          <text x="114" y="55" fill="${inetLive ? '#6ee7b7' : '#fca5a5'}" font-size="9.2" font-weight="700" text-anchor="middle">${esc(inetIpShort || (ufIn.iface || "eth0.10"))}${ufIn.rtt_avg_ms != null ? ` · ${Number(ufIn.rtt_avg_ms).toFixed(1)}ms · ${ufIn.packet_loss_pct ?? 0}%` : ""}</text>
+          <line x1="26" y1="65" x2="202" y2="65" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+          <text x="114" y="81" fill="#f1f5f9" font-size="10.2" font-weight="800" text-anchor="middle">${esc((ufCm.model || ufCm.label || "DOCSIS 3.1 Modem").slice(0, 22))}</text>
+          <text x="114" y="96" fill="#7dd3fc" font-size="9" text-anchor="middle">${esc(ufCm.online ? `${ufCm.link_speed || "2.5G"} · ${(ufCm.downstream||{}).channels || 32}ch DS SNR ${(ufCm.downstream||{}).snr_min_db ?? "—"}dB` : "Modem Offline")}</text>
+          <text x="114" y="111" fill="${(ufCm.upstream||{}).tx_power_warn ? '#fcd34d' : '#94a3b8'}" font-size="8.6" text-anchor="middle">${esc(ufCm.online ? `US ${(ufCm.upstream||{}).power_max_dbmv ?? "—"}dBmV${(ufCm.upstream||{}).tx_power_warn ? " ⚠" : ""}${ufCake.enabled ? " · CAKE " + (ufCake.bandwidth || "SQM") : ""}` : (ufCm.ip || "192.168.100.1"))}</text>
+        </g>
 
-      <!-- BOTTOM NODE 1: Peer Mesh Desktop Hosts -->
-      <g style="cursor:pointer" onclick="openMeshPeer('all')">
-        <rect x="20" y="188" width="222" height="80" rx="11" fill="#131c2e" stroke="${cMeshBox}" stroke-width="${mJobs > 0 ? '2.2' : '1.8'}"/>
-        <rect x="34" y="201" width="16" height="11" rx="1.8" fill="none" stroke="${cMeshBox}" stroke-width="1.5"/>
-        <line x1="31" y1="215" x2="53" y2="215" stroke="${cMeshBox}" stroke-width="1.5"/>
-        <text x="58" y="211" fill="#f1f5f9" font-size="11.2" font-weight="800">Peer Mesh Hosts</text>
-        <text x="131" y="232" fill="#7dd3fc" font-size="10" text-anchor="middle">${esc(wsLine.slice(0, 32))}</text>
-        <text x="131" y="250" fill="${mJobs > 0 ? '#fcd34d' : '#94a3b8'}" font-size="9" text-anchor="middle">${esc(wsSub.slice(0, 44))}</text>
-      </g>
+        <!-- NODE 1: Ubiquiti UniFi Flex Mini 2.5G -->
+        <g style="cursor:pointer" onclick="switchTab('unifi')">
+          <rect x="274" y="14" width="196" height="108" rx="11" fill="#131c2e" stroke="${uf.online ? '#38bdf8' : '#ef4444'}" stroke-width="2"/>
+          <rect x="290" y="27" width="18" height="11" rx="2" fill="none" stroke="#38bdf8" stroke-width="1.5"/>
+          <circle cx="294" cy="32.5" r="1.2" fill="#38bdf8"/><circle cx="299" cy="32.5" r="1.2" fill="#38bdf8"/><circle cx="304" cy="32.5" r="1.2" fill="#10b981"/>
+          <text x="315" y="37" fill="#f1f5f9" font-size="10.2" font-weight="800">${esc((ufSw.name || "Flex Mini 2.5G").slice(0, 22))}</text>
+          <text x="372" y="55" fill="#7dd3fc" font-size="9.5" font-weight="700" text-anchor="middle">${ufSm.ports_up || 0}/${ufSm.ports_total || 5} UP @ ${esc(isoFmtSpeed(ufSm.max_speed_mbps || 2500))} · V1/10/30</text>
+          <text x="372" y="72" fill="#cbd5e1" font-size="9.2" text-anchor="middle">v${esc(ufSw.version || "—")} · ${esc(ufSw.ip || "VLAN 1")} · ${ufSm.total_errors || 0} err</text>
+          <text x="372" y="89" fill="#6ee7b7" font-size="9.1" text-anchor="middle">↓${Number(ufIn.rx_mbps ?? state.summary?.wan_rx_mbps ?? 0).toFixed(1)} · ↑${Number(ufIn.tx_mbps ?? state.summary?.wan_tx_mbps ?? 0).toFixed(1)} Mbps · Storm Guard</text>
+          <text x="372" y="108" fill="#94a3b8" font-size="8.6" text-anchor="middle">P1 Modem · P2 eero · P3 Zima Trunk</text>
+        </g>
 
-      <!-- BOTTOM NODE 2: Wired LAN Inventory -->
-      <g style="cursor:pointer" onclick="switchTab('inspect');switchInspectSub('flows')">
-        <rect x="260" y="188" width="194" height="80" rx="11" fill="#131c2e" stroke="#38bdf8" stroke-width="1.6"/>
-        <rect x="274" y="202" width="18" height="10" rx="3" fill="none" stroke="#7dd3fc" stroke-width="1.5"/>
-        <circle cx="279" cy="207" r="1.5" fill="#7dd3fc"/><circle cx="287" cy="207" r="1.5" fill="#7dd3fc"/>
-        <text x="299" y="211" fill="#f1f5f9" font-size="11.2" font-weight="800">${esc(wiredOther ? wiredOther.name : "LAN Endpoints")}</text>
-        <text x="357" y="232" fill="#7dd3fc" font-size="10" text-anchor="middle">${esc(wiredOther ? `${wiredOther.ip} (${wiredOther.medium || 'Wired'})` : `${state.summary?.connected_devices || 0} active devices`)}</text>
-        <text x="357" y="250" fill="#94a3b8" font-size="9.2" text-anchor="middle">${esc(wiredOther ? (wiredOther.role || "Local Endpoint").slice(0, 28) : "Click to inspect live flows")}</text>
-      </g>
+        <!-- NODE 2: Core Hypervisor + Router -->
+        <g style="cursor:pointer" onclick="switchTab('zima')">
+          <rect x="558" y="14" width="278" height="108" rx="12" fill="#0f172a" stroke="${cZima}" stroke-width="2.2"/>
+          <rect x="572" y="27" width="18" height="14" rx="2.5" fill="none" stroke="${cZima}" stroke-width="1.6"/>
+          <line x1="572" y1="34" x2="590" y2="34" stroke="${cZima}" stroke-width="1.3"/>
+          <circle cx="576" cy="30.5" r="1.2" fill="#10b981"/>
+          <circle cx="576" cy="37.5" r="1.2" fill="#38bdf8"/>
+          <text x="598" y="38" fill="#f1f5f9" font-size="11.6" font-weight="800">${esc(cCoreTitle)}</text>
+          <text x="697" y="56" fill="#7dd3fc" font-size="9.2" font-weight="600" text-anchor="middle">${esc(coreSub.slice(0, 48))}</text>
+          <text x="697" y="73" fill="#cbd5e1" font-size="9.6" text-anchor="middle">CPU ${esc(cCoreCpu)} · NICs ${esc(cCoreNic)} · RAM ${esc(pve.mem?.used_gb ?? '—')}/${esc(pve.mem?.total_gb ?? '—')}G</text>
+          <text x="697" y="90" fill="#6ee7b7" font-size="9.5" text-anchor="middle">AdGuard ${esc(agh.block_pct ?? '—')}% blk · ${esc(zima.conntrack?.count ?? 0)} flows · ${esc(smartModel)}</text>
+          <text x="697" y="108" fill="#94a3b8" font-size="8.8" text-anchor="middle">${nicCount ? nicCount + '× NICs' : 'Router'} · ${esc(meta.lan_cidr || 'LAN')} · ${esc(meta.iot_vlan_label || 'IoT VLAN')}</text>
+        </g>
 
-      <!-- BOTTOM NODE 3: Wi-Fi & Mobile Edge -->
-      <g style="cursor:pointer" onclick="openMeshPeer('${esc(mMob ? mMob.peer : 'all')}')">
-        <rect x="472" y="188" width="212" height="80" rx="11" fill="#131c2e" stroke="#10b981" stroke-width="1.6"/>
-        <rect x="488" y="199" width="11" height="17" rx="2" fill="none" stroke="#6ee7b7" stroke-width="1.5"/>
-        <circle cx="493.5" cy="213" r="1" fill="#6ee7b7"/>
-        <text x="506" y="211" fill="#f1f5f9" font-size="11.2" font-weight="800">Wi-Fi · Mobile Edge</text>
-        <text x="578" y="232" fill="#6ee7b7" font-size="10" text-anchor="middle">${esc(mobName)} · ${esc(mobBat + mlRate)}</text>
-        <text x="578" y="250" fill="#94a3b8" font-size="9.2" text-anchor="middle">Click for Mobile Edge Controls</text>
-      </g>
+        <!-- NODE 3: Wi-Fi AP -->
+        <g style="cursor:pointer" onclick="switchTab('slate')">
+          <rect x="896" y="14" width="210" height="108" rx="12" fill="#0f172a" stroke="${cSlate}" stroke-width="2.2"/>
+          <path d="M910 35a11 11 0 0 1 15 0M913 39a6 6 0 0 1 9 0" fill="none" stroke="${cSlate}" stroke-width="1.6" stroke-linecap="round"/>
+          <circle cx="917.5" cy="43" r="1.4" fill="${cSlate}"/>
+          <text x="932" y="38" fill="#f1f5f9" font-size="10.2" font-weight="800">${esc(apTitle.replace(/\s*\([^)]*\)\s*$/, "").slice(0, 24))}</text>
+          <text x="1001" y="56" fill="#6ee7b7" font-size="9.5" font-weight="600" text-anchor="middle">${esc(apIp)} · ${esc(apModeTxt)}</text>
+          <text x="1001" y="73" fill="#cbd5e1" font-size="9.5" text-anchor="middle">Wi-Fi Link: ${esc(mlRate)}</text>
+          <text x="1001" y="90" fill="${slTempCol}" font-size="9.5" font-weight="600" text-anchor="middle">TSENS ${esc(slTemp)} · Fan ${esc(slate.fan?.cur_state ?? 0)}/255 · NAND ${esc(slate.nand_overlay_pct ?? '—')}%</text>
+          <text x="1001" y="108" fill="#94a3b8" font-size="8.6" text-anchor="middle">br-lan + zero-IP br-iot · MLO</text>
+        </g>
 
-      <!-- BOTTOM NODE 4: OOB KVM -->
-      <g style="cursor:pointer" onclick="switchTab('nano')">
-        <rect x="702" y="188" width="262" height="80" rx="11" fill="#0f172a" stroke="${cNano}" stroke-width="2.1"/>
-        <rect x="717" y="200" width="16" height="11" rx="1.8" fill="none" stroke="${cNano}" stroke-width="1.5"/>
-        <path d="M722 215h6M725 211v4" stroke="${cNano}" stroke-width="1.5"/>
-        <text x="741" y="211" fill="#f1f5f9" font-size="11.5" font-weight="800">${esc(kvmTitle.slice(0, 24))}</text>
-        <text x="833" y="232" fill="#ddd6fe" font-size="10" text-anchor="middle">${esc(nano.enabled === false ? "Disabled in config" : (nano.hdmi?.locked ? `${nano.hdmi.width}×${nano.hdmi.height}@${nano.hdmi.fps}Hz` : 'HDMI Standby'))} · ${esc(fmtTemp(nano.soc_temp_c))}</text>
-        <text x="833" y="250" fill="#94a3b8" font-size="9.2" text-anchor="middle">App ${esc(nano.app_version || '—')} · ${(nano.storage?.isos||[]).length} ISOs in /data</text>
-      </g>
-    </svg>
-  `;
+        <!-- BOTTOM NODE 0: Home eero Pro 6E (VLAN 30 Isolated) -->
+        ${ufDr.enabled ? `
+        <g style="cursor:pointer" onclick="switchTab('unifi')">
+          <rect x="14" y="196" width="214" height="106" rx="11" fill="#131c2e" stroke="#14b8a6" stroke-width="2"/>
+          <path d="M28 216a10 10 0 0 1 14 0M31 220a6 6 0 0 1 8 0" fill="none" stroke="#14b8a6" stroke-width="1.5" stroke-linecap="round"/>
+          <circle cx="35" cy="223.5" r="1.3" fill="#5eead4"/>
+          <text x="48" y="219" fill="#f1f5f9" font-size="10.8" font-weight="800">${esc((ufDr.label || "Home eero Router").slice(0, 22))}</text>
+          <text x="121" y="238" fill="#5eead4" font-size="9.3" font-weight="700" text-anchor="middle">${esc(ufDr.ip || "VLAN 30")} · ${ufDr.rtt_avg_ms != null ? Number(ufDr.rtt_avg_ms).toFixed(2) + "ms" : "—"} · ${ufDr.active_flows ?? 0} flows</text>
+          <text x="121" y="255" fill="#7dd3fc" font-size="9.2" text-anchor="middle">↓${drDlM.toFixed(2)} · ↑${drUlM.toFixed(2)} Mbps${ufDr.wan_total_share_pct != null ? ` · ${ufDr.wan_total_share_pct}% WAN` : ""}</text>
+          <text x="121" y="272" fill="#cbd5e1" font-size="8.8" text-anchor="middle">Session ${fmtBytes(ufDr.dl_bytes)} DL · ${fmtBytes(ufDr.ul_bytes)} UL</text>
+          <text x="121" y="290" fill="#6ee7b7" font-size="8.6" font-weight="700" text-anchor="middle">🛡 ${drBlk ? drBlk + " RFC1918 Blk" : "RFC1918 Blocked"} · Zero Double-NAT</text>
+        </g>` : ""}
+
+        <!-- BOTTOM NODE 1: Peer Mesh Desktop Hosts -->
+        <g style="cursor:pointer" onclick="openMeshPeer('all')">
+          <rect x="244" y="196" width="202" height="106" rx="11" fill="#131c2e" stroke="${cMeshBox}" stroke-width="${mJobs > 0 ? '2.2' : '1.8'}"/>
+          <rect x="258" y="210" width="16" height="11" rx="1.8" fill="none" stroke="${cMeshBox}" stroke-width="1.5"/>
+          <line x1="255" y1="224" x2="277" y2="224" stroke="${cMeshBox}" stroke-width="1.5"/>
+          <text x="282" y="220" fill="#f1f5f9" font-size="11" font-weight="800">Peer Mesh Hosts</text>
+          <text x="345" y="244" fill="#7dd3fc" font-size="9.6" text-anchor="middle">${esc(wsLine.slice(0, 30))}</text>
+          <text x="345" y="264" fill="${mJobs > 0 ? '#fcd34d' : '#94a3b8'}" font-size="8.8" text-anchor="middle">${esc(wsSub.slice(0, 38))}</text>
+          <text x="345" y="284" fill="#64748b" font-size="8.4" text-anchor="middle">Click → Peer Mesh Monitor</text>
+        </g>
+
+        <!-- BOTTOM NODE 2: Wired LAN Inventory -->
+        <g style="cursor:pointer" onclick="switchTab('inspect');switchInspectSub('flows')">
+          <rect x="462" y="196" width="190" height="106" rx="11" fill="#131c2e" stroke="#38bdf8" stroke-width="1.6"/>
+          <rect x="476" y="211" width="18" height="10" rx="3" fill="none" stroke="#7dd3fc" stroke-width="1.5"/>
+          <circle cx="481" cy="216" r="1.5" fill="#7dd3fc"/><circle cx="489" cy="216" r="1.5" fill="#7dd3fc"/>
+          <text x="501" y="220" fill="#f1f5f9" font-size="10.8" font-weight="800">${esc((wiredOther ? wiredOther.name : "LAN Endpoints").slice(0, 20))}</text>
+          <text x="557" y="244" fill="#7dd3fc" font-size="9.5" text-anchor="middle">${esc(wiredOther ? `${wiredOther.ip} (${wiredOther.medium || 'Wired'})` : `${state.summary?.connected_devices || 0} active devices`)}</text>
+          <text x="557" y="264" fill="#94a3b8" font-size="8.8" text-anchor="middle">${esc(wiredOther ? (wiredOther.role || "Local Endpoint").slice(0, 28) : "Click to inspect live flows")}</text>
+          <text x="557" y="284" fill="#64748b" font-size="8.4" text-anchor="middle">${state.summary?.connected_devices || 0} total LAN/IoT devices</text>
+        </g>
+
+        <!-- BOTTOM NODE 3: Wi-Fi & Mobile Edge -->
+        <g style="cursor:pointer" onclick="openMeshPeer('${esc(mMob ? mMob.peer : 'all')}')">
+          <rect x="668" y="196" width="198" height="106" rx="11" fill="#131c2e" stroke="#10b981" stroke-width="1.6"/>
+          <rect x="682" y="208" width="11" height="17" rx="2" fill="none" stroke="#6ee7b7" stroke-width="1.5"/>
+          <circle cx="687.5" cy="222" r="1" fill="#6ee7b7"/>
+          <text x="700" y="220" fill="#f1f5f9" font-size="10.8" font-weight="800">Wi-Fi · Mobile Edge</text>
+          <text x="767" y="244" fill="#6ee7b7" font-size="9.6" text-anchor="middle">${esc(mobName)} · ${esc(mobBat + mlRate)}</text>
+          <text x="767" y="264" fill="#94a3b8" font-size="8.8" text-anchor="middle">${(slate.stations || []).length} Wi-Fi 7 stations active</text>
+          <text x="767" y="284" fill="#64748b" font-size="8.4" text-anchor="middle">Click → Mobile Edge Controls</text>
+        </g>
+
+        <!-- BOTTOM NODE 4: OOB KVM -->
+        <g style="cursor:pointer" onclick="switchTab('nano')">
+          <rect x="882" y="196" width="224" height="106" rx="11" fill="#0f172a" stroke="${cNano}" stroke-width="2.1"/>
+          <rect x="896" y="209" width="16" height="11" rx="1.8" fill="none" stroke="${cNano}" stroke-width="1.5"/>
+          <path d="M901 224h6M904 220v4" stroke="${cNano}" stroke-width="1.5"/>
+          <text x="920" y="220" fill="#f1f5f9" font-size="10.2" font-weight="800">${esc(kvmTitle.slice(0, 24))}</text>
+          <text x="994" y="244" fill="#ddd6fe" font-size="9.5" text-anchor="middle">${esc(nano.enabled === false ? "Disabled in config" : (nano.hdmi?.locked ? `${nano.hdmi.width}×${nano.hdmi.height}@${nano.hdmi.fps}Hz` : 'USB HID → Zima'))} · ${esc(fmtTemp(nano.soc_temp_c))}</text>
+          <text x="994" y="264" fill="#94a3b8" font-size="8.8" text-anchor="middle">App ${esc(nano.app_version || '—')} · ${(nano.storage?.isos||[]).length} ISOs in /data</text>
+          <text x="994" y="284" fill="#64748b" font-size="8.4" text-anchor="middle">Click → OOB KVM Cockpit</text>
+        </g>
+      </svg>`;
+    } else {
+      wrap.innerHTML = `
+      <svg class="topo-svg" viewBox="0 0 980 326" xmlns="http://www.w3.org/2000/svg">
+        <!-- TOP-ROW ORTHOGONAL LINKS -->
+        <line x1="176" y1="68" x2="294" y2="68" stroke="#64748b" stroke-width="2.6"/>
+        <rect x="190" y="54" width="90" height="20" rx="10" fill="#0f172a" stroke="#475569" stroke-width="1"/>
+        <text x="235" y="67.5" fill="#cbd5e1" font-size="9.5" font-weight="700" text-anchor="middle">WAN Uplink</text>
+
+        <line x1="598" y1="68" x2="710" y2="68" stroke="${cSlate}" stroke-width="2.8"/>
+        <rect x="608" y="54" width="92" height="20" rx="10" fill="#0f172a" stroke="${cSlate}" stroke-width="1"/>
+        <text x="654" y="67.5" fill="#6ee7b7" font-size="9.5" font-weight="700" text-anchor="middle">LAN Trunk</text>
+
+        <!-- DOWNSTREAM ORTHOGONAL BUSES (ZERO CROSSINGS!) -->
+        <path d="M 356 122 L 356 146 L 128 146 L 128 188" fill="none" stroke="#38bdf8" stroke-width="2.4"/>
+        <rect x="150" y="136" width="118" height="20" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+        <text x="209" y="149.5" fill="#7dd3fc" font-size="9.5" font-weight="700" text-anchor="middle">Wired LAN · Mesh</text>
+
+        <path d="M 410 122 L 410 156 L 356 156 L 356 188" fill="none" stroke="#38bdf8" stroke-width="2.2"/>
+        <rect x="334" y="146" width="84" height="20" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+        <text x="376" y="159.5" fill="#7dd3fc" font-size="9.5" font-weight="700" text-anchor="middle">LAN Devices</text>
+
+        <path d="M 780 122 L 780 146 L 578 146 L 578 188" fill="none" stroke="${cSlate}" stroke-width="2.4" stroke-dasharray="5 3"/>
+        <rect x="622" y="136" width="106" height="20" rx="10" fill="#0f172a" stroke="${cSlate}" stroke-width="1"/>
+        <text x="675" y="149.5" fill="#6ee7b7" font-size="9.5" font-weight="700" text-anchor="middle">Wireless Clients</text>
+
+        <path d="M 548 122 L 548 166 L 836 166 L 836 188" fill="none" stroke="${cNano}" stroke-width="2.2" stroke-dasharray="4 3"/>
+        <rect x="692" y="156" width="136" height="20" rx="10" fill="#0f172a" stroke="${cNano}" stroke-width="1"/>
+        <text x="760" y="169.5" fill="#ddd6fe" font-size="9.5" font-weight="700" text-anchor="middle">nic3 1G + USB HID</text>
+
+        ${(nano.wifi && nano.wifi.signal_dbm != null) ? `
+        <path d="M 52 114 L 52 168 L 8 168 L 8 302 L 842 302 L 842 268" fill="none" stroke="${cNano}" stroke-width="2" stroke-dasharray="6 4"/>
+        <rect x="315" y="291" width="260" height="22" rx="11" fill="#0f172a" stroke="${cNano}" stroke-width="1.2"/>
+        <text x="445" y="305.5" fill="#ddd6fe" font-size="9.5" font-weight="700" text-anchor="middle">${esc(oobBusLbl)}</text>` : ""}
+
+        <!-- NODE 1: Upstream Gateway -->
+        <g style="cursor:pointer" onclick="switchTab('inspect');switchInspectSub('flows')">
+          <rect x="16" y="22" width="160" height="92" rx="11" fill="#131c2e" stroke="#64748b" stroke-width="1.8"/>
+          <circle cx="38" cy="44" r="9" fill="none" stroke="#94a3b8" stroke-width="1.6"/>
+          <path d="M29 44h18M38 35a12 12 0 0 1 0 18M38 35a12 12 0 0 0 0 18" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+          <text x="55" y="48" fill="#f1f5f9" font-size="11.2" font-weight="800">${esc((meta.upstream_label || "Upstream WAN").slice(0, 16))}</text>
+          <text x="96" y="70" fill="#7dd3fc" font-size="9.8" text-anchor="middle">${esc(wanGw ? ("Gateway " + wanGw.ip) : "ISP / Modem Uplink")}</text>
+          <text x="96" y="86" fill="#cbd5e1" font-size="9.5" text-anchor="middle">Upstream WAN + OOB</text>
+          <text x="96" y="102" fill="#64748b" font-size="9" text-anchor="middle">RFC1918 isolated from LAN</text>
+        </g>
+
+        <!-- NODE 2: Core Hypervisor + Router -->
+        <g style="cursor:pointer" onclick="switchTab('zima')">
+          <rect x="294" y="14" width="304" height="108" rx="12" fill="#0f172a" stroke="${cZima}" stroke-width="2.2"/>
+          <rect x="310" y="27" width="18" height="14" rx="2.5" fill="none" stroke="${cZima}" stroke-width="1.6"/>
+          <line x1="310" y1="34" x2="328" y2="34" stroke="${cZima}" stroke-width="1.3"/>
+          <circle cx="314" cy="30.5" r="1.2" fill="#10b981"/>
+          <circle cx="314" cy="37.5" r="1.2" fill="#38bdf8"/>
+          <text x="336" y="38" fill="#f1f5f9" font-size="12.2" font-weight="800">${esc(cCoreTitle)}</text>
+          <text x="446" y="57" fill="#7dd3fc" font-size="9.6" font-weight="600" text-anchor="middle">${esc(coreSub.slice(0, 56))}</text>
+          <text x="446" y="74" fill="#cbd5e1" font-size="10" text-anchor="middle">CPU ${esc(cCoreCpu)} · NICs ${esc(cCoreNic)} · RAM ${esc(pve.mem?.used_gb ?? '—')}/${esc(pve.mem?.total_gb ?? '—')} GB</text>
+          <text x="446" y="91" fill="#6ee7b7" font-size="10" text-anchor="middle">AdGuard ${esc(agh.block_pct ?? '—')}% blk · ${esc(zima.conntrack?.count ?? 0)} flows · ${esc(smartModel)}</text>
+          <text x="446" y="108" fill="#94a3b8" font-size="9.2" text-anchor="middle">${nicCount ? nicCount + '× Physical NICs' : 'Router + Hypervisor'} · ${esc(meta.lan_cidr || 'LAN')} · ${esc(meta.iot_vlan_label || 'IoT VLAN')}</text>
+        </g>
+
+        <!-- NODE 3: Wi-Fi AP -->
+        <g style="cursor:pointer" onclick="switchTab('slate')">
+          <rect x="710" y="14" width="254" height="108" rx="12" fill="#0f172a" stroke="${cSlate}" stroke-width="2.2"/>
+          <path d="M726 35a12 12 0 0 1 16 0M729 39a7 7 0 0 1 10 0" fill="none" stroke="${cSlate}" stroke-width="1.7" stroke-linecap="round"/>
+          <circle cx="734" cy="43" r="1.5" fill="${cSlate}"/>
+          <text x="749" y="38" fill="#f1f5f9" font-size="12" font-weight="800">${esc(apTitle.slice(0, 24))}</text>
+          <text x="837" y="57" fill="#6ee7b7" font-size="10" font-weight="600" text-anchor="middle">${esc(apIp)} · ${esc(apModeTxt)}</text>
+          <text x="837" y="74" fill="#cbd5e1" font-size="10" text-anchor="middle">Wi-Fi Link: ${esc(mlRate)}</text>
+          <text x="837" y="91" fill="${slTempCol}" font-size="10" font-weight="600" text-anchor="middle">TSENS ${esc(slTemp)} · Fan ${esc(slate.fan?.cur_state ?? 0)}/255 · NAND ${esc(slate.nand_overlay_pct ?? '—')}%</text>
+          <text x="837" y="108" fill="#94a3b8" font-size="9.2" text-anchor="middle">br-lan + zero-IP br-iot · Hardware Offload</text>
+        </g>
+
+        <!-- BOTTOM NODE 1: Peer Mesh Desktop Hosts -->
+        <g style="cursor:pointer" onclick="openMeshPeer('all')">
+          <rect x="20" y="188" width="222" height="80" rx="11" fill="#131c2e" stroke="${cMeshBox}" stroke-width="${mJobs > 0 ? '2.2' : '1.8'}"/>
+          <rect x="34" y="201" width="16" height="11" rx="1.8" fill="none" stroke="${cMeshBox}" stroke-width="1.5"/>
+          <line x1="31" y1="215" x2="53" y2="215" stroke="${cMeshBox}" stroke-width="1.5"/>
+          <text x="58" y="211" fill="#f1f5f9" font-size="11.2" font-weight="800">Peer Mesh Hosts</text>
+          <text x="131" y="232" fill="#7dd3fc" font-size="10" text-anchor="middle">${esc(wsLine.slice(0, 32))}</text>
+          <text x="131" y="250" fill="${mJobs > 0 ? '#fcd34d' : '#94a3b8'}" font-size="9" text-anchor="middle">${esc(wsSub.slice(0, 44))}</text>
+        </g>
+
+        <!-- BOTTOM NODE 2: Wired LAN Inventory -->
+        <g style="cursor:pointer" onclick="switchTab('inspect');switchInspectSub('flows')">
+          <rect x="260" y="188" width="194" height="80" rx="11" fill="#131c2e" stroke="#38bdf8" stroke-width="1.6"/>
+          <rect x="274" y="202" width="18" height="10" rx="3" fill="none" stroke="#7dd3fc" stroke-width="1.5"/>
+          <circle cx="279" cy="207" r="1.5" fill="#7dd3fc"/><circle cx="287" cy="207" r="1.5" fill="#7dd3fc"/>
+          <text x="299" y="211" fill="#f1f5f9" font-size="11.2" font-weight="800">${esc(wiredOther ? wiredOther.name : "LAN Endpoints")}</text>
+          <text x="357" y="232" fill="#7dd3fc" font-size="10" text-anchor="middle">${esc(wiredOther ? `${wiredOther.ip} (${wiredOther.medium || 'Wired'})` : `${state.summary?.connected_devices || 0} active devices`)}</text>
+          <text x="357" y="250" fill="#94a3b8" font-size="9.2" text-anchor="middle">${esc(wiredOther ? (wiredOther.role || "Local Endpoint").slice(0, 28) : "Click to inspect live flows")}</text>
+        </g>
+
+        <!-- BOTTOM NODE 3: Wi-Fi & Mobile Edge -->
+        <g style="cursor:pointer" onclick="openMeshPeer('${esc(mMob ? mMob.peer : 'all')}')">
+          <rect x="472" y="188" width="212" height="80" rx="11" fill="#131c2e" stroke="#10b981" stroke-width="1.6"/>
+          <rect x="488" y="199" width="11" height="17" rx="2" fill="none" stroke="#6ee7b7" stroke-width="1.5"/>
+          <circle cx="493.5" cy="213" r="1" fill="#6ee7b7"/>
+          <text x="506" y="211" fill="#f1f5f9" font-size="11.2" font-weight="800">Wi-Fi · Mobile Edge</text>
+          <text x="578" y="232" fill="#6ee7b7" font-size="10" text-anchor="middle">${esc(mobName)} · ${esc(mobBat + mlRate)}</text>
+          <text x="578" y="250" fill="#94a3b8" font-size="9.2" text-anchor="middle">Click for Mobile Edge Controls</text>
+        </g>
+
+        <!-- BOTTOM NODE 4: OOB KVM -->
+        <g style="cursor:pointer" onclick="switchTab('nano')">
+          <rect x="702" y="188" width="262" height="80" rx="11" fill="#0f172a" stroke="${cNano}" stroke-width="2.1"/>
+          <rect x="717" y="200" width="16" height="11" rx="1.8" fill="none" stroke="${cNano}" stroke-width="1.5"/>
+          <path d="M722 215h6M725 211v4" stroke="${cNano}" stroke-width="1.5"/>
+          <text x="741" y="211" fill="#f1f5f9" font-size="11.5" font-weight="800">${esc(kvmTitle.slice(0, 24))}</text>
+          <text x="833" y="232" fill="#ddd6fe" font-size="10" text-anchor="middle">${esc(nano.enabled === false ? "Disabled in config" : (nano.hdmi?.locked ? `${nano.hdmi.width}×${nano.hdmi.height}@${nano.hdmi.fps}Hz` : 'HDMI Standby'))} · ${esc(fmtTemp(nano.soc_temp_c))}</text>
+          <text x="833" y="250" fill="#94a3b8" font-size="9.2" text-anchor="middle">App ${esc(nano.app_version || '—')} · ${(nano.storage?.isos||[]).length} ISOs in /data</text>
+        </g>
+      </svg>`;
+    }
   }
 
   // Alerts & recs
