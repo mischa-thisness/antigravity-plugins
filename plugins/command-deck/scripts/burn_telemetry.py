@@ -1806,6 +1806,15 @@ def sync_token_peers(bidirectional: bool = True, db_path: Path = ANALYTICS_DB) -
             cleanup_push = f'"{py}" -c "import pathlib,sys;pathlib.Path(sys.argv[1]).unlink(missing_ok=True)" "{remote_push_path}"'
 
         try:
+            import socket as _sock, urllib.parse as _uparse
+            _pu = _uparse.urlparse(str(pcfg.get("url") or ""))
+            if _pu.hostname:
+                try:
+                    with _sock.create_connection((_pu.hostname, _pu.port or 443), timeout=2.0):
+                        pass
+                except OSError as _tcp_err:
+                    results.append({"peer": pname, "ok": False, "sleeping": True, "error": f"peer sleeping/unreachable ({_tcp_err})"})
+                    continue
             # 1) PULL remote -> local
             res = _mesh_http(pcfg, token, "/v1/exec", {"command": pull_cmd, "timeout": 60}, self_name=self_name, timeout=60)
             if not res.get("ok") or int(res.get("returncode", 1)) != 0:

@@ -168,7 +168,10 @@ END;
 
 DOMAIN_KEYWORDS: Dict[str, List[str]] = {
     "mac-host": ["mac-host", "macos", "macbook", "apple silicon", "darwin"],
+    "linux-arm-host": ["linux-arm-host", "linux-arm-host", "omarchy arm64", "aurora silicon"],
     "win-host": ["win-host", "legion-win", "windows 11", "windows", "rtx 5090"],
+    "linux-x86-host": ["linux-x86-host", "linux-x86-host", "legion-omarchy", "omarchy x86_64"],
+    "homelab-host": ["homelab-host", "zimaboard", "proxmox", "projects-sync"],
     "pixel": ["pixel 10", "pixel", "android 17", "android-phone", "scrcpy"],
     "security": ["security", "malware", "telemetry", "firewall", "hardening", "yubikey", "1password", "passkey"],
     "privacy": ["privacy", "ccpa", "cpra", "data broker", "deletion", "debt", "fdic", "fcra", "fdcpa", "spam"],

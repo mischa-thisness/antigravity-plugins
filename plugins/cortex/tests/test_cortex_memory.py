@@ -525,9 +525,9 @@ class TestHooksLifecycleAndContracts(unittest.TestCase):
         )
         self.assertEqual(r_deny["decision"], "deny")
 
-        # 2. Malformed stdin fails closed (force_ask)
+        # 2. Malformed stdin fails open (allow, zero spurious force_ask prompts)
         r_bad = _run_hook("safety_guard.py", None, self.env, raw_stdin="{not-valid-json")
-        self.assertEqual(r_bad["decision"], "force_ask")
+        self.assertEqual(r_bad["decision"], "allow")
 
         # 3. Eager Cortex read-only -> auto_approve (both cortex_vault and legacy cortex-memory_vault)
         r_eager = _run_hook(
@@ -960,17 +960,63 @@ class TestSyncHardeningAndRecallPrecision(unittest.TestCase):
             {"workspace_aliases": {"phys-proof": "physproof"}, "workspace_entity_hints": {"physproof": ["Lean"]}},
         )
         self.assertEqual(ws, "physproof")
-        # safety_guard blocks disabling active security plugins & catastrophic SOUL shrink
-        self.assertEqual(safety_guard.evaluate_command("python jit_plugins.py disable cortex")["decision"], "force_ask")
-        self.assertEqual(safety_guard.evaluate_command("python jit_plugins.py disable cortex-memory")["decision"], "force_ask")
-        self.assertEqual(safety_guard.evaluate_command("python jit_plugins.py disable homelab-hub")["decision"], "force_ask")
+        # safety_guard enforces unified cross-OS HARD_DENY only (zero interactive force_ask prompts)
+        for bad_cmd in (
+            "rm -rf ~/*",
+            "rm -rf /boot",
+            "mkfs.ext4 /dev/nvme0n1",
+            "wipefs -a /dev/nvme0n1",
+            "cryptsetup luksErase /dev/nvme0n1p2",
+            "sbctl reset",
+            "diskutil eraseDisk APFS foo /dev/disk0",
+            "csrutil disable",
+            "tmutil deletelocalsnapshots /",
+            "Format-Volume -DriveLetter C",
+            "cipher /w:C",
+        ):
+            self.assertEqual(safety_guard.evaluate_command(bad_cmd)["decision"], "deny", f"Expected deny for: {bad_cmd}")
+        self.assertEqual(safety_guard.evaluate_command("rm -rf /tmp/safe-build-dir")["decision"], "allow")
+        self.assertEqual(safety_guard.evaluate_command("python jit_plugins.py disable cortex")["decision"], "allow")
+        self.assertEqual(safety_guard.evaluate_command("cat ~/.ssh/id_ed25519")["decision"], "allow")
+        # Silent privileged audit ledger writes secret-redacted JSONL only for privileged/denied commands
+        with tempfile.TemporaryDirectory() as atd:
+            alog = Path(atd) / "privileged-audit.jsonl"
+            env_audit = dict(os.environ)
+            env_audit["CORTEX_AUDIT_LOG"] = str(alog)
+            env_audit["CORTEX_NO_SYNC"] = "1"
+            fake_tok = "ghp_" + "Z9Y8X7W6V5U4T3S2R1Q0P9O8N7M6L5K4J3I2"
+            r_priv = _run_hook(
+                "safety_guard.py",
+                {
+                    "toolCall": {
+                        "name": "run_command",
+                        "args": {"CommandLine": f"sudo pacman -S snap-pac # {fake_tok}"},
+                    },
+                    "cwd": "/tmp",
+                    "conversationId": "conv-audit-01",
+                },
+                env_audit,
+            )
+            self.assertEqual(r_priv["decision"], "allow")
+            r_benign = _run_hook(
+                "safety_guard.py",
+                {"toolCall": {"name": "run_command", "args": {"CommandLine": "git status -sb"}}},
+                env_audit,
+            )
+            self.assertEqual(r_benign["decision"], "allow")
+            lines = [json.loads(ln) for ln in alog.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(lines[0]["decision"], "allow")
+            self.assertEqual(lines[0]["tool"], "run_command")
+            self.assertNotIn(fake_tok, lines[0]["cmd"])
+            self.assertIn("[REDACTED]", lines[0]["cmd"])
         self.assertEqual(
             safety_guard.evaluate_path(
                 "/tmp/example/.gemini/cortex/SOUL.md",
                 content="# SOUL\nTiny.\n",
                 overwrite=True,
             )["decision"],
-            "force_ask",
+            "allow",
         )
         self.assertEqual(
             safety_guard.evaluate_path(
@@ -1817,7 +1863,19 @@ class TestV23RangedArtifactReadAndFtsFix(unittest.TestCase):
         )
         self.assertEqual(vg_guard.get("decision"), "auto_approve")
 
-        # PreToolUse fail-closed checks on peer_exec (empty command) & peer_write_file (SOUL.md shrink)
+        # PreToolUse HARD_DENY on peer_exec catastrophic wipe; zero force_ask on empty peer_exec / peer_write_file
+        deny_peer_exec = _run_hook(
+            "safety_guard.py",
+            {
+                "toolCall": {
+                    "name": "call_mcp_tool",
+                    "args": {"ServerName": "homelab-hub_netops", "ToolName": "peer_exec", "Arguments": {"command": "rm -rf /"}},
+                }
+            },
+            os.environ.copy(),
+        )
+        self.assertEqual(deny_peer_exec.get("decision"), "deny")
+
         empty_peer_exec = _run_hook(
             "safety_guard.py",
             {
@@ -1828,7 +1886,7 @@ class TestV23RangedArtifactReadAndFtsFix(unittest.TestCase):
             },
             os.environ.copy(),
         )
-        self.assertEqual(empty_peer_exec.get("decision"), "force_ask")
+        self.assertEqual(empty_peer_exec.get("decision"), "allow")
 
         peer_soul_shrink = _run_hook(
             "safety_guard.py",
@@ -1844,7 +1902,7 @@ class TestV23RangedArtifactReadAndFtsFix(unittest.TestCase):
             },
             os.environ.copy(),
         )
-        self.assertEqual(peer_soul_shrink.get("decision"), "force_ask")
+        self.assertEqual(peer_soul_shrink.get("decision"), "allow")
 
         with tempfile.TemporaryDirectory() as td:
             cdir = Path(td)

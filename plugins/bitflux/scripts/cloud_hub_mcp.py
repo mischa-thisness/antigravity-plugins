@@ -94,6 +94,12 @@ def _read_clipboard_cloud() -> str:
             return subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=2).stdout or ""
         except Exception:
             return ""
+    for clip_cmd in (["wl-paste", "-n"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "-ob"]):
+        try:
+            if shutil.which(clip_cmd[0]):
+                return subprocess.run(clip_cmd, capture_output=True, text=True, timeout=2).stdout or ""
+        except Exception:
+            continue
     return ""
 
 
@@ -347,8 +353,10 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "cloud_switch_account",
         "description": (
-            "App-only sanctioned Ultra Cloud subscription switcher (gcloud named configs U1/U2/U3, "
-            "isolated per-slot Colab ADC OAuth login without signing out U1, interactive gcloud/colab-cli OAuth login, and Nano HUD refresh)."
+            "App-only sanctioned 4-node Ultra Fleet & Cloud subscription switcher: sync U1/U2/U3 across "
+            "all 4 nodes (Windows, Mac, Zima, Pixel — atomic desktop gcloud/active_slot + guided official "
+            "Google OAuth for out-of-sync agy nodes), isolated per-slot Colab ADC OAuth, AI Credits "
+            "fleet overdraft lock, and NanoKVM-Pro HUD refresh."
         ),
         "inputSchema": {
             "type": "object",
@@ -357,6 +365,12 @@ TOOLS: List[Dict[str, Any]] = [
                     "type": "string",
                     "enum": [
                         "status",
+                        "fleet_status",
+                        "fleet_sync_slot",
+                        "fleet_start_node",
+                        "fleet_poll_session",
+                        "fleet_submit_code",
+                        "fleet_cancel",
                         "switch_gcloud",
                         "start_gcloud_login",
                         "start_colab_adc_login",
@@ -369,6 +383,8 @@ TOOLS: List[Dict[str, Any]] = [
                     ],
                 },
                 "target": {"type": "string", "enum": ["primary", "secondary", "tertiary"]},
+                "node": {"type": "string"},
+                "mode": {"type": "string"},
                 "enabled": {"type": "boolean"},
                 "force": {"type": "boolean"},
                 "session_id": {"type": "string"},
@@ -815,23 +831,119 @@ def _spawn_oauth_session(
     }
 
 
+_ULTRA_FLEET_MOD = None
+
+
+def _get_ultra_fleet_core():
+    global _ULTRA_FLEET_MOD
+    if _ULTRA_FLEET_MOD is not None:
+        return _ULTRA_FLEET_MOD
+    import importlib.util
+    candidates = [
+        Path.home() / ".gemini" / "config" / "plugins" / "homelab" / "scripts" / "ultra_fleet_core.py",
+        Path(__file__).resolve().parents[2] / "homelab" / "scripts" / "ultra_fleet_core.py",
+        Path.home() / "Projects" / "homelab" / "plugin" / "homelab" / "scripts" / "ultra_fleet_core.py",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("bitflux_ultra_fleet_core", str(cand))
+                if spec and spec.loader:
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    _ULTRA_FLEET_MOD = mod
+                    return mod
+            except Exception:
+                continue
+    return None
+
+
 def _handle_cloud_switch_account(args: Dict[str, Any]) -> Dict[str, Any]:
     action = str(args.get("action") or "status").strip().lower()
-    target = str(args.get("target") or "secondary").strip().lower()
+    target = str(args.get("target") or "primary").strip().lower()
+    if target not in ("primary", "secondary", "tertiary"):
+        target = "primary"
 
     if action == "status":
         d = _run_ultra_cli(["status", "--local-only", "--json"], timeout=15.0)
         return {"ok": bool(d.get("ok")), "cloud": d.get("cloud") or {}, "local": d.get("local") or {}}
 
+    if action == "fleet_status":
+        d = _run_ultra_cli(["status", "--json"], timeout=28.0)
+        return d
+
+    if action == "fleet_sync_slot":
+        # 1. Atomically align desktop gcloud + active_slot.json across Win/Mac
+        cloud_res = _run_ultra_cli(["fleet-cloud", "--target", target, "--json"], timeout=24.0)
+        # 2. Mirror active_slot.json + credits + ADC + ultra-switch.py to online peers (non-fatal)
+        try:
+            peer_sync = core.sync_tri_ultra_to_peer("", include_plugin_pull=False, force_probe=False)
+        except Exception as exc:
+            peer_sync = {"ok": False, "error": core.redact(str(exc))[:140]}
+        core._CACHE.clear()
+        # 3. Start guided official Google OAuth queue ONLY for nodes whose agy is not yet on target
+        uf = _get_ultra_fleet_core()
+        if uf is None:
+            return {
+                "ok": bool(cloud_res.get("ok")),
+                "target": target,
+                "cloud_sync": cloud_res,
+                "peer_sync": peer_sync,
+                "error": "ultra_fleet_core_not_installed",
+            }
+        agy_res = uf._start_auto_sync_fleet(target=target)
+        return {
+            "ok": bool(agy_res.get("ok") or agy_res.get("already_aligned")),
+            "target": target,
+            "cloud_sync": cloud_res,
+            "peer_sync": peer_sync,
+            **agy_res,
+        }
+
+    if action == "fleet_start_node":
+        uf = _get_ultra_fleet_core()
+        if uf is None:
+            return {"ok": False, "error": "ultra_fleet_core_not_installed"}
+        node = str(args.get("node") or "").strip()
+        mode = str(args.get("mode") or "no_browser").strip().lower()
+        return uf._start_interactive_agy_switch(node, mode=mode, auto_open=True, watch_clipboard=True, target_slot=target)
+
+    if action == "fleet_poll_session":
+        uf = _get_ultra_fleet_core()
+        if uf is None:
+            return {"ok": False, "state": "failed", "error": "ultra_fleet_core_not_installed"}
+        return uf._poll_session(str(args.get("session_id") or ""))
+
+    if action == "fleet_submit_code":
+        uf = _get_ultra_fleet_core()
+        if uf is None:
+            return {"ok": False, "error": "ultra_fleet_core_not_installed"}
+        res = uf._submit_interactive_code(
+            str(args.get("node") or ""),
+            str(args.get("session_id") or ""),
+            str(args.get("code") or ""),
+        )
+        if res.get("ok"):
+            core._CACHE.clear()
+        return res
+
+    if action == "fleet_cancel":
+        uf = _get_ultra_fleet_core()
+        if uf is None:
+            return {"ok": True, "cancelled": False}
+        return uf._cancel_session(str(args.get("session_id") or ""))
+
     if action == "switch_gcloud":
-        return _run_ultra_cli(["cloud", "--target", target, "--json"], timeout=18.0)
+        res = _run_ultra_cli(["fleet-cloud", "--target", target, "--json"], timeout=24.0)
+        core._CACHE.clear()
+        return res
 
     if action == "refresh_hud":
         return _run_ultra_cli(["refresh-hud", "--json"], timeout=10.0)
 
     if action == "toggle_ai_credits":
         st_arg = "on" if bool(args.get("enabled", False)) else "off"
-        res = _run_ultra_cli(["ai-credits", st_arg, "--json"], timeout=10.0)
+        res = _run_ultra_cli(["ai-credits", st_arg, "--fleet", "--json"], timeout=22.0)
         core._CACHE.clear()
         return res
 

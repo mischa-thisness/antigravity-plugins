@@ -25,6 +25,7 @@ import ssl
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
@@ -106,6 +107,10 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "patterns": [
             r"\b(?:open|show|launch)\s+(?:the\s+)?command\s+deck\b",
             r"\bcommand\s+deck\s+analytics\b",
+            r"\b(?:show|open|list|audit|check)\s+(?:all\s+)?(?:my\s+)?(?:keyboard\s+)?shortcuts?\b",
+            r"\bshortcut\s+(?:atlas|conflicts?|cheat\s*sheet|map|history|tab)\b",
+            r"\bkeysight\b",
+            r"\bwhat\s+(?:does|is)\s+(?:f1[3-6]|triangle|square|super\s*\+\s*\w+)\s+(?:do|bound\s+to)\b",
             r"\b(?:hex\s+)?(?:dictation|speech[- ]to[- ]text|stt)\s+(?:audit|parity|optimization)\b",
             r"\b(?:optimize|audit)\s+(?:my\s+)?hex\s+(?:dictation|speech[- ]to[- ]text|vocabulary|replacements)\b",
             r"\baudit\s+(?:my|all\s+of\s+my)\s+prompts\b",
@@ -115,6 +120,22 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         ],
         "examples": ["open the command deck", "show my token burn", "run a dictation audit", "what skills do I have"],
         "notes": "Opens Command Deck (including Usage Analytics, Token Burn, and Dictation & Prompt Audit) or searches across all installed capabilities.",
+    },
+    {
+        "id": "keychron-hardware",
+        "skill": "keychron",
+        "label": "Keychron Q12 HE Keyboard & M7 8K Mouse Control",
+        "enabled": True,
+        "max_prompt_chars": 360,
+        "patterns": [
+            r"\bkeychron\b",
+            r"\bq12\s*he\b",
+            r"\bultra[- ]?link\s*8k\b",
+            r"\bmouse\s+(?:dpi|polling\s*rate|lift[- ]?off|lod|motion\s+sync|angle\s+snap|ripple\s+control|debounce|firmware)\b",
+            r"\b(?:change|set|check|audit|tune)\s+(?:my\s+)?(?:mouse|keyboard)\s+(?:dpi|polling|settings|macros?|keymap|layers?)\b",
+        ],
+        "examples": ["check my keychron settings", "set mouse polling rate to 2000Hz", "dump Q12 HE layer 2", "benchmark my USB mouse hub"],
+        "notes": "Controls Keychron Q12 HE (direct VIA v12 raw HID) and Keychron M7 8K / Ultra-Link 8K (DPI, polling rate, LOD, sensor toggles, launcher) via Command Deck's atlas_keychron tool.",
     },
     {
         "id": "sync-repos",
@@ -330,7 +351,7 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "patterns": [
             r"\bpeer\s+mesh\b",
             r"\bmesh\s+monitor\b",
-            r"\b(?:run|check|exec|sync)\s+(?:this\s+|that\s+)?on\s+(?:mac-host|win-host|linux-host)\b",
+            r"\b(?:run|check|exec|sync)\s+(?:this\s+|that\s+)?on\s+(?:mac-host|linux-arm-host|win-host|linux-x86-host|homelab-host|linux-host)\b",
         ],
         "examples": ["check peer mesh status", "run this on mac-host"],
         "notes": "Rescues the evicted `peer-mesh` skill for mac-host <-> win-host orchestration.",
@@ -1652,6 +1673,15 @@ def sync_with_peers(db_path: Path = ANALYTICS_DB) -> dict:
             cleanup_cmd = f'"{py}" -c "import pathlib,sys;pathlib.Path(sys.argv[1]).unlink(missing_ok=True)" "{out_path}"'
 
         try:
+            # Fast 2s TCP reachability pre-check so sleeping dual-boot siblings never stall sync
+            _pu = urllib.parse.urlparse(str(pcfg.get("url") or ""))
+            if _pu.hostname:
+                try:
+                    with socket.create_connection((_pu.hostname, _pu.port or 443), timeout=2.0):
+                        pass
+                except OSError as _tcp_err:
+                    results.append({"peer": pname, "ok": False, "sleeping": True, "error": f"peer sleeping/unreachable ({_tcp_err})"})
+                    continue
             res = _mesh_http(pcfg, token, "/v1/exec", {"command": cmd, "timeout": 45}, self_name=self_name, timeout=45)
             if not res.get("ok") or int(res.get("returncode", 1)) != 0:
                 err_msg = (res.get("stderr") or res.get("error") or "Remote analytics script returned error").strip()[:220]

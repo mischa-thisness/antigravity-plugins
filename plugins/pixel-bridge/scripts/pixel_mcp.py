@@ -6,11 +6,12 @@ Pure Python 3.9+ stdlib (zero pip packages required). Works on macOS, Windows, a
   1. Fast Path (Live Desktop App): In stdio mode, proxies the 12 core desktop tools to the embedded
      Streamable HTTP MCP endpoint inside Pixel.app (macOS) or PixelWin.exe (Windows) at
      http://127.0.0.1:18434/mcp (override via PIXEL_MCP_URL and optional PIXEL_MCP_TOKEN).
-  2. Unified :1822 Homelab Companion / Shizuku / UI-Tree / AirPods / ADB / Termux Tools:
-     Directly orchestrates the Android Homelab companion HTTP bridge (:1822), UID 2000 Shizuku
-     telemetry & posture inspection, fast UI/Accessibility trees (:1822 -> Portal -> android-cli),
-     AirPods handoff, guardrailed ADB/Termux shells, Beam audio HTTP (:18420), and standalone
-     fallback when the desktop tray app is closed or when run with --http.
+  2. Unified :1822 Pixel Mesh / UID 2000 / Accessibility / AirPods / ADB / Termux Tools:
+     Directly orchestrates the Android Pixel Mesh companion HTTP bridge (:1822), embedded UID 2000
+     telemetry & posture inspection, first-party PolicyGate Accessibility UI trees & zero-popup
+     screenshots (:1822 -> android-cli -> uiautomator), AirPods handoff, guardrailed ADB/Termux
+     shells, Beam audio HTTP (:18420), and standalone fallback when the desktop tray app is closed
+     or when run with --http.
 
 Usage:
   python3 mcp/pixel_mcp.py                                # Start MCP stdio server
@@ -21,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import hmac
 import http.server
 import json
@@ -99,8 +101,6 @@ ALLOWED_CONFIG_KEYS = {
     "adb_port",
     "bridge_port",
     "tasker_port",
-    "portal_http_port",
-    "portal_ws_port",
     "termux_ssh_port",
     "termux_user",
     "airpods_mac",
@@ -126,8 +126,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "adb_port": 5555,
     "bridge_port": DEFAULT_BRIDGE_PORT,
     "tasker_port": DEFAULT_BRIDGE_PORT,
-    "portal_http_port": 8080,
-    "portal_ws_port": 8081,
     "termux_ssh_port": 8022,
     "termux_user": "",
     "default_scrcpy_codec": "av1" if os.name == "nt" else "h264",
@@ -916,6 +914,49 @@ def build_status_snapshot(refresh: bool = True, include_notifications: bool = Fa
             telemetry["foreground_app"] = parse_foreground_app("\n".join(fg_lines))
             notifications = parse_notifications(notif_lines, max_items=25)
             telemetry["notification_count"] = len(notifications)
+    else:
+        ok_b, bstat, _ = bridge_request("/status", timeout=4.0, cfg=cfg)
+        if ok_b and isinstance(bstat, dict) and bstat.get("ok"):
+            telemetry["connected"] = True
+            telemetry["serial"] = str(cfg.get("device_serial") or bstat.get("peer") or "bridge-1822")
+            telemetry["transport"] = f"Tailscale HTTP :{resolve_bridge_port(cfg)}"
+            try:
+                telemetry["battery_percent"] = int(bstat.get("battery_level", -1))
+            except Exception:
+                pass
+            plugged_raw = str(bstat.get("plugged") or "").upper()
+            if "WIRELESS" in plugged_raw:
+                telemetry["charging"] = "Wireless"
+            elif "USB" in plugged_raw:
+                telemetry["charging"] = "USB"
+            elif "AC" in plugged_raw:
+                telemetry["charging"] = "AC"
+            try:
+                telemetry["temp_c"] = round(float(bstat.get("battery_temp_c", 0.0)), 1)
+            except Exception:
+                pass
+            telemetry["screen_on"] = bool(bstat.get("screen_on", False))
+            if "device_unlocked" in bstat:
+                telemetry["locked"] = not bool(bstat.get("device_unlocked"))
+            telemetry["device_ip"] = str(bstat.get("lan_ip") or bstat.get("tailscale_ip") or "")
+            telemetry["companion_version"] = str(bstat.get("version") or "")
+            telemetry["wireless_docked"] = bool(bstat.get("wireless_docked", False))
+            telemetry["sleep_mode"] = bool(bstat.get("sleep_mode", False))
+            if include_notifications:
+                ok_n, nresp, _ = bridge_request("/notifications", timeout=4.0, cfg=cfg)
+                if ok_n and isinstance(nresp, dict) and isinstance(nresp.get("notifications"), list):
+                    for item in nresp["notifications"][:25]:
+                        if isinstance(item, dict):
+                            pkg = str(item.get("package") or "")
+                            notifications.append({
+                                "id": str(item.get("key") or f"{pkg}|{item.get('title', '')}"),
+                                "key": str(item.get("key") or ""),
+                                "package": pkg,
+                                "app": pkg.split(".")[-1] if pkg else "",
+                                "title": str(item.get("title") or ""),
+                                "text": str(item.get("text") or ""),
+                            })
+                    telemetry["notification_count"] = len(notifications)
 
     payload: Dict[str, Any] = {
         "ok": True,
@@ -1041,7 +1082,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool(
         "pixel_clipboard",
         "Read or Write Android Clipboard",
-        "Get or set the Android device clipboard using the 3-tier bridge (Tasker HTTP -> Termux SSH -> Droidrun Portal).",
+        "Get or set the Android device clipboard using Pixel Mesh HTTP (:1822) with ADB fallback.",
         {
             "action": {"type": "string", "enum": ["get", "set"]},
             "text": {"type": "string", "description": "UTF-8 text to write to device clipboard (required for set)."},
@@ -1087,7 +1128,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool(
         "pixel_capture",
         "Capture Device Screenshot or UI XML Hierarchy",
-        "Capture a PNG screenshot via screencap or dump the live UI accessibility tree XML via uiautomator dump.",
+        "Capture a PNG screenshot via first-party :1822 AccessibilityService.takeScreenshot() (PolicyGate-protected, zero-popup, works over Tailscale without ADB) with ADB screencap fallback, or dump the live UI accessibility tree XML via uiautomator dump.",
         {
             "mode": {"type": "string", "enum": ["screenshot", "ui_xml"]},
             "output_path": {"type": "string", "description": "Optional local destination file path (defaults to temp directory)."},
@@ -1154,9 +1195,9 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool(
         "pixel_ui_tree",
         "Fetch Fast Structured UI / Accessibility Tree",
-        "Fetch structured UI/Accessibility tree of the Android screen: tries Homelab :1822 Shizuku /ui/tree -> Mobilerun Portal HTTP (:8080) -> Portal ADB ContentProvider -> android-cli -> uiautomator fallback.",
+        "Fetch structured UI/Accessibility tree of the Android screen: tries first-party Pixel Mesh :1822 /ui/tree (indexed elements + phone_state, PolicyGate-protected) -> android-cli -> uiautomator fallback.",
         {
-            "backend": {"type": "string", "enum": ["auto", "bridge", "portal_http", "portal_adb", "android_cli", "uiautomator"], "default": "auto"},
+            "backend": {"type": "string", "enum": ["auto", "bridge", "android_cli", "uiautomator"], "default": "auto"},
             "flat": {"type": "boolean", "default": True},
             "full": {"type": "boolean", "default": False},
         },
@@ -1404,14 +1445,11 @@ def _clipboard_set(text: str) -> Tuple[bool, Dict[str, Any]]:
     serial = resolve_or_reconnect_adb(allow_discovery=True)
     if serial:
         escaped = text.replace("'", "'\"'\"'")
-        rc, out, err = run_adb(["-s", serial, "shell", f"content call --uri content://com.droidrun.portal/ --method set_clipboard --arg '{escaped}'"], timeout=5.0)
-        if rc == 0 and "could not find provider" not in (out + err).lower():
-            return True, {"ok": True, "tier": "portal", "chars": len(text)}
         rc2, _, _ = run_adb(["-s", serial, "shell", f"cmd clipboard set '{escaped}'"], timeout=4.0)
         if rc2 == 0:
             return True, {"ok": True, "tier": "adb_cmd", "chars": len(text)}
 
-    return False, {"ok": False, "error": "clipboard_set_failed", "hint": "Ensure Homelab bridge (:1822), Termux SSH, or Droidrun Portal is reachable."}
+    return False, {"ok": False, "error": "clipboard_set_failed", "hint": "Ensure Pixel Mesh bridge (:1822) or ADB is reachable."}
 
 
 def _clipboard_get() -> Tuple[bool, Dict[str, Any]]:
@@ -1438,16 +1476,7 @@ def _clipboard_get() -> Tuple[bool, Dict[str, Any]]:
         except Exception:
             pass
 
-    serial = resolve_or_reconnect_adb(allow_discovery=True)
-    if serial:
-        rc, out, _ = run_adb(["-s", serial, "shell", "content call --uri content://com.droidrun.portal/ --method get_clipboard"], timeout=5.0)
-        idx = out.lower().find("result=")
-        if rc == 0 and idx >= 0:
-            val = out[idx + 7:].strip("}] \n\r\"")
-            if val and "error" not in val.lower():
-                return True, {"ok": True, "tier": "portal", "text": val, "chars": len(val)}
-
-    return False, {"ok": False, "error": "clipboard_get_failed", "hint": "Device offline or Android background clipboard read requires Tasker/Portal."}
+    return False, {"ok": False, "error": "clipboard_get_failed", "hint": "Device offline or Android 17 background clipboard read requires Pixel Mesh bridge (:1822)."}
 
 
 def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
@@ -1657,15 +1686,43 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
 
     if name == "pixel_capture":
         mode = str(args.get("mode") or "screenshot").lower()
-        serial = resolve_or_reconnect_adb(allow_discovery=True)
-        if not serial:
-            return False, {"ok": False, "error": "device_offline"}
         out_dir = Path(tempfile.gettempdir()) / "pixel-captures"
         out_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         if mode == "screenshot":
             dest = Path(str(args.get("output_path") or (out_dir / f"pixel-{stamp}.png"))).expanduser()
             dest.parent.mkdir(parents=True, exist_ok=True)
+            if os.environ.get("PIXEL_SELFTEST_OFFLINE") != "1":
+                ok_b, res_b, warn_b = bridge_request(
+                    "/ui/screenshot",
+                    method="POST",
+                    payload={"format": "png", "max_width": 0, "include_base64": True},
+                    timeout=8.0,
+                    cfg=cfg,
+                )
+                if isinstance(res_b, dict):
+                    err_b = str(res_b.get("error") or "")
+                    if err_b.startswith("policy_gate_blocked"):
+                        return False, res_b
+                    if ok_b and res_b.get("base64"):
+                        raw_bytes = base64.b64decode(str(res_b["base64"]))
+                        dest.write_bytes(raw_bytes)
+                        res_obj: Dict[str, Any] = {
+                            "ok": True,
+                            "mode": "screenshot",
+                            "backend": str(res_b.get("backend") or "accessibility_take_screenshot"),
+                            "path": str(dest),
+                            "bytes": len(raw_bytes),
+                            "width": int(res_b.get("width") or 0),
+                            "height": int(res_b.get("height") or 0),
+                            "foreground_package": str(res_b.get("foreground_package") or ""),
+                        }
+                        if warn_b:
+                            res_obj["transport_warning"] = warn_b
+                        return True, res_obj
+            serial = resolve_or_reconnect_adb(allow_discovery=True)
+            if not serial:
+                return False, {"ok": False, "error": "device_offline"}
             remote_tmp = "/data/local/tmp/pixel_mcp_cap.png"
             rc1, _, err1 = run_adb(["-s", serial, "shell", "screencap", "-p", remote_tmp], timeout=8.0)
             if rc1 != 0:
@@ -1678,7 +1735,10 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
             w, h = 0, 0
             if len(raw_bytes) >= 24 and raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
                 w, h = struct.unpack(">II", raw_bytes[16:24])
-            return True, {"ok": True, "mode": "screenshot", "path": str(dest), "bytes": len(raw_bytes), "width": w, "height": h}
+            return True, {"ok": True, "mode": "screenshot", "backend": "adb_screencap", "path": str(dest), "bytes": len(raw_bytes), "width": w, "height": h}
+        serial = resolve_or_reconnect_adb(allow_discovery=True)
+        if not serial:
+            return False, {"ok": False, "error": "device_offline"}
         if mode == "ui_xml":
             dest = Path(str(args.get("output_path") or (out_dir / f"pixel-ui-{stamp}.xml"))).expanduser()
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1862,7 +1922,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
                         rejected.append(k)
                         continue
                     cfg[k] = pv
-                elif k in ("adb_port", "bridge_port", "tasker_port", "portal_http_port", "portal_ws_port", "termux_ssh_port"):
+                elif k in ("adb_port", "bridge_port", "tasker_port", "termux_ssh_port"):
                     pv = int(v)
                     if not (1 <= pv <= 65535):
                         rejected.append(k)
@@ -1892,38 +1952,13 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         backend = str(args.get("backend") or "auto").lower()
         if backend in ("auto", "bridge"):
             ok_b, res_b, warn_b = bridge_request("/ui/tree", method="GET", timeout=5.0, cfg=cfg)
+            if isinstance(res_b, dict) and str(res_b.get("error") or "").startswith("policy_gate_blocked"):
+                return False, res_b
             if ok_b:
                 extra = {"transport_warning": warn_b} if warn_b else None
                 return True, _truncate_json_tree("homelab_bridge_1822", res_b, extra=extra)
             if backend == "bridge":
                 return False, res_b if isinstance(res_b, dict) else {"ok": False, "error": str(res_b)}
-
-        if backend in ("auto", "portal_http") and os.environ.get("PIXEL_SELFTEST_OFFLINE") != "1":
-            host, warn = _resolve_bridge_host(cfg)
-            if host:
-                try:
-                    p_port = int(cfg.get("portal_http_port") or 8080)
-                    req = urllib.request.Request(f"http://{host}:{p_port}/a11y_tree", headers={"Accept": "application/json"}, method="GET")
-                    with urllib.request.urlopen(req, timeout=2.5) as resp:
-                        raw = json.loads(resp.read().decode("utf-8", errors="replace"))
-                    extra = {"transport_warning": warn} if warn else None
-                    return True, _truncate_json_tree("mobilerun_portal_http", raw, extra=extra)
-                except Exception as e:
-                    if backend == "portal_http":
-                        return False, {"ok": False, "error": str(e)}
-
-        if backend in ("auto", "portal_adb"):
-            serial = resolve_or_reconnect_adb(allow_discovery=True)
-            if serial:
-                rc, out, err = run_adb(["-s", serial, "shell", "content", "query", "--uri", "content://com.mobilerun.portal/a11y_tree"], timeout=5.0)
-                if rc == 0 and out and "no result found" not in out.lower() and "could not find provider" not in out.lower():
-                    try:
-                        parsed_tree = json.loads(out)
-                    except Exception:
-                        parsed_tree = out
-                    return True, _truncate_json_tree("mobilerun_portal_adb", parsed_tree)
-                if backend == "portal_adb":
-                    return False, {"ok": False, "error": err or out or "portal_adb_unavailable"}
 
         if backend in ("auto", "android_cli") and os.environ.get("PIXEL_SELFTEST_OFFLINE") != "1":
             acli = shutil.which("android") or str(Path.home() / ".local" / "bin" / ("android.exe" if os.name == "nt" else "android"))

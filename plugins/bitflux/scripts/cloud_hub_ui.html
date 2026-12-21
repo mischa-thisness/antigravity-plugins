@@ -876,14 +876,14 @@
     <!-- Live 4-Lane Routing Summary Bar -->
     <div id="acctRoutingBar" class="acct-routing-bar">
       <div class="acct-lane">
-        <div class="acct-lane-k"><span data-nav-ico="gauge"></span> 1 · AI Chat (Antigravity)</div>
+        <div class="acct-lane-k"><span data-nav-ico="gauge"></span> 1 · AI Chat (4-Node Fleet)</div>
         <div id="laneAgyVal" class="acct-lane-v">Checking…</div>
-        <div id="laneAgySub" class="acct-lane-sub">Switched fleet-wide in Homelab → Mesh.</div>
+        <div id="laneAgySub" class="acct-lane-sub">Sync Windows, Mac, Zima &amp; Pixel below.</div>
       </div>
       <div class="acct-lane">
         <div class="acct-lane-k"><span data-nav-ico="cloud"></span> 2 · Google Cloud (gcloud)</div>
         <div id="laneGcloudVal" class="acct-lane-v">Checking…</div>
-        <div id="laneGcloudSub" class="acct-lane-sub">Active CLI profile &amp; billing project.</div>
+        <div id="laneGcloudSub" class="acct-lane-sub">Synced across desktop peers &amp; billing project.</div>
       </div>
       <div class="acct-lane">
         <div class="acct-lane-k"><span data-nav-ico="gpu"></span> 3 · Colab Compute Pool</div>
@@ -893,7 +893,27 @@
       <div class="acct-lane">
         <div class="acct-lane-k"><span data-nav-ico="shield"></span> 4 · AI Credits Overdraft</div>
         <div id="laneCreditsVal" class="acct-lane-v">Checking…</div>
-        <div id="laneCreditsSub" class="acct-lane-sub">Behavior if 5H or 7D AI quota hits 0%.</div>
+        <div id="laneCreditsSub" class="acct-lane-sub">Fleet-wide behavior if 5H or 7D hits 0%.</div>
+      </div>
+    </div>
+
+    <!-- Unified 4-Node Fleet Sync Card (AI Chat + Desktop gcloud + Active Slot) -->
+    <div class="acct-action-box" style="margin-bottom:10px;border-color:rgba(56,189,248,0.35);">
+      <div>
+        <div class="acct-box-head">
+          <span class="acct-box-title" style="color:var(--u1-fg);"><span data-nav-ico="network"></span> 4-Node Ultra Fleet Sync (Win · Mac · Zima · Pixel)</span>
+          <span id="bitfluxFleetBadge" class="pill p-dim">probing…</span>
+        </div>
+        <div class="acct-box-desc" style="margin-top:4px;">
+          Select <strong>U1</strong>, <strong>U2</strong>, or <strong>U3</strong> to immediately align desktop <code>gcloud</code> + <code>active_slot.json</code> and walk only out-of-sync nodes through zero-paste official Google OAuth (auto-catches Google's Copy button &amp; advances automatically).
+        </div>
+      </div>
+      <div id="bitfluxFleetNodesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button id="btnFleetSyncU1" class="btn btn-sm" onclick="syncBitfluxFleetSlot('primary')">Sync All 4 → U1</button>
+        <button id="btnFleetSyncU2" class="btn-ghost btn-sm" onclick="syncBitfluxFleetSlot('secondary')">Sync All 4 → U2</button>
+        <button id="btnFleetSyncU3" class="btn-ghost btn-sm" onclick="syncBitfluxFleetSlot('tertiary')">Sync All 4 → U3</button>
+        <button class="btn-ghost btn-sm" onclick="refreshBitfluxFleetStatus()">↻ Probe 4 Nodes</button>
       </div>
     </div>
 
@@ -905,13 +925,14 @@
             <span id="cloudUltraGcloudPill" class="pill p-gcloud">checking…</span>
           </div>
           <div class="acct-box-desc" style="margin-top:4px;">
-            Chooses which Google account runs <code>gcloud</code> commands and billing queries. <strong>Does not</strong> affect AI Chat or Colab VMs.
+            Switches <code>gcloud</code> active profile across online desktops (Win + Mac). <strong>Does not</strong> sign out running AI chats or Colab VMs.
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <button id="btnGcloudU1" class="btn-ghost" onclick="switchCloudGcloud('primary')">Use U1 (Primary)</button>
           <button id="btnGcloudU2" class="btn-ghost" onclick="switchCloudGcloud('secondary')">Use U2 (Secondary)</button>
           <button id="btnGcloudU3" class="btn-ghost" onclick="switchCloudGcloud('tertiary')">Use U3 (Tertiary)</button>
+          <button id="btnGcloudOAuthU1" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_gcloud_login','primary')" data-tip-title="Browser Sign-In for U1 gcloud" data-tip="Opens Google's official OAuth page in Chrome for your U1 account and auto-catches the clipboard code when you click Copy.">Sign In U1</button>
           <button id="btnGcloudOAuthU2" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_gcloud_login','secondary')" data-tip-title="Browser Sign-In for U2 gcloud" data-tip="Opens Google's official OAuth page in Chrome for your U2 account and auto-catches the clipboard code when you click Copy.">Sign In U2</button>
           <button id="btnGcloudOAuthU3" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_gcloud_login','tertiary')" data-tip-title="Browser Sign-In for U3 gcloud" data-tip="Opens Google's official OAuth page in Chrome for your U3 account and auto-catches the clipboard code when you click Copy.">Sign In U3</button>
         </div>
@@ -924,7 +945,7 @@
             <span id="cloudUltraColabPill" class="pill p-colab">checking…</span>
           </div>
           <div class="acct-box-desc" style="margin-top:4px;">
-            Connect all 3 Google AI Ultra Colab CU/GPU pools simultaneously via isolated ADC (<strong>zero logout, zero VM disruption</strong>), or switch default CLI keyring.
+            Connect all 3 Google AI Ultra Colab CU/GPU pools simultaneously via isolated ADC (<strong>zero logout, zero VM disruption</strong>), or re-auth default CLI keyring.
           </div>
         </div>
         <div>
@@ -932,9 +953,9 @@
             <button id="btnColabAdcU1" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_colab_adc_login','primary')" data-tip-title="Link U1 Isolated Colab ADC" data-tip="Saves U1 Colab ADC token to ~/.config/bitflux/colab_adc/primary.json without disturbing running VMs.">Link U1 ADC</button>
             <button id="btnColabAdcU2" class="btn btn-sm" onclick="startCloudOAuth('start_colab_adc_login','secondary')" data-tip-title="Link U2 Isolated Colab ADC (No Logout)" data-tip="Connects U2's Colab AI Ultra CU/GPU pool via isolated ADC so Bitflux tracks U1 + U2 + U3 simultaneously without signing out U1.">Connect U2 ADC</button>
             <button id="btnColabAdcU3" class="btn btn-sm" onclick="startCloudOAuth('start_colab_adc_login','tertiary')" data-tip-title="Link U3 Isolated Colab ADC (No Logout)" data-tip="Connects U3's Colab AI Ultra CU/GPU pool via isolated ADC so Bitflux tracks U1 + U2 + U3 simultaneously without signing out U1.">Connect U3 ADC</button>
-            <button id="btnColabU1" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_colab_reauth','primary')">Default U1</button>
-            <button id="btnColabU2" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_colab_reauth','secondary')">Default U2</button>
-            <button id="btnColabU3" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_colab_reauth','tertiary')">Default U3</button>
+            <button id="btnColabU1" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_colab_reauth','primary')">Re-Auth CLI U1</button>
+            <button id="btnColabU2" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_colab_reauth','secondary')">Re-Auth CLI U2</button>
+            <button id="btnColabU3" class="btn-ghost btn-sm" onclick="startCloudOAuth('start_colab_reauth','tertiary')">Re-Auth CLI U3</button>
           </div>
           <div id="colabSwitchGuardNote" style="font-size:10.3px;color:var(--muted);margin-top:5px;">Use Connect U2/U3 ADC for simultaneous Tri-Ultra CU &amp; GPU tracking without stopping active VMs.</div>
         </div>
@@ -1910,8 +1931,11 @@ function renderHeroStrip() {
   const burnHr = Number(comb.live_burn_usd_hr || 0);
   const hasU3 = accts.some(a => a.slot === "tertiary") || Number(w7.u3_total || 0) > 0;
 
+  const selfHost = String(state.self_host || "").toLowerCase();
   const activeAccts = accts.filter(a => a.is_active_agy);
-  const activeAcct = activeAccts[activeAccts.length - 1] || accts[accts.length - 1] || u1;
+  const localActive = activeAccts.find(a => (a.active_nodes || []).some(n => String(n).toLowerCase() === selfHost));
+  const activeAcct = localActive || activeAccts[0] || accts[0] || u1;
+  const fleetSplit = activeAccts.length > 1;
   const standbyAccts = accts.filter(a => a.slot !== activeAcct.slot);
 
   document.getElementById("heroStrip").innerHTML = `
@@ -1934,8 +1958,10 @@ function renderHeroStrip() {
 
     <div class="h-card" onclick="switchTab('tokens')" style="cursor:pointer;" data-tip-title="Multi-Ultra AI Quota Tanks (${esc(accts.map(a => a.badge).join(' + ') || 'U1 + U2')})" data-tip="Shows remaining 7-Day Weekly and 5-Hour Burst quota across your Google AI Ultra subscriptions, including countdowns until each tank refills to 100%.">
       <div class="h-label">
-        <span>${ico("gauge")} Active AI Quota (${esc(activeAcct.badge || "U1")})</span>
-        <span class="pill ${slotPill(activeAcct.slot)}">7D Resets ${esc(activeAcct.weekly_reset_human || "—")}</span>
+        <span>${ico("gauge")} Local AI Quota (${esc(activeAcct.badge || "U1")})</span>
+        ${fleetSplit
+          ? `<span class="pill p-err" onclick="event.stopPropagation();toggleAcctDrawer();">SPLIT FLEET (${esc(activeAccts.map(a => a.badge).join("/") )})</span>`
+          : `<span class="pill ${slotPill(activeAcct.slot)}">7D Resets ${esc(activeAcct.weekly_reset_human || "—")}</span>`}
       </div>
       <div class="h-big" style="color:${slotFg(activeAcct.slot)};">
         ${activeAcct.weekly_left_pct != null ? activeAcct.weekly_left_pct.toFixed(1) + "% 7D" : "—"}
@@ -3628,9 +3654,12 @@ async function refreshNow(force) {
   }
 }
 
-/* Sanctioned Dual-Ultra Cloud & AI Credits Switcher Actions */
+/* Sanctioned 4-Node Tri-Ultra Fleet & Cloud Switcher Actions */
 let cloudAuthPending = null;
 let cloudAuthPollTimer = null;
+let bitfluxFleetState = null;
+let bitfluxFleetQueue = [];
+let bitfluxFleetTarget = "primary";
 
 function renderAccountDrawerState(liveUltraCloud) {
   if (!state && !liveUltraCloud) return;
@@ -3639,8 +3668,11 @@ function renderAccountDrawerState(liveUltraCloud) {
   const u1 = accts.find(a => a.slot === "primary") || {};
   const u2 = accts.find(a => a.slot === "secondary") || {};
   const u3 = accts.find(a => a.slot === "tertiary") || null;
+  const selfHost = String((state && state.self_host) || "").toLowerCase();
   const activeAccts = accts.filter(a => a.is_active_agy);
-  const activeAgy = activeAccts[activeAccts.length - 1] || accts[accts.length - 1] || u1;
+  const localActive = activeAccts.find(a => (a.active_nodes || []).some(n => String(n).toLowerCase() === selfHost));
+  const activeAgy = localActive || activeAccts[0] || accts[0] || u1;
+  const fleetSplit = activeAccts.length > 1;
   const g = (state && state.gcloud) || {};
   const cb = (state && state.colab) || {};
   const c = ((state && state.treasury) || {}).colab || {};
@@ -3656,6 +3688,8 @@ function renderAccountDrawerState(liveUltraCloud) {
   const gcAcct = cl.gcloud_account || g.account || gcSlotObj.email || gcSlot;
   const gcProj = cl.gcloud_project || g.project || "";
   const gcConfigs = g.configurations || [];
+  const u1Cfg = gcConfigs.find(x => x.name === "default" || x.slot === "primary");
+  const u1Authed = Boolean(u1Cfg && u1Cfg.credentialed);
   const u2Cfg = gcConfigs.find(x => x.name === "ultra-secondary" || x.slot === "secondary");
   const u2Authed = Boolean(u2Cfg && u2Cfg.credentialed);
   const u3Cfg = gcConfigs.find(x => x.name === "ultra-tertiary" || x.slot === "tertiary");
@@ -3668,13 +3702,17 @@ function renderAccountDrawerState(liveUltraCloud) {
   const agyVal = document.getElementById("laneAgyVal");
   const agySub = document.getElementById("laneAgySub");
   if (agyVal) {
-    agyVal.innerHTML = `<span class="pill ${slotPill(activeAgy.slot)}">${esc(activeAgy.badge || "U1")} Active</span><span>${esc(activeAgy.email || activeAgy.label || "Active Ultra")}</span>`;
+    agyVal.innerHTML = fleetSplit
+      ? `<span class="pill p-err">SPLIT (${esc(activeAccts.map(a => a.badge).join("/"))})</span><span>Local: ${esc(activeAgy.badge || "U1")}</span>`
+      : `<span class="pill ${slotPill(activeAgy.slot)}">${esc(activeAgy.badge || "U1")} Active</span><span>${esc(activeAgy.email || activeAgy.label || "Active Ultra")}</span>`;
   }
   if (agySub) {
     const nCnt = (activeAgy.active_nodes || []).length;
-    agySub.textContent = nCnt
-      ? `Running on ${nCnt} workstation${nCnt === 1 ? "" : "s"} (${(activeAgy.active_nodes || []).join(", ")}). Switch AI Chat fleet-wide in Homelab → Mesh.`
-      : `Switch AI Chat fleet-wide in Homelab → Mesh (ultra-switch).`;
+    agySub.textContent = fleetSplit
+      ? `Out of sync across nodes — click Sync All 4 → U1/U2/U3 below to unify.`
+      : (nCnt
+          ? `Running on ${nCnt} workstation${nCnt === 1 ? "" : "s"} (${(activeAgy.active_nodes || []).join(", ")}). Use 4-Node Fleet Sync below.`
+          : `Use 4-Node Fleet Sync below to switch all 4 devices together.`);
   }
 
   const gcVal = document.getElementById("laneGcloudVal");
@@ -3722,6 +3760,7 @@ function renderAccountDrawerState(liveUltraCloud) {
   const bGc1 = document.getElementById("btnGcloudU1");
   const bGc2 = document.getElementById("btnGcloudU2");
   const bGc3 = document.getElementById("btnGcloudU3");
+  const bGcAuth1 = document.getElementById("btnGcloudOAuthU1");
   const bGcAuth2 = document.getElementById("btnGcloudOAuthU2");
   const bGcAuth3 = document.getElementById("btnGcloudOAuthU3");
   if (bGc1) {
@@ -3737,6 +3776,10 @@ function renderAccountDrawerState(liveUltraCloud) {
     bGc3.className = "btn-ghost" + (gcSlot === "tertiary" ? " btn-active-u3" : "");
     bGc3.textContent = gcSlot === "tertiary" ? "✓ U3 Active" : "Use U3 (Tertiary)";
   }
+  if (bGcAuth1) {
+    bGcAuth1.className = u1Authed ? "btn-ghost btn-sm" : "btn btn-sm";
+    bGcAuth1.textContent = u1Authed ? "Re-Auth U1" : "Sign In U1";
+  }
   if (bGcAuth2) {
     bGcAuth2.className = u2Authed ? "btn-ghost btn-sm" : "btn btn-sm";
     bGcAuth2.textContent = u2Authed ? "Re-Auth U2" : "Sign In U2";
@@ -3750,23 +3793,23 @@ function renderAccountDrawerState(liveUltraCloud) {
   const cbPill = document.getElementById("cloudUltraColabPill");
   if (cbPill) {
     cbPill.className = "pill " + slotPill(cbSlot);
-    cbPill.textContent = `Active: ${slotBadgeLabel(cbSlot)} Pool`;
+    cbPill.textContent = `Default CLI: ${slotBadgeLabel(cbSlot)}`;
   }
   const bCb1 = document.getElementById("btnColabU1");
   const bCb2 = document.getElementById("btnColabU2");
   const bCb3 = document.getElementById("btnColabU3");
   if (bCb1) {
-    bCb1.className = "btn-ghost" + (cbSlot === "primary" ? " btn-active-u1" : "");
-    bCb1.textContent = cbSlot === "primary" ? "✓ U1 Pool Active" : "Use U1 Pool";
+    bCb1.className = "btn-ghost btn-sm" + (cbSlot === "primary" ? " btn-active-u1" : "");
+    bCb1.textContent = cbSlot === "primary" ? "✓ CLI U1" : "Re-Auth CLI U1";
   }
   if (bCb2) {
-    bCb2.className = "btn-ghost" + (cbSlot === "secondary" ? " btn-active-u2" : "");
-    bCb2.textContent = cbSlot === "secondary" ? "✓ U2 Pool Active" : "Use U2 Pool";
+    bCb2.className = "btn-ghost btn-sm" + (cbSlot === "secondary" ? " btn-active-u2" : "");
+    bCb2.textContent = cbSlot === "secondary" ? "✓ CLI U2" : "Re-Auth CLI U2";
   }
   if (bCb3) {
     bCb3.style.display = u3 ? "" : "none";
-    bCb3.className = "btn-ghost" + (cbSlot === "tertiary" ? " btn-active-u3" : "");
-    bCb3.textContent = cbSlot === "tertiary" ? "✓ U3 Pool Active" : "Use U3 Pool";
+    bCb3.className = "btn-ghost btn-sm" + (cbSlot === "tertiary" ? " btn-active-u3" : "");
+    bCb3.textContent = cbSlot === "tertiary" ? "✓ CLI U3" : "Re-Auth CLI U3";
   }
   const guardNote = document.getElementById("colabSwitchGuardNote");
   if (guardNote) {
@@ -3792,10 +3835,133 @@ function renderAccountDrawerState(liveUltraCloud) {
   }
 }
 
+function renderBitfluxFleetNodes(d) {
+  bitfluxFleetState = d || bitfluxFleetState;
+  const row = document.getElementById("bitfluxFleetNodesRow");
+  const badge = document.getElementById("bitfluxFleetBadge");
+  if (!row || !badge || !bitfluxFleetState) return;
+  const nodes = bitfluxFleetState.nodes || {};
+  const aligned = Boolean(bitfluxFleetState.fleet_aligned);
+  const slots = bitfluxFleetState.active_slots || [];
+  badge.className = "pill " + (aligned ? slotPill(slots[0] || "primary") : "p-err");
+  badge.textContent = aligned
+    ? `✓ All ${Object.keys(nodes).length} Aligned (${slotBadgeLabel(slots[0] || "primary")})`
+    : `⚠ SPLIT FLEET (${slots.map(slotBadgeLabel).join(" / ") || "check"})`;
+  row.innerHTML = Object.entries(nodes).map(([nm, info]) => {
+    const ok = Boolean(info && info.ok);
+    const authed = Boolean(info && info.authenticated);
+    const sl = (info && info.slot) || "signed_out";
+    const bdg = (info && info.badge) || (ok ? "?" : "OFF");
+    const pct = (info && info.weekly_left_pct != null) ? `${Number(info.weekly_left_pct).toFixed(1)}%` : (authed ? "—" : "OUT");
+    const pillCls = !ok ? "p-dim" : (!authed ? "p-err" : slotPill(sl));
+    return `
+      <div style="display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid var(--border);font-size:11px;">
+        <strong>${esc(nm)}</strong>
+        <span class="pill ${pillCls}">${esc(bdg)} · ${esc(pct)}</span>
+        <button class="btn-ghost btn-sm" style="padding:2px 6px;font-size:10px;" onclick="startBitfluxNodeSwitch(${JSON.stringify(nm).replace(/"/g, '&quot;')}, bitfluxFleetTarget)">Switch</button>
+      </div>
+    `;
+  }).join("");
+}
+
+async function refreshBitfluxFleetStatus() {
+  const badge = document.getElementById("bitfluxFleetBadge");
+  if (badge) badge.textContent = "probing 4 nodes…";
+  try {
+    const res = await rpcSend("tools/call", { name: "cloud_switch_account", arguments: { action: "fleet_status" } });
+    const d = (res && res.structuredContent) || {};
+    if (d && d.nodes) {
+      renderBitfluxFleetNodes(d);
+      renderAccountDrawerState(d.cloud || {});
+    }
+  } catch (e) {
+    if (badge) badge.textContent = "probe error";
+  }
+}
+
+async function syncBitfluxFleetSlot(target) {
+  bitfluxFleetTarget = target || "primary";
+  bitfluxFleetQueue = [];
+  const label = slotBadgeLabel(bitfluxFleetTarget);
+  setCloudUltraMsg(`Aligning desktop gcloud + probing all 4 nodes for ${label}…`, false);
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "cloud_switch_account",
+      arguments: { action: "fleet_sync_slot", target: bitfluxFleetTarget }
+    });
+    const d = (res && res.structuredContent) || {};
+    if (d.already_aligned) {
+      setCloudUltraMsg(`✓ All reachable nodes + desktop gcloud aligned to ${label}!`, false);
+      await refreshBitfluxFleetStatus();
+      await refreshNow(true);
+      return;
+    }
+    const q = Array.isArray(d.queue) ? d.queue.slice() : [];
+    const cur = d.current_node || q[0] || "";
+    bitfluxFleetQueue = q.slice(1);
+    const s = d.session || {};
+    if (s.auth_url) {
+      cloudAuthPending = { session_id: s.session_id || "", kind: "fleet_agy", node: cur, target: bitfluxFleetTarget };
+      const rem = bitfluxFleetQueue.length ? ` (next: ${bitfluxFleetQueue.join(", ")})` : " (final node)";
+      document.getElementById("cloudUltraAuthTitle").textContent =
+        `4-Node Fleet Sync → ${label}: ${cur}${rem}`;
+      document.getElementById("cloudUltraAuthUrl").innerHTML =
+        s.browser_opened
+          ? `Opened in Chrome automatically for <strong>${esc(cur)}</strong>. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(s.auth_url).replace(/"/g, '&quot;')});return false;">Re-open OAuth link ↗</a>`
+          : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(s.auth_url).replace(/"/g, '&quot;')});return false;">Open Official Google Sign-In for ${esc(cur)} ↗</a>`;
+      document.getElementById("cloudUltraCodeInput").value = "";
+      document.getElementById("cloudUltraAuthBox").style.display = "block";
+      setCloudUltraMsg(`gcloud synced to ${label} · Pick ${label} for ${cur} → Allow → Click Copy (auto-advances across remaining nodes).`, false);
+      _startCloudAuthPoll(s.session_id);
+    } else {
+      setCloudUltraMsg(`✗ Fleet sync (${label}) could not start on ${cur || "node"}: ${d.error || s.error || "unreachable"}`, true);
+      await refreshBitfluxFleetStatus();
+    }
+  } catch (e) {
+    setCloudUltraMsg(`✗ ${e.message || e}`, true);
+  }
+}
+
+async function startBitfluxNodeSwitch(node, target) {
+  const tg = target || bitfluxFleetTarget || "primary";
+  const label = slotBadgeLabel(tg);
+  setCloudUltraMsg(`Starting official Google sign-in on ${node} (target ${label})…`, false);
+  try {
+    const res = await rpcSend("tools/call", {
+      name: "cloud_switch_account",
+      arguments: { action: "fleet_start_node", node, target: tg, mode: "no_browser" }
+    });
+    const d = (res && res.structuredContent) || {};
+    if (!d.ok || !d.auth_url) {
+      setCloudUltraMsg(`✗ ${node}: ${d.error || "failed to start OAuth"}`, true);
+      if (bitfluxFleetQueue.length > 0) {
+        const nx = bitfluxFleetQueue.shift();
+        setCloudUltraMsg(`Skipping ${node} (${d.error || "unreachable"}) → advancing to ${nx}…`, true);
+        setTimeout(() => startBitfluxNodeSwitch(nx, tg), 800);
+      }
+      return;
+    }
+    cloudAuthPending = { session_id: d.session_id, kind: "fleet_agy", node: d.node || node, target: tg };
+    const rem = bitfluxFleetQueue.length ? ` (next: ${bitfluxFleetQueue.join(", ")})` : "";
+    document.getElementById("cloudUltraAuthTitle").textContent =
+      `Google OAuth (${d.node || node} → ${label})${rem} — Click "Copy" in Browser`;
+    document.getElementById("cloudUltraAuthUrl").innerHTML =
+      d.browser_opened
+        ? `Opened in your desktop browser automatically. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(d.auth_url).replace(/"/g, '&quot;')});return false;">Re-open OAuth link ↗</a>`
+        : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(d.auth_url).replace(/"/g, '&quot;')});return false;">Open Official Google Sign-In Link ↗</a>`;
+    document.getElementById("cloudUltraCodeInput").value = "";
+    document.getElementById("cloudUltraAuthBox").style.display = "block";
+    _startCloudAuthPoll(d.session_id);
+  } catch (e) {
+    setCloudUltraMsg(`✗ ${e.message || e}`, true);
+  }
+}
+
 async function refreshCloudUltraStatus() {
   try {
-    const res = await rpcSend("tools/call", { name: "cloud_switch_account", arguments: { action: "status" } });
+    const res = await rpcSend("tools/call", { name: "cloud_switch_account", arguments: { action: "fleet_status" } });
     const d = (res && res.structuredContent) || {};
+    if (d && d.nodes) renderBitfluxFleetNodes(d);
     renderAccountDrawerState(d.cloud || {});
   } catch (_) {
     renderAccountDrawerState(null);
@@ -3811,9 +3977,16 @@ function setCloudUltraMsg(txt, isErr) {
 
 function closeCloudAuthBox() {
   if (cloudAuthPollTimer) { clearInterval(cloudAuthPollTimer); cloudAuthPollTimer = null; }
+  if (cloudAuthPending && cloudAuthPending.kind === "fleet_agy" && cloudAuthPending.session_id) {
+    rpcSend("tools/call", {
+      name: "cloud_switch_account",
+      arguments: { action: "fleet_cancel", session_id: cloudAuthPending.session_id }
+    }).catch(() => {});
+  }
   const box = document.getElementById("cloudUltraAuthBox");
   if (box) box.style.display = "none";
   cloudAuthPending = null;
+  bitfluxFleetQueue = [];
 }
 
 function _startCloudAuthPoll(sessionId) {
@@ -3822,22 +3995,45 @@ function _startCloudAuthPoll(sessionId) {
     if (!cloudAuthPending || cloudAuthPending.session_id !== sessionId) {
       clearInterval(cloudAuthPollTimer); cloudAuthPollTimer = null; return;
     }
+    const isFleet = cloudAuthPending.kind === "fleet_agy";
+    const curNode = cloudAuthPending.node || "";
+    const curTarget = cloudAuthPending.target || bitfluxFleetTarget;
     try {
       const res = await rpcSend("tools/call", {
         name: "cloud_switch_account",
-        arguments: { action: "poll_session", session_id: sessionId }
+        arguments: { action: isFleet ? "fleet_poll_session" : "poll_session", session_id: sessionId }
       });
       const d = (res && res.structuredContent) || {};
       if (d.state === "submitting") {
-        setCloudUltraMsg("✓ Caught Google auth code from clipboard — completing sign-in & refreshing Nano HUD…", false);
+        setCloudUltraMsg(`✓ Caught Google auth code from clipboard — completing ${isFleet ? curNode : "sign-in"} & refreshing Nano HUD…`, false);
       } else if (d.state === "completed") {
         clearInterval(cloudAuthPollTimer); cloudAuthPollTimer = null;
-        setCloudUltraMsg(`✓ Signed in automatically (${d.kind} → ${d.target}) & refreshed treasury + Nano HUD!`, false);
-        closeCloudAuthBox();
-        await refreshNow(true);
+        if (isFleet) {
+          const mismatch = d.slot_matched === false ? ` (note: signed in as ${d.verified_slot}, expected ${curTarget})` : "";
+          setCloudUltraMsg(`✓ ${curNode} signed in${d.daemon_restarted ? " + daemon restarted" : ""}${mismatch}!`, d.slot_matched === false);
+          cloudAuthPending = null;
+          if (bitfluxFleetQueue.length > 0) {
+            const nextNode = bitfluxFleetQueue.shift();
+            setTimeout(() => startBitfluxNodeSwitch(nextNode, curTarget), 750);
+          } else {
+            const box = document.getElementById("cloudUltraAuthBox");
+            if (box) box.style.display = "none";
+            await refreshBitfluxFleetStatus();
+            await refreshNow(true);
+          }
+        } else {
+          setCloudUltraMsg(`✓ Signed in automatically (${d.kind} → ${d.target}) & refreshed treasury + Nano HUD!`, false);
+          closeCloudAuthBox();
+          await refreshNow(true);
+        }
       } else if (d.state === "failed") {
         clearInterval(cloudAuthPollTimer); cloudAuthPollTimer = null;
-        setCloudUltraMsg(`✗ ${d.error || "Auth failed"}`, true);
+        cloudAuthPending = null;
+        setCloudUltraMsg(`✗ ${isFleet ? curNode + ": " : ""}${d.error || "Auth failed"}`, true);
+        if (isFleet && bitfluxFleetQueue.length > 0) {
+          const nextNode = bitfluxFleetQueue.shift();
+          setTimeout(() => startBitfluxNodeSwitch(nextNode, curTarget), 1200);
+        }
       }
     } catch (_) {}
   }, 1100);
@@ -3921,16 +4117,35 @@ async function submitCloudAuthCode() {
   if (!code) return;
   const btn = document.getElementById("btnCloudSubmitCode");
   if (btn) btn.disabled = true;
+  const isFleet = cloudAuthPending.kind === "fleet_agy";
+  const curNode = cloudAuthPending.node || "";
+  const curTarget = cloudAuthPending.target || bitfluxFleetTarget;
   try {
     const res = await rpcSend("tools/call", {
       name: "cloud_switch_account",
-      arguments: { action: "submit_code", session_id: cloudAuthPending.session_id, code }
+      arguments: isFleet
+        ? { action: "fleet_submit_code", node: curNode, session_id: cloudAuthPending.session_id, code }
+        : { action: "submit_code", session_id: cloudAuthPending.session_id, code }
     });
     const d = (res && res.structuredContent) || {};
     if (d.ok) {
-      setCloudUltraMsg(`✓ Signed into ${d.kind} (${d.target}) & refreshed treasury!`, false);
-      closeCloudAuthBox();
-      await refreshNow(true);
+      if (isFleet) {
+        setCloudUltraMsg(`✓ Signed ${curNode} in${d.daemon_restarted ? " + daemon restarted" : ""}!`, false);
+        cloudAuthPending = null;
+        if (bitfluxFleetQueue.length > 0) {
+          const nextNode = bitfluxFleetQueue.shift();
+          setTimeout(() => startBitfluxNodeSwitch(nextNode, curTarget), 700);
+        } else {
+          const box = document.getElementById("cloudUltraAuthBox");
+          if (box) box.style.display = "none";
+          await refreshBitfluxFleetStatus();
+          await refreshNow(true);
+        }
+      } else {
+        setCloudUltraMsg(`✓ Signed into ${d.kind} (${d.target}) & refreshed treasury!`, false);
+        closeCloudAuthBox();
+        await refreshNow(true);
+      }
     } else {
       setCloudUltraMsg(`✗ ${d.error || "Authorization code rejected"}`, true);
     }

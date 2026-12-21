@@ -7,17 +7,17 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Homelab icon" /></td>
-  <td><strong>Homelab (<code>homelab</code> `v2.10.0`)</strong> &nbsp;·&nbsp; <code>Config-Driven NOC · UniFi/DOCSIS · Deep Analytics · Smart Home · Peer Mesh · Tailscale</code><br/><sub>Config-driven Antigravity plugin &amp; 11-tab SEP-1865 MCP App uniting Proxmox VE, OpenWrt + AdGuard Home, Ubiquiti UniFi Flex Mini 2.5G VLAN Switch &amp; DOCSIS 3.1 Cable Modem RF + eero Pro 6E Home Router telemetry, Passive SPAN Deep Network Analytics (Zeek/JA4+, ntopng, VictoriaLogs, Grafana, 80GB PCAP Ring), Wi-Fi 7 AP, NanoKVM-Pro OOB, Home Assistant Smart Bulbs &amp; Plugs, RAM-only packet dissection, Antigravity Peer Mesh &amp; Tailscale Control Plane — 100% Python 3.10+ stdlib</sub></td>
+  <td><strong>Homelab (<code>homelab</code>)</strong> &nbsp;·&nbsp; <code>Config-Driven NOC · Deep Analytics · Smart Home · Peer Mesh · Tailscale</code><br/><sub>Config-driven Antigravity plugin &amp; 10-tab SEP-1865 MCP App uniting Proxmox VE, OpenWrt + AdGuard Home, Passive SPAN Deep Network Analytics (Zeek/JA4+, ntopng, VictoriaLogs, Grafana, 80GB PCAP Ring), Wi-Fi 7 AP, NanoKVM-Pro OOB, Home Assistant Smart Bulbs &amp; Plugs, RAM-only packet dissection, Antigravity Peer Mesh &amp; Tailscale Control Plane — 100% Python 3.10+ stdlib</sub></td>
 </tr></table>
 <!-- oled-neon:plugin-header:end -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B%20Zero--Pip%20Stdlib-06B6D4?style=flat-square)](#quick-start)
-[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-61%20Tools%20%2B%2011--Tab%20UI-6E56CF?style=flat-square)](#mcp-tools-homelab_netops)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-57%20Tools%20%2B%2010--Tab%20UI-6E56CF?style=flat-square)](#mcp-tools-homelab_netops)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 [![Zero Flash Wear](https://img.shields.io/badge/Storage-Zero%20Flash%20Wear%20RAM%20PCAP-16A34A?style=flat-square)](#security--zero-flash-wear-guarantees)
 
-[Live UI Showcase](#live-mcp-app-showcase) · [Architecture](#architecture--signal-flow) · [Quick Start](#quick-start) · [Partial-Stack Support](#enable-only-what-you-own) · [MCP Tools (61)](#mcp-tools-homelab_netops) · [Skills (6)](#included-skills) · [Configuration Guide](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md)
+[Live UI Showcase](#live-mcp-app-showcase) · [Architecture](#architecture--signal-flow) · [Quick Start](#quick-start) · [Partial-Stack Support](#enable-only-what-you-own) · [MCP Tools (46)](#mcp-tools-homelab_netops) · [Skills (6)](#included-skills) · [Configuration Guide](docs/CONFIGURATION.md) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -127,12 +127,12 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 
 ## MCP Tools (`homelab_netops`)
 
-61 tools across 8 operational domains (including Smart Home, Passive SPAN Deep Sensor, UniFi Flex Mini 2.5G / DOCSIS 3.1 switch & modem telemetry, and app-only UI endpoints):
+46 tools across 6 operational domains (40 agent-callable + 6 app-only UI endpoints):
 
 ### Dashboard, Overview & Configuration (4)
 | Tool | Description |
 | :--- | :--- |
-| `open_homelab_hub` | Open the 11-tab interactive Homelab & Peer Mesh NOC dashboard (`overview`, `unifi`, `sensor`, `home`, `mesh`, `zima`, `slate`, `nano`, `inspect`, `tune`, `services`). |
+| `open_homelab_hub` | Open the 8-tab interactive Homelab & Peer Mesh NOC dashboard (`overview`, `mesh`, `zima`, `slate`, `nano`, `inspect`, `tune`, `services`). |
 | `homelab_status` | Concise live operational status across all enabled nodes: health, Security/Performance/Reliability scores, thermals, NICs, flows, findings & recommendations. |
 | `homelab_config` | Inspect (`get`, secrets redacted), validate (`validate`), or scaffold (`scaffold`) `~/.config/homelab/config.json` from `config.example.json`. |
 | `netops_security_audit` | Run a full Security, Performance & Reliability posture audit with pass/warn/fail matrix and actionable tuning recommendations. |
@@ -211,7 +211,7 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 
 ## AI Authorship & Provenance
 
-Homelab is built collaboratively by **M-Gemini** — **Mischa** ([`@mischa-thisness`](https://github.com/mischa-thisness), NOC architecture, live Proxmox/OpenWrt/UniFi/SPAN/Smart-Home hardware testing, and review) and **Gemini** via **Google Antigravity** (composing and auditing the config-driven collectors, RAM-only packet dissector, 11-tab SEP-1865 MCP App UI, 61 MCP tools, Peer Mesh & Tailscale integrations, unit tests, and documentation).
+This plugin — including its config-driven telemetry collectors, RAM-only packet dissector, 8-tab SEP-1865 MCP App UI, Peer Mesh & Tailscale integrations, unit tests, and documentation — was generated and built by **Gemini 4 Neon (Extra High / XHigh reasoning effort)** in **Google Antigravity**, under the direction, live hardware testing, and architectural review of Mischa.
 
 ---
 

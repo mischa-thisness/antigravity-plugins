@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "omarchy": {
+      "command": "python3",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/omarchy_bridge_mcp.py"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

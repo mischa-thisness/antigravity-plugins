@@ -51,6 +51,7 @@ _PROTECTED_SECURITY_PLUGINS = frozenset({
     "homelab",
     "homelab-hub",
     "macos-bridge",
+    "omarchy-bridge",
     "windows-bridge",
 })
 
@@ -109,130 +110,6 @@ JIT_CATALOG: List[Dict[str, Any]] = [
         ],
         "skill_hints": {},
         "default_skill": "google-photos",
-    },
-    {
-        "plugin": "browse",
-        "label": "Browserbase Cloud Browser CLI",
-        "has_mcp": False,
-        "patterns": [
-            r"\bbrowserbase\b",
-            r"\bcloud\s+browser\b",
-        ],
-        "skill_hints": {},
-        "default_skill": "browse",
-    },
-    {
-        "plugin": "google-cloud-developer",
-        "label": "Google Cloud Developer & gcloud CLI",
-        "has_mcp": True,
-        "patterns": [
-            r"\bgcloud\b",
-            r"\bgoogle\s+cloud\s+(?:platform|project|run|sql|storage|iam|cli|sdk|skill)\b",
-            r"\bgcp\s+(?:project|iam|cli|billing|deploy|cloud\s+run|gke)\b",
-            r"\b(?:cloud\s+run|gke\s+cluster|alloydb|cloud\s+spanner)\b",
-        ],
-        "skill_hints": {
-            r"gcloud": "gcloud",
-            r"iam|auth|adc|service\s+account": "google-cloud-recipe-auth",
-            r"onboard|billing|first\s+project": "google-cloud-recipe-onboarding",
-            r"docs?|documentation": "retrieving-developer-knowledge",
-        },
-        "default_skill": "finding-google-skills",
-    },
-    {
-        "plugin": "gemini-api",
-        "label": "Gemini API SDK, Live API, Omni Video & Genie 4",
-        "has_mcp": True,
-        "patterns": [
-            r"\bgemini\s+(?:api|live\s+api|omni|sdk)\b",
-            r"\bgoogle[-_]genai\b",
-            r"@google/genai",
-            r"\bgenie\s*4\b",
-            r"\bgemini-api\b",
-        ],
-        "skill_hints": {
-            r"live\s+api|websocket|vad": "gemini-live-api-dev",
-            r"omni|video": "gemini-omni-flash-api",
-            r"genie\s*4|world\s+model": "genie-4-live-world",
-            r"cli|shell": "gemini-api-cli",
-        },
-        "default_skill": "gemini-api-dev",
-    },
-    {
-        "plugin": "notion",
-        "label": "Notion Workspace, Pages & Databases",
-        "has_mcp": True,
-        "patterns": [
-            r"\bnotion\.(?:so|site)\b",
-            r"\b(?:my|in|to|from)\s+notion\b",
-            r"\bnotion\s+(?:page|database|workspace|wiki|doc|notes?|handbook|tracker)\b",
-        ],
-        "skill_hints": {
-            r"database": "notion-database-designer",
-            r"wiki": "notion-build-my-engineering-wiki",
-            r"meeting": "notion-meeting-prep",
-            r"research": "notion-research-documentation",
-        },
-        "default_skill": "notion-knowledge-capture",
-    },
-    {
-        "plugin": "gdocs",
-        "label": "Google Docs CLI (read, create, edit, export)",
-        "has_mcp": False,
-        "patterns": [
-            r"\bdocs\.google\.com/document\b",
-            r"\bgoogle\s+docs?\b",
-            r"\bgdocs\b",
-        ],
-        "skill_hints": {},
-        "default_skill": "gdocs",
-    },
-    {
-        "plugin": "gsheets",
-        "label": "Google Sheets CLI (read, write, format, CSV)",
-        "has_mcp": False,
-        "patterns": [
-            r"\bdocs\.google\.com/spreadsheets\b",
-            r"\bsheets\.google\.com\b",
-            r"\bgoogle\s+sheets?\b",
-            r"\bgsheets\b",
-        ],
-        "skill_hints": {},
-        "default_skill": "gsheets",
-    },
-    {
-        "plugin": "gslides",
-        "label": "Google Slides CLI (presentations, decks, export)",
-        "has_mcp": False,
-        "patterns": [
-            r"\bdocs\.google\.com/presentation\b",
-            r"\bslides\.google\.com\b",
-            r"\bgoogle\s+slides?\b",
-            r"\bgslides\b",
-        ],
-        "skill_hints": {},
-        "default_skill": "gslides",
-    },
-    {
-        "plugin": "chrome-devtools-plugin",
-        "label": "Chrome DevTools Debugging Playbooks (a11y, LCP, cookies, heap)",
-        "has_mcp": False,
-        "patterns": [
-            r"\b(?:largest\s+contentful\s+paint|core\s+web\s+vitals|\blcp\b)\b",
-            r"\b(?:heap\s+snapshot|memory\s+leak)\b",
-            r"\b(?:a11y|accessibility)\s+(?:audit|debug|debugging)\b",
-            r"\bcookie\s+(?:consent|debugging|samesite|partitioned)\b",
-            r"\bdevtools\s+(?:comment|selection|panel|audit|debugging)\b",
-        ],
-        "skill_hints": {
-            r"lcp|largest\s+contentful|core\s+web\s+vitals": "debug-optimize-lcp",
-            r"heap|memory\s+leak": "memory-leak-debugging",
-            r"a11y|accessibility": "a11y-debugging",
-            r"cookie|samesite|partitioned": "cookie-debugging",
-            r"comment|selection|inspect": "inspect-in-devtools",
-            r"troubleshoot|connection\s+fail": "troubleshooting",
-        },
-        "default_skill": "chrome-devtools",
     },
     {
         "plugin": "sonos-bridge",
@@ -629,12 +506,55 @@ def run_jit_worker(
             release_lease(plugin_name, lease_id=lease_id)
 
 
+def _read_hook_stdin_nonblocking(timeout_sec: float = 1.0) -> str:
+    """Read a JSON object from stdin incrementally without blocking on open EOF pipes."""
+    try:
+        if not IS_WINDOWS:
+            import select as _sel
+            fd = sys.stdin.fileno()
+            decoder = json.JSONDecoder()
+            buf = bytearray()
+            deadline = time.monotonic() + timeout_sec
+            while True:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                ready, _, _ = _sel.select([fd], [], [], min(rem, 0.2))
+                if not ready:
+                    continue
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                txt = buf.decode("utf-8", errors="replace").lstrip()
+                if txt:
+                    try:
+                        decoder.raw_decode(txt)
+                        return txt
+                    except json.JSONDecodeError:
+                        continue
+            return buf.decode("utf-8", errors="replace")
+        import threading as _th
+        out: List[str] = []
+        def _reader() -> None:
+            try:
+                out.append(sys.stdin.read())
+            except Exception:
+                pass
+        t = _th.Thread(target=_reader, daemon=True)
+        t.start()
+        t.join(timeout=timeout_sec)
+        return out[0] if out else ""
+    except Exception:
+        return ""
+
+
 def handle_stop_hook() -> int:
     try:
-        raw = sys.stdin.read()
         if not LEASES_FILE.is_file():
             sys.stdout.write("{}\n")
             return 0
+        raw = _read_hook_stdin_nonblocking(timeout_sec=1.0)
         conv_id = ""
         if raw.strip():
             try:

@@ -20,6 +20,7 @@ body:
         - "homelab (Homelab)"
         - "life-os (Life)"
         - "macos-bridge"
+        - "omarchy-bridge"
         - "pixel-bridge"
         - "sonos-bridge"
         - "windows-bridge"
@@ -35,6 +36,7 @@ body:
         - "Portable (macOS + Windows 11 + Linux)"
         - "macOS only (macos-bridge)"
         - "Windows 11 only (windows-bridge)"
+        - "Linux / Omarchy only (omarchy-bridge)"
     validations:
       required: true
 

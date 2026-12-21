@@ -23,6 +23,7 @@ import command_deck_analytics as analytics_mod  # noqa: E402
 import command_deck_icons as icons_mod  # noqa: E402
 import dictation_audit as dictation_mod  # noqa: E402
 import burn_telemetry as token_mod  # noqa: E402
+import keychron_control as keychron_mod  # noqa: E402
 
 APP_URI = "ui://command-deck/atlas.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -86,7 +87,12 @@ SYNONYMS = {
     "phone": ["pixel", "pixel-bridge", "android", "adb", "scrcpy"],
     "privacy": ["life-os", "privacy-sweep", "statutory-counsel", "ccpa", "cpra", "fcra", "fdcpa", "broker", "legal", "deletion"],
     "math": ["physproof-lean", "lean", "lean4", "proof", "theorem", "physics"],
-    "shortcut": ["keysight", "hotkey", "keybinding", "productivity"],
+    "shortcut": ["keysight", "hotkey", "keybinding", "productivity", "keychron"],
+    "keychron": ["keychron", "atlas_keychron", "keyboard", "mouse", "q12", "m7", "dpi", "polling", "via", "macro", "launcher"],
+    "mouse": ["keychron", "atlas_keychron", "dpi", "polling", "lod", "motion sync", "ultra-link", "m7"],
+    "keyboard": ["keychron", "atlas_keychron", "q12", "via", "macro", "keymap", "eeprom", "actuation"],
+    "dpi": ["keychron", "atlas_keychron", "mouse", "polling", "sensitivity"],
+    "polling": ["keychron", "atlas_keychron", "mouse", "dpi", "hz", "benchmark"],
     "analytics": ["usage", "frequency", "stats", "command-deck", "atlas", "autoroute", "metrics", "tokens", "burn", "cache"],
     "tokens": ["token", "burn", "usage", "cache", "quota", "context", "analytics", "cost", "compaction"],
     "burn": ["tokens", "token", "usage", "cache", "quota", "context", "analytics"],
@@ -3697,6 +3703,53 @@ def get_tools(os_key: str = None) -> list:
             },
             "_meta": {"ui": {"visibility": ["model", "app"]}},
         },
+        {
+            "name": "atlas_keychron",
+            "description": "Full autonomous Keychron keyboard (Q12 HE via direct VIA v12 raw HID: 8 layers, keycodes, macros M0–M15, EEPROM backups, USB HID latency benchmark) and mouse (M7 8K / Ultra-Link 8K via Chrome :9223 WebHID Keychron Launcher: DPI, polling rate 125–8000 Hz, Lift-Off Distance, Ripple Control, Angle Snap, Motion Sync, debounce, sleep, battery & firmware) control.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": [
+                            "status",
+                            "discover",
+                            "mouse_status",
+                            "mouse_set",
+                            "kbd_status",
+                            "kbd_get_key",
+                            "kbd_set_key",
+                            "kbd_dump_layer",
+                            "kbd_read_macros",
+                            "kbd_set_macro",
+                            "kbd_backup",
+                            "benchmark",
+                            "open_launcher",
+                        ],
+                        "default": "status",
+                    },
+                    "polling_rate": {"type": "integer", "enum": [125, 500, 1000, 2000, 4000, 8000], "description": "Target mouse polling rate in Hz (action='mouse_set')."},
+                    "dpi": {"type": "integer", "description": "Target active mouse DPI 50..30000 (action='mouse_set')."},
+                    "lod": {"type": "number", "enum": [0.7, 1.0, 2.0], "description": "Mouse Lift-Off Distance in mm (action='mouse_set')."},
+                    "ripple_control": {"type": "boolean", "description": "Enable/disable mouse Ripple Control (action='mouse_set')."},
+                    "angle_snap": {"type": "boolean", "description": "Enable/disable mouse Angle Snap (action='mouse_set')."},
+                    "motion_sync": {"type": "boolean", "description": "Enable/disable mouse Motion Sync (action='mouse_set')."},
+                    "layer": {"type": "integer", "description": "Q12 HE VIA layer 0..7 (kbd_get_key / kbd_set_key / kbd_dump_layer)."},
+                    "row": {"type": "integer", "description": "Q12 HE matrix row 0..5 (kbd_get_key / kbd_set_key)."},
+                    "col": {"type": "integer", "description": "Q12 HE matrix column 0..19 (kbd_get_key / kbd_set_key)."},
+                    "keycode": {"type": "string", "description": "QMK/VIA keycode symbol ('KC_F13', 'M0', 'MO(1)', 'LSG(KC_S)') or hex '0xXXXX' (action='kbd_set_key')."},
+                    "slot": {"type": "integer", "description": "VIA macro slot 0..15 (action='kbd_set_macro')."},
+                    "actions": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "VIA v12 macro actions list [{op:'down'|'up'|'tap'|'delay'|'text', key/ms/value}] (action='kbd_set_macro').",
+                    },
+                    "packets": {"type": "integer", "default": 200, "description": "USB HID round-trip packet count for action='benchmark'."},
+                    "backup_path": {"type": "string", "description": "Optional explicit output path for action='kbd_backup'."},
+                },
+            },
+            "_meta": {"ui": {"visibility": ["model", "app"]}},
+        },
     ]
 
 
@@ -3704,6 +3757,48 @@ TOOLS = get_tools()
 
 
 def handle_tool(name: str, args: dict) -> dict:
+    if name == "atlas_keychron":
+        action = str(args.get("action") or "status").strip().lower()
+        if action == "status":
+            res = keychron_mod.full_status()
+        elif action == "discover":
+            res = keychron_mod.discover_devices()
+        elif action == "mouse_status":
+            res = keychron_mod.mouse_status()
+        elif action == "mouse_set":
+            res = keychron_mod.mouse_set(
+                polling_rate=args.get("polling_rate"),
+                dpi=args.get("dpi"),
+                lod=args.get("lod"),
+                ripple_control=args.get("ripple_control"),
+                angle_snap=args.get("angle_snap"),
+                motion_sync=args.get("motion_sync"),
+            )
+        elif action == "kbd_status":
+            res = keychron_mod.kbd_status()
+        elif action == "kbd_get_key":
+            res = keychron_mod.kbd_get_key(int(args["layer"]), int(args["row"]), int(args["col"]))
+        elif action == "kbd_set_key":
+            res = keychron_mod.kbd_set_key(int(args["layer"]), int(args["row"]), int(args["col"]), args["keycode"])
+        elif action == "kbd_dump_layer":
+            res = keychron_mod.kbd_dump_layer(int(args.get("layer", 0)))
+        elif action == "kbd_read_macros":
+            res = keychron_mod.kbd_read_macros()
+        elif action == "kbd_set_macro":
+            res = keychron_mod.kbd_set_macro(int(args["slot"]), list(args.get("actions") or []))
+        elif action == "kbd_backup":
+            res = keychron_mod.kbd_backup(out_path=args.get("backup_path"))
+        elif action == "benchmark":
+            res = keychron_mod.benchmark_usb_hid(int(args.get("packets", 200) or 200))
+        elif action == "open_launcher":
+            res = keychron_mod.open_launcher()
+        else:
+            raise ValueError(f"Unsupported atlas_keychron action: {action}")
+        return {
+            "content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}],
+            "structuredContent": res,
+        }
+
     if name == "atlas_dictation_audit":
         action = str(args.get("action") or "status").strip().lower()
         days = int(args.get("days", 14) or 14)
@@ -3942,7 +4037,7 @@ def serve_stdio() -> None:
                         "tools": {"listChanged": False},
                         "resources": {"listChanged": False, "subscribe": False},
                     },
-                    "serverInfo": {"name": "command-deck-atlas", "version": "2.3.0"},
+                    "serverInfo": {"name": "command-deck-atlas", "version": "2.4.0"},
                     "instructions": "Live searchable Command Deck & Capability Atlas with command/skill usage analytics, lifetime & cross-host Token Burn telemetry, Hex Dictation audit, actionable rule/hook auditing, iconography, and natural-language auto-routing.",
                 }
             elif method == "ping":

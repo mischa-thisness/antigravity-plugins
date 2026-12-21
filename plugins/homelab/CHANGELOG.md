@@ -4,6 +4,12 @@ All notable changes to **Homelab (`homelab`)** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Cross-OS Ultra Fleet OAuth & Dynamic Peer Resolution (`scripts/ultra_fleet_core.py`, `scripts/dashboard_ui.html`):**
+  - Replaced hardcoded node aliases with dynamic `peers.json` lookup (`_resolve_node_info`), added PowerShell-safe SSH commands for Windows targets, added a base64 Peer Mesh Aqua-GUI FIFO bridge for remote macOS targets so macOS Login Keychain stays unlocked during OAuth, added `cancel_session` daemon recovery + post-login slot verification, and added **Skip → Continue** on failed nodes in `dashboard_ui.html` instead of clearing `ultraSyncQueue`.
+
 ## [2.10.0] - 2026-12-19
 
 ### Added

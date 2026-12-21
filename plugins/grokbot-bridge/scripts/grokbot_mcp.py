@@ -432,17 +432,68 @@ def build_monitor_snapshot(event_limit: int = 80, job_limit: int = 40, force_pro
     return local_data
 
 
+def _find_darwin_peer() -> str:
+    """Return a configured macOS Peer Mesh node (for macOS-Keychain-only tools like grokbotagent-cli)."""
+    peers_doc = agy_bridge._mesh_peers()
+    self_name = agy_bridge.self_host()
+    peers = peers_doc.get("peers") or {}
+    cfg_node = str(agy_bridge.load_bridge_config().get("grok_cli_node") or "").strip()
+    if cfg_node and cfg_node != self_name:
+        pcfg = peers.get(cfg_node) or {}
+        if str(pcfg.get("os") or "").lower() in ("darwin", "macos"):
+            return cfg_node
+    for pname, pcfg in peers.items():
+        if pname == self_name or not isinstance(pcfg, dict):
+            continue
+        if str(pcfg.get("os") or "").lower() in ("darwin", "macos"):
+            return pname
+    return ""
+
+
+def _is_grokbot_macos_auth_err(stdout: str, stderr: str) -> bool:
+    combined = f"{stdout}\n{stderr}".lower()
+    return ("needs macos" in combined) or ("macos keychain" in combined)
+
+
+def _is_grok_unauth_err(stdout: str, stderr: str) -> bool:
+    combined = f"{stdout}\n{stderr}".lower()
+    return any(
+        tok in combined
+        for tok in ("not signed in", "approve in your browser", "login required", "grok login", "unauthenticated")
+    )
+
+
+def _run_remote_cli(remote_peer: str, cmd_list: List[str], timeout: int) -> Dict[str, Any]:
+    shell_cmd = "PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:$PATH\" " + " ".join(shlex.quote(c) for c in cmd_list)
+    res = agy_bridge.mesh_post(remote_peer, "/v1/exec", {"command": shell_cmd, "timeout": min(max(timeout, 15), 290)}, timeout=min(timeout + 20, 300), client="grokbot-mcp")
+    return {
+        "ok": bool(res.get("ok")) and int(res.get("returncode", 1)) == 0,
+        "node": remote_peer,
+        "returncode": res.get("returncode"),
+        "stdout": agy_bridge.redact(str(res.get("stdout") or "").strip())[:16000],
+        "stderr": agy_bridge.redact(str(res.get("stderr") or "").strip())[:4000],
+        "error": res.get("error", ""),
+    }
+
+
 def _run_grok_cli(cmd_list: List[str], timeout: int = 180, node: str = "") -> Dict[str, Any]:
-    """Run a grok/grokbot CLI command locally if available, else delegate to configured grok_cli_node via Peer Mesh."""
+    """Run grok/grokbot CLI locally first, with smart Peer Mesh fallback for Linux/unauthenticated hosts."""
+    import platform as _plat
+
     env = agy_bridge.enriched_env()
     target = (node or "").strip()
-    local_bin = agy_bridge.find_bin(cmd_list[0], env)
-    if (not target or target in ("local", "self", agy_bridge.self_host())) and local_bin:
+    self_name = agy_bridge.self_host()
+    bin_name = cmd_list[0]
+    local_bin = agy_bridge.find_bin(bin_name, env)
+    want_local = (not target) or target in ("local", "self", self_name)
+
+    if want_local and local_bin:
         try:
             full_cmd = [local_bin] + cmd_list[1:]
             p = subprocess.run(
                 full_cmd,
                 env=env,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -450,32 +501,53 @@ def _run_grok_cli(cmd_list: List[str], timeout: int = 180, node: str = "") -> Di
                 timeout=timeout,
                 **agy_bridge.no_window_kwargs(),
             )
-            return {
+            local_res: Dict[str, Any] = {
                 "ok": p.returncode == 0,
-                "node": agy_bridge.self_host(),
+                "node": self_name,
                 "returncode": p.returncode,
                 "stdout": agy_bridge.redact(p.stdout.strip())[:16000],
                 "stderr": agy_bridge.redact(p.stderr.strip())[:4000],
             }
-        except Exception as e:
-            return {"ok": False, "node": agy_bridge.self_host(), "error": str(e)}
+            if local_res["ok"] or target in ("local", "self", self_name):
+                return local_res
 
-    remote_peer = target or str(agy_bridge.load_bridge_config().get("grok_cli_node") or "").strip()
+            # Automatic failover when upstream grokbotagent-cli requires macOS Keychain on Linux/Windows
+            if bin_name == "grokbot" and _plat.system() != "Darwin" and _is_grokbot_macos_auth_err(local_res["stdout"], local_res["stderr"]):
+                darwin_peer = _find_darwin_peer()
+                if darwin_peer:
+                    remote_res = _run_remote_cli(darwin_peer, cmd_list, timeout)
+                    if remote_res.get("ok"):
+                        return remote_res
+                    local_res["fallback_attempted"] = darwin_peer
+                    local_res["fallback_error"] = remote_res.get("error") or remote_res.get("stderr") or "unreachable"
+                local_res["hint"] = (
+                    "Upstream grokbotagent-cli currently requires macOS Keychain for auth. "
+                    "Use grokbot_send_webhook or grokbot_open_chat natively on Linux, or run while a macOS peer is online."
+                )
+                return local_res
+
+            # Automatic failover for `grok` if local CLI isn't signed in yet but a remote grok_cli_node is configured
+            if bin_name == "grok" and _is_grok_unauth_err(local_res["stdout"], local_res["stderr"]):
+                cfg_peer = str(agy_bridge.load_bridge_config().get("grok_cli_node") or "").strip()
+                if cfg_peer and cfg_peer != self_name:
+                    remote_res = _run_remote_cli(cfg_peer, cmd_list, timeout)
+                    if remote_res.get("ok"):
+                        return remote_res
+                    local_res["fallback_attempted"] = cfg_peer
+                    local_res["fallback_error"] = remote_res.get("error") or remote_res.get("stderr") or "unreachable"
+            return local_res
+        except Exception as e:
+            return {"ok": False, "node": self_name, "error": str(e)}
+
+    remote_peer = target or (
+        _find_darwin_peer() if (bin_name == "grokbot" and _plat.system() != "Darwin") else ""
+    ) or str(agy_bridge.load_bridge_config().get("grok_cli_node") or "").strip()
     if not remote_peer:
         return {
             "ok": False,
-            "error": f"'{cmd_list[0]}' not found locally and no 'grok_cli_node' configured in ~/.config/antigravity-bridge/config.json.",
+            "error": f"'{bin_name}' not found locally and no 'grok_cli_node' configured in ~/.config/antigravity-bridge/config.json.",
         }
-    shell_cmd = "PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\" " + " ".join(shlex.quote(c) for c in cmd_list)
-    res = agy_bridge.mesh_post(remote_peer, "/v1/exec", {"command": shell_cmd, "timeout": min(max(timeout, 15), 290)}, timeout=min(timeout + 20, 300), client="grokbot-mcp")
-    return {
-        "ok": bool(res.get("ok")),
-        "node": remote_peer,
-        "returncode": res.get("returncode"),
-        "stdout": agy_bridge.redact(str(res.get("stdout") or "").strip())[:16000],
-        "stderr": agy_bridge.redact(str(res.get("stderr") or "").strip())[:4000],
-        "error": res.get("error", ""),
-    }
+    return _run_remote_cli(remote_peer, cmd_list, timeout)
 
 
 def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:

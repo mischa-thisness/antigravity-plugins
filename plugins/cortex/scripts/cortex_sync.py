@@ -1257,8 +1257,17 @@ def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX
         if target_peer:
             return {"ok": False, "self": self_name, "error": f"Peer not found: {target_peer}", "results": []}
         return {"ok": True, "self": self_name, "note": "No remote Cortex peers configured.", "results": []}
+    ok_count = sum(1 for r in results if r.get("ok"))
+    all_ok = all(r.get("ok") for r in results)
+    # In multi-peer fleet sync (target_peer is None), sleeping dual-boot siblings
+    # (e.g. mac-host/win-host when Omarchy is booted) should not fail the run
+    # when at least one reachable peer synced cleanly.
+    overall_ok = all_ok if target_peer else (ok_count > 0)
     return {
-        "ok": all(r.get("ok") for r in results),
+        "ok": overall_ok,
+        "all_ok": all_ok,
+        "synced_count": ok_count,
+        "total_peers": len(results),
         "self": self_name,
         "results": results,
     }

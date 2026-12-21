@@ -1,6 +1,6 @@
 # MCP & AI Agent Integration (`antigravity-plugins` v1.1.0)
 
-`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 13-plugin suite (**14** plugin MCP servers + **1** Manager = **15** total, **262** plugin tools + **8** manager tools = **270** tools total, **31** plugin skills, **2** persistent specialist subagents, **8** 1-word interactive SEP-1865 MCP Apps, and **6** hook groups) searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
+`antigravity-plugins` ships with a **first-class, zero-dependency AI-agent management server** (`mcp/antigravity_plugins_mcp.py`, pure Python 3.9+ stdlib) that makes the entire 14-plugin suite (**15** plugin MCP servers + **1** Manager = **16** total, **270** plugin tools + **8** manager tools = **278** tools total, **33** plugin skills, **2** persistent specialist subagents, **8** 1-word interactive SEP-1865 MCP Apps, and **7** hook groups) searchable, inspectable, auditable, installable, and configurable by any MCP or HTTP agent across **macOS**, **Windows 11**, and **Linux**.
 
 - **Stdio MCP (Default, Zero Dependencies):** `python3 mcp/antigravity_plugins_mcp.py`
 - **Streamable HTTP MCP (`--http`):** `POST http://127.0.0.1:18437/mcp`
@@ -84,7 +84,7 @@ python3 mcp/antigravity_plugins_mcp.py --print-config codex
 
 | Tool | Read-Only | Destructive | What It Controls |
 | :--- | :---: | :---: | :--- |
-| `plugins_list` | Yes | No | List all 13 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync status |
+| `plugins_list` | Yes | No | List all 14 plugins with OS compatibility, MCP server/tool/skill/agent/hook counts, and live install/sync status |
 | `plugins_search` | Yes | No | Ranked full-text search across plugin manifests, READMEs, skills, rules, subagents, MCP configs, and tool schemas |
 | `plugins_inspect` | Yes | No | Full manifest, install/sync state, MCP servers & tool lists, skills, agents, rules, hooks, env vars, and redacted configs |
 | `plugins_status` | Yes | No | SHA-256 sync check comparing repo plugins (post OS normalization) against `~/.gemini/config/plugins` & `config.json` |
@@ -95,7 +95,7 @@ python3 mcp/antigravity_plugins_mcp.py --print-config codex
 
 ### 3 Live Resources (`resources/read`)
 
-- `agy-plugins://catalog` — Complete 13-plugin catalog JSON (platforms, manifests, counts, install state)
+- `agy-plugins://catalog` — Complete 14-plugin catalog JSON (platforms, manifests, counts, install state)
 - `agy-plugins://status` — Live installed vs repository sync status and enabled state
 - `agy-plugins://health` — Host OS, resolved `python`/`node`/`npx` binaries, repo paths, and active security guardrails *(secrets redacted)*
 

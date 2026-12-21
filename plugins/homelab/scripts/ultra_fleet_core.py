@@ -19,6 +19,7 @@ Zero personal emails or secrets are stored in this module.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import json
 import os
@@ -26,6 +27,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -42,6 +44,8 @@ IS_MAC = platform.system() == "Darwin"
 NO_WIN = 0x08000000 if IS_WIN else 0
 
 ULTRA_SWITCH_SCRIPT = HOME / ".local" / "bin" / "ultra-switch.py"
+MESH_PEERS_PATH = HOME / ".config" / "antigravity-mesh" / "peers.json"
+MESH_TOKEN_PATH = HOME / ".config" / "antigravity-mesh" / "token"
 PIXEL_SECRETS_PATH = HOME / ".config" / "pixel-bridge" / "secrets.json"
 PIXEL_CFG_PATH = HOME / ".config" / "pixel-bridge" / "config.json"
 PIXEL_CFG_FALLBACK = HOME / ".config" / "pixel" / "config.json"
@@ -108,6 +112,13 @@ def _read_clipboard_text() -> str:
             return p.stdout or ""
         except Exception:
             return ""
+    for clip_cmd in (["wl-paste", "-n"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "-ob"]):
+        try:
+            if shutil.which(clip_cmd[0]):
+                p = subprocess.run(clip_cmd, capture_output=True, text=True, timeout=2)
+                return p.stdout or ""
+        except Exception:
+            continue
     return ""
 
 
@@ -159,8 +170,9 @@ def _http_json(
     if data is not None:
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    ctx = ssl._create_unverified_context() if url.startswith("https://") else None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as r:
             raw = r.read().decode("utf-8", errors="replace").strip()
             return r.status, (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as e:
@@ -171,6 +183,31 @@ def _http_json(
             return e.code, {"error": str(e)}
     except Exception as e:
         return 0, {"error": str(e)}
+
+
+def _mesh_token() -> str:
+    try:
+        if MESH_TOKEN_PATH.is_file():
+            return MESH_TOKEN_PATH.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _mesh_peer_exec(peer_url: str, command: str, shell: str = "bash", timeout: int = 25) -> Dict[str, Any]:
+    tok = _mesh_token()
+    if not tok or not peer_url:
+        return {"ok": False, "error": "missing_mesh_token_or_url"}
+    st, d = _http_json(
+        f"{peer_url.rstrip('/')}/v1/exec",
+        method="POST",
+        body={"command": command, "shell": shell, "timeout": timeout},
+        headers={"Authorization": f"Bearer {tok}", "X-Mesh-From": platform.node(), "X-Mesh-Reason": "ultra_fleet_oauth"},
+        timeout=float(timeout + 6),
+    )
+    if st != 200:
+        return {"ok": False, "http_status": st, "error": d.get("error", f"HTTP {st}")}
+    return d
 
 
 def _find_python() -> str:
@@ -254,13 +291,83 @@ def _run_ultra_switch(args: list[str], timeout: float = 28.0) -> Dict[str, Any]:
         return {"ok": False, "error": str(e)}
 
 
+def _load_peers_registry() -> tuple[str, Dict[str, Dict[str, Any]]]:
+    """Load peer names, URLs, and OS metadata dynamically from ~/.config/antigravity-mesh/peers.json."""
+    raw = _read_json(MESH_PEERS_PATH)
+    peers = raw.get("peers") if isinstance(raw.get("peers"), dict) else {}
+    clean: Dict[str, Dict[str, Any]] = {
+        str(k): dict(v) for k, v in peers.items() if isinstance(v, dict)
+    }
+    self_name = str(raw.get("self") or "").strip()
+    if not self_name:
+        sys_l = platform.system().lower()
+        for k, v in clean.items():
+            vos = str(v.get("os") or "").lower()
+            if (sys_l == "windows" and vos == "windows") or (sys_l == "darwin" and vos in ("darwin", "macos")) or (sys_l == "linux" and vos == "linux"):
+                self_name = k
+                break
+    if not self_name:
+        self_name = "win-host" if IS_WIN else ("mac-host" if IS_MAC else "homelab-host")
+    return self_name, clean
+
+
 def _self_node_name() -> str:
-    sys_name = platform.system()
-    if sys_name == "Windows":
-        return "win-host"
-    if sys_name == "Darwin":
-        return "mac-host"
-    return "homelab-host"
+    self_name, _ = _load_peers_registry()
+    return self_name
+
+
+def _peer_url_from_meta(name: str, meta: Dict[str, Any]) -> str:
+    url = str(meta.get("url") or meta.get("daemon_url") or "").strip()
+    if url:
+        return url
+    host = str(meta.get("tailscale_host") or meta.get("host") or "").strip()
+    if host:
+        return f"https://{host}:{int(meta.get('port', 8443))}"
+    return ""
+
+
+def _resolve_node_info(raw_node: str) -> Dict[str, Any]:
+    """Resolve canonical peer name, OS, SSH host, Peer Mesh URL, and role from peers.json."""
+    self_name, peers = _load_peers_registry()
+    req = (raw_node or self_name).strip()
+    req_l = req.lower()
+
+    def _pack(k: str, v: Dict[str, Any], fallback_os: str = "") -> Dict[str, Any]:
+        os_l = str(v.get("os") or fallback_os).lower()
+        return {
+            "name": k,
+            "ssh_host": str(v.get("ssh_host") or k),
+            "peer_url": _peer_url_from_meta(k, v),
+            "os": os_l,
+            "is_self": k.lower() == self_name.lower(),
+            "is_mobile": os_l == "android" or "pixel" in k.lower(),
+            "is_linux_server": os_l == "linux",
+            "is_windows": os_l == "windows",
+            "is_macos": os_l in ("darwin", "macos"),
+        }
+
+    for k, v in peers.items():
+        if k.lower() == req_l:
+            return _pack(k, v)
+
+    want_os = ""
+    if req_l in ("android-phone", "pixel", "phone") or "pixel" in req_l:
+        want_os = "android"
+    elif req_l.endswith("-om") or "omarchy" in req_l or req_l in ("homelab-host", "server", "linux") or "zima" in req_l:
+        want_os = "linux"
+    elif req_l in ("win-host", "workstation-win", "windows") or "win" in req_l or "legion" in req_l:
+        want_os = "windows"
+    elif req_l in ("mac-host", "workstation-mac", "mac", "macos") or "book" in req_l:
+        want_os = "darwin"
+
+    if want_os:
+        for k, v in peers.items():
+            os_l = str(v.get("os") or "").lower()
+            if (want_os == "darwin" and os_l in ("darwin", "macos")) or os_l == want_os or (want_os == "android" and "pixel" in k.lower()):
+                return _pack(k, v, want_os)
+
+    os_guess = want_os or ("windows" if IS_WIN else ("darwin" if IS_MAC else "linux"))
+    return _pack(req, {}, os_guess)
 
 
 def _prune_old_sessions() -> None:
@@ -328,9 +435,18 @@ def _start_interactive_agy_switch(
     mode: str = "no_browser",
     auto_open: bool = True,
     watch_clipboard: bool = True,
+    target_slot: str = "",
 ) -> Dict[str, Any]:
     _prune_old_sessions()
-    self_node = _self_node_name()
+    info = _resolve_node_info(node)
+    canon_node = info["name"]
+    ssh_host = info["ssh_host"]
+    peer_url = info["peer_url"]
+    is_self = bool(info["is_self"])
+    is_mobile = bool(info["is_mobile"])
+    is_linux_server = bool(info["is_linux_server"])
+    is_win_target = bool(info["is_windows"])
+    is_mac_target = bool(info["is_macos"])
     baseline_clip = _read_clipboard_text().strip() if watch_clipboard else ""
 
     # Stop any older clipboard watchers so only the active node catches the next Copy click
@@ -340,10 +456,10 @@ def _start_interactive_agy_switch(
             if ev is not None:
                 ev.set()
 
-    if node == "android-phone" or "pixel" in node:
+    if is_mobile:
         tok, host, port = _pixel_creds()
         if not tok or not host:
-            return {"ok": False, "node": node, "error": "missing_pixel_bridge_config"}
+            return {"ok": False, "node": canon_node, "error": "missing_pixel_bridge_config"}
         st, d = _http_json(
             f"http://{host}:{port}/agy/switch",
             method="POST",
@@ -360,8 +476,13 @@ def _start_interactive_agy_switch(
         stop_ev = threading.Event()
         sess: Dict[str, Any] = {
             "id": sid,
-            "node": "android-phone",
+            "node": canon_node,
+            "ssh_host": ssh_host,
+            "peer_url": peer_url,
             "is_pixel": True,
+            "is_mac_mesh": False,
+            "is_linux_server": False,
+            "target_slot": target_slot,
             "proc": None,
             "lines": logs[-12:],
             "created_at": time.time(),
@@ -378,11 +499,11 @@ def _start_interactive_agy_switch(
 
         opened = _open_url_in_browser(auth_url) if (auto_open and auth_url) else False
         if watch_clipboard and auth_url:
-            _start_clipboard_watcher(sid, "android-phone", baseline_clip)
+            _start_clipboard_watcher(sid, canon_node, baseline_clip)
 
         return {
             "ok": st == 200 and bool(auth_url),
-            "node": node,
+            "node": canon_node,
             "session_id": sid,
             "mode": "no_browser",
             "auth_url": auth_url,
@@ -393,42 +514,135 @@ def _start_interactive_agy_switch(
             "error": d.get("error", "") if st != 200 else ("" if auth_url else "no_oauth_url_returned"),
         }
 
+    # Remote macOS peer via Peer Mesh Aqua GUI session so Login Keychain stays unlocked!
+    if (not is_self) and is_mac_target and peer_url and _mesh_token():
+        sid = f"macmesh-{uuid.uuid4().hex[:8]}"
+        sess_dir = f"/tmp/agy-oauth-{sid}"
+        py_src = (
+            "import json, os, shutil, subprocess, time\n"
+            f"d = {sess_dir!r}\n"
+            "shutil.rmtree(d, ignore_errors=True)\n"
+            "os.makedirs(d, mode=0o700, exist_ok=True)\n"
+            "fifo = os.path.join(d, 'in.fifo')\n"
+            "logp = os.path.join(d, 'out.log')\n"
+            "pidp = os.path.join(d, 'pid')\n"
+            "os.mkfifo(fifo, 0o600)\n"
+            "env = os.environ.copy()\n"
+            "env['PATH'] = os.path.expanduser('~/.local/bin') + ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:' + env.get('PATH', '')\n"
+            "env['AGY_CLI_DISABLE_AUTO_UPDATE'] = 'true'\n"
+            "agy = shutil.which('agy', path=env['PATH']) or os.path.expanduser('~/.local/bin/agy')\n"
+            "subprocess.run([agy, 'logout'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=15)\n"
+            "sh_cmd = f'exec 3<>{fifo}; exec \"{agy}\" login --no-browser <&3 >\"{logp}\" 2>&1'\n"
+            "p = subprocess.Popen(['/bin/bash', '-c', sh_cmd], env=env, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "open(pidp, 'w').write(str(p.pid))\n"
+            "txt = ''\n"
+            "t0 = time.time()\n"
+            "while time.time() - t0 < 12:\n"
+            "    try:\n"
+            "        txt = open(logp, 'r', errors='replace').read()\n"
+            "    except Exception:\n"
+            "        pass\n"
+            "    if 'accounts.google.com' in txt or 'oauth' in txt:\n"
+            "        break\n"
+            "    time.sleep(0.25)\n"
+            "print(json.dumps({'ok': True, 'pid': p.pid, 'lines': txt.splitlines()[-15:]}))\n"
+        )
+        b64 = base64.b64encode(py_src.encode("utf-8")).decode("ascii")
+        start_py = f"python3 -c 'import base64; exec(base64.b64decode(\"{b64}\").decode())'"
+        mres = _mesh_peer_exec(peer_url, start_py, shell="bash", timeout=24)
+        lines: List[str] = []
+        if mres.get("ok"):
+            raw_out = str(mres.get("stdout") or "").strip()
+            if raw_out.startswith("{"):
+                try:
+                    lines = [str(x) for x in (json.loads(raw_out).get("lines") or [])]
+                except Exception:
+                    pass
+        auth_url, verify_url = _extract_urls(lines)
+        stop_ev = threading.Event()
+        sess = {
+            "id": sid,
+            "node": canon_node,
+            "ssh_host": ssh_host,
+            "peer_url": peer_url,
+            "sess_dir": sess_dir,
+            "is_pixel": False,
+            "is_mac_mesh": True,
+            "is_linux_server": False,
+            "target_slot": target_slot,
+            "proc": None,
+            "lines": lines[-12:],
+            "created_at": time.time(),
+            "done": False,
+            "submitted": False,
+            "auto_caught": False,
+            "result": None,
+            "auth_url": auth_url,
+            "verify_url": verify_url,
+            "stop_watch": stop_ev,
+        }
+        with _SESSIONS_LOCK:
+            _SESSIONS[sid] = sess
+        opened = _open_url_in_browser(auth_url) if (auto_open and auth_url) else False
+        if watch_clipboard and auth_url:
+            _start_clipboard_watcher(sid, canon_node, baseline_clip)
+        return {
+            "ok": bool(auth_url),
+            "node": canon_node,
+            "session_id": sid,
+            "mode": "no_browser_aqua_mesh",
+            "auth_url": auth_url,
+            "browser_opened": opened,
+            "clipboard_watching": bool(watch_clipboard and auth_url),
+            "verify_url": verify_url,
+            "recent_logs": lines[-10:],
+            "error": "" if auth_url else (mres.get("error") or "no_oauth_url_returned_from_mac_mesh"),
+        }
+
     # Desktop quick loopback browser flow for local machine when explicitly requested
-    if node == self_node and mode == "browser":
+    if is_self and mode == "browser":
         agy = _find_agy()
         env = os.environ.copy()
         env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         r_lo = subprocess.run([agy, "logout"], capture_output=True, text=True, timeout=15, creationflags=NO_WIN, env=env)
         if r_lo.returncode != 0:
-            return {"ok": False, "node": node, "error": f"agy logout failed: {(r_lo.stderr or r_lo.stdout).strip()}"}
+            return {"ok": False, "node": canon_node, "error": f"agy logout failed: {(r_lo.stderr or r_lo.stdout).strip()}"}
         subprocess.Popen([agy, "login"], creationflags=NO_WIN, env=env)
         return {
             "ok": True,
-            "node": node,
+            "node": canon_node,
             "mode": "browser",
             "browser_opened": True,
-            "message": f"Logged out {node} and opened your browser for 1-click official Google sign-in.",
+            "message": f"Logged out {canon_node} and opened your browser for 1-click official Google sign-in.",
         }
 
-    # Managed interactive `agy logout && agy login --no-browser` session (local or over SSH)
-    if node == self_node:
+    # Managed interactive `agy logout && agy login --no-browser` session (local or OS-aware SSH)
+    if is_self:
         agy = _find_agy()
         env = os.environ.copy()
         env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
         r_lo = subprocess.run([agy, "logout"], capture_output=True, text=True, timeout=15, creationflags=NO_WIN, env=env)
         if r_lo.returncode != 0:
-            return {"ok": False, "node": node, "error": f"agy logout failed: {(r_lo.stderr or r_lo.stdout).strip()}"}
+            return {"ok": False, "node": canon_node, "error": f"agy logout failed: {(r_lo.stderr or r_lo.stdout).strip()}"}
         cmd = [agy, "login", "--no-browser"]
     else:
         ssh_bin = _find_ssh()
-        if node == "homelab-host":
+        if is_win_target:
+            remote_cmd = (
+                'powershell -NoProfile -Command "'
+                '$env:AGY_CLI_DISABLE_AUTO_UPDATE=\'true\'; '
+                'agy logout 2>$null; '
+                'agy login --no-browser"'
+            )
+        elif is_linux_server:
             remote_cmd = (
                 "export PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\" "
                 "XDG_RUNTIME_DIR=\"/run/user/$(id -u)\" "
                 "AGY_CLI_DISABLE_AUTO_UPDATE=true; "
                 "systemctl --user stop antigravity-cli-daemon.service 2>/dev/null || true; "
-                "\"$HOME/.local/bin/agy\" logout 2>/dev/null || true; "
-                "exec \"$HOME/.local/bin/agy\" login --no-browser"
+                "AGY_BIN=$(command -v agy || echo \"$HOME/.local/bin/agy\"); "
+                "\"$AGY_BIN\" logout 2>/dev/null || true; "
+                "exec \"$AGY_BIN\" login --no-browser"
             )
         else:
             remote_cmd = (
@@ -442,7 +656,7 @@ def _start_interactive_agy_switch(
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=6",
             "-o", "StrictHostKeyChecking=accept-new",
-            node,
+            ssh_host,
             remote_cmd,
         ]
 
@@ -460,14 +674,19 @@ def _start_interactive_agy_switch(
             env=env,
         )
     except Exception as e:
-        return {"ok": False, "node": node, "error": f"spawn_failed: {e}"}
+        return {"ok": False, "node": canon_node, "error": f"spawn_failed: {e}"}
 
-    sid = f"agy-{node}-{uuid.uuid4().hex[:8]}"
+    sid = f"agy-{canon_node}-{uuid.uuid4().hex[:8]}"
     stop_ev = threading.Event()
     sess = {
         "id": sid,
-        "node": node,
+        "node": canon_node,
+        "ssh_host": ssh_host,
+        "peer_url": peer_url,
         "is_pixel": False,
+        "is_mac_mesh": False,
+        "is_linux_server": is_linux_server,
+        "target_slot": target_slot,
         "proc": proc,
         "lines": [],
         "created_at": time.time(),
@@ -501,7 +720,7 @@ def _start_interactive_agy_switch(
 
     threading.Thread(target=_reader, daemon=True).start()
 
-    deadline = time.time() + 10.0
+    deadline = time.time() + 12.0
     auth_url = ""
     verify_url = ""
     while time.time() < deadline:
@@ -514,11 +733,11 @@ def _start_interactive_agy_switch(
     sess["verify_url"] = verify_url
     opened = _open_url_in_browser(auth_url) if (auto_open and auth_url) else False
     if watch_clipboard and auth_url:
-        _start_clipboard_watcher(sid, node, baseline_clip)
+        _start_clipboard_watcher(sid, canon_node, baseline_clip)
 
     return {
         "ok": bool(auth_url),
-        "node": node,
+        "node": canon_node,
         "session_id": sid,
         "mode": "no_browser",
         "auth_url": auth_url,
@@ -583,6 +802,66 @@ def _submit_interactive_code(node: str, session_id: str, code: str) -> Dict[str,
             sess["result"] = res
         return res
 
+    if sess and sess.get("is_mac_mesh"):
+        peer_url = str(sess.get("peer_url") or "")
+        sess_dir = str(sess.get("sess_dir") or "")
+        py_src = (
+            "import json, os, shutil, subprocess, time\n"
+            f"d = {sess_dir!r}\n"
+            "fifo = os.path.join(d, 'in.fifo')\n"
+            "logp = os.path.join(d, 'out.log')\n"
+            "pidp = os.path.join(d, 'pid')\n"
+            f"code = {clean_code!r}\n"
+            "fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)\n"
+            "os.write(fd, (code + '\\n').encode('utf-8'))\n"
+            "os.close(fd)\n"
+            "pid = int(open(pidp).read().strip()) if os.path.isfile(pidp) else 0\n"
+            "t0 = time.time()\n"
+            "while time.time() - t0 < 20:\n"
+            "    try:\n"
+            "        os.kill(pid, 0)\n"
+            "    except Exception:\n"
+            "        break\n"
+            "    time.sleep(0.3)\n"
+            "logs = open(logp, 'r', errors='replace').read().splitlines()[-15:] if os.path.isfile(logp) else []\n"
+            "shutil.rmtree(d, ignore_errors=True)\n"
+            "env = os.environ.copy()\n"
+            "env['PATH'] = os.path.expanduser('~/.local/bin') + ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:' + env.get('PATH', '')\n"
+            "agy = shutil.which('agy', path=env['PATH']) or os.path.expanduser('~/.local/bin/agy')\n"
+            "st = subprocess.run([agy, 'login', '--status'], capture_output=True, text=True, env=env, timeout=10)\n"
+            "st_out = (st.stdout or st.stderr or '').strip()\n"
+            "ok = (st.returncode == 0 and 'signed in as' in st_out.lower())\n"
+            "print(json.dumps({'ok': ok, 'status': st_out, 'logs': logs}))\n"
+        )
+        b64 = base64.b64encode(py_src.encode("utf-8")).decode("ascii")
+        submit_py = f"python3 -c 'import base64; exec(base64.b64decode(\"{b64}\").decode())'"
+        mres = _mesh_peer_exec(peer_url, submit_py, shell="bash", timeout=30)
+        parsed_m: Dict[str, Any] = {}
+        raw_m = str(mres.get("stdout") or "").strip()
+        if raw_m.startswith("{"):
+            try:
+                parsed_m = json.loads(raw_m)
+            except Exception:
+                pass
+        ok = bool(parsed_m.get("ok"))
+        logs = [str(x) for x in (parsed_m.get("logs") or [])]
+        _, verify_url = _extract_urls(logs[-8:])
+        if ok:
+            _run_ultra_switch(["refresh-hud", "--json"], timeout=8.0)
+        res = {
+            "ok": ok,
+            "node": sess.get("node") or node,
+            "authenticated": ok,
+            "status_line": str(parsed_m.get("status") or ""),
+            "auto_caught": bool(sess.get("auto_caught")),
+            "verify_url": verify_url,
+            "error": "" if ok else (mres.get("error") or str(parsed_m.get("status") or "mac_oauth_failed")),
+            "recent_logs": logs[-10:],
+        }
+        sess["done"] = True
+        sess["result"] = res
+        return res
+
     if not sess:
         return {"ok": False, "node": node, "error": "session_not_found_or_expired"}
 
@@ -617,16 +896,18 @@ def _submit_interactive_code(node: str, session_id: str, code: str) -> Dict[str,
     err_lines = [ln for ln in logs[-10:] if "Error:" in ln]
     ok = bool(sess.get("done") and rc == 0)
 
-    # Automatically restart homelab-host always-on remote-control daemon after clean sign-in
+    # Automatically restart always-on Linux server daemon after clean sign-in
     daemon_restarted = False
-    if ok and node == "homelab-host":
+    is_linux_srv = bool(sess.get("is_linux_server")) or _resolve_node_info(node).get("is_linux_server")
+    ssh_host = str(sess.get("ssh_host") or _resolve_node_info(node).get("ssh_host") or node)
+    if ok and is_linux_srv:
         ssh_bin = _find_ssh()
         r_d = subprocess.run(
             [
                 ssh_bin,
                 "-o", "BatchMode=yes",
                 "-o", "ConnectTimeout=6",
-                "homelab-host",
+                ssh_host,
                 "export XDG_RUNTIME_DIR=\"/run/user/$(id -u)\"; systemctl --user start antigravity-cli-daemon.service && systemctl --user is-active antigravity-cli-daemon.service",
             ],
             capture_output=True,
@@ -636,21 +917,78 @@ def _submit_interactive_code(node: str, session_id: str, code: str) -> Dict[str,
         )
         daemon_restarted = r_d.returncode == 0 and "active" in (r_d.stdout or "")
 
+    verified_slot = ""
+    slot_matched = None
+    target_slot = str(sess.get("target_slot") or "").strip().lower()
     if ok:
         _run_ultra_switch(["refresh-hud", "--json"], timeout=8.0)
+        if target_slot:
+            try:
+                st_after = _run_ultra_switch(["status", "--json"], timeout=20.0)
+                n_after = (st_after.get("nodes") or {}).get(sess.get("node") or node) or {}
+                verified_slot = str(n_after.get("slot") or "")
+                if verified_slot:
+                    slot_matched = verified_slot == target_slot
+            except Exception:
+                pass
 
     res = {
         "ok": ok,
-        "node": node,
+        "node": sess.get("node") or node,
         "returncode": rc,
         "daemon_restarted": daemon_restarted,
         "auto_caught": bool(sess.get("auto_caught")),
         "verify_url": verify_url,
+        "verified_slot": verified_slot,
+        "slot_matched": slot_matched,
         "error": err_lines[-1] if (not ok and err_lines) else ("" if ok else f"login_failed_rc_{rc}"),
         "recent_logs": logs[-12:],
     }
     sess["result"] = res
     return res
+
+
+def _cancel_session(session_id: str) -> Dict[str, Any]:
+    with _SESSIONS_LOCK:
+        sess = _SESSIONS.pop(session_id, None) if session_id else None
+    if not sess:
+        return {"ok": True, "cancelled": False, "note": "no_active_session"}
+    ev = sess.get("stop_watch")
+    if ev is not None:
+        ev.set()
+    proc = sess.get("proc")
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+    if sess.get("is_mac_mesh") and sess.get("peer_url") and sess.get("sess_dir"):
+        sd = str(sess["sess_dir"])
+        _mesh_peer_exec(
+            str(sess["peer_url"]),
+            f"if [ -f '{sd}/pid' ]; then kill $(cat '{sd}/pid') 2>/dev/null || true; fi; rm -rf '{sd}'",
+            shell="bash",
+            timeout=8,
+        )
+    if sess.get("is_linux_server") and sess.get("ssh_host"):
+        try:
+            ssh_bin = _find_ssh()
+            subprocess.run(
+                [
+                    ssh_bin,
+                    "-o", "BatchMode=yes",
+                    "-o", "ConnectTimeout=5",
+                    str(sess["ssh_host"]),
+                    "export XDG_RUNTIME_DIR=\"/run/user/$(id -u)\"; \"$HOME/.local/bin/agy\" login --status >/dev/null 2>&1 && systemctl --user start antigravity-cli-daemon.service || true",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                creationflags=NO_WIN,
+            )
+        except Exception:
+            pass
+    return {"ok": True, "cancelled": True, "node": sess.get("node", "")}
 
 
 def _poll_session(session_id: str) -> Dict[str, Any]:
@@ -681,36 +1019,96 @@ def _start_auto_sync_fleet(target: str = "secondary") -> Dict[str, Any]:
     if not st.get("ok"):
         return {"ok": False, "error": st.get("error", "status_probe_failed")}
     nodes = st.get("nodes") or {}
-    order = ["homelab-host", "android-phone", "mac-host", "win-host"]
+
+    def _rank(nm: str) -> int:
+        inf = _resolve_node_info(nm)
+        if inf["is_linux_server"]:
+            return 0
+        if inf["is_mobile"]:
+            return 1
+        if inf["is_macos"]:
+            return 2
+        if inf["is_windows"]:
+            return 3
+        return 4
+
+    ordered = sorted(nodes.keys(), key=_rank)
     pending: List[str] = []
-    for nm in order:
+    aligned_nodes: List[str] = []
+    skipped_offline: List[str] = []
+    for nm in ordered:
         info = nodes.get(nm) or {}
-        if not info.get("ok") or not info.get("authenticated") or info.get("slot") != target:
+        if info.get("sleeping"):
+            skipped_offline.append(nm)
+            continue
+        if info.get("ok") and info.get("authenticated") and info.get("slot") == target:
+            aligned_nodes.append(nm)
+        else:
             pending.append(nm)
     if not pending:
         _run_ultra_switch(["refresh-hud", "--json"], timeout=8.0)
-        return {"ok": True, "already_aligned": True, "target": target, "queue": [], "message": f"All 4 nodes are already signed into {target}!"}
+        return {
+            "ok": True,
+            "already_aligned": True,
+            "target": target,
+            "queue": [],
+            "aligned_nodes": aligned_nodes,
+            "skipped_offline": skipped_offline,
+            "message": f"All reachable nodes ({len(aligned_nodes)}) are already signed into {target}!",
+        }
 
-    first_node = pending[0]
-    first_res = _start_interactive_agy_switch(first_node, mode="no_browser", auto_open=True, watch_clipboard=True)
+    first_node = ""
+    first_res: Dict[str, Any] = {}
+    remaining_queue: List[str] = []
+    failed_start: List[Dict[str, Any]] = []
+    for idx, cand in enumerate(pending):
+        r = _start_interactive_agy_switch(cand, mode="no_browser", auto_open=True, watch_clipboard=True, target_slot=target)
+        if r.get("ok") and r.get("auth_url"):
+            first_node = cand
+            first_res = r
+            remaining_queue = [cand] + pending[idx + 1:]
+            break
+        failed_start.append({"node": cand, "error": r.get("error", "start_failed")})
+
+    if not first_node:
+        return {
+            "ok": False,
+            "target": target,
+            "queue": [],
+            "aligned_nodes": aligned_nodes,
+            "skipped_offline": skipped_offline,
+            "failed_start": failed_start,
+            "error": failed_start[0]["error"] if failed_start else "no_node_started",
+        }
+
     return {
-        "ok": bool(first_res.get("ok")),
+        "ok": True,
         "target": target,
-        "queue": pending,
+        "queue": remaining_queue,
+        "aligned_nodes": aligned_nodes,
+        "skipped_offline": skipped_offline,
+        "failed_start": failed_start,
         "current_index": 0,
         "current_node": first_node,
         "session": first_res,
-        "error": first_res.get("error", ""),
+        "error": "",
     }
 
 
 def _toggle_ai_credits(node: str, enabled: bool) -> Dict[str, Any]:
     state_arg = "on" if enabled else "off"
-    if node == _self_node_name():
+    if node in ("all", "fleet"):
+        return _run_ultra_switch(["ai-credits", state_arg, "--fleet", "--json"], timeout=22.0)
+    info = _resolve_node_info(node)
+    if info["is_self"]:
         return _run_ultra_switch(["ai-credits", state_arg, "--json"], timeout=10.0)
     ssh_bin = _find_ssh()
+    if info["is_windows"]:
+        remote_cmd = f'powershell -NoProfile -Command "python -X utf8 \\"$env:USERPROFILE\\.local\\bin\\ultra-switch.py\\" ai-credits {state_arg} --json"'
+    else:
+        remote_cmd = f"python3 ~/.local/bin/ultra-switch.py ai-credits {state_arg} --json"
     r = subprocess.run(
-        [ssh_bin, "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", node, f"python3 ~/.local/bin/ultra-switch.py ai-credits {state_arg} --json"],
+        [ssh_bin, "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", info["ssh_host"], remote_cmd],
         capture_output=True,
         text=True,
         timeout=15,
@@ -720,11 +1118,11 @@ def _toggle_ai_credits(node: str, enabled: bool) -> Dict[str, Any]:
     if out.startswith("{"):
         try:
             d = json.loads(out)
-            d["node"] = node
+            d["node"] = info["name"]
             return d
         except Exception:
             pass
-    return {"ok": r.returncode == 0, "node": node, "stdout": out, "stderr": (r.stderr or "").strip()}
+    return {"ok": r.returncode == 0, "node": info["name"], "stdout": out, "stderr": (r.stderr or "").strip()}
 
 
 def handle_ultra_fleet_control(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -737,11 +1135,14 @@ def handle_ultra_fleet_control(args: Dict[str, Any]) -> Dict[str, Any]:
         mode = str(args.get("mode") or "no_browser").strip().lower()
         auto_open = args.get("auto_open", True) is not False
         watch_clip = args.get("watch_clipboard", True) is not False
-        res = _start_interactive_agy_switch(node, mode=mode, auto_open=auto_open, watch_clipboard=watch_clip)
+        target_slot = str(args.get("target") or "").strip().lower()
+        res = _start_interactive_agy_switch(node, mode=mode, auto_open=auto_open, watch_clipboard=watch_clip, target_slot=target_slot)
     elif action == "submit_code":
         res = _submit_interactive_code(node, str(args.get("session_id") or ""), str(args.get("code") or ""))
     elif action == "poll_session":
         res = _poll_session(str(args.get("session_id") or ""))
+    elif action == "cancel_session":
+        res = _cancel_session(str(args.get("session_id") or ""))
     elif action == "auto_sync_fleet":
         target = str(args.get("target") or "secondary").strip().lower()
         res = _start_auto_sync_fleet(target=target)

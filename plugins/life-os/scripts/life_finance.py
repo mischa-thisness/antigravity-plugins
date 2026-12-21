@@ -114,11 +114,23 @@ PRESET_SPECS: Dict[str, Dict[str, Any]] = {
 
 
 def _host_label() -> str:
+    try:
+        pf = Path.home() / ".config" / "antigravity-mesh" / "peers.json"
+        if pf.is_file():
+            self_id = str(json.loads(pf.read_text(encoding="utf-8")).get("self") or "").strip()
+            if self_id:
+                return self_id
+    except Exception:
+        pass
     raw = socket.gethostname().split(".")[0].lower()
+    if raw in ("linux-x86-host", "linux-x86-host", "legion-omarchy"):
+        return "linux-x86-host"
+    if raw in ("linux-arm-host", "linux-arm-host"):
+        return "linux-arm-host"
     if "legion" in raw:
-        return "win-host"
+        return "linux-x86-host" if sys.platform.startswith("linux") else "win-host"
     if "mac-host" in raw or "macbook" in raw or sys.platform == "darwin":
-        return "mac-host"
+        return "linux-arm-host" if sys.platform.startswith("linux") else "mac-host"
     return raw
 
 
@@ -523,13 +535,18 @@ def backup_plaid_keys_to_1password(cfg: Dict[str, Any]) -> Dict[str, Any]:
                 op_env["OP_SERVICE_ACCOUNT_TOKEN"] = tok
 
         def run_op(cmd_str: str, stdin_text: Optional[str] = None) -> subprocess.CompletedProcess:
+            import shlex as _shlex
             if IS_WIN and stdin_text is None:
                 return subprocess.run(
                     ["cmd", "/c", f"{cmd_str} < NUL"],
                     stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, env=op_env, timeout=15, creationflags=NO_WIN,
                 )
-            parts = cmd_str.split()
+            parts = _shlex.split(cmd_str)
+            if parts and parts[0] == "op" and not IS_WIN:
+                local_op = Path.home() / ".local" / "bin" / "op"
+                if local_op.is_file():
+                    parts[0] = str(local_op)
             return subprocess.run(
                 parts, input=stdin_text, capture_output=True, text=True, env=op_env, timeout=15, creationflags=NO_WIN,
             )

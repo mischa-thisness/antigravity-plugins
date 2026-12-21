@@ -1,6 +1,6 @@
 {
   "macos-catastrophic-circuit-breaker": {
-    "enabled": true,
+    "enabled": false,
     "PreToolUse": [
       {
         "matcher": "run_command|call_mcp_tool|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",

@@ -174,11 +174,23 @@ def utc_now_iso() -> str:
 
 
 def hostname_id() -> str:
+    try:
+        pf = Path.home() / ".config" / "antigravity-mesh" / "peers.json"
+        if pf.is_file():
+            self_id = str(json.loads(pf.read_text(encoding="utf-8")).get("self") or "").strip()
+            if self_id:
+                return self_id
+    except Exception:
+        pass
     raw = socket.gethostname().split(".")[0].lower()
+    if raw in ("linux-x86-host", "linux-x86-host", "legion-omarchy"):
+        return "linux-x86-host"
+    if raw in ("linux-arm-host", "linux-arm-host"):
+        return "linux-arm-host"
     if "legion" in raw:
-        return "win-host"
+        return "linux-x86-host" if sys.platform.startswith("linux") else "win-host"
     if "mac-host" in raw or "macbook" in raw or IS_MAC:
-        return "mac-host"
+        return "linux-arm-host" if sys.platform.startswith("linux") else "mac-host"
     return raw
 
 
@@ -1298,6 +1310,15 @@ def _notify_user(title: str, body: str) -> None:
                 stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
             )
+        else:
+            import shutil as _shutil
+            if _shutil.which("notify-send"):
+                subprocess.Popen(
+                    ["notify-send", "-a", "Life OS", clean_title, clean_body],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
     except Exception:
         pass
 

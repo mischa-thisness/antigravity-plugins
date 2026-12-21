@@ -1,6 +1,6 @@
-# Antigravity Plugins (13 Consolidated Cross-Platform Plugins + Stdlib MCP Manager & Live Schema Atlas)
+# Antigravity Plugins (14 Consolidated Cross-Platform Plugins + Stdlib MCP Manager & Live Schema Atlas)
 
-> 13 cross-platform Google Antigravity plugins (11 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native) totaling 15 MCP servers (14 plugin servers + Manager :18437), 270 MCP tools (262 plugin + 8 manager), 31 plugin skills, 2 persistent specialist subagents, 8 1-word interactive SEP-1865 MCP Apps, and 6 deterministic safety/boot hook groups — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager and live searchable Schema Atlas at https://mischa-thisness.github.io/antigravity-plugins/. Built collaboratively by **M-Gemini** (Mischa + Gemini via Google Antigravity).
+> 14 cross-platform Google Antigravity plugins (11 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native, 1 Linux/Omarchy-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 278 MCP tools (270 plugin + 8 manager), 33 plugin skills, 2 persistent specialist subagents, 8 1-word interactive SEP-1865 MCP Apps, and 7 deterministic safety/boot hook groups — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager and live searchable Schema Atlas at https://mischa-thisness.github.io/antigravity-plugins/. Built collaboratively by **M-Gemini** (Mischa + Gemini via Google Antigravity).
 
 ## Quick AI Agent Connection
 
@@ -12,7 +12,7 @@
 - **Isolated Self-Test:** `python3 mcp/antigravity_plugins_mcp.py --self-test`
 
 ## Plugin Manager MCP Tools (8)
-- `plugins_list` (read-only): List all 13 plugins with OS compatibility, tool/skill/agent/hook counts, and live install/sync state
+- `plugins_list` (read-only): List all 14 plugins with OS compatibility, tool/skill/agent/hook counts, and live install/sync state
 - `plugins_search` (read-only): Ranked full-text search across manifests, READMEs, skills, rules, subagents, MCP configs, and tool schemas
 - `plugins_inspect` (read-only): Full plugin manifest, MCP servers & tool names, skills, agents, rules, hooks, env vars, and redacted config previews
 - `plugins_status` (read-only): SHA-256 sync status vs `~/.gemini/config/plugins` and enabled state in `~/.gemini/config/config.json`
@@ -25,14 +25,14 @@
 - Resources: `agy-plugins://catalog`, `agy-plugins://status`, `agy-plugins://health`
 - Prompts: `recommend-plugins`, `install-workstation-suite`, `audit-plugin-hygiene`
 
-## 13-Plugin Suite Summary
+## 14-Plugin Suite Summary
 - **Core Cognition, Deliberation, Research & Discovery (4):** `cortex` (`v2.6.0` — Hybrid RRF + HippoRAG PPR, Adaptive 4K/mobile studio, Knowledge Graph Studio 2.6 physics/4-layouts/BFS shortest-path, X Research tab, `/wrap` zero-PII doc publisher, `/routine`, `/evolve`, `red-team-verifier`), `council` (Adversarial Executive Council `/council`, 5 core + 5 specialist seats with persona templates in `skills/council/references/personas/`, Deep Research + Swarm War Room, tactical Decision Ledger MCP App), `deep-research` (Subscription-only multi-agent Deep Research `/deep-research`, 3 tiers, 4 primary-source modes, persona templates in `skills/deep-research/references/personas/`, Disconfirmation Skeptic + anti-laundering audit, tactical Research MCP App), `command-deck` (`v2.3.0` — Capability Atlas, usage analytics, Token Burn Telemetry `atlas_token_burn`, Hex Dictation Audit `atlas_dictation_audit`)
 - **Life Ops, Money, Privacy & Communications (2):** `life-os` (`v3.0.0` — `Life` MCP App: SQLite FTS5 archive across Gmail/Fastmail/Drive/SMS/Calendar, Plaid Money Manager, 7-pillar Privacy Command Center across 155+ broker umbrellas, CCPA/DROP, 1Password & Passkeys, OSINT diff, debt defense + `statutory-counsel` agent, CRDT peer sync), `fastmail-bridge` (RFC 8620/8621 Fastmail JMAP search, thread reading, triage & safe draft staging)
 - **Homelab, Mesh, Cloud & Hardware (5):** `homelab` (`v2.10.0` — 61-tool, 11-tab 4K multi-column 3D Isometric Dual-Plane NOC, 20 photorealistic sprites, UniFi Flex Mini 2.5G VLAN Switch & DOCSIS 3.1 Cable Modem RF + eero Pro 6E Home Router telemetry, live RGB/Kelvin bulbs, Passive SPAN Deep Network Analytics + Time-Machine PCAP + LogsQL, Smart Home, Proxmox/OpenWrt/AdGuard/AP/NanoKVM, Peer Mesh `:8443` + Ultra Fleet switcher, Tailscale Control Plane API v2), `bitflux` (**Bitflux `v2.3.0`** — Tri-Ultra `U1`/`U2`/`U3` AI token analytics, simultaneous Colab GPU/CU treasury & `bitflux-colab` multi-slot router, 90-day CU Expiration Radar, Idle-GPU Orphan Watchdog, sleeping-peer fast-fail & wake-sync, account-pinned BigQuery GCloud billing, 4K-to-mobile Bento UI, 3-vault optical topology), `grokbot-bridge` (`v2.3.0` — `Bridge` MCP App, X Research Vault, 90+ mounted sibling MCP tools, sandboxed `agy_multimodal`), `pixel-bridge` (`v2.0.0` — unified 18-tool `pixel_mcp` `:18434`/`:1822` `Homelab` Android Tailscale/Shizuku bridge + 11-tool `desk_presence_mcp` BLE `:18431`, wireless-dock return wake & Bedtime Sleep Mode), `sonos-bridge`
-- **Native OS Bridges & Safety Suites (2):** `macos-bridge` (macOS telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker), `windows-bridge` (Windows 11 Win32 telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker)
+- **Native OS Bridges & Safety Suites (3):** `macos-bridge` (macOS telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker), `windows-bridge` (Windows 11 Win32 telemetry, AudioGuard, zero-hijack runbook & `PreToolUse` circuit breaker), `omarchy-bridge` (Omarchy / Arch Linux Wayland & Hyprland telemetry, PipeWire `AudioGuard`, `grim`, `wl-clipboard` & `PreToolUse` circuit breaker)
 
 ## Key Documentation
-- [README.md](README.md): Overview, MCP quickstart, full 13-plugin catalog, CLI installer, and security model
+- [README.md](README.md): Overview, MCP quickstart, full 14-plugin catalog, CLI installer, and security model
 - [plugins/homelab/README.md](plugins/homelab/README.md): 61-tool, 11-tab Homelab 3D NOC, UniFi/DOCSIS, Passive SPAN Deep Analytics, Smart Home, Peer Mesh & Tailscale guide
 - [plugins/council/README.md](plugins/council/README.md): Council plugin guide, roster, tiers, and MCP tools
 - [plugins/deep-research/README.md](plugins/deep-research/README.md): Subscription-only multi-agent Research guide

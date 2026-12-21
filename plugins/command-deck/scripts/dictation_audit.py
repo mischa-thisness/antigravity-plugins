@@ -26,6 +26,7 @@ import os
 import platform
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -192,6 +193,9 @@ COMPOUND_REPLACEMENT_CANDIDATES = [
     (r"\bpseudo\s+permissions\b", "full pseudo permissions", "full sudo permissions", "Fix 'pseudo permissions' -> 'sudo permissions'"),
     (r"\b3d\s+gs\b", "3D GS", "3DGS", "Normalize '3D GS' -> '3DGS'"),
     (r"\bkawaf\b", "Kawaf", "KAUF", "Fix 'Kawaf' -> 'KAUF'"),
+    (r"\b(?:grobid|groqpod|grokpod|block\s*bot|groqbot|grogbot)\b", "GROBID", "Grok Bot", "Fix dictation mishear for 'Grok Bot'"),
+    (r"\bzima\s+board\b", "Zima board", "ZimaBoard", "Normalize 'Zima board' -> 'ZimaBoard'"),
+    (r"\bbit\s+flux\b", "bit flux", "Bitflux", "Normalize 'bit flux' -> 'Bitflux'"),
 ]
 
 # Spoken intent -> Antigravity /skill or /mode opportunities
@@ -644,6 +648,37 @@ def _discover_workspace_canonical_terms() -> List[Tuple[str, str]]:
     return sorted(found.items())
 
 
+_NON_HEX_PEERS = {"homelab-host", "zima", "android-phone", "pixel"}
+
+
+def _is_hex_peer(pname: str, pcfg: dict) -> bool:
+    if pname.lower() in _NON_HEX_PEERS:
+        return False
+    if str(pcfg.get("os") or "").lower() == "android":
+        return False
+    if pcfg.get("headless") is True or pcfg.get("role") == "server":
+        return False
+    return True
+
+
+def _peer_reachable(pcfg: dict, timeout: float = 2.0) -> bool:
+    """Fast TCP reachability probe so offline dual-boot peers fail in ~2s instead of 35s."""
+    url = str(pcfg.get("url") or "")
+    if not url.startswith("https://"):
+        return False
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        port = parsed.port or 443
+        if not host:
+            return False
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _pull_peer_hex_snapshots() -> Tuple[List[dict], List[dict]]:
     """Fetch remote Hex snapshots from reachable desktop peers over Tailscale Peer Mesh."""
     if not analytics_mod.PEERS_FILE.is_file() or not analytics_mod.TOKEN_FILE.is_file():
@@ -660,10 +695,13 @@ def _pull_peer_hex_snapshots() -> Tuple[List[dict], List[dict]]:
     statuses: List[dict] = []
 
     for pname, pcfg in peers.items():
-        if pname == self_name or str(pcfg.get("os") or "").lower() == "android":
+        if pname == self_name or not _is_hex_peer(pname, pcfg):
             continue
         url = str(pcfg.get("url") or "")
         if not url.startswith("https://"):
+            continue
+        if not _peer_reachable(pcfg):
+            statuses.append({"peer": pname, "ok": False, "error": "offline (dual-boot or asleep)"})
             continue
         py = str(pcfg.get("python") or "python3")
         pdir = str(pcfg.get("plugins_dir") or "~/.gemini/config/plugins").rstrip("/\\")
@@ -697,6 +735,9 @@ def _pull_peer_hex_snapshots() -> Tuple[List[dict], List[dict]]:
                 statuses.append({"peer": pname, "ok": False, "error": "Failed reading peer snapshot"})
                 continue
             snap = json.loads(read_res.get("content") or "{}")
+            if not snap.get("version") and not snap.get("hexBin"):
+                statuses.append({"peer": pname, "ok": True, "skipped": True, "reason": "hex not installed"})
+                continue
             snapshots.append(snap)
             statuses.append({
                 "peer": pname,
@@ -1316,10 +1357,13 @@ def _push_bundle_to_peers(bundle: dict) -> List[dict]:
     bundle_json = json.dumps(bundle, ensure_ascii=False)
 
     for pname, pcfg in peers.items():
-        if pname == self_name or str(pcfg.get("os") or "").lower() == "android":
+        if pname == self_name or not _is_hex_peer(pname, pcfg):
             continue
         url = str(pcfg.get("url") or "")
         if not url.startswith("https://"):
+            continue
+        if not _peer_reachable(pcfg):
+            results.append({"peer": pname, "ok": False, "skipped": True, "error": "offline (dual-boot or asleep)"})
             continue
         py = str(pcfg.get("python") or "python3")
         pdir = str(pcfg.get("plugins_dir") or "~/.gemini/config/plugins").rstrip("/\\")
@@ -1420,7 +1464,8 @@ def sync_hex_parity_to_peers() -> dict:
     }
     peer_res = _push_bundle_to_peers(bundle)
     audit = run_full_audit(sync_peers=True, days=14)
-    return {"ok": all(r.get("ok") for r in peer_res) or not peer_res, "peers": peer_res, "audit": audit}
+    online_res = [r for r in peer_res if not r.get("skipped")]
+    return {"ok": all(r.get("ok") for r in online_res) or not online_res, "peers": peer_res, "audit": audit}
 
 
 def write_markdown_report(audit: dict) -> Path:
@@ -1481,6 +1526,11 @@ def _notify_if_actionable(audit: dict) -> None:
             subprocess.run(
                 ["osascript", "-e", f'display notification "{msg}" with title "Command Deck Dictation Audit"'],
                 timeout=8, capture_output=True,
+            )
+        elif shutil.which("notify-send"):
+            subprocess.run(
+                ["notify-send", "-a", "Command Deck", "Command Deck Dictation Audit", msg],
+                timeout=5, capture_output=True,
             )
     except Exception:
         pass

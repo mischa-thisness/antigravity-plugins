@@ -159,7 +159,7 @@ def _ssh_fallback_exec(peer_meta: dict, command: str, timeout: int = 60) -> dict
         "transport": "ssh-fallback",
         "returncode": proc.returncode,
         "duration_ms": int((time.time() - t0) * 1000),
-        "stdout": (proc.stdout or "")[:100000],
+        "stdout": (proc.stdout or "")[:1000000],
         "stderr": (proc.stderr or "")[:32000],
     }
 
@@ -1321,7 +1321,9 @@ def _run_peer_displays(cfg: dict, token: str, self_name: str, args: dict) -> dic
         # remote desktop peers first, self last (prevents PG32UCDP auto-input-switch wake race)
         display_peers = [
             x for x in desktop
-            if not x[1].get("headless") and (x[1].get("os") or "").lower() in ("windows", "darwin")
+            if not x[1].get("headless")
+            and x[0] != "homelab-host"
+            and (x[1].get("os") or "").lower() in ("windows", "darwin", "linux")
         ]
         targets = [x for x in display_peers if x[0] != self_name] + [x for x in display_peers if x[0] == self_name]
 
@@ -1338,7 +1340,16 @@ def _run_peer_displays(cfg: dict, token: str, self_name: str, args: dict) -> dic
             if dry_run:
                 flags.append("--dry-run")
             return r'& "$env:USERPROFILE\.local\bin\display-off.exe" ' + " ".join(flags)
-        # macOS / Linux
+        if low == "linux":
+            if action == "wake":
+                return "hyprctl dispatch dpms on"
+            if action == "status":
+                return "hyprctl monitors -j | head -c 400"
+            if dry_run:
+                return "echo dry-run:hyprctl-dpms-off"
+            mute_part = "wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 2>/dev/null || true; " if mute else ""
+            return f"{mute_part}hyprctl dispatch dpms off"
+        # macOS
         if action == "wake":
             return "~/.local/bin/display-off-kbd --wake 2>/dev/null || caffeinate -u -t 2"
         if action == "status":

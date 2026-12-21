@@ -276,6 +276,7 @@ def find_bin(name: str, env: Optional[Dict[str, str]] = None) -> Optional[str]:
             home / ".local" / "bin" / name,
             Path("/opt/homebrew/bin") / name,
             Path("/usr/local/bin") / name,
+            Path("/usr/bin") / name,
         ]
     for c in candidates:
         if c.exists():
@@ -687,6 +688,12 @@ def _peer_is_darwin(peer_name: str) -> bool:
     peers = (_mesh_peers().get("peers") or {})
     meta = peers.get(peer_name) or {}
     return str(meta.get("os") or "").lower() in ("darwin", "macos", "mac")
+
+
+def _peer_is_linux(peer_name: str) -> bool:
+    peers = (_mesh_peers().get("peers") or {})
+    meta = peers.get(peer_name) or {}
+    return str(meta.get("os") or "").lower() == "linux"
 
 
 def _resolve_node_endpoint(node: str) -> Tuple[str, str, bool]:
@@ -1650,6 +1657,9 @@ def open_antigravity_conversation(
             if _peer_is_darwin(cname):
                 cmd = f"open {shlex.quote(uri)}"
                 r = mesh_post(cname, "/v1/exec", {"command": cmd}, timeout=20)
+            elif _peer_is_linux(cname):
+                cmd = f"xdg-open {shlex.quote(uri)} >/dev/null 2>&1 &"
+                r = mesh_post(cname, "/v1/exec", {"command": cmd}, timeout=20)
             else:
                 cmd = f"Start-Process {_ps_single_quote(uri)}"
                 r = mesh_post(cname, "/v1/exec", {"command": cmd, "shell": "powershell"}, timeout=20)
@@ -1658,6 +1668,10 @@ def open_antigravity_conversation(
             os.startfile(uri)  # type: ignore[attr-defined]
         elif IS_MACOS:
             subprocess.Popen(["open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        else:
+            return {"ok": False, "mode": "app", "node": cname, "uri": uri, "error": "xdg-open not found on Linux"}
         return {"ok": True, "mode": "app", "node": cname, "uri": uri}
 
     if mode == "terminal":
@@ -1693,6 +1707,14 @@ def open_antigravity_conversation(
                 osa = " ".join(shlex.quote(part) for part in osa_argv)
                 r = mesh_post(cname, "/v1/exec", {"command": osa}, timeout=25)
                 return {"ok": bool(r.get("ok")), "mode": "terminal", "node": cname, "command": posix_shell_cmd, "detail": r}
+            elif _peer_is_linux(cname):
+                linux_term = (
+                    f'for t in ghostty alacritty kitty foot xdg-terminal-exec; do '
+                    f'if command -v "$t" >/dev/null 2>&1; then nohup "$t" -e bash -lc {shlex.quote(posix_shell_cmd + "; exec bash")} >/dev/null 2>&1 & exit 0; fi; '
+                    f'done; exit 1'
+                )
+                r = mesh_post(cname, "/v1/exec", {"command": linux_term}, timeout=25)
+                return {"ok": bool(r.get("ok")), "mode": "terminal", "node": cname, "command": posix_shell_cmd, "detail": r}
             else:
                 cmd = (
                     "Start-Process wt.exe -ArgumentList @("
@@ -1720,6 +1742,17 @@ def open_antigravity_conversation(
             launcher = "Terminal.app"
         else:
             launcher = "unsupported"
+            for term in ("ghostty", "alacritty", "kitty", "foot", "xdg-terminal-exec"):
+                tb = shutil.which(term)
+                if tb:
+                    subprocess.Popen(
+                        [tb, "-e", "bash", "-lc", f"{posix_shell_cmd}; exec bash"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    launcher = term
+                    break
         return {
             "ok": True,
             "mode": "terminal",
@@ -3057,6 +3090,9 @@ def open_grokbot_chat(text: str, bot_id: str = "", node: str = "") -> Dict[str, 
         if _peer_is_darwin(cname):
             cmd = f"open {shlex.quote(uri)}"
             r = mesh_post(cname, "/v1/exec", {"command": cmd}, timeout=20)
+        elif _peer_is_linux(cname):
+            cmd = f"xdg-open {shlex.quote(uri)} >/dev/null 2>&1 &"
+            r = mesh_post(cname, "/v1/exec", {"command": cmd}, timeout=20)
         else:
             cmd = f"Start-Process {_ps_single_quote(uri)}"
             r = mesh_post(cname, "/v1/exec", {"command": cmd, "shell": "powershell"}, timeout=20)
@@ -3065,8 +3101,10 @@ def open_grokbot_chat(text: str, bot_id: str = "", node: str = "") -> Dict[str, 
         os.startfile(uri)  # type: ignore[attr-defined]
     elif IS_MACOS:
         subprocess.Popen(["open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     else:
-        return {"ok": False, "error": "Unsupported OS for grokbot:// deep link", "uri": uri}
+        return {"ok": False, "error": "Unsupported OS for grokbot:// deep link (xdg-open missing)", "uri": uri}
     log_bridge_event("antigravity->grokbot", "deeplink", "grokbot_open_chat", "ok", actor=self_host(), summary=trimmed[:180], detail={"node": cname, "bot_id": bot_id, "truncated": truncated})
     return {"ok": True, "node": cname, "uri": uri, "truncated": truncated}
 

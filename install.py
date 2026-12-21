@@ -48,7 +48,11 @@ WINDOWS_ONLY_PLUGINS = [
     "windows-bridge",
 ]
 
-ALL_PLUGINS = sorted(PORTABLE_PLUGINS + MACOS_ONLY_PLUGINS + WINDOWS_ONLY_PLUGINS)
+LINUX_ONLY_PLUGINS = [
+    "omarchy-bridge",
+]
+
+ALL_PLUGINS = sorted(PORTABLE_PLUGINS + MACOS_ONLY_PLUGINS + WINDOWS_ONLY_PLUGINS + LINUX_ONLY_PLUGINS)
 
 SKIP_DIRS = {".venv", "venv", "node_modules", "__pycache__", ".git", ".pytest_cache"}
 SKIP_EXTS = {".pyc", ".pyo", ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".log", ".bak", ".tmp"}
@@ -354,6 +358,8 @@ def select_plugins(target_os: str, explicit: str | None) -> list[str]:
         return sorted(PORTABLE_PLUGINS + MACOS_ONLY_PLUGINS)
     if target_os == "windows":
         return sorted(PORTABLE_PLUGINS + WINDOWS_ONLY_PLUGINS)
+    if target_os == "linux":
+        return sorted(PORTABLE_PLUGINS + LINUX_ONLY_PLUGINS)
     return list(PORTABLE_PLUGINS)
 
 
@@ -363,6 +369,7 @@ def cmd_list(_args) -> int:
         ("Portable (macOS / Windows / Linux)", PORTABLE_PLUGINS),
         ("macOS Native", MACOS_ONLY_PLUGINS),
         ("Windows 11 Native", WINDOWS_ONLY_PLUGINS),
+        ("Linux / Omarchy Native", LINUX_ONLY_PLUGINS),
     ]:
         print(f"  {label} ({len(group)}):")
         for pname in group:

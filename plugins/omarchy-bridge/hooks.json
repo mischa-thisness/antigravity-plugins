@@ -1,0 +1,17 @@
+{
+  "omarchy-catastrophic-circuit-breaker": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|read_file|view_file|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./scripts/circuit_breaker.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

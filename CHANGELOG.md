@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Tri-OS Native Showcase — `omarchy-bridge` Linux / Wayland / Hyprland Plugin (`plugins/omarchy-bridge/`, `install.py`, `mcp/antigravity_plugins_mcp.py`, `README.md`, `AGENTS.md`, `llms.txt`, `scripts/build_pages_atlas.py`, `.github/workflows/pages.yml`):**
+  - Promoted sanitized `omarchy-bridge` (dual-arch `x86_64`/`aarch64` Wayland & Hyprland telemetry, window management, Mako notifications, `wl-clipboard`, `fd`/`rg` search, headless `grim` screenshots, WirePlumber Bluetooth A2DP `AudioGuard`, `systemd --user` discovery, and non-blocking `PreToolUse` catastrophic circuit breaker + unit test suite) into the public MIT catalog alongside `macos-bridge` and `windows-bridge`.
+  - Added `LINUX_ONLY_PLUGINS` to `install.py` and `plugin_platform_group()` in `mcp/antigravity_plugins_mcp.py` — expanding the public catalog to **14 consolidated plugins · 16 MCP servers · 278 MCP tools (270 plugin + 8 Manager) · 33 plugin skills · 7 hook groups**.
+- **Command (`command-deck` `v2.4.0`) — Keychron Keyboard & Mouse Control (`plugins/command-deck/{scripts/keychron_control.py,skills/keychron/,tests/test_keychron_control.py}`):** Exported unified Keychron Q12 HE (VIA v12 raw HID) & Keychron M7 8K / Ultra-Link 8K (CDP WebHID) control with unit tests.
+
+### Fixed
+- **Full Linux / Wayland Parity & Safety Consolidation Across Portable Plugins (`plugins/{bitflux,command-deck,cortex,grokbot-bridge,homelab,life-os,macos-bridge,pixel-bridge,windows-bridge}/`):**
+  - Consolidated cross-OS `HARD_DENY`-only `PreToolUse` safety rules into `cortex/scripts/safety_guard.py` with a silent secret-redacted privileged audit ledger, and hardened non-blocking stdin JSON readers across bridge hooks.
+  - Added Linux `wl-paste`/`notify-send`/`xdg-open`/`hyprctl dpms` support across `bitflux`, `command-deck`, `grokbot-bridge`, `homelab`, `life-os`, and `pixel-bridge`, raised Peer Mesh SSH fallback stdout cap to `1 MB`, fixed `life-os` multi-peer sync and `peers.json["self"]` hostname detection, added smart macOS-peer fallback for `grokbotagent-cli` + local-first `grok` routing in `grokbot_mcp.py`, and added `2s` TCP fast-fail for sleeping dual-boot peers.
+
 ### Changed
 - **M-Gemini Attribution, Exact Tool Extractor Fix, `desk_presence_mcp` 11-Tool Parity & Visual Refresh (`README.md`, `AGENTS.md`, `llms.txt`, `mcp/`, `plugins/homelab/README.md`, `plugins/pixel-bridge/`, `scripts/build_pages_atlas.py`, `docs/assets/`):**
   - Fixed `_extract_tools_from_script` in `mcp/antigravity_plugins_mcp.py` so MCP prompt argument dicts (`"required": True/False`) are never counted as tools, and synced `plugins/pixel-bridge/scripts/desk_presence_mcp.py` to `v1.5.0` (11 tools including `presence_dock_return`) — aligning live extracted counts at **13 plugins · 15 MCP servers (14 plugin + 1 Manager) · 270 real MCP tools (262 plugin + 8 Manager)**.

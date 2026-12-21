@@ -7760,10 +7760,13 @@ function _startUltraSessionPoll(node, sessionId) {
       } else if (d.state === "failed") {
         clearInterval(ultraPollTimer); ultraPollTimer = null;
         ultraPendingAuth = null;
-        ultraSyncQueue = [];
-        let errHtml = `<span style="color:var(--err);">✗ ${esc(d.error || "Sign-in failed")}</span>`;
+        let errHtml = `<span style="color:var(--err);">✗ ${esc(node)}: ${esc(d.error || "Sign-in failed")}</span>`;
         if (d.verify_url) {
           errHtml += ` — <a href="${esc(d.verify_url)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:underline;">Open Google Verification Link</a>`;
+        }
+        if (ultraSyncQueue.length > 0) {
+          const nextNm = ultraSyncQueue[0];
+          errHtml += ` <button class="btn-ghost btn-sm" style="margin-left:6px;" onclick="const nx=ultraSyncQueue.shift(); if(nx) startUltraSwitch(nx,'no_browser');">Skip → Continue to ${esc(nextNm)}</button>`;
         }
         if (msg) msg.innerHTML = errHtml;
       }

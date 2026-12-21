@@ -155,11 +155,22 @@ def _resolve_op_env_and_bin() -> Tuple[str, Dict[str, str]]:
     """Enforce zero-prompt headless Service Account op CLI (never triggers 1Password Desktop / Windows Hello / Touch ID)."""
     env = dict(os.environ)
     if not IS_WINDOWS:
+        local_op = Path.home() / ".local" / "bin" / "op"
+        if local_op.is_file() and os.access(local_op, os.X_OK):
+            return str(local_op), env
         if os.path.exists("/opt/homebrew/bin/op-bot"):
             return "/opt/homebrew/bin/op-bot", env
+        tok_file = Path.home() / ".config" / "op" / "bot-service-token"
+        if not env.get("OP_SERVICE_ACCOUNT_TOKEN") and tok_file.is_file():
+            try:
+                tok = tok_file.read_text(encoding="utf-8").strip()
+                if tok:
+                    env["OP_SERVICE_ACCOUNT_TOKEN"] = tok
+            except Exception:
+                pass
         op_bin = shutil.which("op") or ("/opt/homebrew/bin/op" if os.path.exists("/opt/homebrew/bin/op") else "op")
         if not env.get("OP_SERVICE_ACCOUNT_TOKEN"):
-            raise RuntimeError("Headless OP_SERVICE_ACCOUNT_TOKEN missing and /opt/homebrew/bin/op-bot not found (refusing interactive 1Password prompt).")
+            raise RuntimeError("Headless OP_SERVICE_ACCOUNT_TOKEN missing and ~/.local/bin/op or /opt/homebrew/bin/op-bot not found (refusing interactive 1Password prompt).")
         return op_bin, env
 
     # Windows: prefer zero-prompt ~/.local/bin/op.exe SA wrapper before requiring ambient env

@@ -857,115 +857,140 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
     token = (os.environ.get("PEER_MESH_TOKEN") or "").strip() or TOKEN_FILE.read_text(encoding="utf-8").strip()
     self_peer = (peers_cfg.get("self") or lm.hostname_id()).strip()
     peers_dict = peers_cfg.get("peers") or {}
-    # Pick a desktop/workstation peer (skip mobile/Android peers without Python)
-    target_name = next(
-        (
-            k
+    # Collect all non-self desktop/hub peers (skip mobile/Android peers without Python)
+    candidate_peers = [
+        (k, info)
+        for k, info in peers_dict.items()
+        if k != self_peer
+        and isinstance(info, dict)
+        and info.get("url")
+        and (info.get("os") or "").lower() not in ("android", "ios", "mobile")
+        and info.get("python") not in (None, "", False)
+    ]
+    if not candidate_peers:
+        candidate_peers = [
+            (k, info)
             for k, info in peers_dict.items()
-            if k != self_peer
-            and isinstance(info, dict)
-            and info.get("url")
-            and (info.get("os") or "").lower() not in ("android", "ios", "mobile")
-            and info.get("python") not in (None, "", False)
-        ),
-        "",
-    )
-    if not target_name:
-        target_name = next(
-            (k for k, info in peers_dict.items() if k != self_peer and isinstance(info, dict) and (info.get("os") or "").lower() not in ("android", "ios", "mobile")),
-            "",
-        )
-    peer_info = peers_dict.get(target_name) if target_name else None
-    if not peer_info or not peer_info.get("url"):
+            if k != self_peer and isinstance(info, dict) and info.get("url") and (info.get("os") or "").lower() not in ("android", "ios", "mobile")
+        ]
+    if not candidate_peers:
         conn.close()
-        return {"ok": False, "error": f"Peer '{target_name}' not found in peers.json"}
+        return {"ok": False, "error": "No desktop/hub peers found in peers.json"}
 
-    peer_url = peer_info["url"]
-    is_remote_win = (peer_info.get("os") or "").lower() == "windows" or target_name == "win-host"
-    sep = "\\" if is_remote_win else "/"
-    remote_cortex = (peer_info.get("cortex_dir") or (r"C:\Users\<user>\.gemini\cortex" if is_remote_win else "/Users/<user>/.gemini/cortex")).rstrip("/\\")
-    remote_plugins = (peer_info.get("plugins_dir") or (r"C:\Users\<user>\.gemini\config\plugins" if is_remote_win else "/Users/<user>/.gemini/config/plugins")).rstrip("/\\")
-    remote_py = peer_info.get("python") or ("python" if is_remote_win else "/opt/homebrew/bin/python3")
-    remote_script = f"{remote_plugins}{sep}life-os{sep}scripts{sep}life_sync.py"
-    remote_tmp = f"{remote_cortex}{sep}.life_sync_in.json"
-    remote_out = f"{remote_cortex}{sep}.life_sync_out.json"
+    # Prefer always-on hub (homelab-host) and same-OS Linux peers first when iterating
+    candidate_peers.sort(key=lambda kv: (0 if kv[0] == "homelab-host" else (1 if (kv[1].get("os") or "").lower() == "linux" else 2), kv[0]))
+
     req_timeout = max(2, int(timeout or 45))
     exec_timeout = min(40, max(2, req_timeout))
+    per_peer_results: List[Dict[str, Any]] = []
+    synced_peers: List[str] = []
+    merged_totals: Dict[str, int] = {}
 
     try:
-        # 0. Fast 4s TCP reachability pre-check so sleeping peers never stall agent runs!
-        alive, probe_err = _probe_peer_reachable(peer_url, timeout=4.0)
-        if not alive:
-            raise ConnectionError(f"{target_name}: {probe_err}")
+        for target_name, peer_info in candidate_peers:
+            peer_url = peer_info["url"]
+            peer_os = (peer_info.get("os") or "").lower()
+            is_remote_win = peer_os == "windows" or target_name == "win-host"
+            is_remote_linux = peer_os == "linux"
+            sep = "\\" if is_remote_win else "/"
+            default_home = r"C:\Users\<user>" if is_remote_win else ("/home/<user>" if is_remote_linux else "/Users/<user>")
+            remote_cortex = (peer_info.get("cortex_dir") or f"{default_home}{sep}.gemini{sep}cortex").rstrip("/\\")
+            remote_plugins = (peer_info.get("plugins_dir") or f"{default_home}{sep}.gemini{sep}config{sep}plugins").rstrip("/\\")
+            remote_py = peer_info.get("python") or ("python" if is_remote_win else ("/usr/bin/python3" if is_remote_linux else "/opt/homebrew/bin/python3"))
+            remote_script = f"{remote_plugins}{sep}life-os{sep}scripts{sep}life_sync.py"
+            remote_tmp = f"{remote_cortex}{sep}.life_sync_in.json"
+            remote_out = f"{remote_cortex}{sep}.life_sync_out.json"
 
-        # 1. Push our compressed bundle to peer tmp file
-        local_bundle = export_bundle(conn, data_dir)
-        _mesh_call(
-            peer_url,
-            token,
-            "/v1/file/write",
-            {"path": remote_tmp, "content": _pack_wire_bundle(local_bundle)},
-            self_peer=self_peer,
-            timeout=req_timeout,
-        )
-        # 2. Ask peer to merge our bundle & export its merged bundle to remote_out
-        if is_remote_win:
-            cmd = f'& "{remote_py}" -X utf8 "{remote_script}" --merge-from "{remote_tmp}" --export-to "{remote_out}"'
-        else:
-            cmd = f'"{remote_py}" -X utf8 "{remote_script}" --merge-from "{remote_tmp}" --export-to "{remote_out}"'
-        exec_res = _mesh_call(peer_url, token, "/v1/exec", {"command": cmd, "timeout": exec_timeout}, self_peer=self_peer, timeout=req_timeout + 5)
-        if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
-            return {"ok": False, "peer": target_name, "error": (exec_res.get("stderr") or exec_res.get("stdout") or str(exec_res))[:400]}
+            alive, probe_err = _probe_peer_reachable(peer_url, timeout=3.0)
+            if not alive:
+                per_peer_results.append({"ok": False, "peer": target_name, "sleeping": True, "error": f"{target_name}: {probe_err}"})
+                continue
 
-        # 3. Read remote merged bundle back & merge locally
-        read_res = _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=req_timeout)
-        if not read_res.get("ok"):
-            return {"ok": False, "peer": target_name, "error": f"Failed reading remote bundle: {read_res}"}
-        remote_bundle = _unpack_wire_bundle(read_res.get("content") or "{}")
-        local_counts = merge_bundle(conn, remote_bundle, data_dir)
+            try:
+                local_bundle = export_bundle(conn, data_dir)
+                _mesh_call(
+                    peer_url,
+                    token,
+                    "/v1/file/write",
+                    {"path": remote_tmp, "content": _pack_wire_bundle(local_bundle)},
+                    self_peer=self_peer,
+                    timeout=req_timeout,
+                )
+                if is_remote_win:
+                    cmd = f'& "{remote_py}" -X utf8 "{remote_script}" --merge-from "{remote_tmp}" --export-to "{remote_out}"'
+                else:
+                    cmd = f'"{remote_py}" -X utf8 "{remote_script}" --merge-from "{remote_tmp}" --export-to "{remote_out}"'
+                exec_res = _mesh_call(peer_url, token, "/v1/exec", {"command": cmd, "timeout": exec_timeout}, self_peer=self_peer, timeout=req_timeout + 5)
+                if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
+                    per_peer_results.append({"ok": False, "peer": target_name, "error": (exec_res.get("stderr") or exec_res.get("stdout") or str(exec_res))[:400]})
+                    continue
 
-        conn.execute(
-            """
-            INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
-            VALUES('peer_sync', ?, ?, ?, 'ok', '', ?, ?)
-            ON CONFLICT(source) DO UPDATE SET
-                cursor=excluded.cursor, total_ingested=excluded.total_ingested,
-                last_delta_count=excluded.last_delta_count, last_status='ok',
-                last_error='', last_sync_at=excluded.last_sync_at, host=excluded.host
-            """,
-            (target_name, sum(local_counts.values()), sum(local_counts.values()), lm.utc_now_iso(), self_peer),
-        )
-        conn.commit()
-        return {"ok": True, "local_host": self_peer, "peer": target_name, "local_merged": local_counts, "peer_stdout": (exec_res.get("stdout") or "").strip()[:300]}
-    except Exception as exc:
-        try:
+                read_res = _mesh_call(peer_url, token, "/v1/file/read", {"path": remote_out}, self_peer=self_peer, timeout=req_timeout)
+                if not read_res.get("ok"):
+                    per_peer_results.append({"ok": False, "peer": target_name, "error": f"Failed reading remote bundle: {read_res}"})
+                    continue
+                remote_bundle = _unpack_wire_bundle(read_res.get("content") or "{}")
+                local_counts = merge_bundle(conn, remote_bundle, data_dir)
+                synced_peers.append(target_name)
+                for ck, cv in local_counts.items():
+                    merged_totals[ck] = merged_totals.get(ck, 0) + int(cv)
+                per_peer_results.append({
+                    "ok": True,
+                    "peer": target_name,
+                    "local_merged": local_counts,
+                    "peer_stdout": (exec_res.get("stdout") or "").strip()[:300],
+                })
+            except Exception as exc:
+                per_peer_results.append({"ok": False, "peer": target_name, "error": str(exc)[:300]})
+            finally:
+                try:
+                    if is_remote_win:
+                        rm_cmd = (
+                            f'foreach ($p in @("{remote_tmp}","{remote_out}")) {{ '
+                            f'if (Test-Path -LiteralPath $p) {{ Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }} }}; exit 0'
+                        )
+                    else:
+                        rm_cmd = f'rm -f "{remote_tmp}" "{remote_out}"'
+                    _mesh_call(peer_url, token, "/v1/exec", {"command": rm_cmd, "timeout": 10}, self_peer=self_peer, timeout=10)
+                except Exception:
+                    pass
+
+        if synced_peers:
+            peers_label = ",".join(synced_peers)
             conn.execute(
                 """
                 INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
-                VALUES('peer_sync', ?, 0, 0, 'error', ?, ?, ?)
+                VALUES('peer_sync', ?, ?, ?, 'ok', '', ?, ?)
                 ON CONFLICT(source) DO UPDATE SET
-                    cursor=excluded.cursor, last_status='error',
-                    last_error=excluded.last_error, last_sync_at=excluded.last_sync_at, host=excluded.host
+                    cursor=excluded.cursor, total_ingested=excluded.total_ingested,
+                    last_delta_count=excluded.last_delta_count, last_status='ok',
+                    last_error='', last_sync_at=excluded.last_sync_at, host=excluded.host
                 """,
-                (target_name, str(exc)[:300], lm.utc_now_iso(), self_peer),
+                (peers_label, sum(merged_totals.values()), sum(merged_totals.values()), lm.utc_now_iso(), self_peer),
             )
             conn.commit()
-        except Exception:
-            pass
-        return {"ok": False, "peer": target_name, "error": str(exc)}
+            return {
+                "ok": True,
+                "local_host": self_peer,
+                "peer": synced_peers[0],
+                "peers_synced": synced_peers,
+                "local_merged": merged_totals,
+                "results": per_peer_results,
+            }
+        err_summary = "; ".join(f"{r.get('peer')}: {r.get('error')}" for r in per_peer_results)[:300]
+        conn.execute(
+            """
+            INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
+            VALUES('peer_sync', ?, 0, 0, 'error', ?, ?, ?)
+            ON CONFLICT(source) DO UPDATE SET
+                cursor=excluded.cursor, last_status='error',
+                last_error=excluded.last_error, last_sync_at=excluded.last_sync_at, host=excluded.host
+            """,
+            (candidate_peers[0][0], err_summary, lm.utc_now_iso(), self_peer),
+        )
+        conn.commit()
+        return {"ok": False, "local_host": self_peer, "peer": candidate_peers[0][0], "error": err_summary, "results": per_peer_results}
     finally:
-        # P2: Clean up transient plaintext sync dumps on remote peer so 7+ MB of financial/Life OS data never lingers on disk
-        try:
-            if is_remote_win:
-                rm_cmd = (
-                    f'foreach ($p in @("{remote_tmp}","{remote_out}")) {{ '
-                    f'if (Test-Path -LiteralPath $p) {{ Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }} }}; exit 0'
-                )
-            else:
-                rm_cmd = f'rm -f "{remote_tmp}" "{remote_out}"'
-            _mesh_call(peer_url, token, "/v1/exec", {"command": rm_cmd, "timeout": 10}, self_peer=self_peer, timeout=10)
-        except Exception:
-            pass
         conn.close()
 
 

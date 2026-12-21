@@ -1,0 +1,17 @@
+{
+  "name": "omarchy-bridge",
+  "displayName": "Omarchy Linux Native Bridge & Safety Suite",
+  "version": "1.0.0",
+  "description": "Native Omarchy / Arch Linux Wayland & Hyprland MCP bridge (dual-arch x86_64 & aarch64, full parity with macos-bridge and windows-bridge): desktop/monitor/GPU/PipeWire telemetry, Hyprland window management, Mako HUD notifications, wl-clipboard, fd/rg search, grim screenshots, WirePlumber Bluetooth A2DP AudioGuard, systemd user unit discovery, and deterministic PreToolUse safety circuit breakers.",
+  "suggestedPrompts": [
+    "Get my live Omarchy desktop state, Hyprland monitors, GPU/RAM/battery, and PipeWire audio routing",
+    "List open Hyprland windows and move or focus a window across displays",
+    "Check AudioGuard status and ensure my Bluetooth headphones stay locked to stereo A2DP",
+    "Take a headless screenshot of the focused window or monitor via grim"
+  ],
+  "author": {
+    "name": "Mischa (mischa-thisness)",
+    "url": "https://github.com/mischa-thisness/antigravity-plugins"
+  },
+  "license": "MIT"
+}

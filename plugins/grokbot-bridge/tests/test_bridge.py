@@ -508,6 +508,43 @@ class BridgeUnitTests(unittest.TestCase):
                 else:
                     os.environ["X_RESEARCH_DB"] = orig_env_db
 
+    def test_grok_cli_linux_fallback_routing(self):
+        """Verify smart Linux fallback for macOS-only grokbot CLI and unauth local grok CLI."""
+        from unittest import mock
+        import grokbot_mcp
+
+        # 1. Local grokbot failing with macOS Keychain error on Linux falls back to Darwin peer
+        fake_fail = mock.MagicMock(returncode=1, stdout="", stderr="GrokBot auth needs macOS with the Grok Bot app installed.")
+        with (
+            mock.patch("platform.system", return_value="Linux"),
+            mock.patch.object(agy_bridge, "find_bin", return_value="/home/user/.local/bin/grokbot"),
+            mock.patch.object(agy_bridge, "self_host", return_value="linux-host"),
+            mock.patch.object(agy_bridge, "_mesh_peers", return_value={"peers": {"mac-host": {"os": "darwin"}}}),
+            mock.patch.object(agy_bridge, "load_bridge_config", return_value={"grok_cli_node": "mac-host"}),
+            mock.patch("subprocess.run", return_value=fake_fail),
+            mock.patch.object(agy_bridge, "mesh_post", return_value={"ok": True, "returncode": 0, "stdout": "Grok (ready)", "stderr": ""}) as m_post,
+        ):
+            res = grokbot_mcp._run_grok_cli(["grokbot", "agents"], timeout=30)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["node"], "mac-host")
+            self.assertIn("Grok", res["stdout"])
+            m_post.assert_called_once()
+
+        # 2. Local grok unauthenticated falls back to configured grok_cli_node
+        fake_unauth = mock.MagicMock(returncode=1, stdout="Approve in your browser to finish signing in.", stderr="")
+        with (
+            mock.patch.object(agy_bridge, "find_bin", return_value="/usr/bin/grok"),
+            mock.patch.object(agy_bridge, "self_host", return_value="linux-host"),
+            mock.patch.object(agy_bridge, "load_bridge_config", return_value={"grok_cli_node": "mac-host"}),
+            mock.patch("subprocess.run", return_value=fake_unauth),
+            mock.patch.object(agy_bridge, "mesh_post", return_value={"ok": True, "returncode": 0, "stdout": "42", "stderr": ""}) as m_post2,
+        ):
+            res2 = grokbot_mcp._run_grok_cli(["grok", "-p", "21*2"], timeout=30)
+            self.assertTrue(res2["ok"])
+            self.assertEqual(res2["node"], "mac-host")
+            self.assertEqual(res2["stdout"], "42")
+            m_post2.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

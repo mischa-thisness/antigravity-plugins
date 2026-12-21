@@ -546,6 +546,10 @@ def sync_tri_ultra_to_peer(
         return {"ok": False, "error": f"Peer {peer_name!r} not found in peers.json", "peers": {}}
 
     cfg_text = json.dumps(load_credits_config(), indent=2, ensure_ascii=False) + "\n"
+    active_slot_path = HUB_CONFIG_DIR / "active_slot.json"
+    active_slot_text = active_slot_path.read_text(encoding="utf-8") if active_slot_path.is_file() else ""
+    ultra_script_path = Path.home() / ".local" / "bin" / "ultra-switch.py"
+    ultra_script_text = ultra_script_path.read_text(encoding="utf-8") if ultra_script_path.is_file() else ""
     adc_files: List[Tuple[str, str]] = []
     for sk in ("primary", "secondary", "tertiary"):
         ap = colab_slot_adc_path(sk)
@@ -610,6 +614,60 @@ def sync_tri_ultra_to_peer(
                     errors.append(f"colab_adc/{fname}: {res.get('error', 'write failed')}")
             except Exception as exc:
                 errors.append(f"colab_adc/{fname}: {redact(str(exc))[:140]}")
+
+        # 2b. Mirror active_slot.json and latest ultra-switch.py so peers stay in lockstep
+        if active_slot_text:
+            try:
+                as_dst = _peer_bitflux_target_path(meta, "active_slot.json")
+                res = _mesh_http(
+                    meta,
+                    token,
+                    "POST",
+                    "/v1/file/write",
+                    {"path": as_dst, "content": active_slot_text},
+                    timeout=8,
+                    self_name=self_name,
+                    reason="sync bitflux active_slot.json",
+                )
+                if res.get("ok"):
+                    synced_files.append("active_slot.json")
+            except Exception as exc:
+                errors.append(f"active_slot.json: {redact(str(exc))[:120]}")
+
+        if ultra_script_text:
+            try:
+                sep = "\\" if is_win_target else "/"
+                peer_home = str(meta.get("home") or "").strip()
+                if not peer_home:
+                    cdir = str(meta.get("cortex_dir") or "").strip()
+                    if cdir and ".gemini" in cdir:
+                        peer_home = cdir.split(".gemini", 1)[0].rstrip("/\\")
+                us_dst = sep.join([peer_home, ".local", "bin", "ultra-switch.py"]) if peer_home else "~/.local/bin/ultra-switch.py"
+                res = _mesh_http(
+                    meta,
+                    token,
+                    "POST",
+                    "/v1/file/write",
+                    {"path": us_dst, "content": ultra_script_text},
+                    timeout=10,
+                    self_name=self_name,
+                    reason="sync ultra-switch.py",
+                )
+                if res.get("ok"):
+                    synced_files.append("ultra-switch.py")
+                    if not is_win_target:
+                        _mesh_http(
+                            meta,
+                            token,
+                            "POST",
+                            "/v1/exec",
+                            {"command": f"chmod 755 '{us_dst}'", "shell": "bash", "timeout": 6},
+                            timeout=8,
+                            self_name=self_name,
+                            reason="chmod 755 ultra-switch.py",
+                        )
+            except Exception as exc:
+                errors.append(f"ultra-switch.py: {redact(str(exc))[:120]}")
 
         # Harden 0600 permissions on macOS/Linux ADC files
         if written_unix_adc and not is_win_target:
@@ -3025,29 +3083,38 @@ def _parse_iso_ts(text: str) -> Optional[float]:
 
 
 def _maybe_notify_idle_gpu_hud(alert: Dict[str, Any]) -> None:
-    """Flash throttled non-activating Windows Agent HUD warning for an idle high-burn GPU VM."""
-    if not IS_WINDOWS:
-        return
+    """Flash throttled non-activating Agent HUD warning for an idle high-burn GPU VM."""
     key = f"{alert.get('account_badge','U1')}::{alert.get('session','')}"
     now_m = time.monotonic()
     if (now_m - _WATCHDOG_HUD_SENT.get(key, 0.0)) < 1200.0:
         return
-    hud_script = HOME / ".gemini" / "config" / "plugins" / "windows-bridge" / "scripts" / "agent_hud.py"
-    if not hud_script.is_file():
-        return
-    _WATCHDOG_HUD_SENT[key] = now_m
     title = f"Idle {alert.get('hardware','GPU')} VM: {alert.get('session','')} [{alert.get('account_badge','U1')}]"
     msg = f"Idle {alert.get('idle_minutes', 0):.0f}m @ {alert.get('est_cu_hr', 0):.2f} CU/hr — stop in Bitflux to save CUs"
-    try:
-        py = shutil.which("python") or sys.executable
-        subprocess.Popen(
-            [py, str(hud_script), "--title", title, "--message", msg, "--duration", "5.0", "--tone", "warn"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=CREATE_NO_WINDOW,
-        )
-    except Exception:
-        pass
+    if IS_WINDOWS:
+        hud_script = HOME / ".gemini" / "config" / "plugins" / "windows-bridge" / "scripts" / "agent_hud.py"
+        if not hud_script.is_file():
+            return
+        _WATCHDOG_HUD_SENT[key] = now_m
+        try:
+            py = shutil.which("python") or sys.executable
+            subprocess.Popen(
+                [py, str(hud_script), "--title", title, "--message", msg, "--duration", "5.0", "--tone", "warn"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        except Exception:
+            pass
+    elif sys.platform.startswith("linux") and shutil.which("notify-send"):
+        _WATCHDOG_HUD_SENT[key] = now_m
+        try:
+            subprocess.Popen(
+                ["notify-send", "-a", "Bitflux", "-u", "normal", title, msg],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
 
 
 def evaluate_idle_gpu_watchdog(
@@ -3597,8 +3664,10 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
 
 
 def _peer_script_command(peer_meta: Dict[str, Any], extra_args: str) -> str:
-    is_win_target = (peer_meta.get("os") or "").lower() == "windows"
-    py = str(peer_meta.get("python") or ("python" if is_win_target else "/opt/homebrew/bin/python3")).strip()
+    peer_os = (peer_meta.get("os") or "").lower()
+    is_win_target = peer_os == "windows"
+    default_py = "python" if is_win_target else ("/usr/bin/python3" if peer_os == "linux" else "/opt/homebrew/bin/python3")
+    py = str(peer_meta.get("python") or default_py).strip()
     pdir = str(peer_meta.get("plugins_dir") or "").rstrip("/\\")
     if is_win_target:
         base_p = pdir if pdir else "$env:USERPROFILE\\.gemini\\config\\plugins"
@@ -3674,6 +3743,9 @@ def _fetch_peer_snapshot(
         parsed = json.loads(res.get("stdout") or "{}")
         parsed["ok"] = True
         return parsed
+    except json.JSONDecodeError as exc:
+        # Never blacklist a live peer in _SLEEPING_PEERS on JSON truncation/parse errors
+        return {"ok": False, "host": peer_name, "error": f"peer JSON parse error: {redact(str(exc))[:160]}"}
     except Exception as exc:
         _SLEEPING_PEERS[peer_name] = (time.monotonic(), redact(str(exc))[:100])
         return {"ok": False, "host": peer_name, "error": redact(str(exc))[:200]}

@@ -1,4 +1,4 @@
 # Pixel 10 Pro XL & DeskPresence Rules
-- **Device & Bridge**: Pixel 10 Pro XL (`mustang`, `<device-serial>`, Android 17). `SovereignDeck v2.0.0` (`us.thisness.sovereigndeck`, `100.64.0.12:1822`) runs signed BLE proximity, Tailscale HTTP, Bedtime Sleep Mode, and Wireless ADB self-heal (Tasker/Termux `:1821` retired).
+- **Device & Bridge**: Pixel 10 Pro XL (`mustang`, `<device-serial>`, Android 17). `SovereignDeck / Pixel Mesh` (`100.79.76.125:1822`) runs signed BLE proximity, Tailscale HTTP, Bedtime Sleep Mode, and Wireless ADB self-heal (Tasker/Termux `:1821` retired).
 - **ADB & scrcpy**: Pinned ADB `37.0.1+` (`/opt/homebrew/bin/adb` Mac, `~/.local/bin/adb.cmd` Win). `mac-host` scrcpy MUST use `--video-codec=h264 --hwdec=disabled --render-driver=opengl` (never `videotoolbox`+`av1`); Win uses `av1` D3D11/NVDEC.
 - **Isolation & Safety**: Keep `DeskPresence` (`:18431`) isolated from `Pixel.app`/`PixelWin` (TCC/Winlogon boundary); toggle Sleep Mode via `pixel-bridge_desk_presence`. Never run concurrent `UiAutomation`, expose `secret.hex`/`bridge_token`, or run `adb tcpip 5555` on public Wi-Fi.
