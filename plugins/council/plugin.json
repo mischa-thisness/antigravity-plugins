@@ -1,7 +1,7 @@
 {
   "name": "council",
   "displayName": "Council",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Anti-conformity & bicameral multi-agent Executive Council v2.0 across 4 tiers and 4 topologies (Roundtable, Red-Blue Tribunal, Scalable Delphi, Two-House), featuring Stateless Full Response Anonymization, Co-STORM moderation, JSON Borda peer ranking, executable MADR v4.0 gates, Brier calibration, and a 6-tab SQLite WAL/FTS5 Decision Ledger MCP App.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

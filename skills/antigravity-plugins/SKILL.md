@@ -1,6 +1,6 @@
 ---
 name: antigravity-plugins
-description: Discover, search, inspect, validate, install, uninstall, and safely configure the 14 consolidated cross-platform Google Antigravity plugins (16 MCP servers, 278 MCP tools, 33 plugin skills, 2 persistent specialist subagents, 8 1-word MCP Apps, 7 hook groups) via MCP (stdio or Streamable HTTP :18437/mcp), REST/SSE, or install.py.
+description: Discover, search, inspect, validate, install, uninstall, and safely configure the 14 consolidated cross-platform Google Antigravity plugins (16 MCP servers, 278 MCP tools, 33 plugin skills, 2 persistent specialist subagents, 8 1-word MCP Apps, 8 hook groups) via MCP (stdio or Streamable HTTP :18437/mcp), REST/SSE, or install.py.
 ---
 
 # Antigravity Plugins — Portable AI Agent Skill

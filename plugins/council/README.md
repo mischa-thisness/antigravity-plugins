@@ -12,12 +12,12 @@
 <!-- oled-neon:plugin-header:end -->
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](../../LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.0.0-FF5E1A?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.1.0-FF5E1A?style=flat-square)](CHANGELOG.md)
 [![Python](https://img.shields.io/badge/Python-3.9%2B%20Zero--Pip%20Stdlib-6366F1?style=flat-square)](#quick-start)
 [![MCP Tools](https://img.shields.io/badge/MCP%20Tools-10%20Tools%20%2B%206--Tab%20UI-F59E0B?style=flat-square)](#mcp-tools-council_ledger)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%2011%20%7C%20Linux-222222?style=flat-square)](#quick-start)
 
-[Live UI Showcase](#live-mcp-app-showcase) · [What's New in v2.0](#whats-new-in-v20) · [Architecture](#architecture--signal-flow) · [4 Adaptive Tiers & Topologies](#4-adaptive-tiers--4-topologies) · [Counselor Roster](#counselor-roster) · [Quick Start](#quick-start) · [MCP Tools](#mcp-tools-council_ledger) · [Security & Model Discipline](#security-privacy--model-discipline) · [Changelog](CHANGELOG.md)
+[Live UI Showcase](#live-mcp-app-showcase) · [Scoring Past Decisions](#scoring-past-decisions) · [What's New in v2.0](#whats-new-in-v20) · [Architecture](#architecture--signal-flow) · [4 Adaptive Tiers & Topologies](#4-adaptive-tiers--4-topologies) · [Counselor Roster](#counselor-roster) · [Quick Start](#quick-start) · [MCP Tools](#mcp-tools-council_ledger) · [Security & Model Discipline](#security-privacy--model-discipline) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -32,6 +32,22 @@
 <p align="center">
   <img src="assets/showcase-tabs.png" alt="Council Ledger — Cross-Examination R1 to R2 Diff & Armed Risk Gates" width="100%" />
 </p>
+
+---
+
+## Scoring Past Decisions
+
+New in v2.1: Council goes back to its old rulings and finds out whether it was right.
+
+1. **Weekly reminder.** When you start a session, a hook checks for decisions whose revisit date or forecast deadline has passed. It speaks up at most once every 7 days, and stays silent when nothing is due.
+2. **Review.** Say yes, ask *"Score my past council decisions"*, or open the **Calibration** tab. For each decision, Council lists the forecasts and the `verify_cmd` checks recorded at the time.
+3. **Your approval.** Council never runs a `verify_cmd` itself. The agent is instructed to show you each command and which machine wrote it, because commands can arrive by sync, and to wait for your approval. Antigravity's own permission settings remain the hard limit.
+4. **Score.** You mark each forecast yes, no, or can't tell, and the ruling right, mixed, wrong, or can't tell. Forecasts and votes are frozen once scored, so they cannot be improved in hindsight.
+5. **Track record.** The Calibration tab compares how sure the council was with how often it was right, and shows which seats made the right call. Seats need 5 scored votes before they are worth comparing.
+
+If a ruling was recorded as `APPROVE` while seats voted for Option A or B, choose the option it adopted so those votes can be scored.
+
+To turn the reminder off, set `"enabled": false` in the installed plugin's `hooks.json`.
 
 ---
 
@@ -109,8 +125,8 @@ python3 install.py install --plugins council
 | `open_council_hub` | `model`, `app` | Open or live-refresh the 6-tab **Council** v2.0 MCP App (`aux_pane` + `global` sidebar) |
 | `council_session_upsert` | `model`, `app` | Create or checkpoint a deliberation session, seats, Co-STORM cruxes, and Phase 0 / `DR-*` hydrated evidence |
 | `council_record_verdict` | `model`, `app` | Atomically persist the Arbiter's ruling, Protected Minority Dissent, Borda-scored R1→R2 seats, fault lines, `verify_cmd` gates, Brier forecasts, and MADR v4.0 Artifact path |
-| `council_ledger_query` | `model`, `app` | FTS5 search, filter (`workspace`, `tier`, `topology`, `door_type`, `status`, `uncommitted_only`), and fetch honest anti-conformity & Brier analytics |
-| `council_decision_update` | `model`, `app` | Update post-verdict lifecycle: toggle `verify_cmd` gate states, score binary Brier forecast outcomes (`0`/`1`), log retrospective outcomes, or record opt-in Cortex Memory sync |
+| `council_ledger_query` | `model`, `app` | FTS5 search, filter (`workspace`, `tier`, `topology`, `door_type`, `status`, `uncommitted_only`), and fetch honest anti-conformity & Brier analytics; `view="review"` lists decisions ready to be scored, with the track record |
+| `council_decision_update` | `model`, `app` | Update post-verdict lifecycle: toggle `verify_cmd` gate states, score binary Brier forecast outcomes (`0`/`1`), score the ruling itself (`outcome_verdict`), log retrospective outcomes, or record opt-in Cortex Memory sync |
 
 ### App-Only UI Endpoints (5 — Hidden from Model Context)
 

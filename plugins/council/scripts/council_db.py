@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Executive Council & Decision Ledger — Pure Python 3.9+ stdlib SQLite WAL + FTS5 Engine (Schema v3).
+Executive Council & Decision Ledger — Pure Python 3.9+ stdlib SQLite WAL + FTS5 Engine (Schema v4).
 
 Stores structured multi-agent council deliberations, cross-family Gemini + Claude seat
 trajectories, Borda peer rankings, Phase 0 + Deep Research hydrated evidence dossiers,
@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 VALID_TIERS = ("quick", "standard", "deep", "swarm")
 VALID_ENGINES = ("run_workflow", "swarm", "hybrid", "claude", "bicameral")
@@ -60,6 +60,14 @@ VALID_VERIFICATIONS = ("verified", "partial", "contested", "unverified")
 VALID_SEVERITIES = ("critical", "high", "medium", "low")
 VALID_GATE_KINDS = ("premortem", "kill_criterion", "go_gate", "dissent_trigger")
 VALID_GATE_STATUSES = ("armed", "passed", "triggered", "mitigated")
+
+# Hindsight outcome of a ruling. "unclear" closes a review without counting toward any score.
+OUTCOME_VALUES: Dict[str, float] = {"right": 1.0, "mixed": 0.5, "wrong": 0.0}
+VALID_OUTCOME_VERDICTS = ("", *OUTCOME_VALUES, "unclear")
+VALID_ADOPTED_OPTIONS = ("", "OPTION_A", "OPTION_B")
+# Below this many scored decisions a seat's track record is too thin to compare with others.
+MIN_TRACK_RECORD = 5
+UNKNOWN_HOST = "unknown"
 
 _DR_SESSION_RE = re.compile(r"\b(DR-\d{8}-[A-Z0-9]{4})\b")
 
@@ -594,7 +602,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_forecasts_session ON forecasts(session_id);
         """
     )
-    # Idempotent additive Schema v2 -> v3 migrations (zero tombstones / zero network state)
+    # Idempotent additive Schema v2 -> v4 migrations (zero tombstones / zero network state)
     _additive_cols = [
         ("sessions", "origin_host", "TEXT NOT NULL DEFAULT ''"),
         ("sessions", "cortex_memory_uuid", "TEXT NOT NULL DEFAULT ''"),
@@ -615,6 +623,11 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         ("fault_lines", "updated_at", "TEXT NOT NULL DEFAULT ''"),
         ("kill_criteria", "uid", "TEXT NOT NULL DEFAULT ''"),
         ("kill_criteria", "verify_cmd", "TEXT NOT NULL DEFAULT ''"),
+        # Schema v3 -> v4: hindsight scoring + provenance of each runnable command
+        ("kill_criteria", "verify_cmd_host", "TEXT NOT NULL DEFAULT ''"),
+        ("sessions", "outcome_verdict", "TEXT NOT NULL DEFAULT ''"),
+        ("sessions", "outcome_scored_at", "TEXT NOT NULL DEFAULT ''"),
+        ("sessions", "adopted_option", "TEXT NOT NULL DEFAULT ''"),
     ]
     for tbl, col, decl in _additive_cols:
         existing_cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
@@ -937,10 +950,14 @@ def _upsert_forecast_row(
     resolved_at = str(fc.get("resolved_at") or (now if outcome is not None else ""))
 
     existing = conn.execute(
-        "SELECT id FROM forecasts WHERE session_id = ? AND uid = ?",
+        "SELECT * FROM forecasts WHERE session_id = ? AND uid = ?",
         (session_id, fc_uid),
     ).fetchone()
     if existing is not None:
+        if existing["outcome"] is not None:
+            # Once the answer is known, the original prediction is frozen so it cannot be improved in hindsight.
+            event_text, horizon = existing["event_text"], existing["horizon_date"]
+            prob, conf_low, conf_high = existing["probability"], existing["conf_low"], existing["conf_high"]
         conn.execute(
             """
             UPDATE forecasts
@@ -1144,6 +1161,8 @@ def upsert_session(
     now = utc_now_str()
     sid = str(session_id or "").strip()
     existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone() if sid else None
+    if existing is not None and seats:
+        _refuse_if_scored(existing)
 
     if existing is None:
         clean_title = redact_secrets(str(title or "").strip())
@@ -1273,6 +1292,15 @@ def upsert_session(
     return get_session_bundle(conn, sid)
 
 
+def _refuse_if_scored(session_row: sqlite3.Row) -> None:
+    """A scored ruling is history: rewriting its verdict, confidence or votes would falsify the score."""
+    if session_row["outcome_verdict"]:
+        raise ValueError(
+            f"{session_row['id']} is already scored '{session_row['outcome_verdict']}'. Convene a new session, "
+            "or clear outcome_verdict first if the score itself was a mistake."
+        )
+
+
 def record_verdict(
     conn: sqlite3.Connection,
     *,
@@ -1321,6 +1349,7 @@ def record_verdict(
             row = conn.execute("SELECT id FROM sessions ORDER BY created_at DESC LIMIT 1").fetchone()
             sid = str(row["id"])
         existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
+    _refuse_if_scored(existing)
 
     stance_val = _norm_enum(verdict_stance, VALID_STANCES, "APPROVE_WITH_GATES")
     conf_val = _clamp_conf(confidence)
@@ -1456,8 +1485,8 @@ def record_verdict(
             verify_cmd = redact_secrets(str(kc.get("verify_cmd") or "").strip())
             conn.execute(
                 """
-                INSERT INTO kill_criteria (session_id, uid, kind, owner_seat, condition_text, mitigation_text, verify_cmd, status, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO kill_criteria (session_id, uid, kind, owner_seat, condition_text, mitigation_text, verify_cmd, verify_cmd_host, status, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -1467,6 +1496,7 @@ def record_verdict(
                     cond,
                     redact_secrets(str(kc.get("mitigation_text") or kc.get("mitigation") or "").strip()),
                     verify_cmd,
+                    detect_local_host() if verify_cmd else "",
                     _norm_enum(kc.get("status"), VALID_GATE_STATUSES, "armed"),
                     now,
                 ),
@@ -1480,6 +1510,32 @@ def record_verdict(
     _sync_session_fts(conn, sid)
     conn.commit()
     return get_session_bundle(conn, sid)
+
+
+def _update_child_row(
+    conn: sqlite3.Connection,
+    table: str,
+    label: str,
+    session_id: str,
+    uid: Optional[str],
+    row_id: Optional[int],
+    sets: List[str],
+    params: List[Any],
+) -> None:
+    """Update one gate or forecast by uid (preferred) or id, and fail loudly when nothing matches."""
+    if uid and str(uid).strip():
+        key, val = "uid", str(uid).strip()
+    elif row_id is not None:
+        key, val = "id", int(row_id)
+    else:
+        raise ValueError(f"{label}_uid is required to update a {label}")
+    cur = conn.execute(
+        f"UPDATE {table} SET {', '.join(sets)} WHERE {key} = ? AND session_id = ?",
+        (*params, val, session_id),
+    )
+    if cur.rowcount == 0:
+        conn.rollback()
+        raise ValueError(f"No {label} {val} in session {session_id}")
 
 
 def update_decision(
@@ -1503,6 +1559,9 @@ def update_decision(
     forecast_outcome: Optional[int] = None,
     clear_forecast_outcome: bool = False,
     forecast_notes: Optional[str] = None,
+    void_forecast: bool = False,
+    outcome_verdict: Optional[str] = None,
+    adopted_option: Optional[str] = None,
 ) -> Dict[str, Any]:
     now = utc_now_str()
     existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
@@ -1533,6 +1592,22 @@ def update_decision(
     if minority_dissent_md is not None:
         updates["minority_dissent_md"] = redact_secrets(str(minority_dissent_md).strip())
 
+    if adopted_option is not None:
+        option = str(adopted_option).strip().upper()
+        if option not in VALID_ADOPTED_OPTIONS:
+            raise ValueError(f"adopted_option must be OPTION_A or OPTION_B, not {adopted_option!r}")
+        updates["adopted_option"] = option
+    if outcome_verdict is not None:
+        outcome = str(outcome_verdict).strip().lower()
+        if outcome not in VALID_OUTCOME_VERDICTS:
+            raise ValueError(f"outcome_verdict must be right, mixed, wrong or unclear, not {outcome_verdict!r}")
+        if outcome and not existing["verdict_stance"]:
+            raise ValueError(f"{session_id} has no recorded verdict to score")
+        updates["outcome_verdict"] = outcome
+        updates["outcome_scored_at"] = now
+        if outcome and updates.get("status", existing["status"]) == "revisit_due":
+            updates["status"] = "decided"
+
     cols = ", ".join(f"{k} = ?" for k in updates.keys())
     conn.execute(f"UPDATE sessions SET {cols} WHERE id = ?", (*updates.values(), session_id))
 
@@ -1543,25 +1618,18 @@ def update_decision(
             g_sets.append("status = ?")
             g_params.append(_norm_enum(gate_status, VALID_GATE_STATUSES, "armed"))
         if gate_verify_cmd is not None:
-            g_sets.append("verify_cmd = ?")
-            g_params.append(redact_secrets(str(gate_verify_cmd).strip()))
-        if gate_uid and str(gate_uid).strip():
-            conn.execute(
-                f"UPDATE kill_criteria SET {', '.join(g_sets)} WHERE uid = ? AND session_id = ?",
-                (*g_params, str(gate_uid).strip(), session_id),
-            )
-        elif gate_id is not None:
-            conn.execute(
-                f"UPDATE kill_criteria SET {', '.join(g_sets)} WHERE id = ? AND session_id = ?",
-                (*g_params, int(gate_id), session_id),
-            )
+            g_sets.extend(["verify_cmd = ?", "verify_cmd_host = ?"])
+            g_params.extend([redact_secrets(str(gate_verify_cmd).strip()), detect_local_host()])
+        _update_child_row(conn, "kill_criteria", "gate", session_id, gate_uid, gate_id, g_sets, g_params)
 
-    if (forecast_outcome is not None or clear_forecast_outcome or forecast_notes is not None) and (
-        forecast_uid or forecast_id is not None
-    ):
+    if forecast_outcome is not None or clear_forecast_outcome or void_forecast or forecast_notes is not None:
         f_sets: List[str] = ["updated_at = ?"]
         f_params: List[Any] = [now]
-        if clear_forecast_outcome:
+        if void_forecast:
+            # Closed without an answer: resolved_at is set but outcome stays NULL, so it never enters a Brier score.
+            f_sets.extend(["outcome = NULL", "resolved_at = ?"])
+            f_params.append(now)
+        elif clear_forecast_outcome:
             f_sets.extend(["outcome = NULL", "resolved_at = ''"])
         elif forecast_outcome is not None:
             oi = 1 if int(forecast_outcome) >= 1 else 0
@@ -1570,16 +1638,7 @@ def update_decision(
         if forecast_notes is not None:
             f_sets.append("outcome_notes = ?")
             f_params.append(redact_secrets(str(forecast_notes).strip()))
-        if forecast_uid and str(forecast_uid).strip():
-            conn.execute(
-                f"UPDATE forecasts SET {', '.join(f_sets)} WHERE uid = ? AND session_id = ?",
-                (*f_params, str(forecast_uid).strip(), session_id),
-            )
-        elif forecast_id is not None:
-            conn.execute(
-                f"UPDATE forecasts SET {', '.join(f_sets)} WHERE id = ? AND session_id = ?",
-                (*f_params, int(forecast_id), session_id),
-            )
+        _update_child_row(conn, "forecasts", "forecast", session_id, forecast_uid, forecast_id, f_sets, f_params)
 
     _sync_session_fts(conn, session_id)
     conn.commit()
@@ -1647,6 +1706,7 @@ def _enrich_forecast(row: sqlite3.Row) -> Dict[str, Any]:
     else:
         d["outcome"] = None
         d["brier_component"] = None
+    d["voided"] = d["outcome"] is None and bool(d.get("resolved_at"))
     return d
 
 
@@ -1765,6 +1825,157 @@ def get_session_bundle(conn: sqlite3.Connection, session_id: str) -> Dict[str, A
     }
 
 
+def _utc_today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+# A decision is due when its revisit date has passed unscored, or a forecast deadline has passed unanswered.
+# Reversed and superseded rulings stay in scope: skipping them would hide exactly the ones that went wrong.
+_DUE_FORECAST_SQL = "f.outcome IS NULL AND f.resolved_at = '' AND f.horizon_date != '' AND f.horizon_date <= ?"
+_DUE_SQL = f"""(
+    s.status = 'revisit_due'
+    OR (s.status IN ('decided', 'reversed', 'superseded') AND (
+        (s.review_date != '' AND s.review_date <= ?
+         AND (s.outcome_verdict = '' OR substr(s.outcome_scored_at, 1, 10) < s.review_date))
+        OR EXISTS (SELECT 1 FROM forecasts f WHERE f.session_id = s.id AND {_DUE_FORECAST_SQL})
+    ))
+)"""
+
+
+def count_reviews_due(conn: sqlite3.Connection) -> int:
+    today = _utc_today()
+    return int(conn.execute(f"SELECT COUNT(*) FROM sessions s WHERE {_DUE_SQL}", (today, today)).fetchone()[0])
+
+
+def review_queue(conn: sqlite3.Connection, *, workspace: str = "", limit: int = 20) -> List[Dict[str, Any]]:
+    """Past decisions that are ready to be scored, oldest obligation first, with everything needed to judge them."""
+    today = _utc_today()
+    local_host = detect_local_host()
+    ws = workspace.strip()
+    rows = conn.execute(
+        f"""
+        SELECT s.* FROM sessions s
+         WHERE {_DUE_SQL} AND (? = '' OR lower(s.workspace) = lower(?))
+         ORDER BY CASE WHEN s.review_date = '' THEN '9999' ELSE s.review_date END, s.created_at
+         LIMIT ?
+        """,
+        (today, today, ws, ws, max(1, min(200, int(limit)))),
+    ).fetchall()
+    queue: List[Dict[str, Any]] = []
+    for s in rows:
+        due_forecasts = [
+            {k: f[k] for k in ("uid", "event_text", "probability", "horizon_date")}
+            for f in conn.execute(
+                f"SELECT f.* FROM forecasts f WHERE f.session_id = ? AND {_DUE_FORECAST_SQL} ORDER BY f.horizon_date, f.id",
+                (s["id"], today),
+            ).fetchall()
+        ]
+        gates = []
+        for g in conn.execute("SELECT * FROM kill_criteria WHERE session_id = ? ORDER BY id", (s["id"],)).fetchall():
+            gate = {k: g[k] for k in ("uid", "kind", "condition_text", "status", "verify_cmd")}
+            if g["verify_cmd"]:
+                gate["verify_cmd_host"] = g["verify_cmd_host"] or UNKNOWN_HOST
+                gate["written_on_this_machine"] = g["verify_cmd_host"] == local_host
+            gates.append(gate)
+        voted_options = conn.execute(
+            "SELECT 1 FROM seats WHERE session_id = ? AND COALESCE(NULLIF(r2_stance, ''), r1_stance) LIKE 'OPTION_%' LIMIT 1",
+            (s["id"],),
+        ).fetchone()
+        queue.append(
+            {
+                "session_id": s["id"],
+                "title": s["title"],
+                "workspace": s["workspace"],
+                "status": s["status"],
+                "verdict_headline": s["verdict_headline"],
+                "verdict_stance": s["verdict_stance"],
+                "confidence": s["confidence"],
+                "decided_at": s["created_at"],
+                "review_date": s["review_date"],
+                "outcome_verdict": s["outcome_verdict"],
+                "needs_adopted_option": bool(
+                    voted_options and not s["adopted_option"] and not s["verdict_stance"].startswith("OPTION_")
+                ),
+                "due_forecasts": due_forecasts,
+                "gates": gates,
+            }
+        )
+    return queue
+
+
+def _backed_ruling(seat_stance: str, verdict_stance: str, adopted_option: str = "") -> Optional[bool]:
+    """Did this seat vote for what the council went on to do? None when the two votes are not comparable."""
+    def norm(stance: str) -> str:
+        return "APPROVE" if stance == "APPROVE_WITH_GATES" else stance
+
+    go, stop = ("APPROVE", "OPTION_A", "OPTION_B"), ("REJECT", "PIVOT")
+    seat = norm(seat_stance)
+    rulings = [norm(v) for v in (adopted_option, verdict_stance) if v]
+    if not seat or not rulings:
+        return None
+    if seat in rulings:
+        return True
+    for ruling in rulings:
+        if (seat in go and ruling in stop) or (seat in stop and ruling in go):
+            return False
+        if seat.startswith("OPTION_") and ruling.startswith("OPTION_"):
+            return False
+    return None
+
+
+def get_track_record(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """
+    Score past rulings, and every seat's vote on them, against what actually happened.
+
+    A ruling's confidence is read as the probability it was right. A seat that backed the ruling is held to its own
+    confidence, and a seat that opposed it to the complement, so a confident dissenter gains when the ruling fails.
+    """
+    scored = conn.execute(
+        "SELECT id, verdict_stance, confidence, adopted_option, outcome_verdict FROM sessions WHERE outcome_verdict != ''"
+    ).fetchall()
+    counts = {o: sum(1 for s in scored if s["outcome_verdict"] == o) for o in (*OUTCOME_VALUES, "unclear")}
+    rated = {s["id"]: s for s in scored if s["outcome_verdict"] in OUTCOME_VALUES}
+    with_conf = [(s["confidence"] / 100.0, OUTCOME_VALUES[s["outcome_verdict"]]) for s in rated.values() if s["confidence"] > 0]
+
+    seats: Dict[str, Dict[str, Any]] = {}
+    uncomparable = 0
+    for row in conn.execute("SELECT * FROM seats").fetchall():
+        ruling = rated.get(row["session_id"])
+        if ruling is None:
+            continue
+        seat = _enrich_seat(row)
+        backed = _backed_ruling(seat["final_stance"], ruling["verdict_stance"], ruling["adopted_option"])
+        if backed is None or seat["final_confidence"] <= 0:
+            uncomparable += 1
+            continue
+        actual = OUTCOME_VALUES[ruling["outcome_verdict"]]
+        p_right = seat["final_confidence"] / 100.0 if backed else 1.0 - seat["final_confidence"] / 100.0
+        rec = seats.setdefault(seat["seat_key"], {"scored_votes": 0, "clear_votes": 0, "correct_votes": 0, "_brier": 0.0})
+        rec["scored_votes"] += 1
+        rec["_brier"] += (p_right - actual) ** 2
+        if actual != 0.5:
+            rec["clear_votes"] += 1
+            rec["correct_votes"] += int(backed == (actual == 1.0))
+    for rec in seats.values():
+        rec["vote_brier"] = round(rec.pop("_brier") / rec["scored_votes"], 4)
+        rec["enough_history"] = rec["scored_votes"] >= MIN_TRACK_RECORD
+
+    n = len(with_conf)
+    stated = round(100.0 * sum(p for p, _ in with_conf) / n, 1) if n else None
+    actual_pct = round(100.0 * sum(o for _, o in with_conf) / n, 1) if n else None
+    return {
+        "scored_decisions": len(rated),
+        "outcomes": counts,
+        "stated_confidence_pct": stated,
+        "actual_success_pct": actual_pct,
+        "overconfidence_pts": round(stated - actual_pct, 1) if n else None,
+        "decision_brier": round(sum((p - o) ** 2 for p, o in with_conf) / n, 4) if n else None,
+        "uncomparable_votes": uncomparable,
+        "min_votes_to_compare": MIN_TRACK_RECORD,
+        "seats": seats,
+    }
+
+
 def _build_fts_query(q: str) -> str:
     tokens = re.findall(r"[A-Za-z0-9_]+", q.strip())
     if not tokens:
@@ -1806,9 +2017,8 @@ def query_sessions(
     if status.strip():
         st_low = status.strip().lower()
         if st_low == "revisit_due":
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            where.append("(lower(s.status) = 'revisit_due' OR (lower(s.status) = 'decided' AND s.review_date != '' AND s.review_date <= ?))")
-            params.append(today)
+            where.append(_DUE_SQL)
+            params.extend([_utc_today()] * 2)
         else:
             where.append("lower(s.status) = lower(?)")
             params.append(status.strip())
@@ -1876,13 +2086,7 @@ def get_calibration_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
         if is_stale_active_session(r["status"], r["updated_at"])
     )
 
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    revisit_due = int(
-        conn.execute(
-            "SELECT COUNT(*) FROM sessions WHERE (status = 'revisit_due') OR (status = 'decided' AND review_date != '' AND review_date <= ?)",
-            (today,),
-        ).fetchone()[0]
-    )
+    revisit_due = count_reviews_due(conn)
 
     tiers = {r[0]: int(r[1]) for r in conn.execute("SELECT tier, COUNT(*) FROM sessions GROUP BY tier").fetchall()}
     topologies = {r[0]: int(r[1]) for r in conn.execute("SELECT topology, COUNT(*) FROM sessions GROUP BY topology").fetchall()}
@@ -2007,7 +2211,8 @@ def get_calibration_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
     )
 
     # Brier calibration telemetry
-    fc_rows = conn.execute("SELECT probability, outcome FROM forecasts").fetchall()
+    fc_rows = conn.execute("SELECT probability, outcome, resolved_at FROM forecasts").fetchall()
+    forecasts_voided = sum(1 for r in fc_rows if r["outcome"] is None and r["resolved_at"])
     forecasts_total = len(fc_rows)
     resolved_fc = [(float(r["probability"]), int(r["outcome"])) for r in fc_rows if r["outcome"] in (0, 1)]
     forecasts_resolved = len(resolved_fc)
@@ -2069,8 +2274,10 @@ def get_calibration_stats(conn: sqlite3.Connection) -> Dict[str, Any]:
         "executable_gates_count": exec_gates_cnt,
         "forecasts_total": forecasts_total,
         "forecasts_resolved": forecasts_resolved,
+        "forecasts_voided": forecasts_voided,
         "brier_score": brier_score,
         "brier_buckets": brier_buckets,
+        "track_record": get_track_record(conn),
     }
 
 
@@ -2100,6 +2307,12 @@ def export_snapshot(conn: sqlite3.Connection) -> Dict[str, Any]:
 
 _SEAT_STATUS_RANK = {"error": 0, "pending": 1, "deliberating": 2, "r1_done": 3, "r2_done": 4}
 _SESSION_STATUS_RANK = {"active": 1, "archived": 2, "revisit_due": 3, "decided": 4, "superseded": 4, "reversed": 4}
+
+
+def _synced_cmd_host(gate: Dict[str, Any], payload: Dict[str, Any]) -> str:
+    """Label a verify_cmd that arrived by sync. A snapshot can never vouch that a command was written on this machine."""
+    host = redact_secrets(str(gate.get("verify_cmd_host") or payload.get("origin_host") or "").strip())[:64]
+    return host if host and host != detect_local_host() else UNKNOWN_HOST
 
 
 def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[str, int]:
@@ -2236,6 +2449,24 @@ def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[st
                 stats["sessions_updated"] += 1
                 touched_sessions.add(sid)
 
+        # Hindsight scoring merges on its own clock: the latest score (or un-score) wins on every host.
+        inc_scored_at = str(s.get("outcome_scored_at") or "")
+        inc_outcome = str(s.get("outcome_verdict") or "")
+        if inc_scored_at and inc_outcome in VALID_OUTCOME_VERDICTS:
+            scored = conn.execute(
+                "UPDATE sessions SET outcome_verdict = ?, outcome_scored_at = ? WHERE id = ? AND outcome_scored_at < ?",
+                (inc_outcome, inc_scored_at, sid, inc_scored_at),
+            )
+            if scored.rowcount and sid not in touched_sessions:
+                stats["sessions_updated"] += 1
+                touched_sessions.add(sid)
+        inc_option = _norm_enum(s.get("adopted_option"), VALID_ADOPTED_OPTIONS, "")
+        if inc_option:
+            conn.execute(
+                "UPDATE sessions SET adopted_option = ? WHERE id = ? AND (adopted_option = '' OR outcome_scored_at = ?)",
+                (inc_option, sid, inc_scored_at or "-"),
+            )
+
     known_sids = {str(r[0]) for r in conn.execute("SELECT id FROM sessions").fetchall()}
 
     for st in payload.get("seats") or []:
@@ -2332,13 +2563,13 @@ def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[st
         kc_kind = _norm_enum(kc.get("kind"), VALID_GATE_KINDS, "kill_criterion")
         kc_uid = str(kc.get("uid") or "").strip() or stable_child_uid("KC", sid, f"{kc_kind}|{cond}")
         inc_upd = str(kc.get("updated_at") or utc_now_str())
-        cur_kc = conn.execute("SELECT id, updated_at, verify_cmd FROM kill_criteria WHERE session_id = ? AND uid = ?", (sid, kc_uid)).fetchone()
+        cur_kc = conn.execute("SELECT id, updated_at, verify_cmd, verify_cmd_host FROM kill_criteria WHERE session_id = ? AND uid = ?", (sid, kc_uid)).fetchone()
         vcmd = redact_secrets(str(kc.get("verify_cmd") or "").strip())
         if cur_kc is None:
             conn.execute(
                 """
-                INSERT INTO kill_criteria (session_id, uid, kind, owner_seat, condition_text, mitigation_text, verify_cmd, status, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO kill_criteria (session_id, uid, kind, owner_seat, condition_text, mitigation_text, verify_cmd, verify_cmd_host, status, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sid,
@@ -2348,17 +2579,20 @@ def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[st
                     cond,
                     redact_secrets(str(kc.get("mitigation_text") or "")),
                     vcmd,
+                    _synced_cmd_host(kc, payload) if vcmd else "",
                     _norm_enum(kc.get("status"), VALID_GATE_STATUSES, "armed"),
                     inc_upd,
                 ),
             )
             stats["gates_upserted"] += 1
         elif inc_upd > str(cur_kc["updated_at"] or "") or (vcmd and not str(cur_kc["verify_cmd"] or "")):
+            cmd_changed = bool(vcmd) and vcmd != str(cur_kc["verify_cmd"] or "")
             conn.execute(
                 """
                 UPDATE kill_criteria
                    SET kind = ?, owner_seat = ?, condition_text = ?, mitigation_text = ?,
                        verify_cmd = CASE WHEN ? != '' THEN ? ELSE verify_cmd END,
+                       verify_cmd_host = ?,
                        status = ?, updated_at = ?
                  WHERE id = ?
                 """,
@@ -2369,6 +2603,7 @@ def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[st
                     redact_secrets(str(kc.get("mitigation_text") or "")),
                     vcmd,
                     vcmd,
+                    _synced_cmd_host(kc, payload) if cmd_changed else cur_kc["verify_cmd_host"],
                     _norm_enum(kc.get("status"), VALID_GATE_STATUSES, "armed"),
                     max(str(cur_kc["updated_at"] or ""), inc_upd),
                     cur_kc["id"],

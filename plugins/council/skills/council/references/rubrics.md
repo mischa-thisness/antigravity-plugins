@@ -14,6 +14,8 @@
 - Anchor every `[conf_low, confidence, conf_high]` 80% plausibility interval to an explicit historical reference-class base rate.
 - Avoid uncalibrated `88%–96%` confidence compression: `>= 90%` requires compiled/measured primary receipts with zero unresolved critical fault lines.
 - Separate **action stance** from **1–3 deadline-bounded binary Brier forecasts** (`event_text`, `probability` in `[0.01, 0.99]`, `horizon_date` `YYYY-MM-DD`), scored post-hoc via $\text{BS} = \frac{1}{N}\sum (p_i - o_i)^2$.
+- **Ruling score:** after the fact, the user marks a ruling `right` (1), `mixed` (0.5), `wrong` (0), or `unclear` (not counted). The ruling's `confidence` is read as the probability it was right and scored with the same formula, where `0.25` is a coin flip.
+- **Seat score:** a seat that backed the ruling is held to its final confidence `c`; a seat that opposed it is held to `1 - c`. `SPLIT`, `DEFER_FOR_TEST`, and votes that cannot be compared with the ruling are left out. Do not compare seats with fewer than 5 scored votes.
 
 ## 4. MADR v4.0 Markdown Decision Artifact Template (`council_<slug>.md`)
 

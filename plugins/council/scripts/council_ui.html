@@ -468,7 +468,7 @@
           <polygon points="32,10.2 36.3,14.5 32,18.8 27.7,14.5" fill="#FFFFFF"/>
         </svg>
       </div>
-      <div class="brand-title"><span>Council</span><span class="pill pill-accent">v2.0</span></div>
+      <div class="brand-title"><span>Council</span><span class="pill pill-accent">V2.1</span></div>
       <select id="sessionSelect" class="session-select" title="Select Council Deliberation"></select>
       <span id="hdrTierPill" class="pill pill-cyan">STANDARD</span>
       <span id="hdrTopoPill" class="pill">ROUNDTABLE</span>
@@ -1051,6 +1051,7 @@ function hydrateFromPayload(payload) {
     stats: payload.stats || bootState.stats || {},
     recent_sessions: payload.recent_sessions || bootState.recent_sessions || [],
     roster: payload.roster || bootState.roster || [],
+    review_queue: payload.review_queue || [],
     workspace_context: payload.workspace_context || bootState.workspace_context || "",
     active_bundle: payload.active_bundle !== undefined ? payload.active_bundle : bootState.active_bundle,
   };
@@ -1191,7 +1192,11 @@ function renderTabCounts() {
   const staleHtml = stale > 0 && !demoMode
     ? `<button class="btn-sm btn-warn" data-action="recover-stale" title="Archive ${stale} orphaned active session(s) idle >=6h">${stale} STALE</button>`
     : "";
-  nr.innerHTML = staleHtml + (uncom > 0
+  const due = (bootState.stats && bootState.stats.revisit_due) || 0;
+  const dueHtml = due > 0 && !demoMode
+    ? `<button class="btn-sm btn-cyan" data-action="go-tab" data-tab="calibration" title="Past decisions ready to be scored">${due} TO SCORE</button>`
+    : "";
+  nr.innerHTML = staleHtml + dueHtml + (uncom > 0
     ? `<span class="pill pill-warn" title="Local SQLite ledger (snapshot-syncable via Cortex): ${uncom} decided verdict(s) awaiting opt-in Cortex Memory commit">LOCAL LEDGER · ${uncom} UNLOGGED</span>`
     : `<span class="pill pill-ok" title="Local SQLite ledger; committed verdicts and snapshots sync across hosts via Cortex">LOCAL LEDGER · COMMITTED</span>`);
 }
@@ -1689,6 +1694,14 @@ function renderEvidence() {
 }
 
 /* ================= 4. GATES, VERIFY_CMD & BRIER FORECASTS VIEW ================= */
+const OUTCOMES = [["right", "Right", "on-passed"], ["mixed", "Mixed", "on-armed"], ["wrong", "Wrong", "on-triggered"], ["unclear", "Can't tell", "on-mitigated"]];
+
+// Seats that voted by option can only be scored once an APPROVE-style ruling says which option it adopted.
+function needsAdoptedOption(bundle) {
+  return !String(bundle.session.verdict_stance || "").startsWith("OPTION_")
+    && (bundle.seats || []).some(x => String(x.final_stance || "").startsWith("OPTION_"));
+}
+
 function renderGates() {
   const pane = document.getElementById("pane-gates");
   if (!curBundle) { pane.innerHTML = `<div class="muted">No active session selected.</div>`; return; }
@@ -1714,7 +1727,7 @@ function renderGates() {
     const vcmd = String(g.verify_cmd || "").trim();
     const cmdHtml = vcmd ? `
       <div class="gate-cmd">
-        <code>$ ${esc(vcmd)}</code>
+        <div><code>$ ${esc(vcmd)}</code><div class="muted" style="font-size:10.5px;">Written on ${esc(g.verify_cmd_host || "unknown")}. The agent is told to ask you before running it.</div></div>
         <div class="row-flex" style="gap:4px;">
           <button class="btn-sm" data-action="copy-cmd" data-cmd="${esc(vcmd)}">Copy Cmd</button>
           <button class="btn-sm btn-cyan" data-action="verify-one-gate" data-gate-uid="${esc(g.uid || "")}">Verify Gate</button>
@@ -1741,7 +1754,7 @@ function renderGates() {
   const fcRows = forecasts.length ? forecasts.map(fc => {
     const pct = Math.round(Number(fc.probability || 0.5) * 100);
     const outVal = fc.outcome;
-    const brierTxt = fc.brier_component != null ? `BS = ${Number(fc.brier_component).toFixed(4)}` : "PENDING";
+    const brierTxt = fc.brier_component != null ? `BS = ${Number(fc.brier_component).toFixed(4)}` : (fc.voided ? "NOT SCORED" : "PENDING");
     return `
       <div class="gate-row ${outVal === 1 ? "st-passed" : (outVal === 0 ? "st-triggered" : "")}">
         <div style="flex:1;min-width:240px;">
@@ -1755,7 +1768,8 @@ function renderGates() {
         <div class="gate-btns">
           <button class="gate-btn ${outVal === 1 ? "on-passed" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="1" ${demoMode ? "disabled" : ""}>YES (1)</button>
           <button class="gate-btn ${outVal === 0 ? "on-triggered" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="0" ${demoMode ? "disabled" : ""}>NO (0)</button>
-          <button class="gate-btn ${outVal == null ? "on-armed" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="" ${demoMode ? "disabled" : ""}>OPEN</button>
+          <button class="gate-btn ${fc.voided ? "on-mitigated" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="void" title="Nobody can answer this: close it without a score" ${demoMode ? "disabled" : ""}>CAN'T TELL</button>
+          <button class="gate-btn ${outVal == null && !fc.voided ? "on-armed" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="" ${demoMode ? "disabled" : ""}>OPEN</button>
         </div>
       </div>
     `;
@@ -1800,6 +1814,23 @@ function renderGates() {
         <div style="flex:1;"></div>
         <button class="btn-primary" data-action="save-retrospective" ${demoMode ? "disabled" : ""}>Save Retrospective</button>
       </div>
+      ${s.verdict_stance ? `
+      <div class="ins-k">Was This Ruling Right?</div>
+      <div class="row-flex" style="margin-bottom:8px;">
+        <div class="gate-btns">
+          ${OUTCOMES.map(([val, label, tone]) =>
+            `<button class="gate-btn ${s.outcome_verdict === val ? tone : ""}" data-action="set-outcome" data-outcome="${val}" aria-pressed="${s.outcome_verdict === val}" ${demoMode ? "disabled" : ""}>${label}</button>`
+          ).join("")}
+        </div>
+        ${s.outcome_verdict ? `<button class="btn-sm" data-action="set-outcome" data-outcome="" ${demoMode ? "disabled" : ""}>Clear Score</button>` : ""}
+        ${needsAdoptedOption(curBundle) ? `
+          <label class="muted" style="font-size:11px;">Option the ruling adopted
+            <select id="retOption" ${demoMode ? "disabled" : ""}>
+              ${[["", "Not set"], ["OPTION_A", "Option A"], ["OPTION_B", "Option B"]].map(([v, l]) =>
+                `<option value="${v}" ${(s.adopted_option || "") === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+          </label>` : ""}
+      </div>` : ""}
       <div class="ins-k">Actual Outcome / Post-Decision Notes</div>
       <textarea id="retNotes" rows="3" style="width:100%;" placeholder="Did the verdict hold up? Did any kill criterion trigger? Record real-world lessons...">${esc(s.outcome_notes || "")}</textarea>
     </div>
@@ -1912,12 +1943,53 @@ function renderLedgerDetail() {
 }
 
 /* ================= 6. CALIBRATION, BRIER & ANTI-CONFORMITY VIEW ================= */
+function trackCells(rec, minVotes) {
+  if (!rec) return `<td class="mono muted">—</td><td class="mono muted">—</td>`;
+  const thin = rec.enough_history ? "" : `<div class="muted" style="font-size:10px;">${rec.scored_votes} of ${minVotes} needed</div>`;
+  const calls = rec.clear_votes ? `${rec.correct_votes}/${rec.clear_votes}` : "—";
+  return `<td class="mono">${calls}${thin}</td><td class="mono ${rec.enough_history ? "" : "muted"}">${Number(rec.vote_brier).toFixed(3)}</td>`;
+}
+
+function renderReviewCard(st, track) {
+  const queue = bootState.review_queue || [];
+  const due = st.revisit_due || 0;
+  const o = track.outcomes || {};
+  const rows = queue.map(q => {
+    const why = [];
+    if (q.review_date) why.push(`Revisit date ${q.review_date}`);
+    if (q.due_forecasts.length) why.push(`${q.due_forecasts.length} forecast${q.due_forecasts.length === 1 ? "" : "s"} past deadline`);
+    return `
+      <div class="gate-row">
+        <div style="flex:1;min-width:240px;">
+          <div style="font-weight:600;">${esc(q.title)}</div>
+          <div class="muted" style="font-size:11.5px;">${esc(q.verdict_headline || "")}</div>
+          <div class="muted mono" style="font-size:10.5px;margin-top:3px;">${esc(why.join(" · ") || "Marked for revisit")} · ${q.confidence || 0}% confident</div>
+        </div>
+        <button class="btn-sm btn-cyan" data-action="review-one" data-id="${esc(q.session_id)}">Score</button>
+      </div>`;
+  }).join("");
+  const gap = track.overconfidence_pts;
+  const verdict = track.scored_decisions
+    ? `${o.right || 0} right · ${o.mixed || 0} mixed · ${o.wrong || 0} wrong. The council was ${track.stated_confidence_pct ?? "—"}% sure on average and right ${track.actual_success_pct ?? "—"}% of the time${gap == null ? "" : gap > 0 ? `, so ${gap} points overconfident` : gap < 0 ? `, so ${Math.abs(gap)} points underconfident` : ""}.`
+    : "No rulings scored yet. Score a few and this shows whether the council's confidence is earned.";
+  return `
+    <div class="card">
+      <div class="sec-hdr">
+        <div class="sec-title">Was the Council Right?</div>
+        ${due > 0 ? `<button class="btn-sm" data-action="review-in-chat">Review in Chat</button>` : ""}
+      </div>
+      <div style="margin-bottom:${due > 0 ? 9 : 0}px;">${esc(verdict)}</div>
+      ${due > 0 ? `<div class="ins-k">Ready to Score (${due})</div><div style="display:grid;gap:7px;margin-top:5px;">${rows}</div>${due > queue.length ? `<div class="muted" style="font-size:11px;">Showing the first ${queue.length}.</div>` : ""}` : ""}
+    </div>`;
+}
+
 function renderCalibration() {
   const pane = document.getElementById("pane-calibration");
   const st = bootState.stats || {};
   const roster = bootState.roster || [];
   const activity = st.seat_activity || [];
   const buckets = st.brier_buckets || [];
+  const track = st.track_record || {};
 
   const warnBanner = st.conformity_warning ? `
     <div class="alert-warn">
@@ -1938,8 +2010,9 @@ function renderCalibration() {
       <td class="mono ${a.avg_delta > 3 ? "delta-dn" : (a.avg_delta > 0 ? "delta-up" : "muted")}">${a.avg_delta >= 0 ? "+" : ""}${a.avg_delta}%</td>
       <td class="mono">${a.flip_rate_pct ?? 0}%</td>
       <td class="mono">${Number(a.avg_borda) > 0 ? Number(a.avg_borda).toFixed(3) : "—"}</td>
+      ${trackCells(track.seats && track.seats[a.seat_key], track.min_votes_to_compare)}
     </tr>
-  `).join("") : `<tr><td colspan="7" class="muted">No cross-examined runs recorded yet.</td></tr>`;
+  `).join("") : `<tr><td colspan="9" class="muted">No cross-examined runs recorded yet.</td></tr>`;
 
   const bucketRows = buckets.map(b => `
     <tr>
@@ -1969,6 +2042,7 @@ function renderCalibration() {
 
   pane.innerHTML = `
     ${warnBanner}
+    ${demoMode ? "" : renderReviewCard(st, track)}
     <div class="kpi-grid">
       <div class="kpi"><div class="kpi-lbl">Total Decisions</div><div class="kpi-val">${st.total_sessions || 0}</div><div class="kpi-sub">${st.decided_sessions || 0} decided · ${st.cross_family_sessions || 0} bicameral</div></div>
       <div class="kpi"><div class="kpi-lbl">True Stance-Flip Rate</div><div class="kpi-val" style="color:var(--ok-fg);">${st.stance_flip_pct ?? 0}%</div><div class="kpi-sub">${st.r2_stance_flips || 0}/${st.r2_seats_evaluated || 0} R2 flips (legacy Δ≥5: ${st.belief_shift_pct || 0}%)</div></div>
@@ -1983,7 +2057,7 @@ function renderCalibration() {
       <div class="card">
         <div class="sec-hdr"><div class="sec-title">Seat Performance, Flip Rate &amp; Peer Borda Quality</div></div>
         <table class="data-tbl">
-          <thead><tr><th>Seat</th><th>Family</th><th>Runs</th><th>Mean Conf</th><th>R1→R2 Δ</th><th>Flip %</th><th>Avg Borda</th></tr></thead>
+          <thead><tr><th>Seat</th><th>Family</th><th>Runs</th><th>Mean Conf</th><th>R1→R2 Δ</th><th>Flip %</th><th>Avg Borda</th><th title="Votes that hindsight proved right, out of rulings scored right or wrong">Right Calls</th><th title="Lower is better. 0.25 is what a coin flip scores.">Vote Brier</th></tr></thead>
           <tbody>${actRows}</tbody>
         </table>
       </div>
@@ -2133,14 +2207,14 @@ document.addEventListener("click", async (ev) => {
   if (act === "verify-one-gate" && curBundle) {
     const safeSid = sanitizePromptField(curBundle.session.id, 40);
     const safeUid = sanitizePromptField(el.dataset.gateUid || "", 40);
-    const msg = `Verify armed Council gate ${safeUid} on session ${safeSid}: query its recorded verify_cmd via council_ledger_query(session_id="${safeSid}"), execute the check safely, and update its status via council_decision_update(session_id="${safeSid}", gate_uid="${safeUid}", gate_status="passed"|"triggered").`;
+    const msg = `Verify armed Council gate ${safeUid} on session ${safeSid}: query its recorded verify_cmd via council_ledger_query(session_id="${safeSid}"), show me the exact command and which machine wrote it (verify_cmd_host), and wait for my approval before you run it. Then update its status via council_decision_update(session_id="${safeSid}", gate_uid="${safeUid}", gate_status="passed"|"triggered").`;
     await sendChatMessage(msg, false);
     return;
   }
 
   if (act === "verify-all-gates" && curBundle) {
     const safeSid = sanitizePromptField(curBundle.session.id, 40);
-    const msg = `Verify all executable verify_cmd gates on Council session ${safeSid}: read the structured kill_criteria via council_ledger_query(session_id="${safeSid}"), run each non-empty verify_cmd, update each gate via council_decision_update, and refresh open_council_hub(session_id="${safeSid}", tab="gates").`;
+    const msg = `Verify all executable verify_cmd gates on Council session ${safeSid}: read the structured kill_criteria via council_ledger_query(session_id="${safeSid}"), list every non-empty verify_cmd with the machine that wrote it (verify_cmd_host), and wait for me to approve which ones to run. Run only those, update each gate via council_decision_update, and refresh open_council_hub(session_id="${safeSid}", tab="gates").`;
     await sendChatMessage(msg, false);
     return;
   }
@@ -2183,6 +2257,32 @@ document.addEventListener("click", async (ev) => {
     return;
   }
 
+  if (act === "review-one") { await loadSession(el.dataset.id); switchTab("gates"); return; }
+
+  if (act === "review-in-chat") {
+    await sendChatMessage(`Help me score past Council decisions: call council_ledger_query(view="review") and follow "Score Past Decisions" in the council skill. Show me each verify_cmd and wait for my approval before you run it, and wait for my answer before you record any outcome.`, false);
+    return;
+  }
+
+  if (act === "set-outcome" && curBundle && !demoMode) {
+    try {
+      const optionEl = document.getElementById("retOption");
+      const res = await callTool("council_ui_mutate", {
+        action: "update_session",
+        session_id: curBundle.session.id,
+        outcome_verdict: el.dataset.outcome,
+        outcome_notes: document.getElementById("retNotes").value.trim(),
+        adopted_option: optionEl ? optionEl.value : undefined,
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      if (res.review_queue) bootState.review_queue = res.review_queue;
+      renderAll();
+      toast(el.dataset.outcome ? "Ruling scored" : "Score cleared");
+    } catch (e) { toast("Scoring failed: " + e.message); }
+    return;
+  }
+
   if (act === "snooze-revisit" && curBundle && !demoMode) {
     try {
       const days = Number(el.dataset.days || 14);
@@ -2190,11 +2290,12 @@ document.addEventListener("click", async (ev) => {
       const res = await callTool("council_ui_mutate", {
         action: "update_session",
         session_id: curBundle.session.id,
-        status: "decided",
+        status: curBundle.session.status === "revisit_due" ? "decided" : undefined,
         review_date: nextDate,
       });
       if (res.bundle) curBundle = res.bundle;
       if (res.stats) bootState.stats = res.stats;
+      if (res.review_queue) bootState.review_queue = res.review_queue;
       renderAll();
       toast(`Snoozed revisit -> ${nextDate}`);
     } catch (e) { toast("Snooze failed: " + e.message); }
@@ -2206,11 +2307,12 @@ document.addEventListener("click", async (ev) => {
       const res = await callTool("council_ui_mutate", {
         action: "update_session",
         session_id: curBundle.session.id,
-        status: "decided",
+        status: curBundle.session.status === "revisit_due" ? "decided" : undefined,
         review_date: "",
       });
       if (res.bundle) curBundle = res.bundle;
       if (res.stats) bootState.stats = res.stats;
+      if (res.review_queue) bootState.review_queue = res.review_queue;
       renderAll();
       toast("Marked decision reviewed");
     } catch (e) { toast("Update failed: " + e.message); }
@@ -2246,6 +2348,7 @@ document.addEventListener("click", async (ev) => {
       });
       if (res.bundle) curBundle = res.bundle;
       if (res.stats) bootState.stats = res.stats;
+      if (res.review_queue) bootState.review_queue = res.review_queue;
       renderGates(); renderTabCounts(); renderCalibration();
       toast(`Gate updated -> ${el.dataset.status.toUpperCase()}`);
     } catch (e) { toast("Gate update failed: " + e.message); }
@@ -2255,18 +2358,21 @@ document.addEventListener("click", async (ev) => {
   if (act === "set-forecast" && curBundle && !demoMode) {
     try {
       const rawOut = el.dataset.outcome;
-      const outcomeVal = rawOut === "" ? null : Number(rawOut);
+      const isVoid = rawOut === "void";
+      const outcomeVal = rawOut === "" || isVoid ? null : Number(rawOut);
       const res = await callTool("council_ui_mutate", {
         action: "update_forecast",
         session_id: curBundle.session.id,
         forecast_id: Number(el.dataset.fcId),
         forecast_uid: el.dataset.fcUid || undefined,
         forecast_outcome: outcomeVal,
+        forecast_void: isVoid,
       });
       if (res.bundle) curBundle = res.bundle;
       if (res.stats) bootState.stats = res.stats;
-      renderGates(); renderCalibration();
-      toast(outcomeVal == null ? "Forecast reopened" : `Forecast scored (${outcomeVal}) — Brier updated`);
+      if (res.review_queue) bootState.review_queue = res.review_queue;
+      renderGates(); renderTabCounts(); renderCalibration();
+      toast(isVoid ? "Forecast closed without a score" : outcomeVal == null ? "Forecast reopened" : `Forecast scored (${outcomeVal}) — Brier updated`);
     } catch (e) { toast("Forecast update failed: " + e.message); }
     return;
   }
@@ -2279,9 +2385,11 @@ document.addEventListener("click", async (ev) => {
         status: document.getElementById("retStatus").value,
         review_date: document.getElementById("retReviewDate").value,
         outcome_notes: document.getElementById("retNotes").value.trim(),
+        adopted_option: (document.getElementById("retOption") || {}).value,
       });
       if (res.bundle) curBundle = res.bundle;
       if (res.stats) bootState.stats = res.stats;
+      if (res.review_queue) bootState.review_queue = res.review_queue;
       renderAll();
       toast("Retrospective saved");
     } catch (e) { toast("Save failed: " + e.message); }
@@ -2329,7 +2437,7 @@ document.addEventListener("keydown", (ev) => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Council", version: "2.0.0" },
+      appInfo: { name: "Council", version: "2.1.0" },
       appCapabilities: {},
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
