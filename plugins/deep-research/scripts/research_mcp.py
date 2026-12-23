@@ -28,7 +28,7 @@ if str(SCRIPT_DIR) not in sys.path:
 import research_db  # noqa: E402
 
 SERVER_NAME = "deep-research-ledger"
-SERVER_VERSION = "3.0.0"
+SERVER_VERSION = "3.5.0"
 APP_URI = "ui://deep-research/ledger.html"
 UI_HTML_PATH = Path(os.environ.get("DEEP_RESEARCH_UI_HTML", str(SCRIPT_DIR / "research_ui.html")))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
@@ -77,7 +77,7 @@ def _lookup_recursive_token_burn(conversation_id: str) -> Dict[str, Any]:
     if not adb.is_file():
         return {"tracked": False, "reason": "no_analytics_db"}
     try:
-        ac = sqlite3.connect(f"file:{adb}?mode=ro", uri=True, timeout=1.5)
+        ac = sqlite3.connect(f"{adb.resolve().as_uri()}?mode=ro", uri=True, timeout=1.5)
         ac.row_factory = sqlite3.Row
         try:
             row = ac.execute(
@@ -187,6 +187,9 @@ def build_bootstrap_payload(
         "recent_sessions": recent["items"],
         "total_sessions": recent["total"],
         "active_bundle": active_bundle,
+        "pending_forecasts": research_db.list_claim_forecasts(conn, limit=30),
+        "watchtower_alerts": research_db.list_watchtower_alerts(conn, limit=30),
+        "watchtower_cursors": research_db.list_watchtower_cursors(conn),
         "roles": research_db.ROLE_CATALOG,
     }
 
@@ -224,6 +227,10 @@ SOURCE_INPUT_SCHEMA = {
         "quote_excerpt": {"type": "string"},
         "contextual_digest": {"type": "string"},
         "retracted": {"type": "boolean"},
+        "openalex_id": {"type": "string"},
+        "referenced_works": {"type": "array", "items": {"type": "string"}},
+        "cited_by_count": {"type": "integer"},
+        "publication_year": {"type": "integer"},
         "notes": {"type": "string"},
     },
     "required": ["title"],
@@ -246,6 +253,10 @@ CLAIM_INPUT_SCHEMA = {
         "falsifying_condition": {"type": "string"},
         "hypothesis_ids": {"type": "array", "items": {"type": "string"}},
         "cross_model_split": {"type": "boolean"},
+        "claim_type": {"type": "string", "enum": list(research_db.VALID_CLAIM_TYPES)},
+        "raw_probability": {"type": "number", "minimum": 0, "maximum": 1},
+        "quote_drift_status": {"type": "string"},
+        "hedge_warning": {"type": "boolean"},
         "auditor_note": {"type": "string"},
     },
     "required": ["claim_text"],
@@ -329,6 +340,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "engine": {"type": "string", "enum": list(research_db.VALID_ENGINES)},
                 "output_profile": {"type": "string", "enum": list(research_db.VALID_OUTPUT_PROFILES), "default": "decision"},
                 "ttl_days": {"type": "integer", "minimum": 1, "maximum": 3650},
+                "parent_session_id": {"type": "string"},
                 "phase": {"type": "string", "enum": list(research_db.VALID_PHASES)},
                 "status": {"type": "string", "enum": list(research_db.VALID_SESSION_STATUSES)},
                 "model_policy": {"type": "string", "default": "inherit"},
@@ -370,6 +382,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "artifact_path": {"type": "string", "description": "Absolute path to the Markdown Research Artifact."},
                 "output_profile": {"type": "string", "enum": list(research_db.VALID_OUTPUT_PROFILES)},
                 "ttl_days": {"type": "integer", "minimum": 1, "maximum": 3650},
+                "parent_session_id": {"type": "string"},
                 "tags": {"type": "string"},
                 "hypotheses": {"type": "array", "items": {"type": "object"}},
                 "kg_candidates": {"type": "array", "items": {"type": "object"}},
@@ -395,6 +408,7 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "session_id": {"type": "string", "description": "Optional exact session ID to fetch full dossier bundle."},
+                "compare_session_id": {"type": "string", "description": "Optional second session ID for side-by-side Delta-Refresh diff."},
                 "query": {"type": "string", "description": "Optional FTS5 search query across sessions."},
                 "preflight_query": {"type": "string", "description": "Optional Phase-0 cross-dossier claims_fts + poison-well + open-gap + x_research preflight lookup."},
                 "workspace": {"type": "string"},
@@ -404,6 +418,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "uncommitted_only": {"type": "boolean", "default": False},
                 "stale_only": {"type": "boolean", "default": False},
                 "include_stats": {"type": "boolean", "default": True},
+                "include_calibration": {"type": "boolean", "default": False},
+                "include_watchtower": {"type": "boolean", "default": False},
                 "limit": {"type": "integer", "default": 20},
             },
         },
@@ -412,15 +428,18 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "research_dossier_update",
         "description": (
-            "Update a recorded Deep Research dossier's post-report lifecycle or run structured handoff actions: "
-            "action='update' (default: cortex_logged/cortex_memory_id/cortex_memory_uuid, council_session_id, "
-            "gap/claim updates, artifact_path/repo_doc_path), action='export_council_pack' (ready-to-use /council "
-            "Phase-0 evidence & kill criteria), or action='repair_paths' (non-destructive 5-rung cross-OS path healer)."
+            "Update a recorded Deep Research dossier's post-report lifecycle or run structured actions: "
+            "action='update' (default), 'export_council_pack', 'repair_paths', 'resolve_forecast' "
+            "(exogenous CI-10 Brier resolution), or 'watchtower_ack' (CI-14 alert ack/resolve)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["update", "export_council_pack", "repair_paths"], "default": "update"},
+                "action": {
+                    "type": "string",
+                    "enum": ["update", "export_council_pack", "repair_paths", "resolve_forecast", "watchtower_ack"],
+                    "default": "update",
+                },
                 "session_id": {"type": "string"},
                 "status": {"type": "string", "enum": list(research_db.VALID_SESSION_STATUSES)},
                 "cortex_logged": {"type": "boolean"},
@@ -435,8 +454,15 @@ TOOLS: List[Dict[str, Any]] = [
                 "resolved_by_session_id": {"type": "string"},
                 "claim_id": {"type": "integer"},
                 "claim_verification": {"type": "string", "enum": list(research_db.VALID_VERIFICATIONS)},
+                "forecast_uid": {"type": "string"},
+                "forecast_id": {"type": "integer"},
+                "resolution_state": {"type": "string", "enum": list(research_db.VALID_FORECAST_STATES)},
+                "resolution_source": {"type": "string"},
+                "resolution_notes": {"type": "string"},
+                "alert_uid": {"type": "string"},
+                "alert_id": {"type": "integer"},
+                "alert_status": {"type": "string", "enum": list(research_db.VALID_ALERT_STATUSES)},
             },
-            "required": ["session_id"],
         },
         "_meta": {"ui": {"visibility": ["model", "app"]}},
     },
@@ -483,7 +509,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "research_ui_mutate",
-        "description": "App-only interactive mutations & handoffs (gap status, claim verification, notes/status, repair_paths, sync_peers, export_council_pack, kg_preview, delete session).",
+        "description": "App-only interactive mutations & handoffs (gap/claim/session updates, repair_paths, sync_peers, export_council_pack, kg_preview, resolve_forecast, ack_watchtower_alert, run_watchtower, session_diff, delete_session).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -497,14 +523,28 @@ TOOLS: List[Dict[str, Any]] = [
                         "sync_peers",
                         "export_council_pack",
                         "kg_preview",
+                        "resolve_forecast",
+                        "ack_watchtower_alert",
+                        "run_watchtower",
+                        "session_diff",
                         "delete_session",
                     ],
                 },
                 "session_id": {"type": "string"},
+                "compare_session_id": {"type": "string"},
                 "gap_id": {"type": "integer"},
                 "gap_status": {"type": "string"},
                 "claim_id": {"type": "integer"},
                 "claim_verification": {"type": "string"},
+                "forecast_uid": {"type": "string"},
+                "forecast_id": {"type": "integer"},
+                "resolution_state": {"type": "string"},
+                "resolution_source": {"type": "string"},
+                "resolution_notes": {"type": "string"},
+                "alert_uid": {"type": "string"},
+                "alert_id": {"type": "integer"},
+                "alert_status": {"type": "string"},
+                "offline_only": {"type": "boolean"},
                 "status": {"type": "string"},
                 "notes": {"type": "string"},
             },
@@ -586,6 +626,7 @@ def handle_tool(
             notes=args.get("notes"),
             output_profile=args.get("output_profile"),
             ttl_days=args.get("ttl_days"),
+            parent_session_id=args.get("parent_session_id"),
             hypotheses=args.get("hypotheses"),
             tracks=args.get("tracks"),
             sources=args.get("sources"),
@@ -619,6 +660,7 @@ def handle_tool(
             artifact_path=args.get("artifact_path"),
             output_profile=args.get("output_profile"),
             ttl_days=args.get("ttl_days"),
+            parent_session_id=args.get("parent_session_id"),
             tags=args.get("tags"),
             hypotheses=args.get("hypotheses"),
             kg_candidates=args.get("kg_candidates"),
@@ -651,6 +693,10 @@ def handle_tool(
             )
             return _json_result({"preflight": pf}, structured=True)
         sid = str(args.get("session_id") or "").strip()
+        cmp_sid = str(args.get("compare_session_id") or "").strip()
+        if sid and cmp_sid:
+            diff = research_db.diff_sessions(conn, sid, cmp_sid)
+            return _json_result({"diff": diff}, structured=True)
         if sid:
             bundle = _decorate_bundle(conn, research_db.get_session_bundle(conn, sid), db_path=db_path, extra_roots=extra_roots)
             return _json_result({"bundle": bundle}, structured=True)
@@ -668,12 +714,20 @@ def handle_tool(
         out: Dict[str, Any] = {"total": res["total"], "items": res["items"]}
         if bool(args.get("include_stats", True)):
             out["stats"] = research_db.get_research_analytics(conn)
+        if bool(args.get("include_calibration", False)):
+            out["calibration"] = research_db.compute_calibration_diagnostics(conn)
+            out["pending_forecasts"] = research_db.list_claim_forecasts(conn, resolution_state="pending", limit=30)
+        if bool(args.get("include_watchtower", False)):
+            out["watchtower_alerts"] = research_db.list_watchtower_alerts(conn, limit=30)
+            out["watchtower_cursors"] = research_db.list_watchtower_cursors(conn)
         return _json_result(out, structured=True)
 
     if name == "research_dossier_update":
         action = str(args.get("action") or "update").strip().lower()
         sid = str(args.get("session_id") or "").strip()
         if action == "export_council_pack":
+            if not sid:
+                raise ValueError("session_id is required for export_council_pack")
             pack = research_db.export_council_pack(conn, sid)
             return _json_result(
                 {"council_pack": pack},
@@ -687,6 +741,35 @@ def handle_tool(
                 summary_text=f"Repaired cross-OS artifact paths: {rep['direct']} direct, {rep['healed_local']} healed locally, {rep['mirror_pending']} mirror-pending in Cortex, {rep['missing']} missing.",
                 structured=True,
             )
+        if action == "resolve_forecast":
+            fc = research_db.resolve_claim_forecast(
+                conn,
+                forecast_uid=str(args.get("forecast_uid") or ""),
+                forecast_id=args.get("forecast_id"),
+                resolution_state=str(args.get("resolution_state") or "resolved_true"),
+                resolution_source=str(args.get("resolution_source") or "exogenous_primary"),
+                resolution_notes=str(args.get("resolution_notes") or ""),
+            )
+            cal = research_db.compute_calibration_diagnostics(conn)
+            return _json_result(
+                {"forecast": fc, "calibration": cal},
+                summary_text=f"Resolved forecast {fc['uid']} -> {fc['resolution_state']} (Brier={fc.get('brier_component')}, SmoothECE={cal.get('smooth_ece')}).",
+                structured=True,
+            )
+        if action == "watchtower_ack":
+            al = research_db.ack_watchtower_alert(
+                conn,
+                alert_uid=str(args.get("alert_uid") or ""),
+                alert_id=args.get("alert_id"),
+                status=str(args.get("alert_status") or "acked"),
+            )
+            return _json_result(
+                {"alert": al},
+                summary_text=f"Watchtower alert {al['uid']} -> {al['status']}.",
+                structured=True,
+            )
+        if not sid:
+            raise ValueError("session_id is required for action='update'")
         bundle = research_db.update_dossier_lifecycle(
             conn,
             session_id=sid,
@@ -730,7 +813,10 @@ def handle_tool(
             db_path=db_path,
             extra_roots=extra_roots,
         )
-        return _json_result({"bundle": bundle, "stats": research_db.get_research_analytics(conn)}, structured=True)
+        return _json_result(
+            {"bundle": bundle, "stats": research_db.get_research_analytics(conn, include_calibration=False)},
+            structured=True,
+        )
 
     if name == "research_ui_search":
         res = research_db.query_sessions(
@@ -792,6 +878,8 @@ def handle_tool(
             rep = research_db.repair_all_artifact_paths(conn, extra_roots=extra_roots, db_path=db_path)
             return _json_result({"repair": rep, "stats": research_db.get_research_analytics(conn)}, structured=True)
         if action == "export_council_pack":
+            if not sid:
+                raise ValueError("session_id is required for export_council_pack")
             pack = research_db.export_council_pack(conn, sid)
             return _json_result({"council_pack": pack}, structured=True)
         if action == "kg_preview":
@@ -816,6 +904,64 @@ def handle_tool(
             except Exception as exc:
                 sync_res = {"ok": False, "error": research_db.redact_secrets(str(exc)), "results": []}
             return _json_result({"sync": sync_res, "stats": research_db.get_research_analytics(conn)}, structured=True)
+        if action == "resolve_forecast":
+            fc = research_db.resolve_claim_forecast(
+                conn,
+                forecast_uid=str(args.get("forecast_uid") or ""),
+                forecast_id=args.get("forecast_id"),
+                resolution_state=str(args.get("resolution_state") or "resolved_true"),
+                resolution_source=str(args.get("resolution_source") or "exogenous_user"),
+                resolution_notes=str(args.get("resolution_notes") or ""),
+            )
+            return _json_result(
+                {
+                    "forecast": fc,
+                    "pending_forecasts": research_db.list_claim_forecasts(conn, limit=30),
+                    "stats": research_db.get_research_analytics(conn),
+                },
+                structured=True,
+            )
+        if action == "ack_watchtower_alert":
+            al = research_db.ack_watchtower_alert(
+                conn,
+                alert_uid=str(args.get("alert_uid") or ""),
+                alert_id=args.get("alert_id"),
+                status=str(args.get("alert_status") or "acked"),
+            )
+            return _json_result(
+                {
+                    "alert": al,
+                    "watchtower_alerts": research_db.list_watchtower_alerts(conn, limit=30),
+                    "stats": research_db.get_research_analytics(conn),
+                },
+                structured=True,
+            )
+        if action == "run_watchtower":
+            try:
+                import watchtower
+
+                wt_res = watchtower.run_watchtower_sweep(
+                    db_path=db_path,
+                    offline_only=bool(args.get("offline_only", True)),
+                    enqueue_triage=False,
+                )
+            except Exception as exc:
+                wt_res = {"ok": False, "error": research_db.redact_secrets(str(exc))}
+            return _json_result(
+                {
+                    "watchtower": wt_res,
+                    "watchtower_alerts": research_db.list_watchtower_alerts(conn, limit=30),
+                    "watchtower_cursors": research_db.list_watchtower_cursors(conn),
+                    "stats": research_db.get_research_analytics(conn),
+                },
+                structured=True,
+            )
+        if action == "session_diff":
+            cmp_sid = str(args.get("compare_session_id") or "").strip()
+            if not sid or not cmp_sid:
+                raise ValueError("session_id and compare_session_id are required for session_diff")
+            diff = research_db.diff_sessions(conn, sid, cmp_sid)
+            return _json_result({"diff": diff}, structured=True)
         if action == "delete_session":
             ok = research_db.delete_session(conn, sid)
             return _json_result({"deleted": ok, "stats": research_db.get_research_analytics(conn)}, structured=True)

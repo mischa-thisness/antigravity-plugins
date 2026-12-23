@@ -1,4 +1,4 @@
-# Prospective Epistemic Firewall, Proper-Scoring Rubric & `k=1` Fragility (v3.0)
+# Prospective Epistemic Firewall, Proper-Scoring Rubric & Next-Wave Intelligence (v3.5)
 
 ## Source Tier Hierarchy
 

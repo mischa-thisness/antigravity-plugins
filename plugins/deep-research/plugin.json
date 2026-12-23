@@ -1,8 +1,8 @@
 {
   "name": "deep-research",
   "displayName": "Research",
-  "version": "3.0.0",
-  "description": "Subscription-only Deep Research v3.0 engine (Quick, Deep, Swarm) with synchronous zero-key primary fetching (arXiv LaTeXML HTML, 0-credit OpenAlex, Crossref retraction shields, NCBI JATS XML, OSV.dev, isolated ephemeral CDP), prospective epistemic firewall, Empirical Falsifier tracks, optional Claude blind review, 5 domain profiles, and a live-streaming Evidence Ledger MCP App.",
+  "version": "3.5.0",
+  "description": "Subscription-only Deep Research v3.5 engine (Quick, Deep, Swarm) with synchronous zero-key primary fetching, CI-9 Quote-Drift Microscope & 1-hop OpenAlex lineage collapse, CI-10 pre-registered Brier/SmoothECE calibration, CI-11 Kill-a-Source simulator & refresh diff, CI-12 exact GRIM/GRIMMER & 3-layer SPDX probes, CI-13 analogy-isolated Lateral Scout, CI-14 0-token Epistemic Watchtower, and a live Evidence Ledger MCP App.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Deep Research Evidence Ledger dashboard",

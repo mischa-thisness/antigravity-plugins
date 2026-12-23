@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """
-Deep Research v3.0 — Zero-Dependency Primary-Source Acquisition CLI & Library.
+Deep Research v3.5 — Zero-Dependency Primary-Source Acquisition CLI & Library.
 Pure Python 3.9+ stdlib across Linux, macOS, and Windows 11. Zero paid APIs.
 
 Provides synchronous in-Scout primary fetching so Phase 1 Scouts and Phase 2 Skeptics
-resolve primary HTML, arXiv LaTeXML full-text, 0-credit OpenAlex metadata, Crossref
-retraction shields, NCBI PMC JATS XML, OSV.dev advisories, Wayback fallbacks, and
-isolated ephemeral CDP browser contexts without falling back to `search_snippet` or
-post-run browser passes.
+resolve primary HTML, arXiv LaTeXML full-text, 0-credit OpenAlex metadata (up to 500 refs),
+Crossref retraction shields (public-array 1 req/s paced; skipping DataCite arXiv DOIs),
+NCBI PMC JATS XML, paginated OSV.dev advisories, Wayback fallbacks, isolated ephemeral
+CDP browser contexts (caching dual-normalized text), and the `watch-check` 3-lane
+Epistemic Watchtower without falling back to `search_snippet` or paid APIs.
 
 Hard Invariants:
   - NVMe-backed cache & locks under `~/.cache/deep-research/` (never `/tmp` tmpfs).
+  - Dual-normalized plain text (`norm_unicode_text` + `norm_tex_text`) persisted on write
+    with bot-wall rejection and canonical arXiv/DOI alias lookup (`<1 ms` warm quote check).
   - Strips arXiv version suffixes (`v\\d+$`) before OpenAlex DataCite singleton lookup
     (`/works/https://doi.org/10.48550/arXiv.<base>`) to stay strictly 0-credit.
-  - Serializes `export.arxiv.org` (`>=3.1s` spacing) and Crossref (`<=2` concurrency).
+  - Serializes `export.arxiv.org` (`>=3.5s` spacing) and Crossref (`1 req/s`, `concurrency=1`
+    on keyless public-array; skips 404 DataCite `10.48550/arXiv.*` DOIs).
   - Queries NCBI PMC `efetch` FIRST (58x faster than Europe PMC) with `<body` check.
   - Ephemeral `Target.createBrowserContext` over CDP (`DEEP_RESEARCH_CDP_URL` / `:9223`)
     with `max_tabs=2` lock, `>2.5 GiB` Linux free-RAM guard, `0` shared cookies, and
@@ -33,6 +37,7 @@ import sqlite3
 import struct
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,12 +45,34 @@ import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 DEFAULT_CACHE_TTL_SEC = 86_400  # 24h on NVMe
-ARXIV_ID_RE = re.compile(r"(?:arxiv\.org/(?:abs|pdf|html)/|arXiv:)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(v\d+)?", re.IGNORECASE)
+ARXIV_ID_RE = re.compile(r"(?:arxiv\.org/(?:abs|pdf|html)/|ar5iv\.labs\.arxiv\.org/html/|10\.48550/arxiv\.|arXiv:)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(v\d+)?", re.IGNORECASE)
 PMCID_RE = re.compile(r"(PMC\d+)", re.IGNORECASE)
 DOI_RE = re.compile(r"(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)")
+OPENALEX_WID_RE = re.compile(r"(W\d{5,})", re.IGNORECASE)
+_TRACKING_QS = frozenset({"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid"})
+_BOT_WALL_RE = re.compile(
+    r"(?:just a moment\.{0,3}|attention required!\s*\|\s*cloudflare|cf-browser-verification|"
+    r"checking your browser before accessing|verify you are human|please enable javascript and cookies|"
+    r"challenge-platform|ray id:\s*[0-9a-f]+|ddos-guard|perimeterx|akamai ghost)",
+    re.IGNORECASE,
+)
+_TEX_TO_UNICODE: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\\times\b"), "×"),
+    (re.compile(r"\\cdot\b"), "·"),
+    (re.compile(r"\\pm\b"), "±"),
+    (re.compile(r"\\leq?\b"), "<="),
+    (re.compile(r"\\geq?\b"), ">="),
+    (re.compile(r"\\neq?\b"), "!="),
+    (re.compile(r"\\approx\b"), "~"),
+    (re.compile(r"\\sim\b"), "~"),
+    (re.compile(r"\\infty\b"), "infinity"),
+    (re.compile(r"\\to\b|\\rightarrow\b"), "->"),
+    (re.compile(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^}]*)\}"), r"\1"),
+    (re.compile(r"\\([a-zA-Z]+)"), r"\1"),
+)
 
 
 def cache_root() -> Path:
@@ -58,7 +85,7 @@ def cache_root() -> Path:
     return p
 
 
-def _user_agent() -> str:
+def _polite_mailto() -> str:
     mailto = os.environ.get("OPENALEX_MAILTO", "").strip()
     if not mailto:
         cfg_p = Path.home() / ".config" / "deep-research" / "config.json"
@@ -68,9 +95,181 @@ def _user_agent() -> str:
                 mailto = str(cfg.get("polite_mailto") or "").strip()
             except Exception:
                 mailto = ""
-    if mailto and "@" in mailto:
-        return f"AntigravityDeepResearch/3.0 (mailto:{mailto})"
-    return "AntigravityDeepResearch/3.0 (+https://github.com/mischa-thisness/antigravity-plugins)"
+    return mailto if ("@" in mailto) else ""
+
+
+def _user_agent() -> str:
+    mailto = _polite_mailto()
+    if mailto:
+        return f"AntigravityDeepResearch/3.5 (mailto:{mailto})"
+    return "AntigravityDeepResearch/3.5 (+https://github.com/mischa-thisness/antigravity-plugins)"
+
+
+# ---------------------------------------------------------------------------
+# Dual-Representation Text Normalization & Bot-Wall Detection (CI-9)
+# ---------------------------------------------------------------------------
+
+
+def is_bot_wall_shell(raw_body: str, clean_text: str = "") -> bool:
+    """Detect Cloudflare/CAPTCHA/bot-wall HTML shells so they never pollute http_cache."""
+    raw = str(raw_body or "")
+    txt = str(clean_text or "")
+    if not raw and not txt:
+        return False
+    # Genuine long articles may mention "Cloudflare" or "CAPTCHA"; bot-walls are short shells
+    if len(txt) >= 2400:
+        return False
+    sample = f"{raw[:4000]}\n{txt[:2000]}"
+    if _BOT_WALL_RE.search(sample):
+        return True
+    if "<title>" in raw[:1200].lower():
+        m = re.search(r"<title[^>]*>(.*?)</title>", raw[:1200], re.IGNORECASE | re.DOTALL)
+        if m and re.search(r"(?:just a moment|access denied|attention required|robot or human|are you a robot)", m.group(1), re.IGNORECASE):
+            return True
+    return False
+
+
+def _fold_basic_text(text: str) -> str:
+    s = unicodedata.normalize("NFKC", str(text or ""))
+    # Dehyphenate line-break splits (e.g. "cal-\nibration" -> "calibration")
+    s = re.sub(r"([A-Za-z])-\s*\n\s*([A-Za-z])", r"\1\2", s)
+    s = s.translate(
+        str.maketrans(
+            {
+                "\u2018": "'",
+                "\u2019": "'",
+                "\u201c": '"',
+                "\u201d": '"',
+                "\u2013": "-",
+                "\u2014": "-",
+                "\u2212": "-",
+                "\u00a0": " ",
+                "\u200b": "",
+                "\ufeff": "",
+            }
+        )
+    )
+    s = re.sub(r"[ \t\r\n]+", " ", s).strip()
+    return s
+
+
+def tex_to_unicode_fold(text: str) -> str:
+    s = _fold_basic_text(text)
+    for pat, repl in _TEX_TO_UNICODE:
+        s = pat.sub(repl, s)
+    s = s.replace("$", "").replace("{", "").replace("}", "")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def normalize_dual_text(
+    raw_body: str,
+    content_type: str = "",
+    *,
+    pre_cleaned: str = "",
+) -> Tuple[str, str]:
+    """
+    Build dual pre-normalized plain text `(norm_unicode_text, norm_tex_text)` for <15 ms
+    CI-9 Quote-Drift alignment. Uses MathML-aware `LaTeXMLParser` when `<math` tags exist
+    to prevent the 33.1% MathML token-doubling artifact.
+    """
+    if pre_cleaned:
+        tex_v = _fold_basic_text(pre_cleaned)
+        uni_v = tex_to_unicode_fold(tex_v)
+        return uni_v, tex_v
+    raw = str(raw_body or "")
+    if not raw.strip():
+        return "", ""
+    ct = str(content_type or "").lower()
+    if "pdf" in ct or raw.startswith("%PDF-"):
+        return "", ""
+    if "html" in ct or ("<" in raw[:200] and ("<html" in raw[:800].lower() or "<body" in raw[:1600].lower() or "ltx_" in raw[:2000].lower())):
+        if "<math" in raw.lower() or "ltx_document" in raw[:3000].lower() or "ltx_page_main" in raw[:3000].lower():
+            p = LaTeXMLParser()
+            p.feed(raw)
+            parsed = p.finalize()
+            combined = "\n".join(
+                f"{sec['heading']} {sec['text']}" for sec in parsed["sections"] if sec.get("text")
+            )
+            if parsed["title"]:
+                combined = f"{parsed['title']}\n{combined}"
+        else:
+            combined, title = extract_clean_html_text(raw)
+            if title:
+                combined = f"{title}\n{combined}"
+        tex_v = _fold_basic_text(combined)
+        uni_v = tex_to_unicode_fold(tex_v)
+        return uni_v, tex_v
+    if "xml" in ct and "<article" in raw[:1000].lower():
+        try:
+            parsed_j = _parse_jats_xml(raw, max_chars=2_000_000)
+            tex_v = _fold_basic_text(f"{parsed_j.get('title', '')}\n{parsed_j.get('content', '')}")
+            return tex_to_unicode_fold(tex_v), tex_v
+        except Exception:
+            pass
+    if "json" in ct:
+        return "", ""
+    tex_v = _fold_basic_text(raw)
+    return tex_to_unicode_fold(tex_v), tex_v
+
+
+def _canonical_cache_url(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith(("http://", "https://")):
+        try:
+            p = urllib.parse.urlparse(raw)
+            scheme = p.scheme.lower()
+            host = (p.hostname or "").lower()
+            if host.startswith("www."):
+                host = host[4:]
+            path = re.sub(r"/{2,}", "/", p.path or "")
+            if len(path) > 1 and path.endswith("/"):
+                path = path[:-1]
+            q_pairs = [
+                (k, v)
+                for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+                if k.lower() not in _TRACKING_QS
+            ]
+            query = urllib.parse.urlencode(q_pairs)
+            return urllib.parse.urlunparse((scheme, host, path, "", query, ""))
+        except Exception:
+            return raw.lower().rstrip("/")
+    return raw.lower().rstrip("/")
+
+
+def _derive_url_aliases(url: str) -> List[str]:
+    """Generate canonical URL + arXiv/DOI alias keys so cache hits span abs/html/ar5iv/doi forms."""
+    aliases: List[str] = []
+    cu = _canonical_cache_url(url)
+    if cu:
+        aliases.append(cu)
+    low = str(url or "").lower()
+    if any(tok in low for tok in ("arxiv.org/", "ar5iv.labs.arxiv.org/", "10.48550/arxiv.")):
+        base, exact = normalize_arxiv_id(url)
+        if base:
+            for form in (
+                f"https://arxiv.org/abs/{base}",
+                f"https://arxiv.org/html/{base}",
+                f"https://arxiv.org/pdf/{base}",
+                f"https://ar5iv.labs.arxiv.org/html/{base}",
+                f"https://doi.org/10.48550/arxiv.{base.lower()}",
+                f"arxiv:{base.lower()}",
+            ):
+                if form not in aliases:
+                    aliases.append(form)
+            if exact and exact != base:
+                for form in (f"https://arxiv.org/abs/{exact}", f"https://arxiv.org/html/{exact}"):
+                    if form not in aliases:
+                        aliases.append(form)
+    m_doi = DOI_RE.search(str(url or ""))
+    if m_doi:
+        doi = m_doi.group(1).rstrip(".,);").lower()
+        d_alias = f"https://doi.org/{doi}"
+        if d_alias not in aliases:
+            aliases.append(d_alias)
+    return aliases
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +291,26 @@ def _connect_cache() -> sqlite3.Connection:
             content_type TEXT NOT NULL DEFAULT '',
             headers_json TEXT NOT NULL DEFAULT '{}',
             body TEXT NOT NULL DEFAULT '',
-            fetched_at REAL NOT NULL
+            fetched_at REAL NOT NULL,
+            norm_unicode_text TEXT NOT NULL DEFAULT '',
+            norm_tex_text TEXT NOT NULL DEFAULT '',
+            is_fulltext INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    # Idempotent upgrade for existing v3.0 http_cache tables
+    cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(http_cache)").fetchall()}
+    if "norm_unicode_text" not in cols:
+        conn.execute("ALTER TABLE http_cache ADD COLUMN norm_unicode_text TEXT NOT NULL DEFAULT ''")
+    if "norm_tex_text" not in cols:
+        conn.execute("ALTER TABLE http_cache ADD COLUMN norm_tex_text TEXT NOT NULL DEFAULT ''")
+    if "is_fulltext" not in cols:
+        conn.execute("ALTER TABLE http_cache ADD COLUMN is_fulltext INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS http_cache_aliases (
+            alias_key TEXT PRIMARY KEY,
+            cache_key TEXT NOT NULL
         )
         """
     )
@@ -106,6 +324,143 @@ def _connect_cache() -> sqlite3.Connection:
     )
     conn.commit()
     return conn
+
+
+def _upsert_alias_if_longer(conn: sqlite3.Connection, alias_key: str, new_ckey: str, new_len: int) -> None:
+    """Prevent shorter abs/landing pages from clobbering aliases already pointing to full LaTeXML/JATS text."""
+    row = conn.execute("SELECT cache_key FROM http_cache_aliases WHERE alias_key = ?", (alias_key,)).fetchone()
+    if row and row[0] != new_ckey:
+        prev = conn.execute("SELECT LENGTH(norm_unicode_text), is_fulltext FROM http_cache WHERE cache_key = ?", (row[0],)).fetchone()
+        if prev and int(prev[1] or 0) == 1 and int(prev[0] or 0) > new_len:
+            return
+    conn.execute("INSERT OR REPLACE INTO http_cache_aliases(alias_key, cache_key) VALUES (?, ?)", (alias_key, new_ckey))
+
+
+def store_cached_fulltext(
+    url: str,
+    raw_body: str,
+    *,
+    content_type: str = "text/plain",
+    pre_cleaned: str = "",
+    status: int = 200,
+    headers: Optional[Dict[str, str]] = None,
+    aliases: Optional[Sequence[str]] = None,
+    is_fulltext: bool = True,
+) -> bool:
+    """Persist raw body + dual-normalized plain text + URL/arXiv/DOI aliases into NVMe http_cache."""
+    uni_t, tex_t = normalize_dual_text(raw_body, content_type, pre_cleaned=pre_cleaned)
+    if is_fulltext and is_bot_wall_shell(raw_body, uni_t):
+        return False
+    ckey = hashlib.sha256(url.encode("utf-8")).hexdigest()
+    all_aliases = list(_derive_url_aliases(url))
+    for a in (aliases or []):
+        ca = _canonical_cache_url(a) if a.startswith(("http://", "https://")) else str(a).strip().lower()
+        if ca and ca not in all_aliases:
+            all_aliases.append(ca)
+    conn = _connect_cache()
+    try:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO http_cache(
+                cache_key, url, status, content_type, headers_json, body, fetched_at,
+                norm_unicode_text, norm_tex_text, is_fulltext
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ckey,
+                url,
+                int(status),
+                str(content_type or ""),
+                json.dumps(headers or {}),
+                str(raw_body or ""),
+                time.time(),
+                uni_t,
+                tex_t,
+                1 if (is_fulltext and len(uni_t) >= 80) else 0,
+            ),
+        )
+        new_len = len(uni_t)
+        for al in all_aliases:
+            akey = hashlib.sha256(al.encode("utf-8")).hexdigest()
+            _upsert_alias_if_longer(conn, akey, ckey, new_len)
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def lookup_cached_fulltext(url: str, *, allow_lazy_normalize: bool = True) -> Dict[str, Any]:
+    """
+    <1 ms warm lookup of dual-normalized cached full text (`norm_unicode`, `norm_tex`) across
+    exact SHA-256 key, canonical URL, and arXiv/DOI aliases.
+    """
+    raw_u = str(url or "").strip()
+    if not raw_u:
+        return {"found": False, "is_fulltext": False, "norm_unicode": "", "norm_tex": "", "url": ""}
+    cand_keys: List[str] = [hashlib.sha256(raw_u.encode("utf-8")).hexdigest()]
+    for al in _derive_url_aliases(raw_u):
+        h = hashlib.sha256(al.encode("utf-8")).hexdigest()
+        if h not in cand_keys:
+            cand_keys.append(h)
+
+    dbp = cache_root() / "http_cache.sqlite"
+    if not dbp.is_file():
+        return {"found": False, "is_fulltext": False, "norm_unicode": "", "norm_tex": "", "url": raw_u}
+
+    conn = _connect_cache()
+    try:
+        row = None
+        for ck in cand_keys:
+            row = conn.execute(
+                "SELECT cache_key, url, status, content_type, body, norm_unicode_text, norm_tex_text, is_fulltext FROM http_cache WHERE cache_key = ?",
+                (ck,),
+            ).fetchone()
+            if row and int(row[2]) == 200 and (row[5] or row[4]):
+                break
+            row = None
+        if row is None:
+            for ak in cand_keys:
+                arow = conn.execute(
+                    "SELECT cache_key FROM http_cache_aliases WHERE alias_key = ?",
+                    (ak,),
+                ).fetchone()
+                if arow:
+                    r2 = conn.execute(
+                        "SELECT cache_key, url, status, content_type, body, norm_unicode_text, norm_tex_text, is_fulltext FROM http_cache WHERE cache_key = ?",
+                        (arow[0],),
+                    ).fetchone()
+                    if r2 and int(r2[2]) == 200 and (r2[5] or r2[4]):
+                        row = r2
+                        break
+        if row is None:
+            return {"found": False, "is_fulltext": False, "norm_unicode": "", "norm_tex": "", "url": raw_u}
+
+        ckey, stored_url, _st, ctype, body, uni_t, tex_t, is_ft = row
+        if not uni_t and body and allow_lazy_normalize:
+            uni_t, tex_t = normalize_dual_text(str(body), str(ctype))
+            if is_bot_wall_shell(str(body), uni_t):
+                return {"found": False, "is_fulltext": False, "norm_unicode": "", "norm_tex": "", "url": stored_url, "bot_wall": True}
+            is_ft = 1 if len(uni_t) >= 80 else 0
+            try:
+                conn.execute(
+                    "UPDATE http_cache SET norm_unicode_text = ?, norm_tex_text = ?, is_fulltext = ? WHERE cache_key = ?",
+                    (uni_t, tex_t, is_ft, ckey),
+                )
+                conn.commit()
+            except Exception:
+                pass
+        if is_bot_wall_shell(str(body or ""), str(uni_t or "")):
+            return {"found": False, "is_fulltext": False, "norm_unicode": "", "norm_tex": "", "url": stored_url, "bot_wall": True}
+        return {
+            "found": True,
+            "is_fulltext": bool(is_ft and len(str(uni_t or "")) >= 80),
+            "norm_unicode": str(uni_t or ""),
+            "norm_tex": str(tex_t or ""),
+            "content_type": str(ctype or ""),
+            "url": str(stored_url or raw_u),
+        }
+    finally:
+        conn.close()
 
 
 @contextmanager
@@ -246,20 +601,24 @@ def http_get_cached(
         conn = _connect_cache()
         try:
             row = conn.execute(
-                "SELECT status, content_type, headers_json, body, fetched_at FROM http_cache WHERE cache_key = ?",
+                "SELECT status, content_type, headers_json, body, fetched_at, norm_unicode_text FROM http_cache WHERE cache_key = ?",
                 (ckey,),
             ).fetchone()
             if row and (now - float(row[4])) <= ttl_sec:
-                return {
-                    "ok": 200 <= int(row[0]) < 300,
-                    "status": int(row[0]),
-                    "content_type": str(row[1]),
-                    "headers": json.loads(row[2] or "{}"),
-                    "body": str(row[3]),
-                    "cached": True,
-                    "elapsed_ms": 0.5,
-                    "url": url,
-                }
+                if int(row[0]) == 200 and is_bot_wall_shell(str(row[3]), str(row[5] or "")):
+                    conn.execute("DELETE FROM http_cache WHERE cache_key = ?", (ckey,))
+                    conn.commit()
+                else:
+                    return {
+                        "ok": 200 <= int(row[0]) < 300,
+                        "status": int(row[0]),
+                        "content_type": str(row[1]),
+                        "headers": json.loads(row[2] or "{}"),
+                        "body": str(row[3]),
+                        "cached": True,
+                        "elapsed_ms": 0.5,
+                        "url": url,
+                    }
         finally:
             conn.close()
 
@@ -309,24 +668,42 @@ def http_get_cached(
             break
 
     elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
-    if use_cache and status in (200, 404):
+    bot_wall = False
+    uni_t, tex_t = ("", "")
+    is_ft = 0
+    if status == 200 and body_text:
+        uni_t, tex_t = normalize_dual_text(body_text, ctype)
+        bot_wall = is_bot_wall_shell(body_text, uni_t)
+        is_ft = 1 if (not bot_wall and len(uni_t) >= 80) else 0
+    if use_cache and status in (200, 404) and not bot_wall:
         conn = _connect_cache()
         try:
             conn.execute(
-                "INSERT OR REPLACE INTO http_cache(cache_key, url, status, content_type, headers_json, body, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (ckey, url, status, ctype, json.dumps(resp_headers), body_text, time.time()),
+                """
+                INSERT OR REPLACE INTO http_cache(
+                    cache_key, url, status, content_type, headers_json, body, fetched_at,
+                    norm_unicode_text, norm_tex_text, is_fulltext
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (ckey, url, status, ctype, json.dumps(resp_headers), body_text, time.time(), uni_t, tex_t, is_ft),
             )
+            if status == 200 and is_ft:
+                new_len = len(uni_t)
+                for al in _derive_url_aliases(url):
+                    akey = hashlib.sha256(al.encode("utf-8")).hexdigest()
+                    _upsert_alias_if_longer(conn, akey, ckey, new_len)
             conn.commit()
         finally:
             conn.close()
 
     return {
-        "ok": 200 <= status < 300,
+        "ok": (200 <= status < 300) and not bot_wall,
         "status": status,
         "content_type": ctype,
         "headers": resp_headers,
         "body": body_text,
-        "error": last_err,
+        "bot_wall": bot_wall,
+        "error": ("Bot-wall / CAPTCHA challenge shell detected" if bot_wall else last_err),
         "cached": False,
         "elapsed_ms": elapsed_ms,
         "url": url,
@@ -386,12 +763,14 @@ class LaTeXMLParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.in_math_depth = 0
+        self._math_mute_stack: List[bool] = []
         self.skip_depth = 0
         self.has_ltx_root = False
         self.ltx_errors = 0
         self.title = ""
         self._in_title_tag = False
         self._in_heading = False
+        self._heading_tag = ""
         self._heading_buf: List[str] = []
         self.sections: List[Dict[str, Any]] = []
         self._cur_section: Dict[str, Any] = {"heading": "Preamble", "chunks": []}
@@ -443,18 +822,24 @@ class LaTeXMLParser(HTMLParser):
             return
 
         if t == "math":
+            mute_this = False
             if self.in_math_depth == 0:
                 alt = attr_map.get("alttext", "").strip()
                 if alt:
                     self.equation_count += 1
                     self._emit_text(f" ${alt}$ ")
+                    mute_this = True
+            else:
+                mute_this = bool(self._math_mute_stack and self._math_mute_stack[-1])
+            self._math_mute_stack.append(mute_this)
             self.in_math_depth += 1
             return
-        if self.in_math_depth > 0:
+        if self.in_math_depth > 0 and self._math_mute_stack and self._math_mute_stack[-1]:
             return
 
-        if t in ("h1", "h2", "h3", "h4") or "ltx_title_section" in cls or "ltx_title_subsection" in cls:
+        if not self._in_heading and (t in ("h1", "h2", "h3", "h4") or "ltx_title_section" in cls or "ltx_title_subsection" in cls):
             self._in_heading = True
+            self._heading_tag = t
             self._heading_buf = []
         if "ltx_theorem" in cls or "ltx_lemma" in cls or "ltx_proposition" in cls:
             if self._in_theorem_depth == 0:
@@ -490,13 +875,16 @@ class LaTeXMLParser(HTMLParser):
         if t == "math":
             if self.in_math_depth > 0:
                 self.in_math_depth -= 1
+            if self._math_mute_stack:
+                self._math_mute_stack.pop()
             return
-        if self.in_math_depth > 0:
+        if self.in_math_depth > 0 and self._math_mute_stack and self._math_mute_stack[-1]:
             return
 
-        if self._in_heading and t in ("h1", "h2", "h3", "h4", "span", "div"):
+        if self._in_heading and t == self._heading_tag:
             heading = re.sub(r"\s+", " ", "".join(self._heading_buf)).strip()
             self._in_heading = False
+            self._heading_tag = ""
             self._heading_buf = []
             if heading:
                 if self._cur_section["chunks"]:
@@ -536,7 +924,7 @@ class LaTeXMLParser(HTMLParser):
                 self._bib_buf = []
 
     def handle_data(self, data: str) -> None:
-        if self.skip_depth > 0 or self.in_math_depth > 0:
+        if self.skip_depth > 0 or (self.in_math_depth > 0 and self._math_mute_stack and self._math_mute_stack[-1]):
             return
         if self._in_title_tag:
             self.title = (self.title + data).strip()
@@ -589,7 +977,26 @@ def fetch_arxiv(
             parser = LaTeXMLParser()
             parser.feed(res["body"])
             parsed = parser.finalize()
-            if parsed["has_ltx_root"] or parsed["section_count"] >= 2:
+            total_prose = sum(int(s.get("chars") or 0) for s in parsed["sections"])
+            # Tightened CI-9 guard: non-LaTeXML ar5iv error/wrapper pages must NOT pass as primary_read
+            if parsed["has_ltx_root"] or (parsed["section_count"] >= 2 and total_prose >= 6000):
+                full_plain = "\n".join(f"{s['heading']} {s['text']}" for s in parsed["sections"] if s.get("text"))
+                if parsed["title"]:
+                    full_plain = f"{parsed['title']}\n{full_plain}"
+                store_cached_fulltext(
+                    url,
+                    res["body"],
+                    content_type="text/html",
+                    pre_cleaned=full_plain,
+                    headers=res.get("headers"),
+                    aliases=[
+                        f"https://arxiv.org/abs/{base_id}",
+                        f"https://arxiv.org/html/{base_id}",
+                        f"https://ar5iv.labs.arxiv.org/html/{base_id}",
+                        f"https://doi.org/10.48550/arXiv.{base_id}",
+                    ],
+                    is_fulltext=True,
+                )
                 toc = [{"heading": s["heading"], "chars": s["chars"]} for s in parsed["sections"]]
                 out: Dict[str, Any] = {
                     "ok": True,
@@ -641,9 +1048,9 @@ def fetch_arxiv(
                 out["truncated"] = sum(s["chars"] for s in parsed["sections"]) > max_chars
                 return out
 
-    # Fallback: rate-locked export.arxiv.org Atom API (>= 3.1s spacing)
+    # Fallback: rate-locked export.arxiv.org Atom API (>= 3.5s spacing)
     atom_url = f"https://export.arxiv.org/api/query?id_list={urllib.parse.quote(base_id)}"
-    ares = http_get_cached(atom_url, timeout=15.0, lane="arxiv_atom", min_interval_sec=3.1)
+    ares = http_get_cached(atom_url, timeout=15.0, lane="arxiv_atom", min_interval_sec=3.5)
     if not ares["ok"]:
         return {
             "ok": False,
@@ -684,11 +1091,40 @@ def fetch_arxiv(
 # ---------------------------------------------------------------------------
 
 
+def fetch_openalex_work_id(openalex_id: str) -> Dict[str, Any]:
+    """0-credit OpenAlex singleton lookup by Work ID (`/works/W...`) for 1-hop lineage collapse."""
+    m = OPENALEX_WID_RE.search(str(openalex_id or "").strip())
+    if not m:
+        return {"ok": False, "error": f"Invalid OpenAlex Work ID: {openalex_id}"}
+    wid = m.group(1).upper()
+    url = f"https://api.openalex.org/works/{wid}"
+    res = http_get_cached(url, timeout=12.0, headers={"Accept": "application/json"})
+    if not res["ok"] or not res["body"]:
+        return {"ok": False, "openalex_id": wid, "status": res.get("status", 0), "error": res.get("error", "")}
+    try:
+        data = json.loads(res["body"])
+    except Exception as exc:
+        return {"ok": False, "openalex_id": wid, "error": str(exc)}
+    return {
+        "ok": True,
+        "openalex_id": str(data.get("id") or f"https://openalex.org/{wid}"),
+        "work_id": wid,
+        "doi": str(data.get("doi") or ""),
+        "title": str(data.get("title") or ""),
+        "publication_year": data.get("publication_year"),
+        "cited_by_count": data.get("cited_by_count"),
+        "is_retracted": bool(data.get("is_retracted")),
+        "referenced_works": (data.get("referenced_works") or [])[:500],
+        "cached": bool(res.get("cached")),
+    }
+
+
 def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dict[str, Any]:
     """
     Resolve DOI or arXiv ID via:
-      1. 0-credit OpenAlex singleton `/works/https://doi.org/<normalized_doi>` (strips arXiv vN!)
-      2. Concurrency-locked Crossref `/works/<doi>` for Retraction Watch + publisher updates & licenses
+      1. 0-credit OpenAlex singleton `/works/https://doi.org/<normalized_doi>` (strips arXiv vN!; up to 500 refs)
+      2. Paced Crossref `/works/<doi>` for Retraction Watch + publisher updates & licenses
+         (skips DataCite `10.48550/arXiv.*` DOIs that always 404 on Crossref; paces public-array at 1 req/s).
     """
     raw = str(identifier or "").strip()
     doi = ""
@@ -698,6 +1134,7 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
         doi = m_doi.group(1).rstrip(".,);")
         if doi.lower().startswith("10.48550/arxiv."):
             doi = re.sub(r"v\d+$", "", doi, flags=re.IGNORECASE)
+            arxiv_base = re.sub(r"^10\.48550/arxiv\.", "", doi, flags=re.IGNORECASE)
     else:
         arxiv_base, _ = normalize_arxiv_id(raw)
         if arxiv_base:
@@ -706,6 +1143,7 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
     if not doi:
         return {"ok": False, "error": f"Could not parse DOI or arXiv ID from '{raw}'"}
 
+    is_arxiv_doi = doi.lower().startswith("10.48550/arxiv.")
     oa_url = f"https://api.openalex.org/works/https://doi.org/{urllib.parse.quote(doi, safe='/:()')}"
     oa_res = http_get_cached(oa_url, timeout=12.0, headers={"Accept": "application/json"})
 
@@ -726,16 +1164,26 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
             except Exception:
                 pass
 
-    # Crossref singleton (concurrency <= 2 via slot lock)
-    cr_url = f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='/()')}"
+    # Crossref singleton: skip DataCite 10.48550/arXiv.* (always 404); pace public-array at 1 req/s, concurrency=1
     cr_msg: Dict[str, Any] = {}
-    with _slot_lock("crossref", max_slots=2, wait_timeout=10.0):
-        cr_res = http_get_cached(cr_url, timeout=12.0, headers={"Accept": "application/json"})
-    if cr_res["ok"] and cr_res["body"]:
-        try:
-            cr_msg = (json.loads(cr_res["body"]).get("message") or {})
-        except Exception:
-            cr_msg = {}
+    if not is_arxiv_doi:
+        cr_url = f"https://api.crossref.org/works/{urllib.parse.quote(doi, safe='/()')}"
+        has_mailto = bool(_polite_mailto())
+        cr_slots = 2 if has_mailto else 1
+        cr_interval = 0.25 if has_mailto else 1.05
+        with _slot_lock("crossref", max_slots=cr_slots, wait_timeout=15.0):
+            cr_res = http_get_cached(
+                cr_url,
+                timeout=12.0,
+                headers={"Accept": "application/json"},
+                lane="crossref",
+                min_interval_sec=cr_interval,
+            )
+        if cr_res["ok"] and cr_res["body"]:
+            try:
+                cr_msg = (json.loads(cr_res["body"]).get("message") or {})
+            except Exception:
+                cr_msg = {}
 
     retraction_records: List[Dict[str, str]] = []
     is_retracted = bool(oa_data.get("is_retracted"))
@@ -744,7 +1192,7 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
             if not isinstance(rec, dict):
                 continue
             rtype = str(rec.get("type") or "").lower()
-            if rtype in ("retraction", "expression_of_concern", "withdrawal", "correction", "erratum"):
+            if rtype in ("retraction", "expression_of_concern", "expression-of-concern", "withdrawal", "correction", "erratum"):
                 retraction_records.append(
                     {
                         "direction": key,
@@ -754,7 +1202,7 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
                         "label": str(rec.get("label") or ""),
                     }
                 )
-                if rtype in ("retraction", "expression_of_concern", "withdrawal"):
+                if rtype in ("retraction", "expression_of_concern", "expression-of-concern", "withdrawal"):
                     is_retracted = True
     rel_map = cr_msg.get("relation") or {}
     if isinstance(rel_map, dict) and rel_map.get("is-retracted-by"):
@@ -769,6 +1217,13 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
     ]
     oa_info = oa_data.get("open_access") or {}
     credits_rem = oa_res["headers"].get("x-ratelimit-remaining", "")
+    refs_all = list(oa_data.get("referenced_works") or [])
+    refs_500 = refs_all[:500]
+    pub_year = oa_data.get("publication_year")
+    if pub_year is None:
+        pd_str = str(oa_data.get("publication_date") or "")
+        if len(pd_str) >= 4 and pd_str[:4].isdigit():
+            pub_year = int(pd_str[:4])
 
     return {
         "ok": bool(oa_data or cr_msg),
@@ -778,15 +1233,17 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
         "source_tier": "academic",
         "fetch_method": "academic_api",
         "title": oa_data.get("title") or ((cr_msg.get("title") or [""])[0] if cr_msg.get("title") else ""),
-        "published_date": oa_data.get("publication_date") or str(oa_data.get("publication_year") or ""),
+        "published_date": oa_data.get("publication_date") or str(pub_year or ""),
+        "publication_year": pub_year,
         "type": oa_data.get("type") or cr_msg.get("type") or "",
         "is_retracted": is_retracted,
         "retraction_records": retraction_records,
         "cited_by_count": oa_data.get("cited_by_count"),
         "fwci": oa_data.get("fwci"),
         "open_access_url": oa_info.get("oa_url") or "",
-        "referenced_works_count": len(oa_data.get("referenced_works") or []),
-        "referenced_works_sample": (oa_data.get("referenced_works") or [])[:25],
+        "referenced_works_count": len(refs_all),
+        "referenced_works": refs_500,
+        "referenced_works_sample": refs_500,
         "licenses": licenses[:5],
         "openalex_credits_remaining": credits_rem,
     }
@@ -825,6 +1282,7 @@ def _parse_jats_xml(xml_text: str, max_chars: int = 15_000) -> Dict[str, Any]:
         "ref_count": refs,
         "toc": [s["heading"] for s in sections[:40]],
         "content": combined[:max_chars],
+        "full_content": combined,
         "truncated": len(combined) > max_chars,
     }
 
@@ -862,6 +1320,16 @@ def fetch_pmc(pmcid_or_query: str, *, max_chars: int = 15_000) -> Dict[str, Any]
     if n_res["ok"] and n_res["body"].lstrip().startswith("<"):
         try:
             parsed = _parse_jats_xml(n_res["body"], max_chars=max_chars)
+            full_c = parsed.pop("full_content", "")
+            if parsed["has_body"]:
+                store_cached_fulltext(
+                    ncbi_url,
+                    n_res["body"],
+                    content_type="application/xml",
+                    pre_cleaned=f"{parsed['title']}\n{full_c}",
+                    aliases=[f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}", f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}"],
+                    is_fulltext=True,
+                )
             return {
                 "ok": True,
                 "pmcid": pmcid,
@@ -881,6 +1349,16 @@ def fetch_pmc(pmcid_or_query: str, *, max_chars: int = 15_000) -> Dict[str, Any]
     if e_res["ok"] and e_res["body"].lstrip().startswith("<"):
         try:
             parsed = _parse_jats_xml(e_res["body"], max_chars=max_chars)
+            full_c = parsed.pop("full_content", "")
+            if parsed["has_body"]:
+                store_cached_fulltext(
+                    epmc_url,
+                    e_res["body"],
+                    content_type="application/xml",
+                    pre_cleaned=f"{parsed['title']}\n{full_c}",
+                    aliases=[f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}", f"https://www.ncbi.nlm.nih.gov/pmc/articles/{pmcid}"],
+                    is_fulltext=True,
+                )
             return {
                 "ok": True,
                 "pmcid": pmcid,
@@ -902,38 +1380,121 @@ def fetch_pmc(pmcid_or_query: str, *, max_chars: int = 15_000) -> Dict[str, Any]
 # ---------------------------------------------------------------------------
 
 
-def fetch_osv(queries: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """2-stage OSV.dev: fast /v1/querybatch -> hydrate non-empty vuln IDs via /v1/vulns/<id>."""
+def _osv_querybatch_chunked(
+    queries: List[Dict[str, Any]],
+    *,
+    batch_size: int = 500,
+    post_fn: Any = None,
+) -> Tuple[bool, List[Dict[str, Any]], str]:
+    """
+    Execute OSV.dev `POST /v1/querybatch` safely in `<= 500`-query chunks with automatic
+    HTTP-400 batch-halving fallback and full `next_page_token` pagination looping.
+    Returns `(ok, per_query_vulns_list, error_msg)`.
+    """
+    poster = post_fn or http_post_json
+    all_results: List[Dict[str, Any]] = []
+    idx = 0
+    cur_batch = max(1, min(500, int(batch_size)))
+    while idx < len(queries):
+        chunk = [dict(q) for q in queries[idx : idx + cur_batch]]
+        resp = poster("https://api.osv.dev/v1/querybatch", {"queries": chunk})
+        if not resp.get("ok"):
+            if int(resp.get("status") or 0) == 400 and len(chunk) > 1:
+                cur_batch = max(1, len(chunk) // 2)
+                continue
+            return False, all_results, str(resp.get("error") or f"HTTP {resp.get('status')}")
+        res_rows = list((resp.get("json") or {}).get("results") or [])
+        while len(res_rows) < len(chunk):
+            res_rows.append({})
+        # Handle per-query next_page_token pagination until exhausted
+        chunk_acc: List[Dict[str, Any]] = []
+        pending_pages: List[Tuple[int, Dict[str, Any]]] = []
+        for pos, (q_item, r_item) in enumerate(zip(chunk, res_rows)):
+            vulns = list(r_item.get("vulns") or [])
+            chunk_acc.append({"vulns": vulns})
+            npt = str(r_item.get("next_page_token") or "").strip()
+            if npt:
+                q_next = dict(q_item)
+                q_next["page_token"] = npt
+                pending_pages.append((pos, q_next))
+        page_guard = 0
+        while pending_pages and page_guard < 12:
+            page_guard += 1
+            p_resp = poster("https://api.osv.dev/v1/querybatch", {"queries": [q for _, q in pending_pages]})
+            if not p_resp.get("ok"):
+                return False, all_results, str(p_resp.get("error") or f"Pagination HTTP {p_resp.get('status')}")
+            p_rows = list((p_resp.get("json") or {}).get("results") or [])
+            next_pending: List[Tuple[int, Dict[str, Any]]] = []
+            for (pos, q_prev), pr in zip(pending_pages, p_rows):
+                chunk_acc[pos]["vulns"].extend(pr.get("vulns") or [])
+                npt = str(pr.get("next_page_token") or "").strip()
+                if npt:
+                    qn = dict(q_prev)
+                    qn["page_token"] = npt
+                    next_pending.append((pos, qn))
+            pending_pages = next_pending
+        all_results.extend(chunk_acc)
+        idx += len(chunk)
+    return True, all_results, ""
+
+
+def fetch_osv(
+    queries: List[Dict[str, Any]],
+    *,
+    batch_size: int = 500,
+    hydrate: bool = True,
+    max_hydrate: int = 25,
+    modified_after: str = "",
+) -> Dict[str, Any]:
+    """2-stage OSV.dev: <=500-chunked + paginated /v1/querybatch -> hydrate non-empty vuln IDs via /v1/vulns/<id>."""
     if not queries:
         return {"ok": False, "error": "No OSV queries provided"}
-    batch = http_post_json("https://api.osv.dev/v1/querybatch", {"queries": queries})
-    if not batch["ok"]:
-        return batch
-    results = batch["json"].get("results") or []
+    ok, results, err = _osv_querybatch_chunked(queries, batch_size=batch_size)
+    if not ok:
+        return {"ok": False, "error": err}
+    stubs_by_id: Dict[str, str] = {}
+    q_indices_by_id: Dict[str, List[int]] = {}
     vuln_ids: List[str] = []
-    for r in results:
+    results_by_query: List[List[Dict[str, str]]] = []
+    for q_idx, r in enumerate(results):
+        q_hits: List[Dict[str, str]] = []
         for v in (r.get("vulns") or []):
             vid = str(v.get("id") or "").strip()
-            if vid and vid not in vuln_ids:
+            mod_ts = str(v.get("modified") or "").strip()
+            if not vid:
+                continue
+            if modified_after and mod_ts and mod_ts <= modified_after:
+                continue
+            q_hits.append({"id": vid, "modified": mod_ts})
+            q_indices_by_id.setdefault(vid, [])
+            if q_idx not in q_indices_by_id[vid]:
+                q_indices_by_id[vid].append(q_idx)
+            if vid not in stubs_by_id:
+                stubs_by_id[vid] = mod_ts
                 vuln_ids.append(vid)
+        results_by_query.append(q_hits)
     hydrated: List[Dict[str, Any]] = []
-    for vid in vuln_ids[:25]:
-        vr = http_get_cached(f"https://api.osv.dev/v1/vulns/{urllib.parse.quote(vid)}", timeout=10.0)
-        if vr["ok"] and vr["body"]:
-            try:
-                vd = json.loads(vr["body"])
-                hydrated.append(
-                    {
-                        "id": vd.get("id", vid),
-                        "aliases": vd.get("aliases") or [],
-                        "summary": vd.get("summary") or "",
-                        "severity": vd.get("severity") or [],
-                        "modified": vd.get("modified") or "",
-                        "published": vd.get("published") or "",
-                    }
-                )
-            except Exception:
-                hydrated.append({"id": vid})
+    if hydrate:
+        for vid in vuln_ids[:max_hydrate]:
+            vr = http_get_cached(f"https://api.osv.dev/v1/vulns/{urllib.parse.quote(vid)}", timeout=10.0)
+            if vr["ok"] and vr["body"]:
+                try:
+                    vd = json.loads(vr["body"])
+                    hydrated.append(
+                        {
+                            "id": vd.get("id", vid),
+                            "aliases": vd.get("aliases") or [],
+                            "summary": vd.get("summary") or "",
+                            "severity": vd.get("severity") or [],
+                            "modified": vd.get("modified") or stubs_by_id.get(vid, ""),
+                            "published": vd.get("published") or "",
+                            "query_indices": q_indices_by_id.get(vid, []),
+                        }
+                    )
+                except Exception:
+                    hydrated.append({"id": vid, "modified": stubs_by_id.get(vid, ""), "query_indices": q_indices_by_id.get(vid, [])})
+    else:
+        hydrated = [{"id": vid, "modified": stubs_by_id.get(vid, ""), "query_indices": q_indices_by_id.get(vid, [])} for vid in vuln_ids]
     return {
         "ok": True,
         "source_tier": "primary",
@@ -942,6 +1503,7 @@ def fetch_osv(queries: List[Dict[str, Any]]) -> Dict[str, Any]:
         "query_count": len(queries),
         "vuln_count": len(vuln_ids),
         "vulns": hydrated,
+        "results_by_query": results_by_query,
     }
 
 
@@ -1217,10 +1779,23 @@ def fetch_page_via_ephemeral_cdp(
             )
             val = json.loads((ev.get("result") or {}).get("value") or "{}")
             text = re.sub(r"\n{3,}", "\n\n", str(val.get("text") or "")).strip()
+            final_url = str(val.get("url") or url)
+            title = str(val.get("title") or "")
+            if is_bot_wall_shell(f"<title>{title}</title>", text):
+                return {"ok": False, "url": final_url, "bot_wall": True, "error": "CDP landed on bot-wall/CAPTCHA shell"}
+            if text:
+                store_cached_fulltext(
+                    final_url,
+                    text,
+                    content_type="text/plain",
+                    pre_cleaned=f"{title}\n{text}" if title else text,
+                    aliases=[url, final_url],
+                    is_fulltext=True,
+                )
             return {
                 "ok": True,
-                "url": str(val.get("url") or url),
-                "title": str(val.get("title") or ""),
+                "url": final_url,
+                "title": title,
                 "source_tier": "primary",
                 "fetch_method": "browser_read",
                 "origin_lane": "ephemeral_cdp_incognito",
@@ -1348,6 +1923,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pg.add_argument("--max-chars", type=int, default=15000)
     p_pg.add_argument("--no-wayback", action="store_true")
 
+    p_wc = sub.add_parser("watch-check", help="CI-14 Zero-Token 3-Lane Epistemic Watchtower sweep")
+    p_wc.add_argument("--db-path", default="", help="Override ledger.db path")
+    p_wc.add_argument("--lanes", default="arxiv,doi,osv,github,x_research", help="Comma-separated lanes to run")
+    p_wc.add_argument("--grades", default="A,B", help="Completed dossier grades to monitor (default: A,B)")
+    p_wc.add_argument("--offline-only", action="store_true", help="Run local x_research.db + cached checks only (<50ms)")
+    p_wc.add_argument("--enqueue-triage", action="store_true", help="Opt-in: enqueue high/critical alerts to morning triage queue")
+    p_wc.add_argument("--limit", type=int, default=30, help="Max items per network lane")
+
     ns = parser.parse_args(argv)
     if ns.cmd == "arxiv":
         out = fetch_arxiv(ns.arxiv_id, section=ns.section, toc_only=ns.toc, theorems_only=ns.theorems, tables_only=ns.tables, max_chars=ns.max_chars)
@@ -1369,6 +1952,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         out = fetch_osv(queries)
     elif ns.cmd == "wayback":
         out = fetch_wayback(ns.url, fetch_body=ns.fetch, max_chars=ns.max_chars)
+    elif ns.cmd == "watch-check":
+        script_dir = str(Path(__file__).resolve().parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import watchtower  # noqa: E402
+
+        lanes = [x.strip().lower() for x in ns.lanes.split(",") if x.strip()]
+        grades = [x.strip().upper() for x in ns.grades.split(",") if x.strip()]
+        out = watchtower.run_watchtower_sweep(
+            db_path=Path(ns.db_path).expanduser().resolve() if ns.db_path else None,
+            lanes=lanes,
+            grades=grades,
+            offline_only=bool(ns.offline_only),
+            enqueue_triage=True if ns.enqueue_triage else None,
+            max_items_per_lane=int(ns.limit),
+        )
     else:
         out = fetch_page(ns.url, force_js=ns.js, max_chars=ns.max_chars, wayback_fallback=not ns.no_wayback)
 

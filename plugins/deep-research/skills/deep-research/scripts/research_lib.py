@@ -44,6 +44,7 @@ if str(_PLUGIN_SCRIPTS_DIR) not in sys.path:
 import research_db  # noqa: E402
 
 PRIMARY_FETCH_SCRIPT = _PLUGIN_SCRIPTS_DIR / "primary_fetch.py"
+EMPIRICAL_PROBES_SCRIPT = _PLUGIN_SCRIPTS_DIR / "empirical_probes.py"
 OUTPUT_PROFILES_MD = _SKILL_SCRIPTS_DIR.parent / "references" / "output-profiles.md"
 
 MODE_GUIDANCE: Dict[str, str] = {
@@ -70,7 +71,8 @@ MODE_GUIDANCE: Dict[str, str] = {
     "hybrid": (
         "HYBRID MODE: Combine internal Cortex/`claims_fts` priors, local repo/code reads (`repo_read`), "
         "synchronous `python3 {primary_fetch} <page|arxiv|work|pmc|osv>` primary reads, and deterministic "
-        "`empirical_probe` scripts where quantitative claims are testable. Emit 1 source entry per file/URL "
+        "`python3 {empirical_probes} <stat-recheck|license-firewall|bench-http|colab-dispatch>` or scratch "
+        "`empirical_probe` scripts where quantitative/SPDX claims are testable. Emit 1 source entry per file/URL "
         "and tag `source_tier` and `fetch_method` honestly."
     ),
 }
@@ -83,13 +85,14 @@ PROFILE_DIRECTIVES: Dict[str, str] = {
     ),
     "formal_spec": (
         "OUTPUT PROFILE = FORMAL_SPEC: Include a Trust Boundary & TCB Surface table (kernel/axiom footprint, "
-        "escape hatches, version pins, exact `[file#Lstart-Lend]` links) AND an explicit SPDX License & "
-        "Contamination Firewall (`CC0-1.0`/`MIT`/`Apache-2.0` vs `LGPL`/`GPL`/`CC-BY-NC`/`spdx=null`)."
+        "escape hatches, version pins, exact `[file#Lstart-Lend]` links) AND an explicit 3-layer SPDX License & "
+        "Contamination Firewall (`empirical_probes.py license-firewall`: `CC0-1.0`/`MIT`/`Apache-2.0` vs "
+        "`LGPL`/`GPL`/`CC-BY-NC`/`spdx=null`/`UNHYDRATED_LOCKFILE`)."
     ),
     "fact_check": (
         "OUTPUT PROFILE = FACT_CHECK: Include a Claim-by-Claim Validity Scorecard (`C01..Cnn`, thesis-weighted "
-        "vs unweighted truthfulness), forensic primary re-tabulation, quote-drift/denominator audit, and "
-        "explicit tracing of any circular citation-laundering chains."
+        "vs unweighted truthfulness), forensic primary re-tabulation (`empirical_probes.py stat-recheck` GRIM/"
+        "GRIMMER/denominator checks), quote-drift/hedge-drop audit, and explicit 1-hop citation-lineage tracing."
     ),
     "literature_review": (
         "OUTPUT PROFILE = LITERATURE_REVIEW: Separate peer-reviewed works from preprints, surface any "
@@ -181,6 +184,10 @@ SCOUT_SCHEMA: Dict[str, Any] = {
                     "quote_excerpt": {"type": "string", "description": "Exact verbatim excerpt or raw metric output (24-320 chars)."},
                     "contextual_digest": {"type": "string", "description": "1-sentence query-conditioned RCS synthesis of relevance."},
                     "retracted": {"type": "boolean"},
+                    "openalex_id": {"type": "string", "description": "Optional OpenAlex Work ID (W...) for CI-9 1-hop lineage collapse."},
+                    "referenced_works": {"type": "array", "items": {"type": "string"}, "description": "Optional OpenAlex referenced_works IDs (up to 500)."},
+                    "cited_by_count": {"type": "integer"},
+                    "publication_year": {"type": "integer"},
                     "notes": {"type": "string"},
                 },
                 "required": ["title", "source_tier", "fetch_method"],
@@ -193,6 +200,7 @@ SCOUT_SCHEMA: Dict[str, Any] = {
                 "properties": {
                     "claim_text": {"type": "string", "description": "Decontextualized atomic assertion with explicit subject, units, version, and date."},
                     "category": {"type": "string", "enum": list(research_db.VALID_CLAIM_CATEGORIES)},
+                    "claim_type": {"type": "string", "enum": list(research_db.VALID_CLAIM_TYPES), "description": "'empirical', 'prescriptive', or 'analogy' (strictly for Lateral Isomorphism scouts)."},
                     "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
                     "evidence_quote": {"type": "string"},
                     "source_urls": {"type": "array", "items": {"type": "string"}},
@@ -336,6 +344,14 @@ def _dedupe_sources(all_sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 prev["contextual_digest"] = src.get("contextual_digest")
             if not prev.get("published_date") and src.get("published_date"):
                 prev["published_date"] = src.get("published_date")
+            if not prev.get("openalex_id") and src.get("openalex_id"):
+                prev["openalex_id"] = src.get("openalex_id")
+            if not prev.get("referenced_works") and src.get("referenced_works"):
+                prev["referenced_works"] = list(src.get("referenced_works") or [])[:500]
+            if prev.get("cited_by_count") is None and src.get("cited_by_count") is not None:
+                prev["cited_by_count"] = src.get("cited_by_count")
+            if prev.get("publication_year") is None and src.get("publication_year") is not None:
+                prev["publication_year"] = src.get("publication_year")
             if bool(src.get("retracted")):
                 prev["retracted"] = True
     out = list(seen.values())
@@ -345,7 +361,38 @@ def _dedupe_sources(all_sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def _serialize_item_bounded(items: List[Dict[str, Any]], char_budget: int) -> str:
-    """Serialize list of compact records strictly at whole-item boundaries (zero mid-JSON truncation!)."""
+    """
+    Serialize list of compact records strictly at whole-item boundaries (zero mid-JSON truncation!).
+    If raw records exceed `char_budget`, progressively compacts verbose optional fields (`quote`,
+    `evidence_quote`, `note`, `auditor_note`) so 100% of C1..Cm / S1..Sn rows survive intact.
+    """
+    full = json.dumps(items, separators=(",", ":"), ensure_ascii=False)
+    if len(full) <= char_budget:
+        return full
+
+    # Progressive lossless-row compaction: shrink verbose text fields before dropping any row
+    for q_cap, n_cap in ((140, 120), (80, 60), (0, 0)):
+        trimmed: List[Dict[str, Any]] = []
+        for it in items:
+            d = dict(it)
+            for k in ("quote", "evidence_quote"):
+                if k in d and isinstance(d[k], str):
+                    if q_cap == 0:
+                        d.pop(k, None)
+                    else:
+                        d[k] = d[k][:q_cap]
+            for k in ("note", "auditor_note", "falsifier"):
+                if k in d and isinstance(d[k], str):
+                    if n_cap == 0:
+                        d.pop(k, None)
+                    else:
+                        d[k] = d[k][:n_cap]
+            trimmed.append(d)
+        enc = json.dumps(trimmed, separators=(",", ":"), ensure_ascii=False)
+        if len(enc) <= char_budget:
+            return enc
+        items = trimmed
+
     out: List[Dict[str, Any]] = []
     used = 2
     for item in items:
@@ -366,6 +413,8 @@ def _build_markovian_state(
     """Build bounded <2,500-token Markovian workspace state S_t + Co-STORM Moderator coverage check."""
     covered_h: Dict[str, int] = {}
     for c in raw_claims:
+        if str(c.get("claim_type") or "").strip().lower() == "analogy" or "lateral" in str(c.get("track_key") or "").strip().lower():
+            continue
         for hid in (c.get("hypothesis_ids") or []):
             covered_h[str(hid)] = covered_h.get(str(hid), 0) + 1
     uncovered_h = [
@@ -724,11 +773,28 @@ async def execute_research(
     model = str(args.get("model") or "inherit").strip() or "inherit"
     default_tracks = 2 if tier == "quick" else 4
     max_tracks = max(1, min(5, int(args.get("max_tracks") or default_tracks)))
+    creative_raw = args.get("creative", args.get("lateral_scout", "auto"))
+    if isinstance(creative_raw, bool):
+        creative_policy = "on" if creative_raw else "off"
+    else:
+        creative_policy = str(creative_raw or "auto").strip().lower()
+        if creative_policy in ("true", "1", "yes"):
+            creative_policy = "on"
+        elif creative_policy in ("false", "0", "no"):
+            creative_policy = "off"
+        elif creative_policy not in ("auto", "on", "off"):
+            creative_policy = "auto"
+    check_quote_cache = bool(args.get("check_quote_cache", True))
 
-    mode_rules = MODE_GUIDANCE[mode].format(primary_fetch=str(PRIMARY_FETCH_SCRIPT))
+    mode_rules = MODE_GUIDANCE[mode].format(
+        primary_fetch=str(PRIMARY_FETCH_SCRIPT),
+        empirical_probes=str(EMPIRICAL_PROBES_SCRIPT),
+    )
 
     # Optional Phase-0 Cross-Dossier Epistemic Preflight (`claims_fts` + Poison-Well + Open Gaps + RO x_research)
     preflight_block = ""
+    lateral_preflight_block = ""
+    calibration_auditor_block = ""
     if enable_preflight:
         try:
             conn = research_db.connect_db(db_path)
@@ -740,6 +806,11 @@ async def execute_research(
                         "session_id": refresh_sid,
                         "prior_as_of": old_b["session"]["as_of_date"],
                         "open_gaps": [g["question"] for g in old_b["gaps"] if g["status"] == "open"][:8],
+                        "pending_forecasts_to_resolve": [
+                            {"uid": f["uid"], "claim": f["claim_text"][:160], "falsifier": f["falsifying_condition"][:140]}
+                            for f in (old_b.get("forecasts") or [])
+                            if f.get("resolution_state") == "pending"
+                        ][:6],
                         "prior_claims_sample": [c["claim_text"] for c in old_b["claims"][:12]],
                     }
                 if any(pf.values()):
@@ -747,10 +818,17 @@ async def execute_research(
                         "\n\n## Cross-Dossier Preflight (`claims_fts`, Poison-Well Tombstones & Open Gaps)\n"
                         + json.dumps(pf, separators=(",", ":"), ensure_ascii=False)[:6000]
                     )
+                if creative_policy != "off":
+                    lpf = research_db.preflight_grounding(conn, question, workspace=workspace, limit=5, cross_workspace=True)
+                    if any(lpf.values()):
+                        lateral_preflight_block = json.dumps(lpf, separators=(",", ":"), ensure_ascii=False)[:4000]
+                calibration_auditor_block = research_db.calibration_auditor_prompt_block(conn, mode=mode)
             finally:
                 conn.close()
         except Exception:
             preflight_block = ""
+            lateral_preflight_block = ""
+            calibration_auditor_block = ""
 
     full_internal_ctx = (internal_context or "None provided.") + preflight_block
 
@@ -809,7 +887,33 @@ async def execute_research(
                 "budget_max": 10,
             }
         ]
-    log(f"Planned {len(planned_tracks)} track(s) [{complexity_class} / {output_profile}]: {', '.join(t['track_key'] for t in planned_tracks)}")
+
+    # CI-13: Opt-in Lateral Isomorphism Scout Lens inside Barrier 2 (zero extra barriers, model='inherit')
+    enable_lateral = bool(
+        (creative_policy == "on")
+        or (creative_policy == "auto" and tier == "deep" and complexity_class == "exhaustive")
+    )
+    if enable_lateral and not any(str(t.get("role_kind") or "") == "lateral_scout" for t in planned_tracks):
+        planned_tracks.append(
+            {
+                "track_key": "lateral_isomorphism",
+                "track_label": "Lateral Isomorphism Scout",
+                "role_kind": "lateral_scout",
+                "tool_lane": "hybrid",
+                "perspective": "Cross-discipline structural isomorphism (non-empirical analogy lens)",
+                "sub_question": (
+                    "Strip domain jargon from the core problem into bare structural primitives "
+                    "(feedback topology, error-correcting bounds, phase transitions, incentive alignment, "
+                    "queueing/consistency invariants) and identify 2–4 high-leverage structural analogies "
+                    "from orthogonal disciplines or cross-workspace memory."
+                ),
+                "excluded_scope": "Do NOT duplicate primary empirical claims owned by sibling tracks; emit strictly claim_type='analogy'.",
+                "source_scope": "Orthogonal discipline literature, cross-workspace claims_fts, and x_research leads",
+                "budget_max": 6,
+            }
+        )
+
+    log(f"Planned {len(planned_tracks)} track(s) [{complexity_class} / {output_profile} / lateral={enable_lateral}]: {', '.join(t['track_key'] for t in planned_tracks)}")
 
     if enable_checkpoints:
         _checkpoint_ledger(
@@ -819,6 +923,7 @@ async def execute_research(
             phase="phase1_scouts",
             output_profile=output_profile,
             ttl_days=research_db.DEFAULT_TTL_DAYS.get(freshness, 90),
+            parent_session_id=refresh_sid or None,
             hypotheses=hypotheses,
             tracks=[
                 {
@@ -847,11 +952,34 @@ async def execute_research(
         excl = str(track.get("excluded_scope") or "None specified.").strip()
         persp = str(track.get("perspective") or tlabel).strip()
         emp_hint = (
-            "\n- **Empirical Falsifier Track:** Write a clean, read-only Python verification script in conversation "
-            "scratch, run it, and record exact stdout + SHA-256 in `quote_excerpt` with `fetch_method='empirical_probe'`."
+            f"\n- **Empirical Falsifier Track (CI-12):** Prefer reusable `python3 {EMPIRICAL_PROBES_SCRIPT} "
+            "<stat-recheck|license-firewall|bench-http|colab-dispatch>` or a compact read-only Python script "
+            "in scratch; record exact stdout + `receipt_sha256` in `quote_excerpt` with `fetch_method='empirical_probe'`."
             if rkind == "empirical"
             else ""
         )
+        if rkind == "lateral_scout":
+            tprompt = (
+                f"You are the **Lateral Isomorphism Scout** (`{tkey}`, CI-13).\n"
+                f"## Overall Investigation\n{question}\n\n"
+                f"## Hypotheses Under Test\n{json.dumps(hypotheses, separators=(',', ':'), ensure_ascii=False)}\n\n"
+                "## Your Lateral Isomorphism Mandate\n"
+                "1. Strip domain-specific jargon down to bare structural primitives (control loops, adversarial games, "
+                "information/statistical bounds, phase transitions, formal invariants, or fault-isolation topologies).\n"
+                "2. Hunt 2–4 high-signal structural isomorphisms from ORTHOGONAL disciplines (biology, control theory, "
+                "distributed systems, econometrics, materials science, compiler/type theory, or prior cross-workspace dossiers).\n"
+                "3. **STRICT VERISCORE ISOLATION:** Set `claim_type='analogy'` on EVERY claim you emit so lateral ideas "
+                "NEVER pollute empirical VeriScore precision. State both the structural mapping AND where the analogy breaks.\n"
+                f"- Budget: at most {bmax} tool calls | 100% subscription-only (zero paid APIs).\n\n"
+                f"## Cross-Workspace & X-Research Orthogonal Leads\n{lateral_preflight_block or 'None found.'}"
+            )
+            return agent(
+                tprompt,
+                schema=SCOUT_SCHEMA,
+                role="Lateral Isomorphism Scout",
+                type_name="self",
+                model=model,
+            )
         tprompt = (
             f"You are Stateless Deep Research Scout `{tkey}` ({tlabel} · Perspective: {persp}).\n"
             f"## Overall Investigation\n{question}\n\n"
@@ -899,6 +1027,9 @@ async def execute_research(
             if isinstance(c, dict):
                 c.setdefault("track_key", tkey)
                 c.setdefault("as_of_date", as_of_date)
+                # CI-13 Hard VeriScore Isolation: force claim_type='analogy' on every Lateral Scout claim!
+                if str(tr.get("role_kind") or "") == "lateral_scout" or tkey == "lateral_isomorphism":
+                    c["claim_type"] = "analogy"
                 all_raw_claims.append(c)
         for u in (res.get("browser_urls_needed") or []):
             if str(u).strip() and str(u).strip() not in browser_urls_needed:
@@ -1099,6 +1230,7 @@ async def execute_research(
             as_of_date=as_of_date,
             freshness=freshness,
             enforce_mutations=False,
+            check_quote_cache=check_quote_cache,
         )
 
         url_to_sid: Dict[str, str] = {}
@@ -1126,8 +1258,11 @@ async def execute_research(
                 "claim_id": f"C{idx + 1}",
                 "track": c.get("track_key", ""),
                 "category": c.get("category", "fact"),
+                "claim_type": c.get("claim_type", "empirical"),
                 "tier": c.get("source_tier", "primary"),
                 "k_origins": c.get("k_origins", 0),
+                "quote_drift": c.get("quote_drift_status", ""),
+                "hedge_warn": bool(c.get("hedge_warning")),
                 "claim_text": str(c.get("claim_text") or ""),
                 "evidence_quote": str(c.get("evidence_quote") or "")[:240],
                 "sids": [
@@ -1148,7 +1283,8 @@ async def execute_research(
             f"- Freshness: As of {as_of_date} ({freshness}) | Mode: {mode} | Structural Grade Ceiling: "
             f"{pre_audit_pack['metrics']['structural_grade_ceiling']} (max {pre_audit_pack['metrics']['confidence_cap']}%)\n\n"
             f"## Deterministic Pre-Audit Alerts ({len(pre_audit_pack['alerts'])})\n"
-            f"{json.dumps(pre_audit_pack['alerts'][:30], indent=2) if pre_audit_pack['alerts'] else '0 alerts.'}\n\n"
+            f"{json.dumps(pre_audit_pack['alerts'][:30], indent=2) if pre_audit_pack['alerts'] else '0 alerts.'}\n"
+            f"{calibration_auditor_block}\n\n"
             f"## All Deduplicated Sources ({len(compact_sources_rows)})\n"
             f"{_serialize_item_bounded(compact_sources_rows, 140_000)}\n\n"
             f"## All Claims ({len(compact_claims_rows)})\n"
@@ -1222,6 +1358,7 @@ async def execute_research(
             as_of_date=as_of_date,
             freshness=freshness,
             enforce_mutations=True,
+            check_quote_cache=check_quote_cache,
         )
         final_claims = post_fw["claims"]
         final_grade = research_db.clamp_grade_to_ceiling(
@@ -1283,6 +1420,7 @@ async def execute_research(
             as_of_date=as_of_date,
             freshness=freshness,
             enforce_mutations=True,
+            check_quote_cache=check_quote_cache,
         )
         final_claims = post_fw["claims"]
         final_grade = post_fw["metrics"]["structural_grade_ceiling"]
@@ -1325,7 +1463,10 @@ async def execute_research(
                 "ver": c.get("verification", ""),
                 "conf": c.get("confidence", 0),
                 "cat": c.get("category", ""),
+                "type": c.get("claim_type", "empirical"),
                 "k_origins": c.get("k_origins", 0),
+                "qd": c.get("quote_drift_status", ""),
+                "hedge_warn": bool(c.get("hedge_warning")),
                 "laund": bool(c.get("laundering_flag")),
                 "split": bool(c.get("cross_model_split")),
                 "claim": c.get("claim_text", ""),
@@ -1369,7 +1510,7 @@ async def execute_research(
         "## Mandatory Report Structure (`report_artifact_md`)\n"
         "1. `# <Title>` + metadata bar (`As of <date>` · `Evidence Grade <A-D>` · `Confidence <N>%` · `Profile` · `Subscription-Only`).\n"
         "2. `## Top-Line Summary` — strictly 2 crisp sentences with the bottom-line answer.\n"
-        "3. `## Key Findings` — organized per `output_profile` with inline clickable Markdown links `[Source Title](url)` and exact figures/dates. Explicitly mark any `single_source`, `k=1` fragile, `cross_model_split`, or `search_snippet` claims.\n"
+        "3. `## Key Findings` — organized per `output_profile` with inline clickable Markdown links `[Source Title](url)` and exact figures/dates. Explicitly mark any `single_source`, `k=1` fragile, `quote_drift`, `hedge_warn`, `cross_model_split`, or `search_snippet` claims. Isolate any `type='analogy'` claims into an explicit `### Lateral Structural Analogies (Non-Empirical)` subsection.\n"
         "4. `## Counter-Evidence & Contradictions` — surface Skeptic evidence, caught laundering/retraction flags, and resolved conflicts.\n"
         "5. `## Unresolved Gaps & Next Checks` — honest table of missing data and concrete follow-ups.\n"
         "6. `## Source Provenance Appendix` — Markdown table listing `#`, Source, Tier, Fetch Lane, Date, and Key Excerpt.\n"
@@ -1399,6 +1540,7 @@ async def execute_research(
         "complexity_class": complexity_class,
         "as_of_date": as_of_date,
         "ttl_days": research_db.DEFAULT_TTL_DAYS.get(freshness, 90),
+        "parent_session_id": refresh_sid,
         "model_policy": model,
         "executive_summary": str(dossier.get("executive_summary") or ""),
         "evidence_grade": final_grade,

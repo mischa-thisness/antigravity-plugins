@@ -7,7 +7,7 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Deep Research icon" /></td>
-  <td><strong>Research (<code>deep-research</code> v3.0.0)</strong> &nbsp;·&nbsp; <code>Prospective Epistemic Firewall &amp; Live HUD</code><br/><sub>3-tier <code>&lt;=5</code>-barrier stateless Markovian research engine, synchronous zero-key <code>primary_fetch.py</code> (arXiv LaTeXML HTML, 0-credit OpenAlex, Crossref retraction shields, NCBI JATS XML, OSV.dev, isolated ephemeral CDP), Empirical Falsifier tracks, optional Claude blind review, 5 domain profiles &amp; Schema v2 SQLite WAL + FTS5 Evidence Ledger</sub></td>
+  <td><strong>Research (<code>deep-research</code> v3.5.0)</strong> &nbsp;·&nbsp; <code>Prospective Epistemic Firewall &amp; Next-Wave Intelligence</code><br/><sub>3-tier <code>&lt;=5</code>-barrier stateless Markovian research engine, zero-key <code>primary_fetch.py</code> + <code>empirical_probes.py</code> (exact GRIM/GRIMMER &amp; 3-layer SPDX firewall), CI-9 Quote-Drift Microscope &amp; 1-hop OpenAlex lineage collapse, CI-10 SmoothECE/Brier calibration, CI-11 Kill-a-Source simulator &amp; diff, CI-13 Lateral Scout, CI-14 0-token Epistemic Watchtower &amp; Schema v3 SQLite WAL + FTS5 Evidence Ledger</sub></td>
 </tr></table>
 <!-- oled-neon:plugin-header:end -->
 
@@ -34,9 +34,9 @@
 
 ---
 
-# Research (`deep-research` v3.0.0)
+# Research (`deep-research` v3.5.0)
 
-Subscription-only multi-agent Deep Research plugin for Google Antigravity featuring **3 adaptive tiers** (`quick` / `deep` / `swarm`), **4 primary-source modes** (`web` / `repo` / `academic` / `hybrid`), **5 domain-adaptive output profiles** (`decision` / `formal_spec` / `fact_check` / `literature_review` / `statutory`), **synchronous zero-key primary fetching**, **prospective deterministic epistemic firewall**, **Empirical Falsifier compute tracks**, **optional Cross-Family Claude Blind Review**, and a **live-streaming SEP-1865 MCP App Evidence Ledger HUD** backed by pure-stdlib SQLite WAL + FTS5 Schema v2 (`~/.config/deep-research/ledger.db`).
+Subscription-only multi-agent Deep Research plugin for Google Antigravity featuring **3 adaptive tiers** (`quick` / `deep` / `swarm`), **4 primary-source modes** (`web` / `repo` / `academic` / `hybrid`), **5 domain-adaptive output profiles** (`decision` / `formal_spec` / `fact_check` / `literature_review` / `statutory`), **synchronous zero-key primary fetching**, **CI-9 Quote-Drift Microscope & 1-hop OpenAlex citation-lineage collapse**, **CI-10 pre-registered Brier/SmoothECE calibration**, **CI-11 interactive Kill-a-Source simulator & Delta-Refresh Diff**, **CI-12 exact rational GRIM/GRIMMER & 3-layer fail-closed SPDX probes**, **CI-13 analogy-isolated Lateral Isomorphism Scout**, **CI-14 zero-token 3-lane Epistemic Watchtower**, and a **live-streaming SEP-1865 MCP App Evidence Ledger HUD** backed by pure-stdlib SQLite WAL + FTS5 Schema v3 (`~/.config/deep-research/ledger.db`).
 
 ## Highlights
 
@@ -48,6 +48,10 @@ Subscription-only multi-agent Deep Research plugin for Google Antigravity featur
   - Eliminates snippet traps and post-run browser lag directly inside Phase 1/2: arXiv LaTeXML HTML (`<math alttext>` de-duplicated) → `ar5iv` → rate-locked Atom; version-stripped `0`-credit OpenAlex DataCite singletons + Crossref dual-direction Retraction Watch shields; NCBI PMC `efetch` JATS XML primary (`58x` faster than Europe PMC); 2-stage OSV.dev lockfile security batching; dead-link Wayback raw `id_` recovery; and pure-stdlib isolated ephemeral incognito CDP (`Target.createBrowserContext`, `0` shared cookies, `max_tabs=2` lock, RAM guard).
 - **Prospective Deterministic Epistemic Firewall & Lossless Delta Auditing:**
   - Zero mid-JSON truncation (`S1..Sn` / `C1..Cm` whole-record packing + delta-patch auditing), cross-dossier `claims_fts` priors & Poison-Well tombstone memory, hard prospective anti-laundering/retraction/snippet caps, mode-aware Grade A–D ceilings (`A <= 92%`), and `<5 ms` post-synthesis citation linting.
+- **Reusable Empirical Falsifier Probes (`scripts/empirical_probes.py`, CI-12):**
+  - Exact rational (`Fraction`/`Decimal`, zero binary64 rounding bugs) GRIM & Analytic-GRIMMER statistical consistency checks with `scrutiny` v1.0.0 precondition guards + bootstrap CI + denominator check; 3-layer fail-closed SPDX 2.3.1/3.0.1 AST license firewall (manifests, unhydrated lockfiles, raw `LICENSE*`, native `.so`/`.pyd`/`.dll` binaries); HTTP p50/p95/p99 latency probes; and optional `bitflux-colab --slot auto` dispatch — all emitting SHA-256 receipts (`fetch_method="empirical_probe"`).
+- **Zero-Token 3-Lane Epistemic Watchtower (`scripts/watchtower.py` & `primary_fetch.py watch-check`, CI-14):**
+  - Monitors completed A/B dossiers with `0` LLM tokens and zero `sessions.updated_at` LWW ping-pong: Lane 1 arXiv Atom `id_list` withdrawal detector (with negative-boilerplate filter), Lane 2 non-arXiv DOI OpenAlex + `1 req/s` paced Crossref retraction/EoC shield, and Lane 3 paginated `<=500`-batch OSV.dev + GitHub Releases + strictly read-only (`?mode=ro`) `x_research.db` open-gap matching.
 - **Zero Turn-0 Bloat & Zero Dependencies:** Pure Python 3.9+ stdlib across Windows 11, macOS, and Linux, preserving exact 5 lazy model-visible MCP tools and compact `<= 1,100`-char `rules/AGENTS.md`.
 
 ## Verification

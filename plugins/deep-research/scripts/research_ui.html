@@ -237,8 +237,18 @@
     padding: 8px; min-height: 270px; display: flex; flex-direction: column;
   }
   .topo-svg { width: 100%; height: 262px; display: block; }
-  .track-node { cursor: pointer; transition: opacity 0.14s; }
-  .track-node:hover { opacity: 0.88; }
+  .track-node, .origin-node { cursor: pointer; transition: opacity 0.14s; }
+  .track-node:hover, .origin-node:hover { opacity: 0.85; }
+  .sim-banner {
+    background: linear-gradient(90deg, rgba(244,63,94,0.14), rgba(245,158,11,0.12));
+    border: 1px solid rgba(244,63,94,0.42); border-radius: 7px; padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 6px; font-size: 11.5px;
+  }
+  .diff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 680px) { .diff-grid { grid-template-columns: 1fr; } }
+  .diff-add { border-left: 3px solid var(--ok); background: var(--ok-soft); padding: 6px 8px; border-radius: 0 5px 5px 0; font-size: 11.5px; }
+  .diff-rem { border-left: 3px solid var(--rose); background: var(--rose-soft); padding: 6px 8px; border-radius: 0 5px 5px 0; font-size: 11.5px; }
+  .diff-mod { border-left: 3px solid var(--warn); background: var(--warn-soft); padding: 6px 8px; border-radius: 0 5px 5px 0; font-size: 11.5px; }
 
   .quote-box {
     border-left: 3px solid var(--cyan); background: var(--surface2); border-radius: 0 6px 6px 0;
@@ -267,6 +277,7 @@
   .dim { color: var(--dim); }
 
   .conflict-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .form-grid { display: grid; gap: 8px; }
   @media (max-width: 640px) { .conflict-grid { grid-template-columns: 1fr; } }
   .side-box { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
 
@@ -484,8 +495,13 @@
             <option value="off">Off (Gemini-only inherited model)</option>
           </select>
         </div>
-        <div style="display:flex;align-items:flex-end;">
-          <span class="muted" style="font-size:11px;padding-bottom:6px;">Synchronous primary fetching via zero-key <code>primary_fetch.py</code> &amp; isolated CDP.</span>
+        <div>
+          <label class="muted mono" style="font-size:10.5px;">LATERAL ISOMORPHISM SCOUT (CI-13)</label>
+          <select id="nrCreative" class="input">
+            <option value="auto" selected>Auto (enabled on exhaustive Tier-2, analogy-isolated)</option>
+            <option value="on">On (--creative cross-discipline analogies)</option>
+            <option value="off">Off (strictly empirical tracks only)</option>
+          </select>
         </div>
       </div>
     </div>
@@ -568,6 +584,31 @@
   </div>
 </div>
 
+<!-- Side-by-Side Delta-Refresh Version Diff Modal (CI-11) -->
+<div id="diffModal" class="modal-backdrop" data-backdrop="1">
+  <div class="modal wide">
+    <div class="modal-head">
+      <div>
+        <strong class="mono">⇄ DELTA-REFRESH VERSION DIFF (CI-11)</strong>
+        <div id="diffModalSub" class="mono muted" style="font-size:10px;">Compare baseline vs refreshed dossier sources, claims, confidence shifts &amp; closed gaps.</div>
+      </div>
+      <button class="btn-sm" data-action="close-modals">✕</button>
+    </div>
+    <div class="modal-body" style="max-height:66vh;">
+      <div class="row-flex">
+        <select id="diffBaseSelect" class="input" style="flex:1;"></select>
+        <span class="mono muted">→</span>
+        <select id="diffTargetSelect" class="input" style="flex:1;"></select>
+        <button class="btn-cyan btn-sm" data-action="run-diff">Compare</button>
+      </div>
+      <div id="diffModalBody" style="display:flex;flex-direction:column;gap:10px;"></div>
+    </div>
+    <div class="modal-foot">
+      <button data-action="close-modals">Close</button>
+    </div>
+  </div>
+</div>
+
 <div id="toastBar" class="toast"></div>
 
 <script>
@@ -587,7 +628,7 @@ const PHASE_RANK = {
 let rpcId = 1;
 const pending = new Map();
 let hostCaps = {};
-let bootState = { stats: {}, recent_sessions: [], roles: [], workspace_context: "", active_bundle: null };
+let bootState = { stats: {}, recent_sessions: [], roles: [], workspace_context: "", active_bundle: null, pending_forecasts: [], watchtower_alerts: [], watchtower_cursors: {} };
 let curBundle = null;
 let activeTab = "observatory";
 let selectedTrackKey = "";
@@ -597,12 +638,163 @@ let claimFilter = "all";
 let sourceTierFilter = "all";
 let fetchFilter = "all";
 let demoMode = false;
+let simMode = false;
+let killedOrigins = new Set();
 let lastArtifactMeta = null;
 let lastCouncilPack = null;
 let lastKgPreview = null;
 let archiveDebounce = null;
 let livePollTimer = null;
 let pollInFlight = false;
+
+const PRIMARY_TIERS = new Set(["primary", "academic", "local_code", "internal_cortex"]);
+const EMPIRICAL_CATS = new Set(["fact", "metric", "architecture", "benchmark", "counter_evidence"]);
+const GRADE_CAP_MAP = { A: 92, B: 82, C: 68, D: 49 };
+
+function canonUrlClient(u) {
+  let raw = String(u || "").trim().replace(/\\/g, "/");
+  if (!raw) return "";
+  raw = raw.replace(/#L\d+(?:-L?\d+)?$/i, "");
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const p = new URL(raw);
+      const host = p.hostname.toLowerCase().replace(/^www\./, "");
+      const path = (p.pathname || "/").replace(/\/+$/, "") || "/";
+      const kept = [];
+      for (const [k, v] of p.searchParams.entries()) {
+        if (!/^(?:utm_|fbclid|gclid|ref|ref_src|mc_cid|mc_eid)/i.test(k)) kept.push([k, v]);
+      }
+      kept.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+      const qs = kept.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+      return `${p.protocol.toLowerCase()}//${host}${path}${qs ? "?" + qs : ""}`;
+    }
+  } catch (e) {}
+  return raw.replace(/\/+$/, "").toLowerCase();
+}
+
+function sourceOriginKeyClient(src, mode) {
+  const m = String(mode || (curBundle && curBundle.session && curBundle.session.mode) || "hybrid").toLowerCase();
+  const url = String((src && src.url) || "").trim();
+  const dom = String((src && src.domain) || "").trim().toLowerCase().replace(/^www\./, "");
+  const method = String((src && src.fetch_method) || "primary_read").trim().toLowerCase();
+  if ((m === "repo" || m === "hybrid") && (dom === "" || dom === "local-repo" || dom === "local" || dom === "local_file" || url.toLowerCase().startsWith("file://"))) {
+    const base = canonUrlClient(url);
+    const fname = base.includes("/") ? base.slice(base.lastIndexOf("/") + 1) : String((src && src.title) || "").slice(0, 40).toLowerCase();
+    return `repo:${method}:${fname}`;
+  }
+  if (dom) return `domain:${dom}`;
+  return `title:${String((src && src.title) || "primary").trim().toLowerCase().slice(0, 60)}`;
+}
+
+function computeSensitivityCascade(bundle, killedSet) {
+  if (!bundle || !killedSet || killedSet.size === 0) return null;
+  const sources = bundle.sources || [];
+  const claims = bundle.claims || [];
+  const conflicts = bundle.conflicts || [];
+  const gaps = bundle.gaps || [];
+  const s = bundle.session || {};
+  const mode = String(s.mode || "hybrid").toLowerCase();
+  const tier = String(s.tier || "deep").toLowerCase();
+
+  const srcByUrl = new Map();
+  let killedSourceCount = 0;
+  let survivingPrimary = 0;
+  const survivingPrimaryOrigins = new Set();
+
+  for (const src of sources) {
+    const okey = sourceOriginKeyClient(src, mode);
+    const isKilled = killedSet.has(okey);
+    if (isKilled) killedSourceCount += 1;
+    const cu = canonUrlClient(src.url || "");
+    if (cu) srcByUrl.set(cu, { src, okey, isKilled });
+    if (!isKilled && !src.retracted && PRIMARY_TIERS.has(src.source_tier) && src.fetch_method !== "search_snippet") {
+      survivingPrimary += 1;
+      survivingPrimaryOrigins.add(okey);
+    }
+  }
+
+  const claimImpact = new Map();
+  let collapsedCount = 0;
+  let downgradedK1Count = 0;
+  let empTotal = 0;
+  let empVerified = 0;
+  let counterCount = 0;
+  const hypSupport = new Map();
+
+  for (const c of claims) {
+    if (c.claim_type === "analogy") continue;
+    const isEmp = EMPIRICAL_CATS.has(c.category);
+    if (c.category === "counter_evidence") counterCount += 1;
+    const urls = c.source_urls || [];
+    const matched = urls.map(u => srcByUrl.get(canonUrlClient(u))).filter(Boolean);
+    const aliveNonSnippet = matched.filter(m => !m.isKilled && !m.src.retracted && m.src.fetch_method !== "search_snippet");
+    const aliveOrigins = new Set(aliveNonSnippet.map(m => m.okey));
+    const origOrigins = new Set(matched.filter(m => !m.src.retracted && m.src.fetch_method !== "search_snippet").map(m => m.okey));
+
+    let simStatus = "survives";
+    let simVer = c.verification;
+    if (matched.length > 0 && aliveOrigins.size === 0 && origOrigins.size > 0) {
+      simStatus = "collapsed";
+      simVer = "refuted";
+      collapsedCount += 1;
+    } else if (origOrigins.size >= 2 && aliveOrigins.size === 1) {
+      simStatus = "downgraded_k1";
+      if (simVer === "corroborated") {
+        const hasSurvivingPrimary = aliveNonSnippet.some(m => PRIMARY_TIERS.has(m.src.source_tier));
+        simVer = hasSurvivingPrimary ? "verified" : "single_source";
+      }
+      downgradedK1Count += 1;
+    }
+    claimImpact.set(c.id, { simStatus, simVer, aliveOrigins: aliveOrigins.size, origOrigins: origOrigins.size });
+    if (isEmp) {
+      empTotal += 1;
+      if (simVer === "verified" || simVer === "corroborated") empVerified += 1;
+    }
+    for (const hid of (c.hypothesis_ids || [])) {
+      const cur = hypSupport.get(hid) || { total: 0, alive: 0 };
+      cur.total += 1;
+      if (simStatus !== "collapsed") cur.alive += 1;
+      hypSupport.set(hid, cur);
+    }
+  }
+
+  const totalSrc = sources.length;
+  const simPrimRatio = totalSrc ? Math.round((survivingPrimary / totalSrc) * 100) : 0;
+  const simVerPct = empTotal ? Math.round((empVerified / empTotal) * 100) : 0;
+  const openCrit = conflicts.filter(cf => !cf.resolved && cf.severity === "critical").length;
+  const openHigh = conflicts.filter(cf => !cf.resolved && (cf.severity === "critical" || cf.severity === "high")).length;
+  const highGaps = gaps.filter(g => g.status === "open" && g.impact === "high").length;
+  const minOrigA = (mode === "repo" || mode === "hybrid") ? 2 : 3;
+
+  let simGrade = "D";
+  if (totalSrc === 0 || claims.length === 0) simGrade = "D";
+  else if (tier === "quick") {
+    if (simPrimRatio >= 75 && simVerPct >= 65 && openCrit === 0) simGrade = "B";
+    else if (simPrimRatio >= 35 && simVerPct >= 25) simGrade = "C";
+  } else if (simPrimRatio >= 80 && simVerPct >= 75 && openHigh === 0 && highGaps <= 1 && survivingPrimaryOrigins.size >= minOrigA && (counterCount >= 1 || conflicts.length >= 1)) {
+    simGrade = "A";
+  } else if (simPrimRatio >= 60 && simVerPct >= 50 && openCrit === 0) {
+    simGrade = "B";
+  } else if (simPrimRatio >= 35 && simVerPct >= 25) {
+    simGrade = "C";
+  }
+
+  const baseCap = (tier === "quick" && simGrade === "B") ? 80 : (GRADE_CAP_MAP[simGrade] || 49);
+  const simConfCap = Math.max(30, baseCap - (openHigh * 8) - (Math.max(0, highGaps - 1) * 4));
+  const orphanedHyps = Array.from(hypSupport.entries()).filter(([, st]) => st.total > 0 && st.alive === 0).map(([hid]) => hid);
+  return {
+    killedOrigins: Array.from(killedSet),
+    killedSourceCount,
+    simPrimRatio,
+    simVerPct,
+    simGrade,
+    simConfCap,
+    collapsedCount,
+    downgradedK1Count,
+    orphanedHyps,
+    claimImpact,
+  };
+}
 
 function fmtTokens(n) {
   const v = Number(n) || 0;
@@ -626,7 +818,11 @@ function syncLivePolling() {
         const res = await callTool("research_ui_session", { session_id: curBundle.session.id });
         if (res && res.bundle) {
           curBundle = res.bundle;
-          if (res.stats) bootState.stats = res.stats;
+          if (res.stats) {
+            const prevCal = bootState.stats && bootState.stats.calibration;
+            bootState.stats = res.stats;
+            if (!bootState.stats.calibration && prevCal) bootState.stats.calibration = prevCal;
+          }
           renderHeader(); renderPipeline(); renderTabCounts();
           if (activeTab === "observatory") renderObservatory();
           else if (activeTab === "claims") renderClaims();
@@ -785,16 +981,20 @@ function renderMarkdown(md) {
   };
   const inline = (t) => {
     const codes = [];
-    const masked = String(t).replace(/`([^`]+)`/g, (_, inner) => {
+    const links = [];
+    let masked = String(t).replace(/`([^`]+)`/g, (_, inner) => {
       const idx = codes.push(`<code>${esc(inner)}</code>`) - 1;
       return `\x00C${idx}\x00`;
+    });
+    // Mask Markdown links BEFORE bold/italic so underscores/asterisks inside URLs or balanced parens never break!
+    masked = masked.replace(/\[([^\]]+)\]\((https?:\/\/(?:\([^)\s]*\)|[^)\s])+)\)/g, (_, l, u) => {
+      const idx = links.push(`<a href="#" class="md-link" data-action="open-url" data-url="${esc(u)}">${esc(l)}</a>`) - 1;
+      return `\x00L${idx}\x00`;
     });
     let s = esc(masked);
     s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, l, u) =>
-      `<a href="#" class="md-link" data-action="open-url" data-url="${u}">${l}</a>`
-    );
+    s = s.replace(/\x00L(\d+)\x00/g, (_, i) => links[Number(i)] || "");
     return s.replace(/\x00C(\d+)\x00/g, (_, i) => codes[Number(i)] || "");
   };
   for (const rawLine of lines) {
@@ -916,8 +1116,12 @@ function hydrateFromPayload(payload) {
     roles: payload.roles || bootState.roles || [],
     workspace_context: payload.workspace_context || bootState.workspace_context || "",
     active_bundle: payload.active_bundle !== undefined ? payload.active_bundle : bootState.active_bundle,
+    pending_forecasts: payload.pending_forecasts !== undefined ? payload.pending_forecasts : (bootState.pending_forecasts || []),
+    watchtower_alerts: payload.watchtower_alerts !== undefined ? payload.watchtower_alerts : (bootState.watchtower_alerts || []),
+    watchtower_cursors: payload.watchtower_cursors !== undefined ? payload.watchtower_cursors : (bootState.watchtower_cursors || {}),
   };
   curBundle = bootState.active_bundle || null;
+  killedOrigins = new Set();
   archiveItems = bootState.recent_sessions || [];
   if (curBundle && curBundle.tracks && curBundle.tracks.length) {
     if (!curBundle.tracks.some(t => t.track_key === selectedTrackKey)) {
@@ -994,12 +1198,14 @@ function renderPipeline() {
     const primCls = t.primary_ratio_pct >= 75 ? "pill-ok" : t.primary_ratio_pct >= 45 ? "pill-warn" : "pill-rose";
     const laun = t.laundering_flags > 0 ? `<span class="pill pill-rose">⚠ ${t.laundering_flags} LAUNDERING</span>` : "";
     const splits = t.cross_model_splits > 0 ? `<span class="pill pill-violet">⚡ ${t.cross_model_splits} SPLIT</span>` : "";
+    const qd = t.quote_drift_catches > 0 ? `<span class="pill pill-rose">✂ ${t.quote_drift_catches} DRIFT</span>` : "";
+    const wt = t.watchtower_open_alerts > 0 ? `<span class="pill pill-rose">🔔 ${t.watchtower_open_alerts} WATCHTOWER</span>` : "";
     const k1 = t.k1_fragile_claims > 0 ? `<span class="pill pill-warn" title="Claims relying on k=1 single origin">k=1: ${t.k1_fragile_claims}</span>` : "";
     const liveBadge = s.status === "active" ? `<span class="pill pill-cyan">● LIVE 3.5s</span>` : "";
     const tb = t.token_burn && t.token_burn.tracked
       ? `<span class="pill" title="Recursive parent+subagent tokens (${t.token_burn.agent_conversations} convs)">${fmtTokens(t.token_burn.total_tokens)} TOK · ${t.token_burn.cache_hit_pct}% CACHE</span>`
       : "";
-    meta.innerHTML = `${liveBadge}${ws}<span class="pill pill-cyan">${t.tracks_done}/${t.track_count} TRACKS</span><span class="pill ${primCls}">${t.primary_ratio_pct}% PRIMARY</span>${tb}${k1}${splits}${laun}`;
+    meta.innerHTML = `${liveBadge}${ws}<span class="pill pill-cyan">${t.tracks_done}/${t.track_count} TRACKS</span><span class="pill ${primCls}">${t.primary_ratio_pct}% PRIMARY</span>${tb}${k1}${splits}${qd}${wt}${laun}`;
   } else {
     meta.innerHTML = `<span class="pill">SCOUTS + EMPIRICAL + SKEPTIC + AUDITOR</span>`;
   }
@@ -1049,10 +1255,10 @@ function renderTrackTopologySvg(bundle) {
     `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,${idx === 2 ? "0.10" : "0.15"})" stroke-dasharray="${idx === 1 ? "" : "3 3"}"/>`
   ).join("");
 
-  // Ring 3 (Outer): top domain/origin clusters colored by fetch hygiene
+  // Ring 3 (Outer): top domain/origin clusters colored by fetch hygiene — interactive CI-11 Kill-a-Source targets!
   const domMap = new Map();
   for (const src of sources) {
-    const key = src.domain || src.source_tier || "primary";
+    const key = sourceOriginKeyClient(src);
     if (!domMap.has(key)) domMap.set(key, { key, count: 0, snippetOnly: true, retracted: false });
     const entry = domMap.get(key);
     entry.count += 1;
@@ -1060,15 +1266,18 @@ function renderTrackTopologySvg(bundle) {
     if (src.retracted) entry.retracted = true;
   }
   const origins = Array.from(domMap.values()).sort((a, b) => b.count - a.count).slice(0, 10);
+  const sim = computeSensitivityCascade(bundle, killedOrigins);
   const outerNodes = origins.map((o, i) => {
     const angle = (-Math.PI / 2) + ((i + 0.5) * 2 * Math.PI / Math.max(1, origins.length));
     const ox = cx + Math.cos(angle) * outerR, oy = cy + Math.sin(angle) * outerR;
-    const col = o.retracted ? "#f43f5e" : o.snippetOnly ? "#f59e0b" : "#10b981";
+    const isKilled = killedOrigins.has(o.key);
+    const col = isKilled ? "#f43f5e" : o.retracted ? "#f43f5e" : o.snippetOnly ? "#f59e0b" : "#10b981";
     const isSingle = o.count === 1;
     return `
-      <g opacity="0.88">
-        ${isSingle ? `<circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="7" fill="none" stroke="#f59e0b" stroke-opacity="0.45" stroke-dasharray="2 2"/>` : ""}
-        <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="4.2" fill="${col}"><title>${esc(o.key)} (${o.count} source${o.count === 1 ? "" : "s"})</title></circle>
+      <g class="origin-node" data-action="toggle-kill-origin" data-origin="${esc(o.key)}" opacity="${isKilled ? "1" : "0.9"}">
+        ${isKilled ? `<circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="8.5" fill="rgba(244,63,94,0.22)" stroke="#f43f5e" stroke-width="1.4" stroke-dasharray="2 2"/>` : (isSingle ? `<circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="7" fill="none" stroke="#f59e0b" stroke-opacity="0.45" stroke-dasharray="2 2"/>` : "")}
+        <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="5" fill="${col}" stroke="${isKilled ? "#ffffff" : "none"}" stroke-width="${isKilled ? "1.2" : "0"}"><title>${esc(o.key)} (${o.count} source${o.count === 1 ? "" : "s"}) — click to ${isKilled ? "restore" : "simulate retracted/biased"}</title></circle>
+        ${isKilled ? `<line x1="${(ox - 4).toFixed(1)}" y1="${(oy - 4).toFixed(1)}" x2="${(ox + 4).toFixed(1)}" y2="${(oy + 4).toFixed(1)}" stroke="#fff" stroke-width="1.4"/>` : ""}
       </g>
     `;
   }).join("");
@@ -1099,11 +1308,13 @@ function renderTrackTopologySvg(bundle) {
       </g>
     `;
   }).join("");
+  const centerGrade = sim ? sim.simGrade : (s.evidence_grade || "…");
+  const centerTone = gradeTone(centerGrade);
   return `
     <svg class="topo-svg" viewBox="0 0 380 264" role="img" aria-label="3-ring epistemic provenance topology">
       ${rings}${outerNodes}${nodes}
-      <circle cx="${cx}" cy="${cy}" r="18" fill="${gt.color}" stroke="#f8fafc" stroke-width="2"/>
-      <text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#070a10" font-family="var(--mono)" font-size="14" font-weight="900">${esc(s.evidence_grade || "…")}</text>
+      <circle cx="${cx}" cy="${cy}" r="18" fill="${centerTone.color}" stroke="${sim ? "#f43f5e" : "#f8fafc"}" stroke-width="${sim ? "2.6" : "2"}"/>
+      <text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#070a10" font-family="var(--mono)" font-size="14" font-weight="900">${esc(centerGrade)}</text>
     </svg>
   `;
 }
@@ -1188,6 +1399,7 @@ function renderObservatory() {
           ${(s.artifact_path || s.repo_doc_path || s.artifact_exists) ? `<button class="btn-cyan btn-sm" data-action="open-artifact">📄 Open Report Artifact</button>` : ""}
           ${!demoMode ? `<button class="${s.cortex_logged ? "btn-sm" : "btn-ok btn-sm"}" data-action="commit-cortex">${s.cortex_logged ? "✦ Promote KG Triples" : "✦ Commit to Cortex + KG"}</button>` : ""}
           <button class="btn-accent btn-sm" data-action="escalate-council">⚖ Escalate to /council</button>
+          ${!demoMode && (bootState.recent_sessions || []).length >= 2 ? `<button class="btn-sm" data-action="open-diff">⇄ ${s.parent_session_id ? "Diff vs Prior" : "Diff Versions"}</button>` : ""}
           ${s.is_stale && !demoMode ? `<button class="btn-warn btn-sm" data-action="delta-refresh">↻ Delta Refresh</button>` : ""}
           <button class="btn-sm" data-action="attach-dossier">📎 Attach to Chat</button>
           <button class="btn-sm" data-action="copy-dossier">⧉ Copy Brief</button>
@@ -1213,9 +1425,45 @@ function renderObservatory() {
       <div class="card">
         <div class="card-head">
           <span class="card-title">INVESTIGATION TRACK TOPOLOGY</span>
-          <span class="mono muted" style="font-size:10px;">NODE NUMBER = PRIMARY SOURCES · CLICK TO INSPECT</span>
+          <div class="row-flex">
+            <button class="btn-sm ${simMode || killedOrigins.size ? "btn-danger" : ""}" data-action="toggle-sim">⚡ ${simMode ? "Sim Active (Click Outer Nodes)" : "Kill-a-Source Sim"}</button>
+            ${killedOrigins.size ? `<button class="btn-sm" data-action="reset-sim">Reset (${killedOrigins.size})</button>` : ""}
+          </div>
         </div>
         <div class="topo-wrap">${renderTrackTopologySvg(curBundle)}</div>
+        ${(() => {
+          const sim = computeSensitivityCascade(curBundle, killedOrigins);
+          const allOrigs = Array.from(new Set((curBundle.sources || []).map(src => sourceOriginKeyClient(src, s.mode)))).slice(0, 8);
+          if (sim) {
+            return `
+              <div class="sim-banner">
+                <div class="row-between">
+                  <strong class="mono" style="color:var(--rose-fg);">⚡ SENSITIVITY CASCADE (WHAT-IF ASSUME RETRACTED/BIASED)</strong>
+                  <span class="pill pill-rose">GRADE ${esc(s.evidence_grade || "—")} → ${esc(sim.simGrade)} (CAP ${sim.simConfCap}%)</span>
+                </div>
+                <div class="row-flex">
+                  <span class="pill">KILLED: ${sim.killedSourceCount} SRC</span>
+                  <span class="pill ${sim.collapsedCount ? "pill-rose" : "pill-ok"}">${sim.collapsedCount} CLAIMS COLLAPSE</span>
+                  <span class="pill ${sim.downgradedK1Count ? "pill-warn" : "pill"}">${sim.downgradedK1Count} DOWNGRADED TO k=1</span>
+                  <span class="pill">SIM PRIMARY: ${sim.simPrimRatio}%</span>
+                  ${sim.orphanedHyps.length ? `<span class="pill pill-rose">ORPHANED HYPS: ${esc(sim.orphanedHyps.join(", "))}</span>` : ""}
+                </div>
+                <div class="filter-bar">
+                  ${allOrigs.map(o => `<button class="chip ${killedOrigins.has(o) ? "active" : ""}" data-action="toggle-kill-origin" data-origin="${esc(o)}">${killedOrigins.has(o) ? "✕ " : ""}${esc(o)}</button>`).join("")}
+                </div>
+              </div>
+            `;
+          }
+          if (simMode && allOrigs.length) {
+            return `
+              <div class="filter-bar">
+                <span class="mono muted" style="font-size:10px;">CLICK ORIGIN TO SIMULATE RETRACTION:</span>
+                ${allOrigs.map(o => `<button class="chip" data-action="toggle-kill-origin" data-origin="${esc(o)}">${esc(o)}</button>`).join("")}
+              </div>
+            `;
+          }
+          return "";
+        })()}
       </div>
       <div class="card">
         <div class="card-head">
@@ -1232,10 +1480,13 @@ function renderClaims() {
   const el = document.getElementById("pane-claims");
   if (!curBundle) { el.innerHTML = `<div class="card muted">Select or start a research session to inspect claims.</div>`; return; }
   const claims = curBundle.claims || [];
+  const sim = computeSensitivityCascade(curBundle, killedOrigins);
   const filtered = claims.filter(c => {
     if (claimFilter === "all") return true;
     if (claimFilter === "laundering") return c.laundering_flag;
-    if (claimFilter === "k1_fragile") return c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source");
+    if (claimFilter === "quote_drift") return c.quote_drift_status === "quote_drift" || c.quote_drift_status === "fabricated" || c.hedge_warning;
+    if (claimFilter === "analogy") return c.claim_type === "analogy";
+    if (claimFilter === "k1_fragile") return c.claim_type !== "analogy" && c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source");
     if (claimFilter === "split") return c.cross_model_split;
     return c.verification === claimFilter;
   });
@@ -1243,7 +1494,9 @@ function renderClaims() {
     ["all", `All (${claims.length})`],
     ["verified", "Verified"], ["corroborated", "Corroborated"], ["single_source", "Single Source"],
     ["contested", "Contested"], ["refuted", "Refuted"], ["unverified", "Unverified"],
-    ["k1_fragile", `k=1 Fragile (${claims.filter(c => c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source")).length})`],
+    ["k1_fragile", `k=1 Fragile (${claims.filter(c => c.claim_type !== "analogy" && c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source")).length})`],
+    ["quote_drift", `✂ Drift/Hedge (${claims.filter(c => c.quote_drift_status === "quote_drift" || c.quote_drift_status === "fabricated" || c.hedge_warning).length})`],
+    ["analogy", `✦ Analogies (${claims.filter(c => c.claim_type === "analogy").length})`],
     ["split", `⚡ Split (${claims.filter(c => c.cross_model_split).length})`],
     ["laundering", `⚠ Laundering (${claims.filter(c => c.laundering_flag).length})`],
   ];
@@ -1257,15 +1510,21 @@ function renderClaims() {
       </div>
       ${filtered.length ? filtered.map(c => {
         const vb = verBadge(c.verification);
+        const simHit = sim && sim.claimImpact ? sim.claimImpact.get(c.id) : null;
         return `
-          <div class="item-card ${c.laundering_flag ? "flagged" : ""}">
+          <div class="item-card ${c.laundering_flag || (simHit && simHit.simStatus === "collapsed") ? "flagged" : ""}">
             <div class="row-between">
               <div class="row-flex">
                 <span class="pill ${vb.cls}">${vb.label}</span>
                 <span class="pill">${esc(c.category)}</span>
+                ${c.claim_type === "analogy" ? `<span class="pill pill-violet">✦ LATERAL ANALOGY</span>` : ""}
                 <span class="pill ${sourceTierBadge(c.source_tier)}">${esc(c.source_tier)}</span>
                 <span class="mono muted" style="font-size:10.5px;">${c.confidence}% · As of ${esc(c.as_of_date || "—")}</span>
-                ${c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source") ? `<span class="pill pill-warn" title="Single-origin cut-vertex fragility">k=1 FRAGILE</span>` : ""}
+                ${c.claim_type !== "analogy" && c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source") ? `<span class="pill pill-warn" title="Single-origin cut-vertex fragility">k=1 FRAGILE</span>` : ""}
+                ${c.quote_drift_status === "quote_drift" || c.quote_drift_status === "fabricated" ? `<span class="pill pill-rose">✂ ${esc(c.quote_drift_status.toUpperCase())}</span>` : ""}
+                ${c.hedge_warning ? `<span class="pill pill-warn" title="Non-mutating ±120-char hedge-drop advisory">⚠ MISSING HEDGE</span>` : ""}
+                ${simHit && simHit.simStatus === "collapsed" ? `<span class="pill pill-rose">⚡ SIM: COLLAPSED</span>` : ""}
+                ${simHit && simHit.simStatus === "downgraded_k1" ? `<span class="pill pill-warn">⚡ SIM: NOW k=1</span>` : ""}
                 ${c.cross_model_split ? `<span class="pill pill-violet">⚡ CROSS-MODEL SPLIT</span>` : ""}
                 ${c.laundering_flag ? `<span class="pill pill-rose">⚠ LAUNDERING RISK</span>` : ""}
               </div>
@@ -1323,16 +1582,23 @@ function renderSources() {
       </div>
       ${filtered.length ? filtered.map(src => {
         const fb = fetchBadge(src.fetch_method);
+        const okey = sourceOriginKeyClient(src);
+        const isKilled = killedOrigins.has(okey);
         return `
-          <div class="item-card ${src.fetch_method === "search_snippet" ? "flagged" : ""}">
+          <div class="item-card ${src.fetch_method === "search_snippet" || isKilled ? "flagged" : ""}">
             <div class="row-between">
               <div class="row-flex">
                 <span class="pill ${sourceTierBadge(src.source_tier)}">${esc(src.source_tier)}</span>
                 <span class="pill ${fb.cls}">${fb.label}</span>
                 ${src.domain ? `<span class="pill">${esc(src.domain)}</span>` : ""}
                 <span class="pill">${esc(src.reliability)}</span>
+                ${(src.referenced_works && src.referenced_works.length) ? `<span class="pill pill-cyan">${src.referenced_works.length} REFS</span>` : ""}
+                ${isKilled ? `<span class="pill pill-rose">⚡ SIM KILLED</span>` : ""}
               </div>
-              <span class="mono muted" style="font-size:10.5px;">PUB: ${esc(src.published_date || "n/a")} · READ: ${esc(src.retrieved_date || "—")}</span>
+              <div class="row-flex">
+                <span class="mono muted" style="font-size:10.5px;">PUB: ${esc(src.published_date || "n/a")} · READ: ${esc(src.retrieved_date || "—")}</span>
+                <button class="btn-sm ${isKilled ? "btn-danger" : ""}" data-action="toggle-kill-origin" data-origin="${esc(okey)}">${isKilled ? "Restore" : "⚡ Sim Kill"}</button>
+              </div>
             </div>
             <div style="font-weight:700;font-size:12.5px;">
               ${/^https?:\/\//i.test(src.url || "")
@@ -1470,6 +1736,7 @@ function renderArchiveDetail() {
     </div>
     <div class="row-flex" style="margin-top:6px;">
       <button class="btn-primary btn-sm" data-action="load-into-obs" data-id="${esc(item.id)}">Open in Observatory</button>
+      ${!demoMode && curBundle && curBundle.session && curBundle.session.id !== item.id ? `<button class="btn-cyan btn-sm" data-action="open-diff" data-base-id="${esc(item.id)}" data-target-id="${esc(curBundle.session.id)}">⇄ Diff vs Active</button>` : ""}
       ${!demoMode ? `<button class="btn-danger btn-sm" data-action="delete-session" data-id="${esc(item.id)}">Delete</button>` : ""}
     </div>
   `;
@@ -1495,18 +1762,99 @@ function renderBars(title, mapObj, color) {
 function renderAnalytics() {
   const el = document.getElementById("pane-analytics");
   const st = bootState.stats || {};
+  const cal = st.calibration || {};
   const topDomMap = Object.fromEntries((st.top_domains || []).map(d => [d.domain, d.count]));
+  const forecasts = bootState.pending_forecasts || [];
+  const wtAlerts = bootState.watchtower_alerts || [];
+  const modeBrier = Object.fromEntries(Object.entries(cal.by_mode || {}).map(([k, v]) => [k, `${v.brier} (ECE ${v.smooth_ece}, n=${v.n})`]));
+  const tierBrier = Object.fromEntries(Object.entries(cal.by_source_tier || {}).map(([k, v]) => [k, `${v.brier} (ECE ${v.smooth_ece}, n=${v.n})`]));
+
   el.innerHTML = `
     <div class="grid-kpi">
       <div class="kpi-card"><div class="kpi-val">${st.total_sessions || 0}</div><div class="kpi-lbl">Total Dossiers</div></div>
       <div class="kpi-card"><div class="kpi-val" style="color:var(--ok-fg);">${st.mean_primary_ratio || 0}%</div><div class="kpi-lbl">Mean Primary Ratio</div></div>
       <div class="kpi-card"><div class="kpi-val" style="color:var(--cyan-fg);">${st.verified_claim_rate || 0}%</div><div class="kpi-lbl">Verified Claim Rate</div></div>
-      <div class="kpi-card"><div class="kpi-val" style="color:var(--rose-fg);">${st.laundering_catches || 0}</div><div class="kpi-lbl">Laundering Catches</div></div>
-      <div class="kpi-card"><div class="kpi-val">${st.total_sources || 0}</div><div class="kpi-lbl">Tracked Sources</div></div>
-      <div class="kpi-card"><div class="kpi-val" style="color:var(--violet-fg);">${st.council_escalated || 0}</div><div class="kpi-lbl">Escalated to Council</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:var(--rose-fg);">${st.laundering_catches || 0} / ${st.quote_drift_catches || 0}</div><div class="kpi-lbl">Laundering / Quote-Drift</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:${st.open_watchtower_alerts ? "var(--rose-fg)" : "var(--ok-fg)"};">${st.open_watchtower_alerts || 0}</div><div class="kpi-lbl">Watchtower Alerts</div></div>
       <div class="kpi-card"><div class="kpi-val" style="color:${st.stale_sessions ? "var(--warn-fg)" : "var(--ok-fg)"};">${st.stale_sessions || 0}</div><div class="kpi-lbl">Stale Dossiers (TTL)</div></div>
     </div>
-    ${!demoMode ? `<div class="row-between card" style="flex-wrap:wrap;gap:8px;"><span class="muted">Cross-OS path self-healing &amp; Peer Mesh CRDT ledger sync (non-destructive; never alters historical grades).</span><div class="row-flex"><button class="btn-accent btn-sm" data-action="sync-peers">⇄ Sync Peers</button><button class="btn-cyan btn-sm" data-action="repair-paths">🔧 Repair Cross-OS Paths</button></div></div>` : ""}
+    ${!demoMode ? `<div class="row-between card" style="flex-wrap:wrap;gap:8px;"><span class="muted">Cross-OS path healing, Peer Mesh CRDT sync &amp; Zero-Token Epistemic Watchtower (never alters historical grades).</span><div class="row-flex"><button class="btn-warn btn-sm" data-action="run-watchtower">🔔 Run Watchtower (0-Token)</button><button class="btn-accent btn-sm" data-action="sync-peers">⇄ Sync Peers</button><button class="btn-cyan btn-sm" data-action="repair-paths">🔧 Repair Cross-OS Paths</button></div></div>` : ""}
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">CI-10 · PRE-REGISTERED PROPER BRIER &amp; SMOOTHECE CALIBRATION</span>
+        <div class="row-flex">
+          <span class="pill ${cal.status === "active" ? "pill-ok" : "pill-cyan"}">${esc((cal.status || "diagnostic_only").toUpperCase())}</span>
+          <span class="pill">RESOLVED: ${cal.n_resolved || 0} (N_eff=${cal.n_eff || 0})</span>
+          <span class="pill">PENDING: ${cal.pending_count || 0}</span>
+          <span class="pill">ATTRITION: ${cal.attrition_censored || 0}</span>
+        </div>
+      </div>
+      <div class="grid-kpi">
+        <div class="kpi-card"><div class="kpi-val" style="color:var(--cyan-fg);">${cal.smooth_ece != null ? cal.smooth_ece : "—"}</div><div class="kpi-lbl">Reflected SmoothECE</div></div>
+        <div class="kpi-card"><div class="kpi-val">${cal.unclamped_brier != null ? cal.unclamped_brier : "—"}</div><div class="kpi-lbl">Unclamped Brier Score</div></div>
+        <div class="kpi-card"><div class="kpi-val" style="color:${cal.brier_skill_score != null && cal.brier_skill_score > 0 ? "var(--ok-fg)" : "var(--muted)"};">${cal.brier_skill_score != null ? cal.brier_skill_score : "—"}</div><div class="kpi-lbl">Brier Skill Score (BSS)</div></div>
+        <div class="kpi-card"><div class="kpi-val">${cal.calibration_offset_pp != null ? `${cal.calibration_offset_pp > 0 ? "+" : ""}${cal.calibration_offset_pp}pp` : "—"}</div><div class="kpi-lbl">Mean Prob − Accuracy</div></div>
+      </div>
+      ${Object.keys(modeBrier).length || Object.keys(tierBrier).length ? `
+        <div class="grid-2">
+          <div class="side-box"><div class="mono muted" style="font-size:10px;margin-bottom:4px;">BRIER / SMOOTHECE BY MODE</div>${Object.entries(modeBrier).map(([k, v]) => `<div class="row-between mono" style="font-size:11px;"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("") || `<span class="muted">—</span>`}</div>
+          <div class="side-box"><div class="mono muted" style="font-size:10px;margin-bottom:4px;">BRIER / SMOOTHECE BY SOURCE TIER</div>${Object.entries(tierBrier).map(([k, v]) => `<div class="row-between mono" style="font-size:11px;"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("") || `<span class="muted">—</span>`}</div>
+        </div>
+      ` : ""}
+      ${forecasts.length ? `
+        <div class="mono muted" style="font-size:10px;">PRE-REGISTERED FORECAST RESOLUTION QUEUE (${forecasts.length})</div>
+        ${forecasts.slice(0, 8).map(f => `
+          <div class="item-card" style="padding:8px 10px;">
+            <div class="row-between">
+              <div class="row-flex">
+                <span class="pill ${f.resolution_state === "resolved_true" ? "pill-ok" : f.resolution_state === "resolved_false" ? "pill-rose" : f.resolution_state === "ambiguous_censored" ? "pill" : "pill-warn"}">${esc(f.resolution_state)}</span>
+                <span class="pill mono">${esc(f.session_id)}</span>
+                <span class="mono muted" style="font-size:10.5px;">raw_p=${Math.round((Number(f.raw_probability) || 0) * 100)}% · horizon=${esc(f.horizon_date || "—")}</span>
+                ${f.brier_component != null ? `<span class="pill pill-cyan">BS=${f.brier_component}</span>` : ""}
+              </div>
+              ${!demoMode && f.resolution_state === "pending" ? `
+                <div class="row-flex">
+                  <button class="btn-ok btn-sm" data-action="resolve-forecast" data-uid="${esc(f.uid)}" data-state="resolved_true">✓ True</button>
+                  <button class="btn-danger btn-sm" data-action="resolve-forecast" data-uid="${esc(f.uid)}" data-state="resolved_false">✕ False</button>
+                  <button class="btn-sm" data-action="resolve-forecast" data-uid="${esc(f.uid)}" data-state="ambiguous_censored">Ambiguous</button>
+                </div>
+              ` : ""}
+            </div>
+            <div style="font-size:12px;font-weight:600;">${esc(f.claim_text)}</div>
+            ${f.falsifying_condition ? `<div class="muted" style="font-size:11px;"><strong>Falsifier:</strong> ${esc(f.falsifying_condition)}</div>` : ""}
+          </div>
+        `).join("")}
+      ` : `<div class="muted" style="font-size:11.5px;">No pre-registered forecasts yet — auto-sampled (≤2/session) on new decision/fact_check/current dossiers.</div>`}
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">CI-14 · ZERO-TOKEN EPISTEMIC WATCHTOWER ALERTS (${wtAlerts.length})</span>
+        <span class="mono muted" style="font-size:10px;">ARXIV ATOM · OPENALEX/CROSSREF · OSV · GITHUB · X-RESEARCH</span>
+      </div>
+      ${wtAlerts.length ? wtAlerts.slice(0, 12).map(a => `
+        <div class="item-card ${a.status === "open" ? "flagged" : ""}" style="padding:8px 10px;">
+          <div class="row-between">
+            <div class="row-flex">
+              <span class="pill ${a.severity === "critical" ? "pill-rose" : a.severity === "high" ? "pill-warn" : "pill-cyan"}">${esc(a.severity)}</span>
+              <span class="pill">${esc(a.lane)} · ${esc(a.alert_kind)}</span>
+              <span class="pill mono">${esc(a.session_id)}</span>
+              <span class="pill ${a.status === "open" ? "pill-warn" : "pill-ok"}">${esc(a.status)}</span>
+            </div>
+            ${!demoMode && a.status === "open" ? `
+              <div class="row-flex">
+                <button class="btn-sm" data-action="ack-watchtower" data-uid="${esc(a.uid)}" data-status="acked">Ack</button>
+                <button class="btn-ok btn-sm" data-action="ack-watchtower" data-uid="${esc(a.uid)}" data-status="resolved">Resolve</button>
+              </div>
+            ` : ""}
+          </div>
+          <div style="font-size:12px;font-weight:700;">${a.source_url && /^https?:\/\//i.test(a.source_url) ? `<a href="#" class="md-link" data-action="open-url" data-url="${esc(a.source_url)}">${esc(a.title)}</a>` : esc(a.title)}</div>
+          ${a.detail ? `<div class="muted" style="font-size:11px;">${esc(a.detail)}</div>` : ""}
+        </div>
+      `).join("") : `<div class="muted" style="font-size:11.5px;">0 Watchtower alerts. Click "Run Watchtower (0-Token)" or run <code>primary_fetch.py watch-check</code>.</div>`}
+    </div>
+
     <div class="grid-2">
       ${renderBars("SOURCE TIER DISTRIBUTION", st.by_source_tier, "#10b981")}
       ${renderBars("FETCH METHOD HYGIENE", st.by_fetch_method, "#22d3ee")}
@@ -1514,6 +1862,72 @@ function renderAnalytics() {
       ${renderBars("TOP PRIMARY & CITED DOMAINS", topDomMap, "#f59e0b")}
     </div>
   `;
+}
+
+async function openDiffModal(baseId, targetId) {
+  const list = bootState.recent_sessions || [];
+  if (list.length < 2) { toast("Need at least 2 recorded dossiers to diff"); return; }
+  const bSel = document.getElementById("diffBaseSelect");
+  const tSel = document.getElementById("diffTargetSelect");
+  const curId = targetId || (curBundle && curBundle.session && curBundle.session.id) || list[0].id;
+  const parId = baseId || (curBundle && curBundle.session && curBundle.session.parent_session_id) || (list.find(x => x.id !== curId) || list[0]).id;
+  const optsHtml = list.map(s => `<option value="${esc(s.id)}">${esc(s.id)} · ${esc(String(s.title || "").slice(0, 38))} (${esc(s.as_of_date || "")})</option>`).join("");
+  const ensureOpt = (sel, val) => {
+    if (val && !list.some(x => x.id === val)) {
+      sel.insertAdjacentHTML("afterbegin", `<option value="${esc(val)}">${esc(val)} (older parent)</option>`);
+    }
+    sel.value = val;
+  };
+  bSel.innerHTML = optsHtml;
+  tSel.innerHTML = optsHtml;
+  ensureOpt(bSel, parId);
+  ensureOpt(tSel, curId);
+  openModal("diffModal");
+  await runSessionDiff();
+}
+
+async function runSessionDiff() {
+  const baseId = document.getElementById("diffBaseSelect").value;
+  const targetId = document.getElementById("diffTargetSelect").value;
+  const body = document.getElementById("diffModalBody");
+  if (!baseId || !targetId) return;
+  body.innerHTML = `<div class="muted mono">Computing side-by-side dossier diff...</div>`;
+  try {
+    const res = await callTool("research_ui_mutate", { action: "session_diff", session_id: baseId, compare_session_id: targetId });
+    const d = res.diff;
+    if (!d) { body.innerHTML = `<div class="muted">No diff returned.</div>`; return; }
+    const dl = d.deltas || {};
+    document.getElementById("diffModalSub").textContent =
+      `${d.base_session.id} (${d.base_session.as_of_date}) -> ${d.target_session.id} (${d.target_session.as_of_date}) · Grade ${dl.grade_change} · Conf ${dl.confidence_delta >= 0 ? "+" : ""}${dl.confidence_delta}% · Primary ${dl.primary_ratio_delta >= 0 ? "+" : ""}${dl.primary_ratio_delta}%`;
+    body.innerHTML = `
+      <div class="row-flex">
+        <span class="pill pill-accent">GRADE: ${esc(dl.grade_change)}</span>
+        <span class="pill ${dl.confidence_delta >= 0 ? "pill-ok" : "pill-warn"}">CONF: ${dl.confidence_delta >= 0 ? "+" : ""}${dl.confidence_delta}%</span>
+        <span class="pill pill-ok">+${dl.added_claims_count} CLAIMS</span>
+        <span class="pill pill-rose">-${dl.removed_claims_count} CLAIMS</span>
+        <span class="pill pill-warn">Δ ${dl.shifted_claims_count} SHIFTED</span>
+        <span class="pill pill-cyan">✓ ${dl.resolved_gaps_count} GAPS CLOSED</span>
+      </div>
+      <div class="diff-grid">
+        <div class="card">
+          <div class="card-head"><span class="card-title">CLAIMS ADDED / SHIFTED</span></div>
+          ${(d.added_claims || []).map(c => `<div class="diff-add"><strong>+ [${esc(c.verification)}]</strong> ${esc(c.claim_text)}</div>`).join("")}
+          ${(d.shifted_claims || []).map(c => `<div class="diff-mod"><strong>Δ ${esc(c.old_verification)} (${c.old_confidence}%) → ${esc(c.new_verification)} (${c.new_confidence}%)</strong>: ${esc(c.claim_text)}</div>`).join("")}
+          ${!(d.added_claims || []).length && !(d.shifted_claims || []).length ? `<div class="muted">No added or shifted claims.</div>` : ""}
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">CLAIMS REMOVED &amp; SOURCES / GAPS DELTA</span></div>
+          ${(d.removed_claims || []).map(c => `<div class="diff-rem"><strong>- [${esc(c.verification)}]</strong> ${esc(c.claim_text)}</div>`).join("")}
+          ${(d.newly_retracted_sources || []).map(s => `<div class="diff-rem"><strong>⚠ NEWLY RETRACTED:</strong> ${esc(s.title)}</div>`).join("")}
+          ${(d.resolved_gaps || []).map(g => `<div class="diff-add"><strong>✓ GAP RESOLVED:</strong> ${esc(g.question)}</div>`).join("")}
+          ${(d.new_gaps || []).map(g => `<div class="diff-mod"><strong>+ NEW GAP:</strong> ${esc(g.question)}</div>`).join("")}
+          ${!(d.removed_claims || []).length && !(d.resolved_gaps || []).length && !(d.new_gaps || []).length ? `<div class="muted">No removals or gap changes.</div>` : ""}
+        </div>
+      </div>
+    `;
+  } catch (e) {
+    body.innerHTML = `<div class="muted">Diff failed: ${esc(e.message)}</div>`;
+  }
 }
 
 function openModal(id) { document.getElementById(id).classList.add("show"); }
@@ -1525,10 +1939,16 @@ async function loadSession(sid) {
     const res = await callTool("research_ui_session", { session_id: sid });
     if (res.bundle) {
       curBundle = res.bundle;
+      killedOrigins = new Set();
+      simMode = false;
       selectedTrackKey = (curBundle.tracks && curBundle.tracks[0]) ? curBundle.tracks[0].track_key : "";
       selectedArchiveId = sid;
     }
-    if (res.stats) bootState.stats = res.stats;
+    if (res.stats) {
+      const prevCal = bootState.stats && bootState.stats.calibration;
+      bootState.stats = res.stats;
+      if (!bootState.stats.calibration && prevCal) bootState.stats.calibration = prevCal;
+    }
     renderAll();
     syncLivePolling();
   } catch (e) { toast("Failed to load dossier: " + e.message); }
@@ -1733,6 +2153,71 @@ document.addEventListener("click", async (ev) => {
   if (act === "open-new") { openModal("newModal"); document.getElementById("nrQuestion").focus(); return; }
   if (act === "open-search") { openModal("jumpModal"); renderJumpResults(""); document.getElementById("jumpInput").focus(); return; }
   if (act === "select-track") { selectedTrackKey = el.dataset.track || ""; renderObservatory(); return; }
+  if (act === "toggle-sim") {
+    simMode = !simMode;
+    if (!simMode) killedOrigins = new Set();
+    renderObservatory(); renderClaims(); renderSources();
+    return;
+  }
+  if (act === "reset-sim") {
+    killedOrigins = new Set();
+    renderObservatory(); renderClaims(); renderSources();
+    toast("Simulation reset");
+    return;
+  }
+  if (act === "toggle-kill-origin") {
+    const orig = el.dataset.origin || "";
+    if (!orig) return;
+    simMode = true;
+    if (killedOrigins.has(orig)) killedOrigins.delete(orig);
+    else killedOrigins.add(orig);
+    renderObservatory(); renderClaims(); renderSources();
+    return;
+  }
+  if (act === "open-diff") { await openDiffModal(el.dataset.baseId || "", el.dataset.targetId || ""); return; }
+  if (act === "run-diff") { await runSessionDiff(); return; }
+  if (act === "resolve-forecast" && !demoMode) {
+    try {
+      const res = await callTool("research_ui_mutate", {
+        action: "resolve_forecast",
+        forecast_uid: el.dataset.uid || "",
+        resolution_state: el.dataset.state || "resolved_true",
+        resolution_source: "exogenous_user",
+      });
+      if (res.pending_forecasts) bootState.pending_forecasts = res.pending_forecasts;
+      if (res.stats) bootState.stats = res.stats;
+      renderAnalytics();
+      toast(`Forecast resolved: ${el.dataset.state}`);
+    } catch (e) { toast("Forecast resolution failed: " + e.message); }
+    return;
+  }
+  if (act === "ack-watchtower" && !demoMode) {
+    try {
+      const res = await callTool("research_ui_mutate", {
+        action: "ack_watchtower_alert",
+        alert_uid: el.dataset.uid || "",
+        alert_status: el.dataset.status || "acked",
+      });
+      if (res.watchtower_alerts) bootState.watchtower_alerts = res.watchtower_alerts;
+      if (res.stats) bootState.stats = res.stats;
+      renderAnalytics();
+      toast(`Watchtower alert -> ${el.dataset.status || "acked"}`);
+    } catch (e) { toast("Alert update failed: " + e.message); }
+    return;
+  }
+  if (act === "run-watchtower" && !demoMode) {
+    try {
+      toast("Running 0-token Epistemic Watchtower sweep...");
+      const res = await callTool("research_ui_mutate", { action: "run_watchtower", offline_only: true });
+      if (res.watchtower_alerts) bootState.watchtower_alerts = res.watchtower_alerts;
+      if (res.watchtower_cursors) bootState.watchtower_cursors = res.watchtower_cursors;
+      if (res.stats) bootState.stats = res.stats;
+      const wt = res.watchtower || {};
+      renderAnalytics();
+      toast(`Watchtower done in ${wt.elapsed_ms || 0}ms · ${wt.new_alerts_count || 0} new alerts`);
+    } catch (e) { toast("Watchtower failed: " + e.message); }
+    return;
+  }
   if (act === "claim-filter") { claimFilter = el.dataset.val || "all"; renderClaims(); return; }
   if (act === "src-tier-filter") { sourceTierFilter = el.dataset.val || "all"; renderSources(); return; }
   if (act === "fetch-filter") { fetchFilter = el.dataset.val || "all"; renderSources(); return; }
@@ -1854,7 +2339,8 @@ document.addEventListener("click", async (ev) => {
     const profile = document.getElementById("nrProfile").value;
     const freshness = document.getElementById("nrFreshness").value;
     const cma = document.getElementById("nrCrossModel").value;
-    const flags = [`tier=${tier}`, `mode=${mode}`, `output_profile=${profile}`, `freshness=${freshness}`, `cross_model_audit=${cma}`];
+    const creative = (document.getElementById("nrCreative") || {}).value || "auto";
+    const flags = [`tier=${tier}`, `mode=${mode}`, `output_profile=${profile}`, `freshness=${freshness}`, `cross_model_audit=${cma}`, `creative=${creative}`];
     closeModals();
     await sendChatMessage(`/deep-research [${flags.join(" | ")}] ${q}`, false);
     return;
@@ -1934,7 +2420,7 @@ document.addEventListener("keydown", (ev) => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Research", version: "3.0.0" },
+      appInfo: { name: "Research", version: "3.5.0" },
       appCapabilities: {},
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
