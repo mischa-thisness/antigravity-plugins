@@ -25,6 +25,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_files import private_file  # noqa: E402
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 if hasattr(sys.stderr, "reconfigure"):
@@ -241,7 +245,7 @@ def write_utf8_lf(path: Path, text: str) -> None:
 
 def ensure_artifacts_db(cortex_dir: Path = CORTEX_DIR) -> sqlite3.Connection:
     cortex_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(cortex_dir / "cortex.db"), timeout=15.0)
+    conn = sqlite3.connect(private_file(cortex_dir / "cortex.db"), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")

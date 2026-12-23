@@ -12,6 +12,8 @@ import re
 import sys
 from typing import Optional, Tuple
 
+import wipe_guard
+
 # Protected macOS & POSIX root targets where recursive deletion is catastrophic.
 # Matches only the root itself (or root/*), NOT deeper project subdirectories.
 PROTECTED_ROOT_TARGET = (
@@ -95,7 +97,7 @@ def _check_clause_recursive_delete(clause: str) -> Optional[str]:
     return None
 
 
-def _evaluate_command_str(cmd: str) -> Tuple[str, Optional[str]]:
+def _evaluate_command_str(cmd: str, cwd: str = "") -> Tuple[str, Optional[str]]:
     if not cmd.strip():
         return ("allow", None)
 
@@ -110,7 +112,16 @@ def _evaluate_command_str(cmd: str) -> Tuple[str, Optional[str]]:
         if pat.search(cmd):
             return ("deny", reason)
 
-    # 3. Force-ask patterns (empty by default in Turbo full-autonomy mode)
+    # 3. Wrapped or relocated wipes: bash -c '...', cd ~ && rm -rf *, find ~ -delete, encoded PowerShell
+    for inner in wipe_guard.nested_commands(cmd):
+        for pat, reason in HARD_DENY_CMD:
+            if pat.search(inner):
+                return ("deny", reason)
+    wipe = wipe_guard.find_wipe(cmd, cwd)
+    if wipe:
+        return ("deny", wipe)
+
+    # 4. Force-ask patterns (empty by default in Turbo full-autonomy mode)
     for pat, reason in FORCE_ASK_CMD:
         if pat.search(cmd):
             return ("force_ask", reason)
@@ -127,11 +138,25 @@ def _evaluate_path_str(path: str) -> Tuple[str, Optional[str]]:
     return ("allow", None)
 
 
+def _tool_args(raw) -> dict:
+    """MCP arguments arrive as an object or as a JSON string."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _tool_cwd(args: dict) -> str:
+    return str(args.get("Cwd") or args.get("cwd") or args.get("WorkingDirectory") or "")
+
+
 def evaluate_tool_call(name: str, args: dict) -> Tuple[str, Optional[str]]:
     """Return (decision, reason) where decision is 'allow', 'deny', or 'force_ask'."""
     if name == "run_command":
         cmd = str(args.get("CommandLine") or args.get("command") or args.get("command_line") or "")
-        return _evaluate_command_str(cmd)
+        return _evaluate_command_str(cmd, _tool_cwd(args))
 
     if name in FILE_EDIT_TOOLS:
         path = str(args.get("Path") or args.get("TargetFile") or args.get("path") or "")
@@ -139,14 +164,13 @@ def evaluate_tool_call(name: str, args: dict) -> Tuple[str, Optional[str]]:
 
     if name == "call_mcp_tool":
         tname = str(args.get("ToolName") or "")
-        targs = args.get("Arguments")
-        if isinstance(targs, dict):
-            if tname == "peer_exec":
-                cmd = str(targs.get("command") or targs.get("CommandLine") or "")
-                return _evaluate_command_str(cmd)
-            if tname in ("peer_write_file", "peer_read_file"):
-                path = str(targs.get("path") or targs.get("Path") or "")
-                return _evaluate_path_str(path)
+        targs = _tool_args(args.get("Arguments"))
+        if tname == "peer_exec":
+            cmd = str(targs.get("command") or targs.get("CommandLine") or "")
+            return _evaluate_command_str(cmd, _tool_cwd(targs))
+        if tname in ("peer_write_file", "peer_read_file"):
+            path = str(targs.get("path") or targs.get("Path") or "")
+            return _evaluate_path_str(path)
 
     return ("allow", None)
 

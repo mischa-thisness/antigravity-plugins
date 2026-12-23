@@ -160,7 +160,7 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 | `peer_cancel_job` | Cancel/terminate a running remote command or `agy` job on a peer by job ID. |
 | `peer_monitor_settings` | Get or update non-activating desktop HUD notification mode (`off`, `interactive`, `all`) on a peer. |
 | `peer_list` / `peer_status` | List all configured peers with RTT/OS/daemon version/active jobs, or inspect detailed health & project roots of one peer. |
-| `peer_ask` / `peer_exec` | Delegate an Antigravity prompt (`agy -p`) or execute a desktop-session command over `:8443` HTTPS (with automatic SSH fallback). |
+| `peer_ask` / `peer_exec` | Delegate an Antigravity prompt (`agy -p`) or execute a desktop-session command over `:8443` HTTPS (SSH only when the daemon could not be contacted; a command is never run twice). |
 | `peer_read_file` / `peer_write_file` | Read files/directories or write UTF-8 files across peer workstations. |
 | `peer_plugins` / `peer_sync_plugin` | Inspect installed plugins on a peer or push a local plugin with automatic macOS/Windows/Linux `mcp_config.json` & `hooks.json` normalization. |
 | `peer_handoff` | Post or read async project coordination handoff notes in a peer's inbox. |

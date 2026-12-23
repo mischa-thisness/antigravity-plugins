@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+- **Safety guards (`cortex`, `macos-bridge`, `windows-bridge`, `omarchy-bridge`)**: new shared `wipe_guard.py` also blocks home and root wipes that are wrapped or relocated (`bash -c '...'`, `cd ~ && rm -rf *`, `find ~ -delete`, encoded PowerShell, Windows profile paths). The Cortex hook now covers `peer_exec` under every server name. `rmdir /s /q build` is no longer blocked by mistake.
+- **Life OS inbox and hub pages (`life-os`, `bitflux`, `homelab`, `grokbot-bridge`)**: text from emails and chats can no longer add script to a button's click handler.
+- **Life OS agent runs**: `--dangerously-skip-permissions` is no longer the default. It needs `LIFE_OS_AGENT_SKIP_PERMISSIONS=user-runs` and a to-do the user wrote. Message text is passed as marked data with links removed.
+- **Auto-Clean is opt-in**: a switch position stored by an older version is ignored until it is switched on again.
+- **Telegram gateway**: only text the allow-listed user types in a private chat is routed (no groups, forwards or via-bot messages). An empty or non-numeric allowlist stops the gateway, and the bot token can live in a file instead of `sidecar.json`.
+- **Cloudflare Worker relay (`grokbot-bridge`)**: relays only the bridge endpoints, and only to the configured upstream.
+- **Local databases and agent logs** are readable by their owner only; existing files are narrowed when opened.
+- **Secret scans** also match plain `PRIVATE KEY` headers and `xai-` keys.
+
+### Fixed
+- **`peer_exec` no longer runs a command twice (`homelab`)**: SSH is used only when no connection to the peer daemon was opened; otherwise the result says that the command may have run. Peer names must match exactly.
+- **Installer (`install.py`, `mcp/`)**: each installed plugin gets a `.agy-install.json` manifest, so a reinstall removes files the repo no longer ships. `status` lists retired plugins as `ORPHAN`, and `uninstall` accepts them. `--prune-extras` cleans installs made before manifests existed and keeps your `config.json` files.
+- **Windows CI**: the Windows home folder is recognised as a home folder on every host, which fixes the failing `omarchy-bridge` test.
+
 ### Added
 - **Playable Atlas demo (`scripts/atlas_demo/`, `scripts/build_pages_atlas.py`)**: the GitHub Pages Atlas now opens all eight dashboards in the browser with made-up data. The pages are the real ones, and buttons work against an in-browser stand-in for the MCP servers. Each page runs in a sandboxed frame that cannot reach the network. A CI job presses the buttons in every dashboard and checks that a crafted email subject cannot run code in the Life inbox.
 - **Deep Research (`deep-research` `v3.5.0`) — Next-Wave Creative Intelligence Suite (`CI-9` → `CI-14`), SQLite Schema v3 & Red-Team Hardening (`plugins/deep-research/`):**

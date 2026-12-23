@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Optional, Tuple
 
+import wipe_guard
+
 _CURRENT_HOME_REL = str(Path.home()).lstrip("/")
 _EXTRA_HOME_SEG = f"|{re.escape(_CURRENT_HOME_REL)}" if _CURRENT_HOME_REL and _CURRENT_HOME_REL != "root" else ""
 
@@ -65,26 +67,48 @@ FILE_EDIT_TOOLS = {"write_file", "edit_file", "write_to_file", "replace_file_con
 FILE_READ_TOOLS = {"read_file", "view_file"}
 
 
-def _eval_shell(cmd: str) -> Tuple[str, Optional[str]]:
+def _eval_shell(cmd: str, cwd: str = "") -> Tuple[str, Optional[str]]:
     if not cmd.strip():
         return ("allow", None)
     for pat, reason in HARD_DENY_CMD:
         if pat.search(cmd):
             return ("deny", reason)
+    # Wrapped or relocated wipes: bash -c '...', cd ~ && rm -rf *, find ~ -delete, encoded PowerShell.
+    for inner in wipe_guard.nested_commands(cmd):
+        for pat, reason in HARD_DENY_CMD:
+            if pat.search(inner):
+                return ("deny", reason)
+    wipe = wipe_guard.find_wipe(cmd, cwd)
+    if wipe:
+        return ("deny", wipe)
     for pat, reason in FORCE_ASK_CMD:
         if pat.search(cmd):
             return ("force_ask", reason)
     return ("allow", None)
 
 
+def _tool_args(raw) -> dict:
+    """MCP arguments arrive as an object or as a JSON string."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _tool_cwd(args: dict) -> str:
+    return str(args.get("Cwd") or args.get("cwd") or args.get("WorkingDirectory") or "")
+
+
 def evaluate_tool_call(name: str, args: dict) -> Tuple[str, Optional[str]]:
     if name == "run_command":
-        return _eval_shell(str(args.get("CommandLine") or args.get("command") or ""))
+        return _eval_shell(str(args.get("CommandLine") or args.get("command") or ""), _tool_cwd(args))
     if name == "call_mcp_tool":
         tname = str(args.get("ToolName") or "")
-        targs = args.get("Arguments") or {}
-        if tname == "peer_exec" and isinstance(targs, dict):
-            return _eval_shell(str(targs.get("command") or ""))
+        targs = _tool_args(args.get("Arguments"))
+        if tname == "peer_exec":
+            return _eval_shell(str(targs.get("command") or ""), _tool_cwd(targs))
         return ("allow", None)
     if name in FILE_EDIT_TOOLS or name in FILE_READ_TOOLS:
         raw_path = str(args.get("Path") or args.get("TargetFile") or args.get("path") or "")
