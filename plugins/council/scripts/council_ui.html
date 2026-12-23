@@ -28,6 +28,9 @@
     --warn: #f59e0b;
     --warn-soft: rgba(245,158,11,0.16);
     --warn-fg: #fbbf24;
+    --claude: #fb923c;
+    --claude-soft: rgba(251,146,60,0.17);
+    --claude-fg: #fdba74;
     --rose: #f43f5e;
     --rose-soft: rgba(244,63,94,0.16);
     --rose-fg: #fda4af;
@@ -62,6 +65,9 @@
     --warn: #d97706;
     --warn-soft: rgba(217,119,6,0.14);
     --warn-fg: #92400e;
+    --claude: #ea580c;
+    --claude-soft: rgba(234,88,12,0.13);
+    --claude-fg: #9a3412;
     --rose: #e11d48;
     --rose-soft: rgba(225,29,72,0.12);
     --rose-fg: #9f1239;
@@ -87,25 +93,21 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Top Command Strip */
   .topbar {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 9px 14px; border-bottom: 1px solid var(--border);
     background: var(--surface); flex-shrink: 0; flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; min-width: 0; }
-  .brand-emblem {
-    width: 24px; height: 24px; flex-shrink: 0; display: grid; place-items: center;
-  }
+  .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .brand-emblem { width: 24px; height: 24px; flex-shrink: 0; display: grid; place-items: center; }
   .brand-title {
     font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
-    display: flex; align-items: center; gap: 7px;
+    display: flex; align-items: center; gap: 6px;
   }
-  .brand-sep { color: var(--dim); font-family: var(--mono); font-weight: 400; }
   .session-select {
     background: var(--surface2); color: var(--fg); border: 1px solid var(--border-strong);
     border-radius: 6px; padding: 4px 8px; font-family: var(--mono); font-size: 11px;
-    max-width: 300px; outline: none;
+    max-width: 280px; outline: none;
   }
   .session-select:focus { border-color: var(--cyan); }
 
@@ -119,6 +121,7 @@
   .pill-accent { background: var(--accent-soft); color: var(--accent-fg); border-color: rgba(99,102,241,0.3); }
   .pill-ok { background: var(--ok-soft); color: var(--ok-fg); border-color: rgba(16,185,129,0.3); }
   .pill-warn { background: var(--warn-soft); color: var(--warn-fg); border-color: rgba(245,158,11,0.34); }
+  .pill-claude { background: var(--claude-soft); color: var(--claude-fg); border-color: rgba(251,146,60,0.4); }
   .pill-rose { background: var(--rose-soft); color: var(--rose-fg); border-color: rgba(244,63,94,0.34); }
   .pill-violet { background: var(--violet-soft); color: var(--violet-fg); border-color: rgba(168,85,247,0.32); }
 
@@ -144,7 +147,6 @@
     border: 1px solid var(--border-strong); background: var(--surface); color: var(--muted);
   }
 
-  /* Live 5-Stage Telemetry Pipeline Strip */
   .pipeline-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 14px; border-bottom: 1px solid var(--border);
@@ -166,7 +168,6 @@
   @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(1.35); } }
   .pipe-meta { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
-  /* Tabs */
   .nav {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     padding: 6px 14px; border-bottom: 1px solid var(--border);
@@ -185,13 +186,11 @@
     color: inherit; font-weight: 700;
   }
 
-  /* Main Layout */
   .main { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
   .pane { display: none; flex: 1; min-height: 0; overflow-y: auto; padding: 13px 14px; gap: 12px; }
   .pane.active { display: flex; flex-direction: column; }
   .pane.nopad { padding: 0; overflow: hidden; gap: 0; }
 
-  /* Tactical Card with Precision Corner Brackets */
   .card {
     position: relative; background: var(--surface); border: 1px solid var(--border);
     border-radius: 8px; padding: 12px 14px;
@@ -206,6 +205,16 @@
   .card-hero::before { top: -1px; left: -1px; border-top: 2px solid var(--cyan); border-left: 2px solid var(--cyan); border-top-left-radius: 8px; }
   .card-hero::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--accent); border-right: 2px solid var(--accent); border-bottom-right-radius: 8px; }
 
+  .dissent-card {
+    background: linear-gradient(160deg, var(--surface) 0%, var(--rose-soft) 100%);
+    border: 1px solid rgba(244,63,94,0.45); border-left: 4px solid var(--rose);
+    border-radius: 8px; padding: 11px 14px;
+  }
+  .alert-warn {
+    background: var(--warn-soft); border: 1px solid rgba(245,158,11,0.45); border-left: 4px solid var(--warn);
+    border-radius: 8px; padding: 10px 13px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+
   .sec-hdr {
     display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
     margin: 0 0 10px;
@@ -218,7 +227,6 @@
     content: ""; width: 3px; height: 11px; border-radius: 2px; background: var(--cyan); display: inline-block;
   }
 
-  /* Demo Preview Banner */
   .demo-banner {
     display: none; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
     padding: 6px 14px; background: var(--violet-soft); border-bottom: 1px solid rgba(168,85,247,0.35);
@@ -226,7 +234,6 @@
   }
   .demo-banner.show { display: flex; }
 
-  /* Hero Ruling Layout */
   .hero-grid { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; }
   @media (max-width: 720px) { .hero-grid { grid-template-columns: 1fr; } }
   .hero-eyebrow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -244,18 +251,14 @@
   }
   .gauge-lbl { font-family: var(--mono); font-size: 9.5px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; margin-top: 3px; }
 
-  /* Cortex Commit Bar */
   .cortex-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
     margin-top: 10px; padding: 8px 11px; border-radius: 6px;
     border: 1px solid rgba(245,158,11,0.38); background: var(--warn-soft);
   }
-  .cortex-bar.committed {
-    border-color: rgba(16,185,129,0.35); background: var(--ok-soft);
-  }
+  .cortex-bar.committed { border-color: rgba(16,185,129,0.35); background: var(--ok-soft); }
   .cortex-bar-txt { font-size: 11.5px; display: flex; align-items: center; gap: 7px; }
 
-  /* Chamber Topology + Seat Inspector Grid */
   .chamber-split { display: grid; grid-template-columns: minmax(290px, 1.05fr) minmax(300px, 1.15fr); gap: 12px; }
   @media (max-width: 820px) { .chamber-split { grid-template-columns: 1fr; } }
 
@@ -283,8 +286,7 @@
   .ins-k { font-family: var(--mono); font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 3px; }
   .ins-v { font-size: 12px; color: var(--fg); line-height: 1.46; }
 
-  /* Seat Scorecard Grid */
-  .seat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 9px; }
+  .seat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 9px; }
   .seat-card {
     background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 10px 11px;
     cursor: pointer; transition: border-color 0.12s, background 0.12s; display: flex; flex-direction: column; gap: 6px;
@@ -292,7 +294,7 @@
   .seat-card:hover { border-color: var(--border-strong); background: var(--surface2); }
   .seat-card.selected { border-color: var(--cyan); background: var(--cyan-soft); }
   .seat-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .seat-name { font-weight: 700; font-size: 12px; display: flex; align-items: center; gap: 6px; min-width: 0; }
   .seat-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
   .conf-bar-wrap { display: flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 10.5px; }
   .conf-track { flex: 1; height: 5px; border-radius: 99px; background: var(--bg); overflow: hidden; position: relative; }
@@ -303,10 +305,11 @@
   .delta-flat { color: var(--dim); }
   .seat-thesis { font-size: 11.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
-  /* Dual Column Cards */
+  .borda-bar-track { width: 110px; height: 6px; border-radius: 99px; background: var(--bg); overflow: hidden; display: inline-block; vertical-align: middle; }
+  .borda-bar-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--cyan)); }
+
   .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 
-  /* Fault-Line Clash Cards */
   .fault-card {
     background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 11px 13px;
     display: flex; flex-direction: column; gap: 8px;
@@ -320,7 +323,6 @@
     border-radius: 6px; padding: 8px 10px; font-size: 12px;
   }
 
-  /* Evidence Table / Cards */
   .toolbar {
     display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
     padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0;
@@ -337,13 +339,16 @@
   .ev-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .ev-cite { font-family: var(--mono); font-size: 10.5px; color: var(--cyan-fg); word-break: break-all; }
 
-  /* Kill Criteria & Gates */
   .gate-row {
     background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px;
     display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   }
   .gate-row.st-triggered { border-color: rgba(244,63,94,0.55); background: var(--rose-soft); }
   .gate-row.st-passed { border-color: rgba(16,185,129,0.42); }
+  .gate-cmd {
+    margin-top: 6px; padding: 5px 8px; border-radius: 5px; background: var(--bg); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 10.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
   .gate-btns { display: flex; gap: 4px; flex-wrap: wrap; }
   .gate-btn { padding: 3px 7px; font-family: var(--mono); font-size: 10px; text-transform: uppercase; border-radius: 4px; }
   .gate-btn.on-armed { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-fg); }
@@ -351,7 +356,6 @@
   .gate-btn.on-mitigated { background: var(--cyan-soft); border-color: var(--cyan); color: var(--cyan-fg); }
   .gate-btn.on-triggered { background: var(--rose-soft); border-color: var(--rose); color: var(--rose-fg); }
 
-  /* Ledger Master-Detail Split */
   .split { display: flex; flex: 1; min-height: 0; overflow: hidden; }
   .split-left {
     width: 40%; min-width: 260px; max-width: 460px; border-right: 1px solid var(--border);
@@ -369,14 +373,12 @@
   .ledger-row-sub { font-size: 11px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .ledger-row-foot { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 6px; }
 
-  /* Calibration KPIs */
-  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 9px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; }
   .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; }
   .kpi-lbl { font-family: var(--mono); font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
-  .kpi-val { font-family: var(--mono); font-size: 22px; font-weight: 800; margin-top: 2px; letter-spacing: -0.02em; }
+  .kpi-val { font-family: var(--mono); font-size: 21px; font-weight: 800; margin-top: 2px; letter-spacing: -0.02em; }
   .kpi-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
 
-  /* Markdown Body */
   .md-body { font-size: 12.5px; line-height: 1.58; color: var(--fg); word-wrap: break-word; }
   .md-body h1 { font-size: 16px; margin: 4px 0 9px; border-bottom: 1px solid var(--border); padding-bottom: 5px; }
   .md-body h2 { font-size: 13.5px; margin: 13px 0 6px; color: var(--cyan-fg); }
@@ -393,23 +395,21 @@
   .md-body th { background: var(--surface2); font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; }
   .md-link { color: var(--cyan-fg); text-decoration: underline; cursor: pointer; }
 
-  /* Empty State */
   .empty-chamber {
     flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
     text-align: center; padding: 28px 20px; gap: 12px;
     border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--surface);
   }
   .empty-chamber h2 { margin: 0; font-size: 16px; }
-  .empty-chamber p { margin: 0; max-width: 520px; color: var(--muted); font-size: 12.5px; }
+  .empty-chamber p { margin: 0; max-width: 540px; color: var(--muted); font-size: 12.5px; }
 
-  /* Modals */
   .backdrop {
     display: none; position: fixed; inset: 0; background: rgba(2,6,14,0.72); backdrop-filter: blur(4px);
     z-index: 50; align-items: center; justify-content: center; padding: 16px;
   }
   .backdrop.open { display: flex; }
   .modal {
-    width: 100%; max-width: 620px; max-height: 86vh; background: var(--surface);
+    width: 100%; max-width: 650px; max-height: 88vh; background: var(--surface);
     border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow);
     display: flex; flex-direction: column; overflow: hidden;
   }
@@ -426,7 +426,6 @@
     border: 1px solid var(--border); background: var(--bg); font-size: 11.5px; cursor: pointer;
   }
 
-  /* Toast */
   .toast-bar {
     position: fixed; bottom: 14px; right: 14px; z-index: 80;
     padding: 8px 13px; border-radius: 7px; font-family: var(--mono); font-size: 11px; font-weight: 700;
@@ -469,13 +468,12 @@
           <polygon points="32,10.2 36.3,14.5 32,18.8 27.7,14.5" fill="#FFFFFF"/>
         </svg>
       </div>
-      <div class="brand-title">
-        <span>Council</span>
-      </div>
+      <div class="brand-title"><span>Council</span><span class="pill pill-accent">v2.0</span></div>
       <select id="sessionSelect" class="session-select" title="Select Council Deliberation"></select>
-      <span id="hdrTierPill" class="pill pill-cyan">DEEP</span>
+      <span id="hdrTierPill" class="pill pill-cyan">STANDARD</span>
+      <span id="hdrTopoPill" class="pill">ROUNDTABLE</span>
       <span id="hdrDoorPill" class="pill">TYPE 2</span>
-      <span id="hdrModelPill" class="pill pill-accent">MODEL: INHERIT</span>
+      <span id="hdrModelPill" class="pill pill-accent">INHERIT</span>
     </div>
     <div class="actions">
       <button class="btn-primary" data-action="open-convene">+ Convene</button>
@@ -484,9 +482,8 @@
     </div>
   </header>
 
-  <!-- DEMO PREVIEW BANNER (only when previewing synthetic data) -->
   <div id="demoBanner" class="demo-banner">
-    <span>SYNTHETIC TELEMETRY PREVIEW — NOT WRITTEN TO LEDGER DB</span>
+    <span>SYNTHETIC BICAMERAL TELEMETRY PREVIEW — NOT WRITTEN TO LEDGER DB</span>
     <button class="btn-sm" data-action="exit-demo">Exit Preview</button>
   </div>
 
@@ -502,7 +499,7 @@
       <button class="tab active" data-tab="chamber">Chamber</button>
       <button class="tab" data-tab="crossexam">Cross-Exam <span class="cnt" id="cntFaults">0</span></button>
       <button class="tab" data-tab="evidence">Evidence <span class="cnt" id="cntEv">0</span></button>
-      <button class="tab" data-tab="gates">Gates &amp; Risk <span class="cnt" id="cntGates">0</span></button>
+      <button class="tab" data-tab="gates">Gates &amp; Brier <span class="cnt" id="cntGates">0</span></button>
       <button class="tab" data-tab="ledger">Ledger <span class="cnt" id="cntLedger">0</span></button>
       <button class="tab" data-tab="calibration">Calibration</button>
     </div>
@@ -511,29 +508,21 @@
 
   <!-- MAIN WORKSPACE -->
   <main class="main">
-    <!-- 1. CHAMBER -->
     <section id="pane-chamber" class="pane active"></section>
-
-    <!-- 2. CROSS-EXAM -->
     <section id="pane-crossexam" class="pane"></section>
-
-    <!-- 3. EVIDENCE -->
     <section id="pane-evidence" class="pane"></section>
-
-    <!-- 4. GATES & RISK -->
     <section id="pane-gates" class="pane"></section>
-
-    <!-- 5. LEDGER ARCHIVE -->
     <section id="pane-ledger" class="pane nopad">
       <div class="split">
         <div class="split-left">
           <div class="toolbar">
-            <input id="ledQ" type="search" placeholder="FTS5 search rulings, questions, tags..." style="flex:1;min-width:140px;" />
+            <input id="ledQ" type="search" placeholder="FTS5 search rulings, questions, tags..." style="flex:1;min-width:130px;" />
             <select id="ledTier">
               <option value="">All Tiers</option>
+              <option value="quick">Quick</option>
+              <option value="standard">Standard</option>
               <option value="deep">Deep</option>
               <option value="swarm">Swarm</option>
-              <option value="quick">Quick</option>
             </select>
             <select id="ledDoor">
               <option value="">All Doors</option>
@@ -554,34 +543,52 @@
         <div id="ledDetail" class="split-right"></div>
       </div>
     </section>
-
-    <!-- 6. CALIBRATION & ROSTER -->
     <section id="pane-calibration" class="pane"></section>
   </main>
 
-  <!-- MODAL: CONVENE COUNCIL -->
+  <!-- MODAL: CONVENE COUNCIL v2.0 -->
   <div id="conveneModal" class="backdrop" data-backdrop="1">
     <div class="modal">
       <div class="modal-hdr">
-        <span>Convene Executive Council</span>
+        <span>Convene Executive Council v2.0</span>
         <button class="btn-sm" data-action="close-modals">Esc</button>
       </div>
       <div class="modal-body">
-        <label class="ins-k" for="cvQuestion">Decision Question / Proposal</label>
-        <textarea id="cvQuestion" rows="4" placeholder="Describe the architecture, strategy, product, or high-stakes decision to evaluate..."></textarea>
+        <label class="ins-k" for="cvQuestion">Multi-Option Decision Framing (&gt;= 2 Options + Status Quo Baseline)</label>
+        <textarea id="cvQuestion" rows="4" placeholder="State the decision and >=2 concrete options (e.g. Option A vs Option B vs 0-LOC Status Quo)..."></textarea>
         <div class="row-flex">
-          <div style="flex:1;min-width:150px;">
+          <div style="flex:1;min-width:170px;">
             <div class="ins-k">Deliberation Tier</div>
             <select id="cvTier" style="width:100%;">
-              <option value="deep" selected>Tier 2 — Deep Council (5+ seats, R1 -> Cross-Exam R2)</option>
-              <option value="swarm">Tier 3 — Swarm War Room (Live Shared Board + PoC Spikes)</option>
-              <option value="quick">Tier 1 — Quick Council (3 seats, fast audit)</option>
+              <option value="standard" selected>Tier 2 — Standard (4G+2C + DISSENT Early-Stop)</option>
+              <option value="deep">Tier 3 — Deep Council (DR-* + 5G+3C + Shadow Dissent)</option>
+              <option value="quick">Tier 1 — Quick Triad (1 Blind Round, 2G+1C)</option>
+              <option value="swarm">Tier 4 — Swarm War Room (Live Board + PoC Spike)</option>
             </select>
           </div>
-          <div style="width:170px;">
+          <div style="flex:1;min-width:155px;">
+            <div class="ins-k">Topology</div>
+            <select id="cvTopology" style="width:100%;">
+              <option value="roundtable" selected>Roundtable (Borda Matrix)</option>
+              <option value="two_house">Two-House (Gemini + Claude)</option>
+              <option value="tribunal">Red-Blue Tribunal Clash</option>
+              <option value="delphi">Scalable Delphi Forecast</option>
+            </select>
+          </div>
+        </div>
+        <div class="row-flex">
+          <div style="flex:1;min-width:150px;">
+            <div class="ins-k">Bicameral Claude Policy</div>
+            <select id="cvClaude" style="width:100%;">
+              <option value="auto" selected>Auto (Bitflux 5h/7d &gt;30% Rule)</option>
+              <option value="on">Force Bicameral Claude Opus</option>
+              <option value="off">Native Only (model=inherit)</option>
+            </select>
+          </div>
+          <div style="flex:1;min-width:150px;">
             <div class="ins-k">Door Classification</div>
             <select id="cvDoor" style="width:100%;">
-              <option value="auto">Auto-classify</option>
+              <option value="auto">Auto-classify (Strict Hybrid)</option>
               <option value="type1_irreversible">Type 1 (Irreversible)</option>
               <option value="type2_reversible">Type 2 (Reversible)</option>
             </select>
@@ -589,14 +596,14 @@
         </div>
         <label class="check-card">
           <input type="checkbox" id="cvResearch" checked />
-          <span><strong>Phase 0 Deep Research</strong> — ground in primary sources + Cortex memory before Round 1</span>
+          <span><strong>Phase 0 Deep Research / DR-* Hydration</strong> — ingest Grade A/B claims &amp; counter-evidence before Round 1</span>
         </label>
         <div>
-          <div class="ins-k" style="margin-bottom:5px;">Dynamic Specialist Seats (Added to 5 Core Seats)</div>
+          <div class="ins-k" style="margin-bottom:5px;">Dynamic Domain Specialists</div>
           <div class="spec-checks" id="cvSpecChecks"></div>
         </div>
         <div class="row-flex" style="justify-content:space-between;padding-top:4px;border-top:1px solid var(--border);">
-          <span class="pill pill-accent">Model Policy: Inherit (Selected Model)</span>
+          <span class="pill pill-accent">Native: model=inherit · Peer: 1-Hop Claude Opus</span>
           <div class="row-flex">
             <button data-action="close-modals">Cancel</button>
             <button class="btn-primary" data-action="launch-convene" id="btnLaunchConvene">Launch /council</button>
@@ -642,8 +649,8 @@ const VALID_TABS = new Set(["chamber", "crossexam", "evidence", "gates", "ledger
 const STAGES = [
   { key: "phase0_evidence", code: "00", label: "EVIDENCE" },
   { key: "round1_blind",    code: "01", label: "BLIND R1" },
-  { key: "tie_breaker",     code: "02", label: "TIE-BREAK" },
-  { key: "round2_crossexam",code: "03", label: "CROSS-EXAM R2" },
+  { key: "tie_breaker",     code: "02", label: "CO-STORM / TIE-BREAK" },
+  { key: "round2_crossexam",code: "03", label: "FULL-ANON R2" },
   { key: "arbiter_synthesis",code: "04", label: "ARBITER RULING" },
 ];
 const PHASE_RANK = {
@@ -767,6 +774,8 @@ function fallbackCopy(txt, cb) {
 function stanceTone(stance) {
   const s = String(stance || "").toUpperCase();
   if (s === "APPROVE") return { cls: "pill-ok", color: "#10b981", label: "APPROVE" };
+  if (s === "OPTION_A") return { cls: "pill-ok", color: "#10b981", label: "OPTION A" };
+  if (s === "OPTION_B") return { cls: "pill-cyan", color: "#22d3ee", label: "OPTION B" };
   if (s === "APPROVE_WITH_GATES") return { cls: "pill-warn", color: "#f59e0b", label: "APPROVE W/ GATES" };
   if (s === "REJECT") return { cls: "pill-rose", color: "#f43f5e", label: "REJECT" };
   if (s === "PIVOT") return { cls: "pill-cyan", color: "#22d3ee", label: "PIVOT" };
@@ -776,14 +785,20 @@ function stanceTone(stance) {
 }
 function doorBadge(door) {
   if (door === "type1_irreversible") return { cls: "pill-rose", label: "TYPE 1 · IRREVERSIBLE" };
-  if (door === "hybrid") return { cls: "pill-warn", label: "HYBRID DOOR" };
+  if (door === "hybrid") return { cls: "pill-warn", label: "HYBRID SEAM" };
   return { cls: "pill-ok", label: "TYPE 2 · REVERSIBLE" };
 }
 function tierBadge(tier) {
-  const t = String(tier || "deep").toLowerCase();
-  if (t === "swarm") return { cls: "pill-violet", label: "TIER 3 · SWARM WAR ROOM" };
-  if (t === "quick") return { cls: "pill-cyan", label: "TIER 1 · QUICK" };
-  return { cls: "pill-accent", label: "TIER 2 · DEEP COUNCIL" };
+  const t = String(tier || "standard").toLowerCase();
+  if (t === "swarm") return { cls: "pill-violet", label: "TIER 4 · SWARM WAR ROOM" };
+  if (t === "deep") return { cls: "pill-accent", label: "TIER 3 · DEEP COUNCIL" };
+  if (t === "quick") return { cls: "pill-cyan", label: "TIER 1 · QUICK TRIAD" };
+  return { cls: "pill-ok", label: "TIER 2 · STANDARD" };
+}
+function familyBadge(fam) {
+  const f = String(fam || "gemini").toLowerCase();
+  if (f === "claude") return `<span class="pill pill-claude" title="1-hop read-only Claude Opus seat">CLAUDE</span>`;
+  return `<span class="pill pill-cyan" title="Native inherited-model seat">GEMINI</span>`;
 }
 function sevBadge(sev) {
   const s = String(sev || "high").toLowerCase();
@@ -916,134 +931,113 @@ async function openFileInNativePane(fileUri, fallbackPath) {
 function makeDemoBundle() {
   return {
     session: {
-      id: "CNL-DEMO-0001",
-      title: "Migrate Core Telemetry Storage to Embedded WAL SQLite + Lazy R2 Shards",
-      question: "Should we replace monolithic JSON state files with local WAL SQLite + lazy content-hashed R2 shards for <20ms cold boot?",
+      id: "CNL-DEMO-0002",
+      title: "Bicameral Deep Council: Embedded WAL SQLite + Sanitized Subagent Isolation",
+      question: "Option A (WAL SQLite + schema-sanitized subagent runner) vs Option B (remote HTTP microservice) vs 0-LOC Status Quo?",
       workspace: "demo-workspace",
       tier: "deep",
-      engine: "run_workflow",
+      engine: "bicameral",
+      topology: "two_house",
       phase: "decided",
       status: "decided",
-      door_type: "type2_reversible",
+      door_type: "hybrid",
       model_policy: "inherit",
-      verdict_headline: "Approve hybrid WAL SQLite local index + lazy content-hashed R2 shards, gated behind a 5-file benchmark pilot and zero-growth cold-boot assertion.",
+      verdict_headline: "Adopt Option A (local WAL SQLite + fail-closed subagent key-stripping), preserving Claude Falsifier's zero-network dissent trigger.",
       verdict_stance: "APPROVE_WITH_GATES",
-      confidence: 89,
-      consensus_ratio: "5/6",
-      runner_up_steelman: "Keeping a single flat JSON bundle has zero schema migration overhead and trivial git diffs. Rejected because cold-boot parse latency already hits 38ms and scales linearly O(N) past 1,500 records.",
-      execution_plan_md: "1. **Bench Baseline:** Capture current cold-boot & P99 query latency across 1,500 synthetic records.\n2. **Ship Local WAL + FTS5 Core:** Zero-dependency stdlib SQLite schema with automatic JSON migration.\n3. **Lazy Shard Fetcher:** Partition long prose dossiers into content-hashed lazy chunks fetched strictly on drawer open.\n4. **Go/No-Go Gate:** Confirm `<15ms` cold boot, `0` schema drift, and `100%` backward read compatibility before cutting over.",
+      confidence: 84,
+      consensus_ratio: "6/7",
+      runner_up_steelman: "Option B centralizes cross-host state over HTTP, but violates the zero-network boundary and adds daemon maintenance.",
+      minority_dissent_md: "**Protected Dissent (`claude-falsifier`, Borda `0.867`):** Keep snapshot transport strictly outside the core ledger package; if snapshot merge latency exceeds `250ms` at `500` sessions, fall back to append-only per-session JSON files.",
+      moderator_cruxes: [
+        "Uncited Phase 0 Evidence [EV-004] (contested): Inline subagent mcpServers bypass --strict-mcp-config unless stripped prior to launch.",
+        "Directional Split (APPROVE vs PIVOT): Does local snapshot export preserve zero-network portability on Windows CI?"
+      ],
+      research_session_ids: ["DR-20261223-DEMO"],
+      execution_plan_md: "1. **Schema v3 Migration:** Ship additive columns and `forecasts` table.\n2. **Subagent Firewall:** Strip `mcpServers`/`hooks`/write-tools and reject `permissionMode != 'dontAsk'`.\n3. **Gate Confirmation:** Execute all `verify_cmd` assertions in CI.",
       artifact_path: "",
       cortex_logged: false,
       cortex_memory_id: null,
-      review_date: "2027-01-15",
-      tags: "architecture,storage,sqlite,latency,pilot",
+      review_date: "2027-01-20",
+      tags: "architecture,bicameral,sqlite,security,brier",
       outcome_notes: "",
-      created_at: "2026-12-06 18:45:00",
-      updated_at: "2026-12-06 18:49:12",
+      created_at: "2026-12-22 18:00:00",
+      updated_at: "2026-12-22 18:04:10",
     },
     seats: [
       {
-        seat_key: "architect", seat_label: "First-Principles Architect", short: "ARCHITECT", seat_kind: "core", color: "#22d3ee",
-        status: "r2_done", r1_stance: "APPROVE", r1_confidence: 84, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 91,
-        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 91, confidence_delta: 7, stance_shifted: true,
-        r1_thesis: "Separating hot indexed telemetry (SQLite WAL) from cold prose blobs (lazy content-hashed shards) gives O(log N) queries and invariant cold-boot time.",
-        r1_assumptions: ["Cold-boot budget must stay <20ms at 10x scale", "Read-heavy access pattern (>95% reads)"],
-        r1_premortem: "Dual-source cache staleness if shard hashes aren't derived directly from canonical record digests.",
-        r1_evidence: ["Cold-boot benchmark log", "Storage growth projection"],
-        r2_strongest_attack: "Flat JSON cannot preserve sub-20ms startup once records exceed 2,000 entries regardless of parser tuning.",
-        r2_concession: "Conceded to Operator & Contrarian that we must gate rollout on a 5-record pilot and keep an automated rollback exporter.",
-        r2_flip_condition: "If WAL + FTS5 adds >8ms startup overhead on Windows NTFS.",
+        seat_key: "architect", seat_label: "First-Principles Architect", short: "ARCHITECT", seat_kind: "core", model_family: "gemini", borda_score: 0.78, color: "#22d3ee",
+        status: "r2_done", r1_stance: "OPTION_A", r1_confidence: 80, r1_conf_low: 70, r1_conf_high: 88, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 85, r2_conf_low: 76, r2_conf_high: 91,
+        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 85, confidence_delta: 5, stance_shifted: true,
+        r1_thesis: "Local WAL SQLite with externalized snapshot CLI hooks isolates network transport completely from storage invariants.",
+        r1_assumptions: ["Read-heavy local workload", "Deterministic child UIDs prevent duplicate rows"],
+        r1_premortem: "Cross-host merge regression overwriting a decided session with an older active row.",
+        r2_rankings: ["Brief 2", "Brief 5", "Brief 1"],
+        r2_strongest_attack: "Option B introduces an always-on network daemon into a zero-dep stdlib plugin.",
+        r2_concession: "Adopted EV-004 fail-closed subagent key-stripping raised in Brief 2.",
+        r2_flip_condition: "If WAL merge corrupts FTS5 indexes under concurrent reads.",
       },
       {
-        seat_key: "operator", seat_label: "Pragmatic Operator", short: "OPERATOR", seat_kind: "core", color: "#10b981",
-        status: "r2_done", r1_stance: "DEFER_FOR_TEST", r1_confidence: 71, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 86,
-        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 86, confidence_delta: 15, stance_shifted: true,
-        r1_thesis: "Ship SQLite WAL locally first this week (stdlib, zero deps) before building remote R2 shard sync machinery.",
-        r1_assumptions: ["Python stdlib sqlite3 with FTS5 is available on all 3 OSes"],
-        r1_premortem: "Spending 2 weeks debugging distributed shard invalidation for a workload that runs locally 99% of the time.",
-        r1_evidence: ["Stdlib sqlite3 FTS5 check"],
-        r2_strongest_attack: "Building full remote CDN invalidation before measuring local WAL query speed is premature complexity.",
-        r2_concession: "Updated from Defer to Approve-with-Gates after Tie-Breaker confirmed zero-dependency stdlib FTS5 compiles cleanly on Win/Mac/Linux.",
-        r2_flip_condition: "If migration breaks existing scripts or requires >1 day of boilerplate.",
+        seat_key: "operator", seat_label: "Pragmatic Operator", short: "OPERATOR", seat_kind: "core", model_family: "gemini", borda_score: 0.67, color: "#10b981",
+        status: "r2_done", r1_stance: "OPTION_A", r1_confidence: 76, r1_conf_low: 65, r1_conf_high: 85, r2_stance: "OPTION_A", r2_confidence: 82, r2_conf_low: 72, r2_conf_high: 88,
+        has_r2: true, final_stance: "OPTION_A", final_confidence: 82, confidence_delta: 6, stance_shifted: false,
+        r1_thesis: "Pure Python stdlib ships on macOS, Linux, and Windows with zero extra services to babysit.",
+        r1_assumptions: ["Snapshot CLI completes in <100ms"],
+        r1_premortem: "Zombie gates accumulating without machine-runnable verify_cmd checks.",
+        r2_rankings: ["Brief 2", "Brief 1", "Brief 4"],
+        r2_strongest_attack: "Prose-only gates have an 88% abandonment base rate without verify_cmd.",
+        r2_concession: "Kept Option A after confirming verify_cmd runs directly from the HUD.",
+        r2_flip_condition: "If setup requires external pip packages.",
       },
       {
-        seat_key: "contrarian", seat_label: "Red-Team Contrarian", short: "RED-TEAM", seat_kind: "core", color: "#f43f5e",
-        status: "r2_done", r1_stance: "REJECT", r1_confidence: 76, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 82,
-        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 82, confidence_delta: 6, stance_shifted: true,
-        r1_thesis: "Binary SQLite blobs inside Git repos cause unmergeable conflicts, and stale sidecar shards silently serve outdated rulings.",
-        r1_assumptions: ["SQLite files must NEVER live inside Git worktrees"],
-        r1_premortem: "Six months from now, two machines overwrite each other's ledger.db or serve stale R2 shards with wrong hashes.",
-        r1_evidence: ["Prior WAL sync conflict postmortem"],
-        r2_strongest_attack: "Any unverified hash mismatch between index and shard destroys user trust in the entire ledger.",
-        r2_concession: "Moved to Approve-with-Gates once Architect enforced runtime `~/.config/` isolation (outside Git) and content-hash staleness badges.",
-        r2_flip_condition: "If any stale shard renders without an explicit STALE warning badge.",
+        seat_key: "claude-falsifier", seat_label: "Claude Falsifier (Prosecutor)", short: "CL-FALSIFY", seat_kind: "claude", model_family: "claude", borda_score: 0.867, color: "#fb923c",
+        status: "r2_done", r1_stance: "PIVOT", r1_confidence: 78, r1_conf_low: 66, r1_conf_high: 86, r2_stance: "PIVOT", r2_confidence: 81, r2_conf_low: 70, r2_conf_high: 88,
+        has_r2: true, final_stance: "PIVOT", final_confidence: 81, confidence_delta: 3, stance_shifted: false,
+        r1_thesis: "Passing raw --agents files without stripping inline mcpServers bypasses --strict-mcp-config confinement.",
+        r1_assumptions: ["Untrusted fields in --agents must be stripped in Python before exec"],
+        r1_premortem: "A subagent definition smuggles an inline mcpServers command or inherits parent Agent recursion.",
+        r2_rankings: ["Brief 3", "Brief 1", "Brief 2"],
+        r2_strongest_attack: "Omitting subagent tools[] causes full parent tool inheritance including recursive Agent spawning.",
+        r2_concession: "Maintained PIVOT-to-hardened-sanitizer dissent until explicit tools allowlist test is green.",
+        r2_flip_condition: "Unit test proving mcpServers/hooks are stripped and bypassPermissions exits 77.",
       },
       {
-        seat_key: "auditor", seat_label: "Epistemic & Evidence Auditor", short: "EVIDENCE", seat_kind: "core", color: "#f59e0b",
-        status: "r2_done", r1_stance: "APPROVE_WITH_GATES", r1_confidence: 82, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 90,
-        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 90, confidence_delta: 8, stance_shifted: false,
-        r1_thesis: "Empirical cold-boot numbers strongly favor indexed storage, but cross-machine sync cost remains unmeasured.",
-        r1_assumptions: ["Verified 38ms JSON parse ceiling on 1,500 records"],
-        r1_premortem: "Unmeasured write-lock contention during concurrent MCP tool calls.",
-        r1_evidence: ["Bench trace #14", "SQLite busy_timeout docs"],
-        r2_strongest_attack: "Neither Architect nor Operator tested concurrent reader+writer locking under Windows WAL mode.",
-        r2_concession: "Raised confidence +8% after Tie-Breaker verified PRAGMA busy_timeout=10000 + WAL handles concurrent readers cleanly.",
-        r2_flip_condition: "If concurrent stress tests produce any SQLITE_BUSY error.",
-      },
-      {
-        seat_key: "advocate", seat_label: "Principal & Human Advocate", short: "ADVOCATE", seat_kind: "core", color: "#a855f7",
-        status: "r2_done", r1_stance: "APPROVE", r1_confidence: 88, r2_stance: "APPROVE", r2_confidence: 92,
-        has_r2: true, final_stance: "APPROVE", final_confidence: 92, confidence_delta: 4, stance_shifted: false,
-        r1_thesis: "Instant sub-5ms FTS5 search and clickable decision artifacts make past rulings effortlessly inspectable instead of lost in scrollback.",
-        r1_assumptions: ["Human-readable Markdown artifacts remain the canonical export format"],
-        r1_premortem: "Trapping decisions in opaque SQLite tables with no human-readable Markdown export.",
-        r1_evidence: ["User workflow audit"],
-        r2_strongest_attack: "An opaque binary DB without Markdown Decision Artifacts breaks human auditability.",
-        r2_concession: "Backed Contrarian's requirement to auto-write Markdown Decision Artifacts alongside every SQLite verdict.",
-        r2_flip_condition: "If opening a past decision requires more than 1 click.",
-      },
-      {
-        seat_key: "security", seat_label: "Security Threat Modeler", short: "SECURITY", seat_kind: "specialist", color: "#ef4444",
-        status: "r2_done", r1_stance: "APPROVE_WITH_GATES", r1_confidence: 79, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 88,
-        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 88, confidence_delta: 9, stance_shifted: false,
-        r1_thesis: "Mandatory regex secret redaction before SQLite writes + restricted artifact path reader prevents credential leakage into local DBs.",
-        r1_assumptions: ["Artifact reader must never read arbitrary host paths outside linked session artifacts"],
-        r1_premortem: "Unredacted API tokens pasted into council questions persist indefinitely in FTS5 indexes.",
-        r1_evidence: ["Secret redaction policy"],
-        r2_strongest_attack: "An unrestricted file-read app tool turns any MCP UI bug into local file disclosure.",
-        r2_concession: "Validated that scoping council_ui_read_artifact strictly to session-linked .md paths eliminates traversal risk.",
-        r2_flip_condition: "If secret redaction is bypassed on any write path.",
+        seat_key: "claude-code-surgeon", seat_label: "Claude Code Surgeon", short: "CL-SURGEON", seat_kind: "claude", model_family: "claude", borda_score: 0.833, color: "#f97316",
+        status: "r2_done", r1_stance: "OPTION_A", r1_confidence: 81, r1_conf_low: 72, r1_conf_high: 88, r2_stance: "APPROVE_WITH_GATES", r2_confidence: 86, r2_conf_low: 78, r2_conf_high: 91,
+        has_r2: true, final_stance: "APPROVE_WITH_GATES", final_confidence: 86, confidence_delta: 5, stance_shifted: true,
+        r1_thesis: "Direct inspection confirms import fcntl inside exported plugins breaks Windows CI; keep fcntl strictly in host CLI.",
+        r1_assumptions: ["plugins/council imports only cross-OS stdlib modules"],
+        r1_premortem: "Resuming R1 sessions in R2 hits cumulative --max-budget-usd ceiling and leaks self-identity.",
+        r2_rankings: ["Brief 2", "Brief 3", "Brief 1"],
+        r2_strongest_attack: "Stateful R1->R2 handles preserve self-recognition and cause 89.9% stance obstinacy.",
+        r2_concession: "Shifted to APPROVE_WITH_GATES once R2 switched to stateless Full Response Anonymization.",
+        r2_flip_condition: "If Windows py_compile or zero-network gate fails.",
       },
     ],
     evidence: [
-      { id: 1, source_kind: "local_code", title: "Monolithic JSON Parse Ceiling", claim: "Flat JSON deserialization reaches 38ms cold boot at 1,500 records and grows O(N).", verification: "verified", citation: "benchmark/cold_boot_trace.log" },
-      { id: 2, source_kind: "tie_breaker", title: "SQLite WAL + FTS5 Stdlib Parity", claim: "Python 3.9+ stdlib sqlite3 ships FTS5 + WAL + busy_timeout across Win11, macOS, and Linux with zero pip installs.", verification: "verified", citation: "python3 -c 'import sqlite3; ...'" },
-      { id: 3, source_kind: "cortex", title: "Runtime State Isolation Mandate", claim: "Runtime SQLite DBs must stay under ~/.config/<plugin>/ — never committed inside Git repositories.", verification: "verified", citation: "AGENTS.md // Zero-PII & Portability" },
-      { id: 4, source_kind: "deep_research", title: "Content-Hashed Lazy Shard Caching", claim: "SHA-256 content-addressed immutable shards eliminate cache invalidation races and enable explicit STALE badges.", verification: "verified", citation: "https://sqlite.org/wal.html" },
+      { id: 1, uid: "EV-001", source_kind: "deep_research", title: "[DR-20261223-DEMO] Full Response Anonymization", claim: "Shuffling all N briefs including self cuts Conformity-Obstinacy gap from 0.608 to 0.024.", verification: "verified", citation: "https://arxiv.org/abs/2510.07517" },
+      { id: 2, uid: "EV-004", source_kind: "local_code", title: "[COUNTER-EVIDENCE] Subagent Inline MCP Bypass", claim: "--strict-mcp-config does not filter inline mcpServers inside --agents JSON definitions.", verification: "contested", citation: "claude-peer // sanitize_agents_payload" },
     ],
     fault_lines: [
       {
-        id: 1, topic: "Local SQLite Only vs Immediate Remote R2 Shards", severity: "high", resolved: true,
-        side_a_seats: "Architect", side_a_position: "Design both local SQLite and remote R2 lazy shards up front.",
-        side_b_seats: "Operator, Contrarian", side_b_position: "Ship zero-dependency local WAL SQLite first; prove query/boot wins before remote shard complexity.",
-        arbiter_ruling: "Ruling: Ship local WAL SQLite + Markdown Artifacts in Phase 1 with a content-hash column reserved for Phase 2 R2 shards.",
-      },
-      {
-        id: 2, topic: "Human Auditability vs Structured Query Speed", severity: "medium", resolved: true,
-        side_a_seats: "Advocate, Contrarian", side_a_position: "Decisions must remain inspectable as plain Markdown files.",
-        side_b_seats: "Architect, Auditor", side_b_position: "Structured JSON/SQLite is required for belief-delta analytics, FTS5 search, and kill-criteria tracking.",
-        arbiter_ruling: "Ruling: Dual-emit on every Tier 2/3 verdict — structured SQLite ledger for live HUD/analytics + human-readable Markdown Decision Artifact.",
+        id: 1, topic: "Raw --agents Pass-Through vs Schema-Sanitized Allowlist", severity: "critical", resolved: true,
+        side_a_seats: "Architect, Operator", side_a_position: "Delegate multi-seat fan-out under a single host lock lease.",
+        side_b_seats: "Claude Falsifier, Claude Code Surgeon", side_b_position: "Block raw --agents files unless inline mcpServers, hooks, and recursive Agent tools are stripped/rejected.",
+        arbiter_ruling: "Ruling: Ship --agents-file behind a fail-closed Python allowlist sanitizer with explicit unit tests.",
       },
     ],
     kill_criteria: [
-      { id: 1, kind: "go_gate", owner_seat: "auditor", condition_text: "Cold-boot telemetry load stays < 15ms with 1,500 records and 0 SQLITE_BUSY errors under concurrent writes.", mitigation_text: "Enable WAL mode + 10s busy_timeout + indexed updated_at column.", status: "passed" },
-      { id: 2, kind: "kill_criterion", owner_seat: "contrarian", condition_text: "Any secret/token pattern passes unredacted into ledger.db or FTS5 index.", mitigation_text: "Enforce redact_secrets() on every write boundary + unit test coverage.", status: "armed" },
-      { id: 3, kind: "premortem", owner_seat: "security", condition_text: "App-only artifact reader allows reading arbitrary files outside recorded session artifact_path.", mitigation_text: "Resolve strictly via session_id DB lookup + .md/.txt allowlist.", status: "mitigated" },
-      { id: 4, kind: "dissent_trigger", owner_seat: "operator", condition_text: "If cross-machine DB divergence occurs more than twice in 30 days, switch to append-only JSONL CRDT sync.", mitigation_text: "Keep schema UUID/timestamp friendly for clean future CRDT merge.", status: "armed" },
+      { id: 1, uid: "KC-DEMO1", kind: "go_gate", owner_seat: "claude-falsifier", condition_text: "Sanitizer strips inline mcpServers/hooks/write-tools and rejects permissionMode != dontAsk with exit 77.", mitigation_text: "Construct brand-new allowlisted subagent dicts with explicit tools=['Read','Grep','Glob'].", verify_cmd: "python3 tests/test_claude_interop.py -v", status: "passed" },
+      { id: 2, uid: "KC-DEMO2", kind: "dissent_trigger", owner_seat: "claude-code-surgeon", condition_text: "Zero network or fcntl imports inside plugins/council/**/*.py.", mitigation_text: "Enforce test_zero_network_and_zero_mesh_token_boundary in CI.", verify_cmd: "python3 -m unittest discover -s plugins/council/tests -p 'test_*.py' -v", status: "armed" },
+    ],
+    forecasts: [
+      { id: 1, uid: "FC-DEMO1", event_text: "R2 unchanged-stance confidence inflation drops below +2.5% across next 15 councils.", probability: 0.78, horizon_date: "2027-02-01", outcome: null, brier_component: null },
+      { id: 2, uid: "FC-DEMO2", event_text: "Executable verify_cmd gates reduce armed zombie-gate ratio below 40%.", probability: 0.82, horizon_date: "2027-02-01", outcome: 1, brier_component: 0.0324 },
     ],
     telemetry: {
-      seat_count: 6, core_count: 5, specialist_count: 1, evidence_count: 4, verified_evidence: 4,
-      fault_count: 2, gate_count: 4, armed_gates: 2, triggered_gates: 0, belief_shifts: 5, mean_seat_confidence: 88,
+      seat_count: 4, core_count: 2, specialist_count: 0, claude_seat_count: 2, gemini_seat_count: 2, is_bicameral: true,
+      evidence_count: 2, verified_evidence: 1, fault_count: 1, gate_count: 2, armed_gates: 1, triggered_gates: 0, executable_gates: 2,
+      stance_flips: 2, belief_shifts: 3, mean_seat_confidence: 84, mean_confidence_delta: 4.75, borda_leader: "claude-falsifier",
+      forecast_count: 2, resolved_forecasts: 1, session_brier_score: 0.0324, has_protected_dissent: true,
     },
   };
 }
@@ -1111,24 +1105,37 @@ function renderHeader() {
   } else {
     sel.innerHTML = sessions.map(s => {
       const selected = curBundle && curBundle.session.id === s.id ? "selected" : "";
-      const label = `${s.id} · ${String(s.title || "").slice(0, 42)}`;
+      const label = `${s.id} · ${String(s.title || "").slice(0, 40)}`;
       return `<option value="${esc(s.id)}" ${selected}>${esc(label)}</option>`;
     }).join("");
   }
   const s = curBundle && curBundle.session;
+  const t = curBundle && curBundle.telemetry;
   const tierEl = document.getElementById("hdrTierPill");
+  const topoEl = document.getElementById("hdrTopoPill");
   const doorEl = document.getElementById("hdrDoorPill");
   const modelEl = document.getElementById("hdrModelPill");
   if (s) {
     const tb = tierBadge(s.tier);
     const db = doorBadge(s.door_type);
     tierEl.className = `pill ${tb.cls}`; tierEl.textContent = tb.label;
+    topoEl.className = "pill"; topoEl.textContent = String(s.topology || "roundtable").toUpperCase();
     doorEl.className = `pill ${db.cls}`; doorEl.textContent = db.label;
-    modelEl.textContent = `MODEL: ${String(s.model_policy || "inherit").toUpperCase()}`;
+    if (t && t.is_bicameral) {
+      modelEl.className = "pill pill-claude";
+      modelEl.textContent = `BICAMERAL ${t.gemini_seat_count}G+${t.claude_seat_count}C`;
+    } else if (s.engine === "claude") {
+      modelEl.className = "pill pill-claude";
+      modelEl.textContent = "CLAUDE ENGINE";
+    } else {
+      modelEl.className = "pill pill-accent";
+      modelEl.textContent = `MODEL: ${String(s.model_policy || "inherit").toUpperCase()}`;
+    }
   } else {
     tierEl.className = "pill pill-cyan"; tierEl.textContent = "STANDBY";
+    topoEl.className = "pill"; topoEl.textContent = "ROUNDTABLE";
     doorEl.className = "pill"; doorEl.textContent = "READY";
-    modelEl.textContent = "MODEL: INHERIT";
+    modelEl.className = "pill pill-accent"; modelEl.textContent = "MODEL: INHERIT";
   }
 }
 
@@ -1153,13 +1160,21 @@ function renderPipeline() {
 
   const meta = document.getElementById("pipeMeta");
   if (s && t) {
-    const shiftPill = t.belief_shifts > 0
-      ? `<span class="pill pill-warn">Δ ${t.belief_shifts} BELIEF SHIFT${t.belief_shifts === 1 ? "" : "S"}</span>`
-      : `<span class="pill">Δ 0 SHIFTS</span>`;
-    const wsPill = s.workspace ? `<span class="pill">${esc(s.workspace)}</span>` : "";
-    meta.innerHTML = `${wsPill}<span class="pill pill-cyan">${t.seat_count} SEATS (${t.core_count}C+${t.specialist_count}S)</span>${shiftPill}`;
+    const flips = t.stance_flips ?? 0;
+    const flipPill = flips > 0
+      ? `<span class="pill pill-ok">Δ ${flips} STANCE FLIP${flips === 1 ? "" : "S"}</span>`
+      : `<span class="pill">0 STANCE FLIPS</span>`;
+    const famPill = t.claude_seat_count > 0
+      ? `<span class="pill pill-claude">${t.gemini_seat_count || 0} GEMINI + ${t.claude_seat_count} CLAUDE</span>`
+      : `<span class="pill pill-cyan">${t.seat_count} SEATS</span>`;
+    const drIds = (s.research_session_ids || []);
+    const drPill = drIds.length ? `<span class="pill pill-violet">${esc(drIds[0])}</span>` : "";
+    const staleBtn = s.is_stale_active && !demoMode
+      ? `<button class="btn-sm btn-warn" data-action="recover-stale">Recover Stale</button>`
+      : "";
+    meta.innerHTML = `${drPill}${famPill}${flipPill}${staleBtn}`;
   } else {
-    meta.innerHTML = `<span class="pill">5 CORE + 0–2 SPECIALIST SEATS</span>`;
+    meta.innerHTML = `<span class="pill">4 TIERS · GEMINI + CLAUDE OPUS</span>`;
   }
 }
 
@@ -1167,14 +1182,18 @@ function renderTabCounts() {
   const t = curBundle && curBundle.telemetry;
   document.getElementById("cntFaults").textContent = t ? t.fault_count : 0;
   document.getElementById("cntEv").textContent = t ? t.evidence_count : 0;
-  document.getElementById("cntGates").textContent = t ? t.gate_count : 0;
+  document.getElementById("cntGates").textContent = t ? ((t.gate_count || 0) + (t.forecast_count || 0)) : 0;
   document.getElementById("cntLedger").textContent = (bootState.stats && bootState.stats.total_sessions) || ledgerItems.length || 0;
 
   const nr = document.getElementById("navRight");
   const uncom = (bootState.stats && bootState.stats.uncommitted_cortex) || 0;
-  nr.innerHTML = uncom > 0
-    ? `<span class="pill pill-warn" title="Local single-host SQLite ledger: ${uncom} decided verdict(s) awaiting your approval to commit to Cortex Memory">LOCAL · ${uncom} UNLOGGED</span>`
-    : `<span class="pill pill-ok" title="Single-host local SQLite ledger; committed verdicts and mirrored Markdown artifacts sync across hosts via Cortex Memory">LOCAL LEDGER · COMMITTED</span>`;
+  const stale = (bootState.stats && bootState.stats.stale_active_sessions) || 0;
+  const staleHtml = stale > 0 && !demoMode
+    ? `<button class="btn-sm btn-warn" data-action="recover-stale" title="Archive ${stale} orphaned active session(s) idle >=6h">${stale} STALE</button>`
+    : "";
+  nr.innerHTML = staleHtml + (uncom > 0
+    ? `<span class="pill pill-warn" title="Local SQLite ledger (snapshot-syncable via Cortex): ${uncom} decided verdict(s) awaiting opt-in Cortex Memory commit">LOCAL LEDGER · ${uncom} UNLOGGED</span>`
+    : `<span class="pill pill-ok" title="Local SQLite ledger; committed verdicts and snapshots sync across hosts via Cortex">LOCAL LEDGER · COMMITTED</span>`);
 }
 
 /* ================= 1. CHAMBER VIEW ================= */
@@ -1219,13 +1238,16 @@ function renderTopologySvg(bundle) {
     const r2 = (r2c / 100) * maxR;
     const x1 = cx + Math.cos(angle) * r1, y1 = cy + Math.sin(angle) * r1;
     const x2 = cx + Math.cos(angle) * r2, y2 = cy + Math.sin(angle) * r2;
-    const lx = cx + Math.cos(angle) * (maxR + 22), ly = cy + Math.sin(angle) * (maxR + 18);
     const col = seat.color || "#6366f1";
+    const isClaude = String(seat.model_family || "").toLowerCase() === "claude";
     const isSel = seat.seat_key === selectedSeatKey;
     const shifted = seat.has_r2 && (Math.abs(seat.confidence_delta) >= 3 || seat.stance_shifted);
     const anchor = Math.cos(angle) > 0.25 ? "start" : (Math.cos(angle) < -0.25 ? "end" : "middle");
     const tx = cx + Math.cos(angle) * (maxR + 13), ty = cy + Math.sin(angle) * (maxR + 13);
     const deltaTxt = seat.has_r2 ? (seat.confidence_delta > 0 ? `+${seat.confidence_delta}` : `${seat.confidence_delta}`) : "";
+    const shape = isClaude
+      ? `<polygon points="${x2.toFixed(1)},${(y2-8.2).toFixed(1)} ${(x2+8.2).toFixed(1)},${y2.toFixed(1)} ${x2.toFixed(1)},${(y2+8.2).toFixed(1)} ${(x2-8.2).toFixed(1)},${y2.toFixed(1)}" fill="${col}" stroke="#fff7ed" stroke-width="1.6"/>`
+      : `<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${seat.seat_kind === "specialist" ? 6.5 : 7.5}" fill="${col}" stroke="#070a10" stroke-width="1.8"/>`;
     return `
       <g class="seat-node" data-action="select-seat" data-seat="${esc(seat.seat_key)}">
         <line x1="${cx}" y1="${cy}" x2="${(cx + Math.cos(angle)*maxR).toFixed(1)}" y2="${(cy + Math.sin(angle)*maxR).toFixed(1)}"
@@ -1234,11 +1256,11 @@ function renderTopologySvg(bundle) {
           <circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="4.2" fill="none" stroke="${col}" stroke-opacity="0.55" stroke-width="1.4" stroke-dasharray="2 1.5"/>
           <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/>
         ` : ""}
-        ${isSel ? `<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="12" fill="none" stroke="${col}" stroke-opacity="0.55" stroke-width="1.5"/>` : ""}
-        <circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="${seat.seat_kind === "specialist" ? 6.5 : 7.5}" fill="${col}" stroke="#070a10" stroke-width="1.8"/>
+        ${isSel ? `<circle cx="${x2.toFixed(1)}" cy="${y2.toFixed(1)}" r="12" fill="none" stroke="${col}" stroke-opacity="0.65" stroke-width="1.6"/>` : ""}
+        ${shape}
         <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="${isSel ? "#ffffff" : "var(--fg)"}"
-              font-family="var(--mono)" font-size="8.8" font-weight="800">${esc(seat.short)}</text>
-        <text x="${tx.toFixed(1)}" y="${(ty + 10).toFixed(1)}" text-anchor="${anchor}" fill="${shifted ? "#fbbf24" : "var(--muted)"}"
+              font-family="var(--mono)" font-size="8.6" font-weight="800">${esc(seat.short)}</text>
+        <text x="${tx.toFixed(1)}" y="${(ty + 10).toFixed(1)}" text-anchor="${anchor}" fill="${seat.stance_shifted ? "#34d399" : (shifted ? "#fbbf24" : "var(--muted)")}"
               font-family="var(--mono)" font-size="8">${r2c}%${deltaTxt ? ` (${deltaTxt})` : ""}</text>
       </g>
     `;
@@ -1265,17 +1287,24 @@ function renderSeatInspector(seat) {
   const dHtml = seat.has_r2
     ? `<span class="${d > 0 ? "delta-up" : d < 0 ? "delta-dn" : "delta-flat"}">${d > 0 ? "+" : ""}${d}%</span>`
     : `<span class="muted">R1 ONLY</span>`;
+  const bordaHtml = Number(seat.borda_score) > 0
+    ? `<span class="pill pill-accent" title="Peer-only normalized Borda quality score">BORDA ${Number(seat.borda_score).toFixed(3)}</span>`
+    : "";
+  const iv = (seat.final_conf_low && seat.final_conf_high)
+    ? ` <span class="muted mono" style="font-size:10px;">[${seat.final_conf_low}–${seat.final_conf_high}%]</span>`
+    : "";
   return `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-      <div style="display:flex;align-items:center;gap:7px;">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         <span class="seat-dot" style="background:${esc(seat.color)};width:10px;height:10px;"></span>
         <strong style="font-size:13.5px;">${esc(seat.seat_label)}</strong>
-        <span class="pill">${esc(seat.seat_kind)}</span>
+        ${familyBadge(seat.model_family)}
+        ${bordaHtml}
       </div>
       <div class="row-flex">
         <span class="pill ${r1t.cls}">R1: ${esc(r1t.label)} ${seat.r1_confidence}%</span>
         ${seat.has_r2 ? `<span class="muted mono">→</span><span class="pill ${r2t.cls}">R2: ${esc(r2t.label)} ${seat.r2_confidence}%</span>` : ""}
-        <span class="mono" style="font-size:11px;">${dHtml}</span>
+        <span class="mono" style="font-size:11px;">${dHtml}${iv}</span>
       </div>
     </div>
     <div class="ins-row">
@@ -1284,17 +1313,17 @@ function renderSeatInspector(seat) {
     </div>
     ${seat.r1_premortem ? `
     <div class="ins-row" style="border-left:2px solid var(--rose);">
-      <div class="ins-k">Pre-Mortem Failure Mode</div>
+      <div class="ins-k">6-Month Causal Pre-Mortem</div>
       <div class="ins-v">${esc(seat.r1_premortem)}</div>
     </div>` : ""}
     ${seat.r2_strongest_attack ? `
     <div class="ins-row" style="border-left:2px solid var(--warn);">
-      <div class="ins-k">Cross-Exam R2 · Strongest Attack</div>
+      <div class="ins-k">Full-Anon R2 · Strongest Attack</div>
       <div class="ins-v">${esc(seat.r2_strongest_attack)}</div>
     </div>` : ""}
     ${seat.r2_concession ? `
     <div class="ins-row" style="border-left:2px solid var(--ok);">
-      <div class="ins-k">Cross-Exam R2 · Belief Update / Concession</div>
+      <div class="ins-k">Full-Anon R2 · Evidence-Gated Update</div>
       <div class="ins-v">${esc(seat.r2_concession)}</div>
     </div>` : ""}
     ${seat.r2_flip_condition ? `
@@ -1315,11 +1344,11 @@ function renderChamber() {
           <circle cx="32" cy="32" r="16" stroke="var(--border-strong)" stroke-dasharray="3 3"/>
           <polygon points="32,22 41,32 32,42 23,32" fill="var(--accent)"/>
         </svg>
-        <h2>Executive Council Chamber Standing By</h2>
-        <p>No council deliberations are recorded in your Decision Ledger yet. Convene a <strong>Deep Council</strong> (5 core seats + dynamic specialists, Blind R1 → Cross-Exam R2 + Deep Research) or <strong>Swarm War Room</strong> to populate live tactical telemetry.</p>
+        <h2>Executive Council v2.0 Chamber Standing By</h2>
+        <p>No council deliberations are recorded in your Decision Ledger yet. Convene a <strong>Standard Council</strong>, <strong>Bicameral Deep Council</strong> (Gemini + Claude Opus, Full-Anonymized R2 + Borda Matrix), or <strong>Swarm War Room</strong>.</p>
         <div class="row-flex">
           <button class="btn-primary" data-action="open-convene">+ Convene First Council</button>
-          <button class="btn-cyan" data-action="load-demo">Preview Tactical Telemetry (Demo)</button>
+          <button class="btn-cyan" data-action="load-demo">Preview Bicameral Telemetry (Demo)</button>
         </div>
       </div>
     `;
@@ -1339,7 +1368,7 @@ function renderChamber() {
     (s.door_type === "type1_irreversible" || s.door_type === "hybrid")
   );
   const intentBtn = canProjectIntent
-    ? `<button class="btn-sm btn-cyan" data-action="project-intent" title="Create a strictly sanitized Cortex Standing Intent (session_id, <=120-char headline, door_type, review_date) for cross-host daily brief">Project Revisit Intent</button>`
+    ? `<button class="btn-sm btn-cyan" data-action="project-intent" title="Create a strictly sanitized Cortex Standing Intent">Project Revisit Intent</button>`
     : "";
 
   const cortexBar = s.cortex_logged
@@ -1357,7 +1386,7 @@ function renderChamber() {
       ? `<div class="cortex-bar">
            <div class="cortex-bar-txt">
              <span class="pill pill-warn">CORTEX LOG PENDING</span>
-             <span>Decision recorded in local Ledger${s.artifact_path ? " + Markdown Artifact" : ""}. Ready for your approval to commit to Cortex Memory &amp; Knowledge Graph.</span>
+             <span>Decision recorded in local Ledger${s.artifact_path ? " + MADR v4.0 Artifact" : ""}. Ready for opt-in Cortex Memory commit.</span>
            </div>
            <div class="row-flex">
              <button class="btn-sm btn-warn" data-action="commit-cortex">Commit Decision to Cortex Memory</button>
@@ -1367,20 +1396,40 @@ function renderChamber() {
          </div>`
       : "");
 
+  const dissentCard = s.minority_dissent_md
+    ? `<div class="dissent-card">
+         <div class="sec-hdr" style="margin-bottom:6px;">
+           <div class="sec-title" style="color:var(--rose-fg);">Protected Minority Dissent &amp; Pre-Armed Fallback</div>
+           <span class="pill pill-rose">ANTI-CONFORMITY SHIELD</span>
+         </div>
+         <div class="md-body">${renderMarkdown(s.minority_dissent_md)}</div>
+       </div>`
+    : "";
+
   const seatCards = seats.map(seat => {
     const isSel = selSeat && seat.seat_key === selSeat.seat_key;
     const ft = stanceTone(seat.final_stance);
     const d = seat.confidence_delta;
     const dStr = seat.has_r2 ? (d > 0 ? `+${d}%` : d < 0 ? `${d}%` : "0%") : "R1";
     const dCls = seat.has_r2 ? (d > 0 ? "delta-up" : d < 0 ? "delta-dn" : "delta-flat") : "delta-flat";
+    const bordaChip = Number(seat.borda_score) > 0
+      ? `<span class="pill pill-accent">B ${Number(seat.borda_score).toFixed(2)}</span>`
+      : "";
     return `
       <div class="seat-card ${isSel ? "selected" : ""}" data-action="select-seat" data-seat="${esc(seat.seat_key)}">
         <div class="seat-hdr">
           <div class="seat-name">
             <span class="seat-dot" style="background:${esc(seat.color)};"></span>
-            <span>${esc(seat.seat_label)}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;">${esc(seat.seat_label)}</span>
           </div>
+          ${familyBadge(seat.model_family)}
+        </div>
+        <div class="row-flex" style="justify-content:space-between;">
           <span class="pill ${ft.cls}">${esc(ft.label)}</span>
+          <div class="row-flex" style="gap:4px;">
+            ${seat.stance_shifted ? `<span class="pill pill-ok">FLIPPED</span>` : ""}
+            ${bordaChip}
+          </div>
         </div>
         <div class="conf-bar-wrap">
           <span class="muted">${seat.r1_confidence}%</span>
@@ -1404,6 +1453,7 @@ function renderChamber() {
             <span class="pill mono">${esc(s.id)}</span>
             <span class="pill ${stTone.cls}">${esc(stTone.label)}</span>
             <span class="pill ${dBadge.cls}">${esc(dBadge.label)}</span>
+            <span class="pill">${esc(String(s.topology || "roundtable").toUpperCase())}</span>
             ${s.consensus_ratio ? `<span class="pill pill-cyan">CONSENSUS ${esc(s.consensus_ratio)}</span>` : ""}
             ${s.review_date ? `<span class="pill">REVISIT ${esc(s.review_date)}</span>` : ""}
           </div>
@@ -1411,8 +1461,8 @@ function renderChamber() {
           <div class="hero-verdict">${esc(s.verdict_headline || s.question || "Deliberation active — awaiting Arbiter ruling...")}</div>
           <div class="hero-actions">
             ${s.artifact_path ? `<button class="btn-sm btn-cyan" data-action="open-artifact">Open Decision Artifact</button>` : ""}
-            <button class="btn-sm" data-action="go-tab" data-tab="crossexam">Inspect ${t.fault_count || 0} Fault Lines</button>
-            <button class="btn-sm" data-action="go-tab" data-tab="gates">Gates &amp; Pre-Mortem (${t.armed_gates || 0} Armed)</button>
+            <button class="btn-sm" data-action="go-tab" data-tab="crossexam">Borda &amp; ${t.fault_count || 0} Fault Lines</button>
+            <button class="btn-sm" data-action="go-tab" data-tab="gates">Gates (${t.armed_gates || 0} Armed · ${t.executable_gates || 0} Exec)</button>
             <button class="btn-sm" data-action="copy-adr">Copy Summary</button>
           </div>
         </div>
@@ -1421,22 +1471,24 @@ function renderChamber() {
       ${cortexBar}
     </div>
 
+    ${dissentCard}
+
     <div class="chamber-split">
       <div class="topo-stage">
         <div class="sec-hdr" style="margin-bottom:4px;">
-          <div class="sec-title">Seat Topology &amp; R1 → R2 Belief Trajectory</div>
-          <span class="pill">${t.belief_shifts || 0} SHIFTED</span>
+          <div class="sec-title">Seat Topology &amp; R1 → R2 Trajectory</div>
+          <span class="pill">${t.stance_flips ?? 0} FLIPS · ${t.belief_shifts || 0} Δ</span>
         </div>
         ${renderTopologySvg(curBundle)}
         <div class="topo-legend">
-          <span>○ Dashed = Blind R1 · ● Solid = Final R2 · ◆ Center = Arbiter</span>
-          <span>Click any node to inspect</span>
+          <span>● Gemini · ◆ Claude · ○ Dashed = R1 · Center = Arbiter</span>
+          <span>Click any node</span>
         </div>
       </div>
       <div class="inspector-box">
         <div class="sec-hdr" style="margin-bottom:2px;">
           <div class="sec-title">Tactical Seat Dossier</div>
-          <button class="btn-sm" data-action="go-tab" data-tab="crossexam">Full R1/R2 Diff</button>
+          <button class="btn-sm" data-action="go-tab" data-tab="crossexam">Borda &amp; Diff</button>
         </div>
         ${renderSeatInspector(selSeat)}
       </div>
@@ -1445,7 +1497,7 @@ function renderChamber() {
     <div>
       <div class="sec-hdr">
         <div class="sec-title">Counselor Scorecard (${seats.length} Active Seats)</div>
-        <span class="mono muted" style="font-size:10.5px;">Mean Seat Confidence: <strong>${t.mean_seat_confidence || 0}%</strong></span>
+        <span class="mono muted" style="font-size:10.5px;">Mean Confidence: <strong>${t.mean_seat_confidence || 0}%</strong>${t.borda_leader ? ` · Borda Leader: <strong>${esc(t.borda_leader)}</strong>` : ""}</span>
       </div>
       <div class="seat-grid">${seatCards || `<div class="muted">No seats recorded yet.</div>`}</div>
     </div>
@@ -1463,12 +1515,58 @@ function renderChamber() {
   `;
 }
 
-/* ================= 2. CROSS-EXAM VIEW ================= */
+/* ================= 2. CROSS-EXAM & BORDA MATRIX VIEW ================= */
 function renderCrossExam() {
   const pane = document.getElementById("pane-crossexam");
   if (!curBundle) { pane.innerHTML = `<div class="muted">Select or convene a Council session first.</div>`; return; }
+  const s = curBundle.session;
   const faults = curBundle.fault_lines || [];
   const seats = curBundle.seats || [];
+  const cruxes = s.moderator_cruxes || [];
+
+  const hasBorda = seats.some(x => Number(x.borda_score) > 0);
+  const rankedSeats = [...seats].sort((a, b) => (Number(b.borda_score) || 0) - (Number(a.borda_score) || 0));
+  const bordaHtml = hasBorda ? `
+    <div class="card">
+      <div class="sec-hdr">
+        <div class="sec-title">Anonymized Round-2 Borda Peer-Quality Matrix</div>
+        <span class="pill pill-accent">SELF-RANK EXCLUDED</span>
+      </div>
+      <table class="data-tbl">
+        <thead><tr><th>Rank</th><th>Seat</th><th>Family</th><th>Peer Borda</th><th>R1 → R2 Stance</th><th>Submitted Blind Ranking</th></tr></thead>
+        <tbody>
+          ${rankedSeats.map((st, idx) => {
+            const b = Number(st.borda_score) || 0;
+            const pct = Math.max(4, Math.min(100, Math.round(b * 100)));
+            const r1t = stanceTone(st.r1_stance), r2t = stanceTone(st.final_stance);
+            const ranksTxt = (st.r2_rankings || []).join(" › ") || "—";
+            return `
+              <tr>
+                <td class="mono">#${idx + 1}</td>
+                <td><strong>${esc(st.seat_label)}</strong></td>
+                <td>${familyBadge(st.model_family)}</td>
+                <td class="mono"><span class="borda-bar-track"><span class="borda-bar-fill" style="width:${pct}%;"></span></span> &nbsp;<strong>${b.toFixed(3)}</strong></td>
+                <td><span class="pill ${r1t.cls}">${esc(r1t.label)}</span> → <span class="pill ${r2t.cls}">${esc(r2t.label)}</span></td>
+                <td class="mono muted" style="font-size:10.5px;">${esc(ranksTxt)}</td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  ` : "";
+
+  const cruxHtml = cruxes.length ? `
+    <div class="card" style="border-left:3px solid var(--cyan);">
+      <div class="sec-hdr" style="margin-bottom:6px;">
+        <div class="sec-title">Co-STORM Moderator: Uncited Evidence &amp; Crux Questions</div>
+        <span class="pill pill-cyan">INJECTED BEFORE R2</span>
+      </div>
+      <ol style="margin:0;padding-left:18px;font-size:12px;">
+        ${cruxes.map(c => `<li style="margin-bottom:4px;">${esc(c)}</li>`).join("")}
+      </ol>
+    </div>
+  ` : "";
 
   const faultHtml = faults.length ? faults.map(fl => `
     <div class="fault-card">
@@ -1504,10 +1602,11 @@ function renderCrossExam() {
     return `
       <div class="card">
         <div class="sec-hdr">
-          <div style="display:flex;align-items:center;gap:7px;">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
             <span class="seat-dot" style="background:${esc(seat.color)};"></span>
             <strong>${esc(seat.seat_label)}</strong>
-            <span class="pill">${esc(seat.seat_kind)}</span>
+            ${familyBadge(seat.model_family)}
+            ${Number(seat.borda_score) > 0 ? `<span class="pill pill-accent">BORDA ${Number(seat.borda_score).toFixed(3)}</span>` : ""}
           </div>
           <div class="row-flex">
             <span class="pill ${r1t.cls}">R1 ${esc(r1t.label)} · ${seat.r1_confidence}%</span>
@@ -1522,9 +1621,9 @@ function renderCrossExam() {
             ${seat.r1_brief_md ? `<details style="margin-top:7px;"><summary class="mono muted" style="cursor:pointer;font-size:10.5px;">Full R1 Brief</summary><div class="md-body" style="margin-top:6px;">${renderMarkdown(seat.r1_brief_md)}</div></details>` : ""}
           </div>
           <div class="ins-row">
-            <div class="ins-k">Anonymized Cross-Exam Round 2</div>
+            <div class="ins-k">Stateless Full-Anonymized Round 2</div>
             <p style="margin:0 0 6px;"><strong>Attack:</strong> ${esc(seat.r2_strongest_attack || "—")}</p>
-            <p style="margin:0 0 6px;"><strong>Concession / Update:</strong> ${esc(seat.r2_concession || "—")}</p>
+            <p style="margin:0 0 6px;"><strong>Evidence-Gated Update:</strong> ${esc(seat.r2_concession || "—")}</p>
             <p style="margin:0;"><strong>Flip Condition:</strong> <span class="mono" style="font-size:11px;">${esc(seat.r2_flip_condition || "—")}</span></p>
             ${seat.r2_brief_md ? `<details style="margin-top:7px;"><summary class="mono muted" style="cursor:pointer;font-size:10.5px;">Full R2 Rebuttal</summary><div class="md-body" style="margin-top:6px;">${renderMarkdown(seat.r2_brief_md)}</div></details>` : ""}
           </div>
@@ -1534,9 +1633,11 @@ function renderCrossExam() {
   }).join("");
 
   pane.innerHTML = `
+    ${bordaHtml}
+    ${cruxHtml}
     <div class="sec-hdr"><div class="sec-title">Fault-Line Arbitration Matrix (${faults.length})</div></div>
     ${faultHtml}
-    <div class="sec-hdr" style="margin-top:6px;"><div class="sec-title">Seat-by-Seat Blind R1 → Cross-Exam R2 Diff</div></div>
+    <div class="sec-hdr" style="margin-top:6px;"><div class="sec-title">Seat-by-Seat Blind R1 → Stateless Full-Anon R2 Diff</div></div>
     ${diffsHtml}
   `;
 }
@@ -1564,6 +1665,7 @@ function renderEvidence() {
       <div class="ev-row">
         <div class="ev-top">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${ev.uid ? `<span class="pill mono">${esc(ev.uid)}</span>` : ""}
             <span class="pill pill-accent">${esc(kindLabel(ev.source_kind))}</span>
             <strong>${esc(ev.title)}</strong>
           </div>
@@ -1579,19 +1681,22 @@ function renderEvidence() {
 
   pane.innerHTML = `
     <div class="sec-hdr">
-      <div class="sec-title">Phase 0 Shared Evidence Dossier &amp; Mid-Debate Tie-Breakers</div>
+      <div class="sec-title">Phase 0 Shared Evidence Dossier &amp; Deep Research Hydration</div>
       <div class="row-flex">${filterBar}</div>
     </div>
     ${rows}
   `;
 }
 
-/* ================= 4. GATES & RISK VIEW ================= */
+/* ================= 4. GATES, VERIFY_CMD & BRIER FORECASTS VIEW ================= */
 function renderGates() {
   const pane = document.getElementById("pane-gates");
   if (!curBundle) { pane.innerHTML = `<div class="muted">No active session selected.</div>`; return; }
   const s = curBundle.session;
   const gates = curBundle.kill_criteria || [];
+  const forecasts = curBundle.forecasts || [];
+  const execCount = gates.filter(g => String(g.verify_cmd || "").trim()).length;
+
   const kindPill = k => ({
     premortem: ["pill-rose", "PRE-MORTEM"],
     kill_criterion: ["pill-warn", "KILL CRITERION"],
@@ -1606,27 +1711,72 @@ function renderGates() {
       const on = g.status === st ? `on-${st}` : "";
       return `<button class="gate-btn ${on}" data-action="set-gate" data-gate-id="${g.id}" data-gate-uid="${esc(g.uid || "")}" data-status="${st}" ${demoMode ? "disabled" : ""}>${st}</button>`;
     }).join("");
+    const vcmd = String(g.verify_cmd || "").trim();
+    const cmdHtml = vcmd ? `
+      <div class="gate-cmd">
+        <code>$ ${esc(vcmd)}</code>
+        <div class="row-flex" style="gap:4px;">
+          <button class="btn-sm" data-action="copy-cmd" data-cmd="${esc(vcmd)}">Copy Cmd</button>
+          <button class="btn-sm btn-cyan" data-action="verify-one-gate" data-gate-uid="${esc(g.uid || "")}">Verify Gate</button>
+        </div>
+      </div>
+    ` : "";
     return `
       <div class="gate-row st-${esc(g.status)}">
         <div style="flex:1;min-width:240px;">
           <div class="row-flex" style="margin-bottom:5px;">
             <span class="pill ${kCls}">${kLbl}</span>
             <span class="pill">OWNER: ${esc(g.owner_seat)}</span>
+            ${g.uid ? `<span class="pill mono">${esc(g.uid)}</span>` : ""}
           </div>
           <div style="font-weight:600;margin-bottom:4px;">${esc(g.condition_text)}</div>
           ${g.mitigation_text ? `<div class="muted" style="font-size:11.5px;"><strong>Mitigation:</strong> ${esc(g.mitigation_text)}</div>` : ""}
+          ${cmdHtml}
         </div>
         <div class="gate-btns">${btns}</div>
       </div>
     `;
   }).join("") : `<div class="card muted">No pre-mortem or kill-criteria gates recorded yet.</div>`;
 
+  const fcRows = forecasts.length ? forecasts.map(fc => {
+    const pct = Math.round(Number(fc.probability || 0.5) * 100);
+    const outVal = fc.outcome;
+    const brierTxt = fc.brier_component != null ? `BS = ${Number(fc.brier_component).toFixed(4)}` : "PENDING";
+    return `
+      <div class="gate-row ${outVal === 1 ? "st-passed" : (outVal === 0 ? "st-triggered" : "")}">
+        <div style="flex:1;min-width:240px;">
+          <div class="row-flex" style="margin-bottom:4px;">
+            <span class="pill pill-accent">P = ${pct}% (${Number(fc.probability || 0.5).toFixed(2)})</span>
+            ${fc.horizon_date ? `<span class="pill">DUE ${esc(fc.horizon_date)}</span>` : ""}
+            <span class="pill mono ${fc.brier_component != null ? "pill-ok" : ""}">${esc(brierTxt)}</span>
+          </div>
+          <div style="font-weight:600;">${esc(fc.event_text)}</div>
+        </div>
+        <div class="gate-btns">
+          <button class="gate-btn ${outVal === 1 ? "on-passed" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="1" ${demoMode ? "disabled" : ""}>YES (1)</button>
+          <button class="gate-btn ${outVal === 0 ? "on-triggered" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="0" ${demoMode ? "disabled" : ""}>NO (0)</button>
+          <button class="gate-btn ${outVal == null ? "on-armed" : ""}" data-action="set-forecast" data-fc-id="${fc.id}" data-fc-uid="${esc(fc.uid || "")}" data-outcome="" ${demoMode ? "disabled" : ""}>OPEN</button>
+        </div>
+      </div>
+    `;
+  }).join("") : `<div class="card muted">No pre-registered binary Brier forecasts attached to this session.</div>`;
+
   pane.innerHTML = `
     <div class="sec-hdr">
-      <div class="sec-title">Pre-Mortem Tripwires, Kill Criteria &amp; Go/No-Go Gates (${gates.length})</div>
-      <span class="muted mono" style="font-size:10.5px;">Click any gate state to persist live</span>
+      <div class="sec-title">Executable Go-Gates, Kill Criteria &amp; Dissent Triggers (${gates.length})</div>
+      <div class="row-flex">
+        ${execCount > 0 ? `<button class="btn-sm btn-cyan" data-action="verify-all-gates">Verify ${execCount} Executable Gate${execCount === 1 ? "" : "s"}</button>` : ""}
+        <span class="muted mono" style="font-size:10.5px;">Click state to persist live</span>
+      </div>
     </div>
     ${rows}
+
+    <div class="sec-hdr" style="margin-top:6px;">
+      <div class="sec-title">Pre-Registered Binary Brier Forecasts (${forecasts.length})</div>
+      <span class="mono muted" style="font-size:10.5px;">BS = (p − outcome)² · Lower is better (0.00 = perfect)</span>
+    </div>
+    ${fcRows}
+
     <div class="card" style="margin-top:6px;">
       <div class="sec-hdr"><div class="sec-title">Retrospective Outcome &amp; Calibration Log</div></div>
       <div class="row-flex" style="margin-bottom:8px;">
@@ -1693,6 +1843,7 @@ function renderLedgerList() {
     const sel = item.id === selectedLedgerId ? "selected" : "";
     const st = stanceTone(item.verdict_stance);
     const db = doorBadge(item.door_type);
+    const hasClaude = Number(item.claude_seat_count || 0) > 0 || item.engine === "bicameral" || item.engine === "claude";
     return `
       <div class="ledger-row ${sel}" data-action="pick-ledger" data-id="${esc(item.id)}">
         <div class="ledger-row-title">
@@ -1703,7 +1854,8 @@ function renderLedgerList() {
         <div class="ledger-row-foot">
           <span class="pill mono">${esc(item.id)}</span>
           <span class="pill ${st.cls}">${esc(st.label)}</span>
-          <span class="pill ${db.cls}">${item.door_type === "type1_irreversible" ? "T1" : "T2"}</span>
+          <span class="pill ${db.cls}">${item.door_type === "type1_irreversible" ? "T1" : (item.door_type === "hybrid" ? "HYB" : "T2")}</span>
+          ${hasClaude ? `<span class="pill pill-claude">CLAUDE</span>` : ""}
           ${item.cortex_logged ? `<span class="pill pill-ok">CORTEX</span>` : (item.status === "decided" ? `<span class="pill pill-warn">UNLOGGED</span>` : "")}
           <span class="muted mono" style="font-size:10px;margin-left:auto;">${esc(String(item.updated_at || "").slice(0, 10))}</span>
         </div>
@@ -1728,6 +1880,7 @@ function renderLedgerDetail() {
         <div class="row-flex" style="margin-bottom:5px;">
           <span class="pill mono">${esc(item.id)}</span>
           <span class="pill ${tb.cls}">${esc(tb.label)}</span>
+          <span class="pill">${esc(String(item.topology || "roundtable").toUpperCase())}</span>
           <span class="pill ${db.cls}">${esc(db.label)}</span>
           <span class="pill ${st.cls}">${esc(st.label)} · ${item.confidence || 0}%</span>
         </div>
@@ -1752,58 +1905,99 @@ function renderLedgerDetail() {
       <div class="kpi"><div class="kpi-lbl">Fault Lines</div><div class="kpi-val">${item.fault_count ?? "—"}</div></div>
       <div class="kpi"><div class="kpi-lbl">Gates</div><div class="kpi-val">${item.gate_count ?? "—"}</div></div>
     </div>
+    ${item.minority_dissent_md ? `<div class="dissent-card" style="margin-bottom:9px;"><div class="ins-k" style="color:var(--rose-fg);">Protected Minority Dissent</div><div class="md-body">${renderMarkdown(item.minority_dissent_md)}</div></div>` : ""}
     ${item.runner_up_steelman ? `<div class="ins-row" style="margin-bottom:9px;"><div class="ins-k">Runner-Up Steelman</div><div class="ins-v">${esc(item.runner_up_steelman)}</div></div>` : ""}
     ${item.execution_plan_md ? `<div class="ins-row"><div class="ins-k">Execution Plan</div><div class="md-body">${renderMarkdown(item.execution_plan_md)}</div></div>` : ""}
   `;
 }
 
-/* ================= 6. CALIBRATION & ROSTER VIEW ================= */
+/* ================= 6. CALIBRATION, BRIER & ANTI-CONFORMITY VIEW ================= */
 function renderCalibration() {
   const pane = document.getElementById("pane-calibration");
   const st = bootState.stats || {};
   const roster = bootState.roster || [];
   const activity = st.seat_activity || [];
+  const buckets = st.brier_buckets || [];
+
+  const warnBanner = st.conformity_warning ? `
+    <div class="alert-warn">
+      <div>
+        <strong class="mono" style="color:var(--warn-fg);">HISTORICAL CONFORMITY-INFLATION ALERT:</strong>
+        <span>Unchanged-stance Round-2 confidence inflated by <strong class="mono">+${st.unchanged_stance_inflation || 0}%</strong> while true categorical stance flips were only <strong class="mono">${st.stance_flip_pct || 0}%</strong>. Council v2.0 Full Response Anonymization + score-stripping neutralizes this anchor.</span>
+      </div>
+      <span class="pill pill-warn">MONITOR ACTIVE</span>
+    </div>
+  ` : "";
 
   const actRows = activity.length ? activity.map(a => `
     <tr>
       <td><strong>${esc(a.seat_label)}</strong> <span class="mono muted">(${esc(a.seat_key)})</span></td>
+      <td>${familyBadge(a.model_family)}</td>
       <td class="mono">${a.runs}</td>
       <td class="mono">${a.avg_conf}%</td>
-      <td class="mono ${a.avg_delta > 0 ? "delta-up" : a.avg_delta < 0 ? "delta-dn" : "muted"}">${a.avg_delta >= 0 ? "+" : ""}${a.avg_delta}%</td>
+      <td class="mono ${a.avg_delta > 3 ? "delta-dn" : (a.avg_delta > 0 ? "delta-up" : "muted")}">${a.avg_delta >= 0 ? "+" : ""}${a.avg_delta}%</td>
+      <td class="mono">${a.flip_rate_pct ?? 0}%</td>
+      <td class="mono">${Number(a.avg_borda) > 0 ? Number(a.avg_borda).toFixed(3) : "—"}</td>
     </tr>
-  `).join("") : `<tr><td colspan="4" class="muted">No cross-examined runs recorded yet.</td></tr>`;
+  `).join("") : `<tr><td colspan="7" class="muted">No cross-examined runs recorded yet.</td></tr>`;
+
+  const bucketRows = buckets.map(b => `
+    <tr>
+      <td class="mono">${esc(b.bucket)}</td>
+      <td class="mono">${b.count}</td>
+      <td class="mono">${b.mean_pred_pct != null ? `${b.mean_pred_pct}%` : "—"}</td>
+      <td class="mono">${b.actual_rate_pct != null ? `${b.actual_rate_pct}%` : "—"}</td>
+    </tr>
+  `).join("");
 
   const rosterCards = roster.map(r => `
     <div class="card" style="padding:9px 11px;">
       <div class="row-flex" style="justify-content:space-between;margin-bottom:4px;">
         <div class="seat-name"><span class="seat-dot" style="background:${esc(r.color)};"></span>${esc(r.label)}</div>
-        <span class="pill ${r.kind === "core" ? "pill-cyan" : "pill-violet"}">${esc(r.kind)}</span>
+        <div class="row-flex" style="gap:4px;">
+          ${familyBadge(r.model_family)}
+          <span class="pill ${r.kind === "core" ? "pill-cyan" : (r.kind === "claude" ? "pill-claude" : "pill-violet")}">${esc(r.kind)}</span>
+        </div>
       </div>
       <div class="muted" style="font-size:11.5px;margin-bottom:4px;">${esc(r.focus)}</div>
       <div class="mono" style="font-size:10.5px;color:var(--accent-fg);">"${esc(r.question)}"</div>
     </div>
   `).join("");
 
+  const infVal = st.mean_confidence_inflation ?? 0;
+  const brierTxt = st.brier_score != null ? Number(st.brier_score).toFixed(4) : "—";
+
   pane.innerHTML = `
+    ${warnBanner}
     <div class="kpi-grid">
-      <div class="kpi"><div class="kpi-lbl">Total Decisions</div><div class="kpi-val">${st.total_sessions || 0}</div><div class="kpi-sub">${st.decided_sessions || 0} decided · ${st.active_sessions || 0} active</div></div>
-      <div class="kpi"><div class="kpi-lbl">Mean Confidence</div><div class="kpi-val">${st.avg_confidence || 0}%</div><div class="kpi-sub">Arbiter calibrated average</div></div>
-      <div class="kpi"><div class="kpi-lbl">Belief-Shift Rate</div><div class="kpi-val" style="color:var(--warn-fg);">${st.belief_shift_pct || 0}%</div><div class="kpi-sub">${st.r2_seats_shifted || 0}/${st.r2_seats_evaluated || 0} R2 seats updated</div></div>
-      <div class="kpi"><div class="kpi-lbl">Door Split</div><div class="kpi-val">${st.type1_count || 0} / ${st.type2_count || 0}</div><div class="kpi-sub">Type 1 Irreversible / Type 2</div></div>
-      <div class="kpi"><div class="kpi-lbl">Cortex Sync</div><div class="kpi-val" style="color:var(--ok-fg);">${st.cortex_logged || 0}</div><div class="kpi-sub">${st.uncommitted_cortex || 0} awaiting approval</div></div>
-      <div class="kpi"><div class="kpi-lbl">Revisit Due</div><div class="kpi-val" style="color:${(st.revisit_due || 0) > 0 ? "var(--rose-fg)" : "var(--fg)"};">${st.revisit_due || 0}</div><div class="kpi-sub">Scheduled retrospective checks</div></div>
+      <div class="kpi"><div class="kpi-lbl">Total Decisions</div><div class="kpi-val">${st.total_sessions || 0}</div><div class="kpi-sub">${st.decided_sessions || 0} decided · ${st.cross_family_sessions || 0} bicameral</div></div>
+      <div class="kpi"><div class="kpi-lbl">True Stance-Flip Rate</div><div class="kpi-val" style="color:var(--ok-fg);">${st.stance_flip_pct ?? 0}%</div><div class="kpi-sub">${st.r2_stance_flips || 0}/${st.r2_seats_evaluated || 0} R2 flips (legacy Δ≥5: ${st.belief_shift_pct || 0}%)</div></div>
+      <div class="kpi"><div class="kpi-lbl">R2 Conf Inflation</div><div class="kpi-val" style="color:${infVal > 3 ? "var(--warn-fg)" : "var(--fg)"};">${infVal >= 0 ? "+" : ""}${infVal}%</div><div class="kpi-sub">Unchanged-stance bump: +${st.unchanged_stance_inflation || 0}%</div></div>
+      <div class="kpi"><div class="kpi-lbl">Dissent Preserved</div><div class="kpi-val">${st.dissent_preservation_pct ?? 100}%</div><div class="kpi-sub">Cross-family split: ${st.cross_family_divergence_pct || 0}%</div></div>
+      <div class="kpi"><div class="kpi-lbl">Mean Brier Score</div><div class="kpi-val" style="color:var(--cyan-fg);">${brierTxt}</div><div class="kpi-sub">${st.forecasts_resolved || 0}/${st.forecasts_total || 0} binary forecasts resolved</div></div>
+      <div class="kpi"><div class="kpi-lbl">Door Split (T1/HYB/T2)</div><div class="kpi-val">${st.type1_count || 0}/${st.hybrid_count || 0}/${st.type2_count || 0}</div><div class="kpi-sub">Armed gates: ${st.armed_gate_ratio_pct || 0}% (${st.executable_gates_count || 0} exec)</div></div>
+      <div class="kpi"><div class="kpi-lbl">Cortex &amp; Revisit</div><div class="kpi-val" style="color:${(st.revisit_due || 0) > 0 ? "var(--rose-fg)" : "var(--ok-fg)"};">${st.cortex_logged || 0} / ${st.revisit_due || 0}</div><div class="kpi-sub">Logged / Revisit due</div></div>
     </div>
 
-    <div class="card">
-      <div class="sec-hdr"><div class="sec-title">Seat Performance &amp; Belief-Update Telemetry</div></div>
-      <table class="data-tbl">
-        <thead><tr><th>Counselor Seat</th><th>Runs</th><th>Mean Confidence</th><th>Mean R1 → R2 Δ</th></tr></thead>
-        <tbody>${actRows}</tbody>
-      </table>
+    <div class="two-col">
+      <div class="card">
+        <div class="sec-hdr"><div class="sec-title">Seat Performance, Flip Rate &amp; Peer Borda Quality</div></div>
+        <table class="data-tbl">
+          <thead><tr><th>Seat</th><th>Family</th><th>Runs</th><th>Mean Conf</th><th>R1→R2 Δ</th><th>Flip %</th><th>Avg Borda</th></tr></thead>
+          <tbody>${actRows}</tbody>
+        </table>
+      </div>
+      <div class="card">
+        <div class="sec-hdr"><div class="sec-title">Brier Reliability Curve (5 Probability Bins)</div></div>
+        <table class="data-tbl">
+          <thead><tr><th>Forecast Bin</th><th>Resolved</th><th>Mean Predicted</th><th>Empirical Hit Rate</th></tr></thead>
+          <tbody>${bucketRows || `<tr><td colspan="4" class="muted">Resolve forecasts in Tab 4 to populate Brier calibration bins.</td></tr>`}</tbody>
+        </table>
+      </div>
     </div>
 
     <div>
-      <div class="sec-hdr"><div class="sec-title">Executive Council Roster (5 Core + 5 Dynamic Specialist Seats · Always Selected Model)</div></div>
+      <div class="sec-hdr"><div class="sec-title">Council v2.0 Roster (5 Core + 5 Specialists + 5 On-Axis Claude Cognitive Seats)</div></div>
       <div class="two-col">${rosterCards}</div>
     </div>
   `;
@@ -1825,8 +2019,7 @@ function openModal(id) { document.getElementById(id).classList.add("open"); }
 function closeModals() { document.querySelectorAll(".backdrop.open").forEach(el => el.classList.remove("open")); }
 
 async function loadSession(sessionId) {
-  if (!sessionId) return;
-  if (demoMode) return;
+  if (!sessionId || demoMode) return;
   try {
     const bundle = await callTool("council_ui_session", { session_id: sessionId });
     curBundle = bundle;
@@ -1853,7 +2046,7 @@ async function openArtifactAction() {
   if (!curBundle || !curBundle.session) return;
   const s = curBundle.session;
   if (s.artifact_uri) {
-    const opened = await openFileInNativePane(s.artifact_uri, s.artifact_path);
+    const opened = await openFileInNativePane(s.artifact_uri, s.resolved_artifact_path || s.artifact_path);
     if (opened) return;
   }
   try {
@@ -1874,7 +2067,7 @@ function renderJumpResults(q) {
   const term = String(q || "").trim().toLowerCase();
   const list = (bootState.recent_sessions || []).filter(s => {
     if (!term) return true;
-    return `${s.id} ${s.title} ${s.verdict_headline} ${s.tags} ${s.workspace} ${s.verdict_stance}`.toLowerCase().includes(term);
+    return `${s.id} ${s.title} ${s.verdict_headline} ${s.tags} ${s.workspace} ${s.verdict_stance} ${s.topology || ""}`.toLowerCase().includes(term);
   }).slice(0, 15);
   document.getElementById("jumpResults").innerHTML = list.length ? list.map(s => `
     <div class="ledger-row" data-action="jump-pick" data-id="${esc(s.id)}">
@@ -1903,6 +2096,7 @@ document.addEventListener("click", async (ev) => {
   if (act === "select-seat") { selectedSeatKey = el.dataset.seat || ""; renderChamber(); return; }
   if (act === "ev-filter") { evidenceFilter = el.dataset.kind || "all"; renderEvidence(); return; }
   if (act === "open-artifact") { openArtifactAction(); return; }
+  if (act === "copy-cmd") { copyText(el.dataset.cmd || "", "Copied verify_cmd"); return; }
   if (act === "open-artifact-native" && lastArtifactMeta && lastArtifactMeta.file_uri) {
     openFileInNativePane(lastArtifactMeta.file_uri, lastArtifactMeta.resolved_path);
     return;
@@ -1927,16 +2121,40 @@ document.addEventListener("click", async (ev) => {
   if (act === "load-into-chamber") { await loadSession(el.dataset.id); switchTab("chamber"); return; }
   if (act === "jump-pick") { closeModals(); await loadSession(el.dataset.id); switchTab("chamber"); return; }
 
+  if (act === "recover-stale" && !demoMode) {
+    try {
+      const res = await callTool("council_ui_mutate", { action: "recover_stale" });
+      toast(`Recovered ${(res.recovered || []).length} stale session(s)`);
+      await refreshAll();
+    } catch (e) { toast("Recovery failed: " + e.message); }
+    return;
+  }
+
+  if (act === "verify-one-gate" && curBundle) {
+    const safeSid = sanitizePromptField(curBundle.session.id, 40);
+    const safeUid = sanitizePromptField(el.dataset.gateUid || "", 40);
+    const msg = `Verify armed Council gate ${safeUid} on session ${safeSid}: query its recorded verify_cmd via council_ledger_query(session_id="${safeSid}"), execute the check safely, and update its status via council_decision_update(session_id="${safeSid}", gate_uid="${safeUid}", gate_status="passed"|"triggered").`;
+    await sendChatMessage(msg, false);
+    return;
+  }
+
+  if (act === "verify-all-gates" && curBundle) {
+    const safeSid = sanitizePromptField(curBundle.session.id, 40);
+    const msg = `Verify all executable verify_cmd gates on Council session ${safeSid}: read the structured kill_criteria via council_ledger_query(session_id="${safeSid}"), run each non-empty verify_cmd, update each gate via council_decision_update, and refresh open_council_hub(session_id="${safeSid}", tab="gates").`;
+    await sendChatMessage(msg, false);
+    return;
+  }
+
   if (act === "copy-adr" && curBundle) {
     const s = curBundle.session;
-    const md = `# ${s.title} (${s.id})\n- **Verdict:** ${s.verdict_stance} (${s.confidence}% · Consensus ${s.consensus_ratio || "n/a"} · ${s.door_type})\n- **Ruling:** ${s.verdict_headline}\n\n## Runner-Up Steelman\n${s.runner_up_steelman || "n/a"}\n\n## Execution Plan\n${s.execution_plan_md || "n/a"}`;
+    const md = `# ${s.title} (${s.id})\n- **Verdict:** ${s.verdict_stance} (${s.confidence}% · Consensus ${s.consensus_ratio || "n/a"} · ${s.door_type} · ${s.topology || "roundtable"})\n- **Ruling:** ${s.verdict_headline}\n${s.minority_dissent_md ? `\n## Protected Minority Dissent\n${s.minority_dissent_md}\n` : ""}\n## Runner-Up Steelman\n${s.runner_up_steelman || "n/a"}\n\n## Execution Plan\n${s.execution_plan_md || "n/a"}`;
     copyText(md, "Copied Decision Summary");
     return;
   }
 
   if (act === "attach-verdict" && curBundle) {
     const s = curBundle.session;
-    const gatesTxt = (curBundle.kill_criteria || []).map(g => `- [${g.status.toUpperCase()}] (${g.kind}) ${g.condition_text}`).join("\n");
+    const gatesTxt = (curBundle.kill_criteria || []).map(g => `- [${g.status.toUpperCase()}] (${g.kind}) ${g.condition_text}${g.verify_cmd ? ` [cmd: ${g.verify_cmd}]` : ""}`).join("\n");
     attachContext(`${s.id}: ${s.title}`, `Verdict: ${s.verdict_stance} (${s.confidence}%, ${s.door_type})\nRuling: ${s.verdict_headline}\nGates:\n${gatesTxt}`);
     return;
   }
@@ -1947,7 +2165,7 @@ document.addEventListener("click", async (ev) => {
     const safeTitle = sanitizePromptField(s.title, 120);
     const safeArt = sanitizePromptField(s.artifact_path || "", 260);
     const payload = JSON.stringify({ session_id: safeId, title: safeTitle, artifact_path: safeArt });
-    const msg = `Commit approved Council Decision to Cortex Memory (read structured record via council_ledger_query first; call memory_store with category="decision", artifact_upsert if artifact_path exists, and council_decision_update with cortex_logged=true + cortex_memory_id + cortex_memory_uuid): ${payload}`;
+    const msg = `Commit approved Council Decision to Cortex Memory (read structured record via council_ledger_query first; call memory_store with category="decision", artifact_upsert with doc_type="decision" if artifact_path exists, and council_decision_update with cortex_logged=true + cortex_memory_id + cortex_memory_uuid): ${payload}`;
     await sendChatMessage(msg, false);
     return;
   }
@@ -2001,12 +2219,14 @@ document.addEventListener("click", async (ev) => {
 
   if (act === "launch-convene") {
     const q = document.getElementById("cvQuestion").value.trim();
-    if (!q) { toast("Enter a decision question first"); return; }
+    if (!q) { toast("Enter a multi-option decision framing first"); return; }
     const tier = document.getElementById("cvTier").value;
+    const topo = document.getElementById("cvTopology").value;
+    const claude = document.getElementById("cvClaude").value;
     const door = document.getElementById("cvDoor").value;
     const research = document.getElementById("cvResearch").checked;
     const specs = Array.from(document.querySelectorAll(".cv-spec:checked")).map(x => x.value);
-    const flags = [`tier=${tier}`, `deep_research=${research ? "on" : "off"}`];
+    const flags = [`tier=${tier}`, `topology=${topo}`, `claude=${claude}`, `deep_research=${research ? "on" : "off"}`];
     if (door !== "auto") flags.push(`door=${door}`);
     if (specs.length) flags.push(`specialists=${specs.join(",")}`);
     const prompt = `/council [${flags.join(" | ")}] ${q}`;
@@ -2029,6 +2249,25 @@ document.addEventListener("click", async (ev) => {
       renderGates(); renderTabCounts(); renderCalibration();
       toast(`Gate updated -> ${el.dataset.status.toUpperCase()}`);
     } catch (e) { toast("Gate update failed: " + e.message); }
+    return;
+  }
+
+  if (act === "set-forecast" && curBundle && !demoMode) {
+    try {
+      const rawOut = el.dataset.outcome;
+      const outcomeVal = rawOut === "" ? null : Number(rawOut);
+      const res = await callTool("council_ui_mutate", {
+        action: "update_forecast",
+        session_id: curBundle.session.id,
+        forecast_id: Number(el.dataset.fcId),
+        forecast_uid: el.dataset.fcUid || undefined,
+        forecast_outcome: outcomeVal,
+      });
+      if (res.bundle) curBundle = res.bundle;
+      if (res.stats) bootState.stats = res.stats;
+      renderGates(); renderCalibration();
+      toast(outcomeVal == null ? "Forecast reopened" : `Forecast scored (${outcomeVal}) — Brier updated`);
+    } catch (e) { toast("Forecast update failed: " + e.message); }
     return;
   }
 
@@ -2090,7 +2329,7 @@ document.addEventListener("keydown", (ev) => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Council", version: "1.0.0" },
+      appInfo: { name: "Council", version: "2.0.0" },
       appCapabilities: {},
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;

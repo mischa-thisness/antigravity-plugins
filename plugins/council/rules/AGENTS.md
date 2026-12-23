@@ -1,5 +1,5 @@
-# Council Rules (`council`)
-- **Live HUD & Ledger**: Every `/council` MUST initialize via `council_session_upsert`, open `open_council_hub(session_id=..., tab="chamber")`, and record the verdict via `council_record_verdict`.
-- **Model Discipline (HARD)**: Use the user's selected model (`model="inherit"`, or omit `model` in `swarm`) across every seat, researcher, tie-breaker, and Lead Arbiter unless asked otherwise.
-- **Default Protocol**: 5 core seats (`architect`, `operator`, `contrarian`, `auditor`, `advocate`) + 0–2 specialists (**Phase 0 Evidence -> Blind R1 -> Empirical Tie-Breaker -> Anonymized Cross-Exam R2 -> Arbiter Verdict**) for Tier 2; Tier 1 Quick (3 seats) for minor reversible checks; Tier 3 Swarm War Room for Type 1 irreversible bets.
-- **Decision Closure**: Tier 2/3 verdicts MUST write a Markdown Decision Artifact and offer Cortex logging (`memory_store` + `artifact_upsert` + `council_decision_update(cortex_logged=true)`) — never mutate Cortex silently.
+# Council Rules (`council` v2.0)
+- **Live HUD & Checkpoints**: Initialize via `council_session_upsert`, open `open_council_hub(session_id=..., tab="chamber")`, checkpoint phases, and finalize via `council_record_verdict`.
+- **Model & Bitflux `>30%` Claude Rule (HARD)**: Native seats ALWAYS use `model="inherit"` (omit `model` in `swarm`). At `AGENT_BRIDGE_DEPTH=0`, check `~/.config/bitflux/claude_usage_cache.json`: when `min(5h_rem, 7d_rem) > 30%`, run cross-family **Claude Opus** via `claude-peer --mode read` (`quick`: 2G+1C; `standard`: 4G+2C `--agents-file` + early-stop; `deep`: 5G+3C `--agents-file` + shadow dissent; `tribunal`/`swarm`: Red-Blue clash); step down at `15–30%` and `<=15%`.
+- **Anti-Conformity**: Frame `>=2` options + `0-LOC` baseline; ban R1 `APPROVE_WITH_GATES`; run stateless Full-Anonymized R2 (`Brief 1..N` incl. self, `<=350w`, votes/`%` stripped, JSON Borda rank).
+- **Closure**: Write MADR v4.0 Artifact (`<=4` `verify_cmd` gates + Brier forecasts + Protected Dissent) and offer opt-in Cortex commit.

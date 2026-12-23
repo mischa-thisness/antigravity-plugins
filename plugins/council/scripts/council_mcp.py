@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
-Executive Council & Decision Ledger — MCP Server + SEP-1865 MCP App.
-Pure Python 3.9+ stdlib (zero pip dependencies). Works on Windows 11, macOS, and Linux.
-Hot-reloads scripts/council_ui.html on every resources/read.
+Executive Council & Decision Ledger — MCP Server + SEP-1865 MCP App (v2.0.0).
+Pure Python 3.9+ stdlib (zero pip dependencies, zero network imports).
+Works on Windows 11, macOS, and Linux. Hot-reloads scripts/council_ui.html on every resources/read.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -22,10 +23,17 @@ if str(SCRIPT_DIR) not in sys.path:
 import council_db  # noqa: E402
 
 SERVER_NAME = "council-ledger"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "2.0.0"
 APP_URI = "ui://council/ledger.html"
 UI_HTML_PATH = Path(os.environ.get("COUNCIL_UI_HTML", str(SCRIPT_DIR / "council_ui.html")))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
+
+_SAFE_BASENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.(?:md|markdown|txt)$", re.IGNORECASE)
+_SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_MIGRATED_ARTIFACT_HINT_RE = re.compile(
+    r"(?:[/\\]\.gemini[/\\]antigravity[/\\]brain[/\\]|[/\\]Antigravity-Reports[/\\]|[/\\]docs[/\\]council[/\\])",
+    re.IGNORECASE,
+)
 
 
 def load_ui_html() -> str:
@@ -34,13 +42,32 @@ def load_ui_html() -> str:
     return "<!doctype html><html><body><h3>council_ui.html missing</h3></body></html>"
 
 
+def _reports_root() -> Path:
+    return Path(os.environ.get("ANTIGRAVITY_REPORTS_DIR") or (Path.home() / "Documents" / "Antigravity-Reports")).expanduser()
+
+
 def _allowed_artifact_roots(extra_roots: Optional[List[Path]] = None) -> List[Path]:
     """Approved root directories for council_ui_read_artifact (hard confinement against traversal)."""
     roots: List[Path] = [
         Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR") or (Path.home() / ".gemini" / "antigravity" / "brain")),
-        Path(os.environ.get("ANTIGRAVITY_REPORTS_DIR") or (Path.home() / "Documents" / "Antigravity-Reports")),
+        _reports_root(),
         council_db.default_council_dir(),
     ]
+    # Allow active CWD's docs/council/ subdirectory (where Claude /council and /wrap publish MADR artifacts)
+    try:
+        cwd = Path.cwd().resolve()
+        roots.append(cwd / "docs" / "council")
+        cur = cwd
+        for _ in range(3):
+            if (cur / ".git").exists():
+                roots.append(cur / "docs" / "council")
+                break
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+    except Exception:
+        pass
+
     env_extra = os.environ.get("COUNCIL_ALLOWED_ARTIFACT_ROOTS", "").strip()
     if env_extra:
         for seg in env_extra.split(os.pathsep):
@@ -49,9 +76,14 @@ def _allowed_artifact_roots(extra_roots: Optional[List[Path]] = None) -> List[Pa
     if extra_roots:
         roots.extend(extra_roots)
     resolved: List[Path] = []
+    seen: set[str] = set()
     for r in roots:
         try:
-            resolved.append(r.expanduser().resolve())
+            rp = r.expanduser().resolve()
+            key = str(rp)
+            if key not in seen:
+                seen.add(key)
+                resolved.append(rp)
         except Exception:
             continue
     return resolved
@@ -80,19 +112,75 @@ def safe_artifact_path(path_str: str, extra_roots: Optional[List[Path]] = None) 
     return None
 
 
-def _path_to_file_uri(path_str: str, extra_roots: Optional[List[Path]] = None) -> str:
-    safe = safe_artifact_path(path_str, extra_roots=extra_roots)
-    if safe is None:
-        return ""
-    try:
-        return safe.as_uri()
-    except Exception:
-        return ""
+def resolve_session_artifact_path(
+    path_str: str,
+    *,
+    origin_host: str = "",
+    extra_roots: Optional[List[Path]] = None,
+) -> Tuple[Optional[Path], bool]:
+    """
+    Resolve a session's artifact_path safely, including cross-OS migrated paths
+    (e.g. Windows C:\\Users\\...\\brain\\...\\council_*.md or <repo>/docs/council/*.md)
+    by matching basenames strictly inside ~/Documents/Antigravity-Reports/<origin_host>/
+    and approved workspace docs/council/ roots.
+
+    Returns (resolved_path, rejected_outside_roots).
+    """
+    raw = str(path_str or "").strip()
+    if not raw or "\x00" in raw:
+        return None, False
+    norm_parts = [seg for seg in raw.replace("\\", "/").split("/") if seg]
+    if ".." in norm_parts:
+        return None, True
+
+    direct = safe_artifact_path(raw, extra_roots=extra_roots)
+    if direct is not None and direct.is_file():
+        return direct, False
+
+    # Cross-OS mirror fallback ONLY when original path came from an approved artifact directory pattern
+    if _MIGRATED_ARTIFACT_HINT_RE.search(raw):
+        basename = norm_parts[-1] if norm_parts else ""
+        if _SAFE_BASENAME_RE.match(basename):
+            cand_dirs: List[Path] = []
+            rep_root = _reports_root()
+            if rep_root.is_dir():
+                if origin_host and _SAFE_HOST_RE.match(origin_host):
+                    cand_dirs.append(rep_root / origin_host)
+                try:
+                    for child in sorted(rep_root.iterdir()):
+                        if child.is_dir() and child not in cand_dirs:
+                            cand_dirs.append(child)
+                except OSError:
+                    pass
+            for root in _allowed_artifact_roots(extra_roots):
+                if root.as_posix().endswith("/docs/council") and root.is_dir() and root not in cand_dirs:
+                    cand_dirs.append(root)
+
+            for d in cand_dirs:
+                exact = d / basename
+                safe_exact = safe_artifact_path(str(exact), extra_roots=extra_roots)
+                if safe_exact is not None and safe_exact.is_file():
+                    return safe_exact, False
+                try:
+                    dated_matches = sorted(d.glob(f"*_{basename}"), reverse=True)
+                except OSError:
+                    dated_matches = []
+                for m in dated_matches:
+                    safe_m = safe_artifact_path(str(m), extra_roots=extra_roots)
+                    if safe_m is not None and safe_m.is_file():
+                        return safe_m, False
+
+    if direct is not None:
+        return direct, False
+    return None, True
 
 
-def _workspace_from_roots(roots: Any) -> str:
+def _roots_to_council_doc_dirs(roots: Any) -> Tuple[str, List[Path]]:
+    """Extract default workspace name AND <workspace>/docs/council artifact roots from MCP roots/list."""
     if not isinstance(roots, list):
-        return ""
+        return "", []
+    ws_name = ""
+    doc_dirs: List[Path] = []
     for item in roots:
         if not isinstance(item, dict):
             continue
@@ -104,14 +192,50 @@ def _workspace_from_roots(roots: Any) -> str:
             p = urllib.parse.unquote(parsed.path or "")
             if os.name == "nt" and len(p) >= 3 and p[0] == "/" and p[2] == ":":
                 p = p[1:]
-            name = Path(p).name.strip()
-            if name:
-                return name
+            root_path = Path(p)
         else:
-            name = Path(uri).name.strip()
-            if name:
-                return name
-    return ""
+            root_path = Path(uri)
+        if not ws_name and root_path.name.strip():
+            ws_name = root_path.name.strip()
+        try:
+            rp = root_path.expanduser().resolve()
+            doc_dirs.append(rp / "docs" / "council")
+            cur = rp
+            for _ in range(3):
+                if (cur / ".git").exists():
+                    doc_dirs.append(cur / "docs" / "council")
+                    break
+                if cur.parent == cur:
+                    break
+                cur = cur.parent
+        except Exception:
+            continue
+    return ws_name, doc_dirs
+
+
+def _workspace_from_roots(roots: Any) -> str:
+    ws, _ = _roots_to_council_doc_dirs(roots)
+    return ws
+
+
+def _annotate_bundle_artifact(bundle: Optional[Dict[str, Any]], extra_roots: Optional[List[Path]]) -> None:
+    if not bundle or not bundle.get("session"):
+        return
+    s = bundle["session"]
+    ap = str(s.get("artifact_path") or "").strip()
+    if not ap:
+        s["artifact_uri"] = ""
+        s["artifact_exists"] = False
+        return
+    safe_ap, _ = resolve_session_artifact_path(
+        ap,
+        origin_host=str(s.get("origin_host") or ""),
+        extra_roots=extra_roots,
+    )
+    exists = bool(safe_ap and safe_ap.is_file())
+    s["artifact_uri"] = safe_ap.as_uri() if exists and safe_ap else ""
+    s["artifact_exists"] = exists
+    s["resolved_artifact_path"] = str(safe_ap) if exists and safe_ap else ""
 
 
 def build_bootstrap_payload(
@@ -141,11 +265,7 @@ def build_bootstrap_payload(
         except Exception:
             active_bundle = None
 
-    if active_bundle and active_bundle.get("session", {}).get("artifact_path"):
-        ap = active_bundle["session"]["artifact_path"]
-        safe_ap = safe_artifact_path(ap, extra_roots=extra_artifact_roots)
-        active_bundle["session"]["artifact_uri"] = safe_ap.as_uri() if safe_ap else ""
-        active_bundle["session"]["artifact_exists"] = bool(safe_ap and safe_ap.is_file())
+    _annotate_bundle_artifact(active_bundle, extra_artifact_roots)
 
     return {
         "initial_tab": tab if tab in ("chamber", "crossexam", "evidence", "gates", "ledger", "calibration") else "chamber",
@@ -158,22 +278,38 @@ def build_bootstrap_payload(
     }
 
 
+STANCE_ENUM = ["APPROVE", "APPROVE_WITH_GATES", "REJECT", "PIVOT", "DEFER_FOR_TEST", "SPLIT", "OPTION_A", "OPTION_B"]
+
 SEAT_INPUT_SCHEMA = {
     "type": "object",
     "properties": {
-        "seat_key": {"type": "string", "description": "Canonical seat key: architect, operator, contrarian, auditor, advocate, capital, statutory, security, scientific, strategist."},
+        "seat_key": {
+            "type": "string",
+            "description": (
+                "Canonical seat key: architect, operator, contrarian, auditor, advocate, "
+                "capital, statutory, security, scientific, strategist, "
+                "claude-falsifier, claude-code-surgeon, claude-minimalist, claude-formal-guardian, claude-shadow-arbiter."
+            ),
+        },
         "seat_label": {"type": "string"},
-        "seat_kind": {"type": "string", "enum": ["core", "specialist"]},
+        "seat_kind": {"type": "string", "enum": ["core", "specialist", "claude"]},
+        "model_family": {"type": "string", "enum": ["gemini", "claude", "native", "other"]},
         "status": {"type": "string", "enum": ["pending", "deliberating", "r1_done", "r2_done", "error"]},
-        "r1_stance": {"type": "string", "enum": ["APPROVE", "APPROVE_WITH_GATES", "REJECT", "PIVOT", "DEFER_FOR_TEST", "SPLIT"]},
+        "borda_score": {"type": "number", "description": "Normalized Borda peer quality score from anonymized Round 2 ranking."},
+        "r1_stance": {"type": "string", "enum": STANCE_ENUM},
         "r1_confidence": {"type": "integer", "minimum": 0, "maximum": 100},
+        "r1_conf_low": {"type": "integer", "minimum": 0, "maximum": 100},
+        "r1_conf_high": {"type": "integer", "minimum": 0, "maximum": 100},
         "r1_thesis": {"type": "string"},
         "r1_brief_md": {"type": "string"},
         "r1_assumptions": {"type": "array", "items": {"type": "string"}},
         "r1_premortem": {"type": "string"},
         "r1_evidence": {"type": "array", "items": {"type": "string"}},
-        "r2_stance": {"type": "string", "enum": ["APPROVE", "APPROVE_WITH_GATES", "REJECT", "PIVOT", "DEFER_FOR_TEST", "SPLIT"]},
+        "r2_stance": {"type": "string", "enum": STANCE_ENUM},
         "r2_confidence": {"type": "integer", "minimum": 0, "maximum": 100},
+        "r2_conf_low": {"type": "integer", "minimum": 0, "maximum": 100},
+        "r2_conf_high": {"type": "integer", "minimum": 0, "maximum": 100},
+        "r2_rankings": {"type": "array", "items": {"type": "string"}},
         "r2_strongest_attack": {"type": "string"},
         "r2_concession": {"type": "string"},
         "r2_flip_condition": {"type": "string"},
@@ -185,6 +321,7 @@ SEAT_INPUT_SCHEMA = {
 EVIDENCE_INPUT_SCHEMA = {
     "type": "object",
     "properties": {
+        "uid": {"type": "string"},
         "source_kind": {"type": "string", "enum": ["cortex", "local_code", "deep_research", "tie_breaker", "user_constraint"]},
         "title": {"type": "string"},
         "claim": {"type": "string"},
@@ -216,9 +353,25 @@ GATE_INPUT_SCHEMA = {
         "owner_seat": {"type": "string"},
         "condition_text": {"type": "string"},
         "mitigation_text": {"type": "string"},
+        "verify_cmd": {"type": "string", "description": "Optional executable CLI/test command verifying this gate."},
         "status": {"type": "string", "enum": ["armed", "passed", "triggered", "mitigated"]},
     },
     "required": ["condition_text"],
+}
+
+FORECAST_INPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "uid": {"type": "string"},
+        "event_text": {"type": "string", "description": "Falsifiable deadline-bounded binary event statement."},
+        "probability": {"type": "number", "description": "Predicted probability in [0.01, 0.99] (or 1..99%)."},
+        "conf_low": {"type": "number"},
+        "conf_high": {"type": "number"},
+        "horizon_date": {"type": "string", "description": "ISO YYYY-MM-DD resolution horizon."},
+        "outcome": {"type": ["integer", "null"], "enum": [0, 1, None]},
+        "outcome_notes": {"type": "string"},
+    },
+    "required": ["event_text", "probability"],
 }
 
 TOOLS: List[Dict[str, Any]] = [
@@ -226,15 +379,16 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "open_council_hub",
         "title": "Council",
         "description": (
-            "Open or live-refresh the Council MCP App UI in the side pane "
-            "or full-page sidebar: live deliberation pipeline telemetry, interactive seat belief-delta diagram, "
-            "R1->R2 cross-examination diff, Phase 0 evidence dossier, armed pre-mortem/kill-criteria gates, "
-            "FTS5 Decision Ledger archive, calibration analytics, and 1-click Cortex Memory commit trigger."
+            "Open or live-refresh the Council v2.0 MCP App UI in the side pane "
+            "or full-page sidebar: live 5-stage pipeline telemetry, GEMINI/CLAUDE bicameral seat badges, "
+            "Borda peer-ranking matrix, Protected Minority Dissent card, Phase 0 + Deep Research evidence dossier, "
+            "executable verify_cmd risk gates, FTS5 Decision Ledger archive, Brier calibration + conformity monitor, "
+            "and 1-click Cortex Memory commit trigger."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "session_id": {"type": "string", "description": "Optional Council session ID (e.g. CNL-20261206-A1B2) to focus."},
+                "session_id": {"type": "string", "description": "Optional Council session ID (e.g. CNL-20261223-A1B2) to focus."},
                 "tab": {
                     "type": "string",
                     "enum": ["chamber", "crossexam", "evidence", "gates", "ledger", "calibration"],
@@ -257,28 +411,32 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "council_session_upsert",
         "description": (
             "Create or live-update an Executive Council deliberation session in the Decision Ledger SQLite DB. "
-            "Call at the start of every /council convening (and between Phase 0, R1, Tie-Breaker, and R2) "
-            "so the tactical Council Ledger HUD displays live progress, seats, and shared evidence."
+            "Auto-hydrates Grade A/B claims & unresolved conflicts from ~/.config/deep-research/ledger.db when "
+            "research_session_ids or DR-YYYYMMDD-XXXX prompt references are present."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "session_id": {"type": "string", "description": "Existing session ID to update (omit to auto-generate a new CNL-... ID)."},
                 "title": {"type": "string", "description": "Concise decision headline."},
-                "question": {"type": "string", "description": "Full decision framing or prompt."},
+                "question": {"type": "string", "description": "Full multi-option decision framing or prompt."},
                 "workspace": {"type": "string", "description": "Optional repository or project name."},
-                "tier": {"type": "string", "enum": ["quick", "deep", "swarm"], "default": "deep"},
-                "engine": {"type": "string", "enum": ["run_workflow", "swarm", "hybrid"]},
+                "tier": {"type": "string", "enum": ["quick", "standard", "deep", "swarm"], "default": "standard"},
+                "engine": {"type": "string", "enum": ["run_workflow", "swarm", "hybrid", "claude", "bicameral"]},
+                "topology": {"type": "string", "enum": ["roundtable", "tribunal", "delphi", "two_house", "triad_vote"]},
                 "phase": {
                     "type": "string",
                     "enum": ["convened", "phase0_evidence", "round1_blind", "tie_breaker", "round2_crossexam", "arbiter_synthesis", "decided", "archived"],
                 },
                 "status": {"type": "string", "enum": ["active", "decided", "revisit_due", "reversed", "superseded", "archived"]},
                 "door_type": {"type": "string", "enum": ["type1_irreversible", "type2_reversible", "hybrid"]},
-                "model_policy": {"type": "string", "default": "inherit", "description": "Model policy used (default 'inherit' for user-selected model)."},
+                "model_policy": {"type": "string", "default": "inherit"},
+                "research_session_ids": {"type": "array", "items": {"type": "string"}, "description": "Linked Deep Research DR-... session IDs to hydrate."},
+                "moderator_cruxes": {"type": "array", "items": {"type": "string"}, "description": "Co-STORM uncited-evidence crux questions injected before Round 2."},
+                "minority_dissent_md": {"type": "string"},
                 "conversation_id": {"type": "string"},
                 "tags": {"type": "string", "description": "Comma-separated tags."},
-                "seats": {"type": "array", "items": SEAT_INPUT_SCHEMA, "description": "Seats to initialize or update with R1/R2 telemetry."},
+                "seats": {"type": "array", "items": SEAT_INPUT_SCHEMA, "description": "Seats to initialize or update with R1/R2/Borda telemetry."},
                 "evidence": {"type": "array", "items": EVIDENCE_INPUT_SCHEMA, "description": "Phase 0 or tie-breaker evidence items to attach."},
                 "replace_evidence": {"type": "boolean", "default": False},
             },
@@ -289,9 +447,10 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "council_record_verdict",
         "description": (
             "Atomically record a completed Executive Council Lead Arbiter ruling into the Decision Ledger: "
-            "verdict stance, calibrated confidence, consensus ratio, Type 1/2 door classification, runner-up steelman, "
-            "all counselor R1->R2 briefs, fault-line rulings, pre-mortem & kill-criteria gates, execution plan, "
-            "and Markdown Decision Artifact path. Leaves cortex_logged=false until explicitly approved by the user."
+            "verdict stance, calibrated confidence, consensus ratio, Type 1/2/Hybrid door classification, "
+            "runner-up steelman, Protected Minority Dissent, counselor R1->R2 + Borda briefs, fault-line rulings, "
+            "executable verify_cmd kill-criteria gates, pre-registered Brier forecasts, and MADR v4.0 Artifact path. "
+            "Leaves cortex_logged=false until explicitly approved by the user."
         ),
         "inputSchema": {
             "type": "object",
@@ -299,11 +458,16 @@ TOOLS: List[Dict[str, Any]] = [
                 "session_id": {"type": "string"},
                 "title": {"type": "string"},
                 "verdict_headline": {"type": "string", "description": "Crisp 1-sentence bottom-line ruling."},
-                "verdict_stance": {"type": "string", "enum": ["APPROVE", "APPROVE_WITH_GATES", "REJECT", "PIVOT", "DEFER_FOR_TEST", "SPLIT"]},
+                "verdict_stance": {"type": "string", "enum": STANCE_ENUM},
                 "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
-                "consensus_ratio": {"type": "string", "description": "e.g. '5/5', '5/6', '4/5'."},
+                "consensus_ratio": {"type": "string", "description": "e.g. '5/6', '6/8', '4/5'."},
                 "door_type": {"type": "string", "enum": ["type1_irreversible", "type2_reversible", "hybrid"]},
+                "topology": {"type": "string", "enum": ["roundtable", "tribunal", "delphi", "two_house", "triad_vote"]},
+                "engine": {"type": "string", "enum": ["run_workflow", "swarm", "hybrid", "claude", "bicameral"]},
                 "runner_up_steelman": {"type": "string", "description": "Strongest case for the rejected alternative and exact reason it lost."},
+                "minority_dissent_md": {"type": "string", "description": "Protected Minority Dissent & pre-armed fallback when R1/R2 dissent remains unrefuted."},
+                "moderator_cruxes": {"type": "array", "items": {"type": "string"}},
+                "research_session_ids": {"type": "array", "items": {"type": "string"}},
                 "execution_plan_md": {"type": "string", "description": "Concrete Markdown pilot & execution sequence."},
                 "artifact_path": {"type": "string", "description": "Absolute path to the generated Markdown Decision Artifact."},
                 "review_date": {"type": "string", "description": "ISO YYYY-MM-DD revisit date to audit outcomes/kill-criteria."},
@@ -312,6 +476,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "evidence": {"type": "array", "items": EVIDENCE_INPUT_SCHEMA},
                 "fault_lines": {"type": "array", "items": FAULT_INPUT_SCHEMA},
                 "kill_criteria": {"type": "array", "items": GATE_INPUT_SCHEMA},
+                "forecasts": {"type": "array", "items": FORECAST_INPUT_SCHEMA},
             },
             "required": ["session_id", "verdict_headline", "verdict_stance", "confidence"],
         },
@@ -320,8 +485,8 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "council_ledger_query",
         "description": (
-            "Search, filter, or inspect recorded Executive Council deliberations and calibration analytics "
-            "from the SQLite FTS5 Decision Ledger."
+            "Search, filter, or inspect recorded Executive Council deliberations and anti-conformity / Brier "
+            "calibration analytics from the SQLite FTS5 Decision Ledger."
         ),
         "inputSchema": {
             "type": "object",
@@ -330,7 +495,8 @@ TOOLS: List[Dict[str, Any]] = [
                 "query": {"type": "string", "description": "Optional FTS5 search query."},
                 "workspace": {"type": "string"},
                 "status": {"type": "string", "enum": ["active", "decided", "revisit_due", "reversed", "superseded", "archived"]},
-                "tier": {"type": "string", "enum": ["quick", "deep", "swarm"]},
+                "tier": {"type": "string", "enum": ["quick", "standard", "deep", "swarm"]},
+                "topology": {"type": "string", "enum": ["roundtable", "tribunal", "delphi", "two_house", "triad_vote"]},
                 "door_type": {"type": "string", "enum": ["type1_irreversible", "type2_reversible", "hybrid"]},
                 "uncommitted_only": {"type": "boolean", "default": False},
                 "include_stats": {"type": "boolean", "default": True},
@@ -342,9 +508,9 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "council_decision_update",
         "description": (
-            "Update a recorded Council decision's post-verdict lifecycle: mark cortex_logged=true (with cortex_memory_id "
-            "after user-approved memory_store), flip a kill-criterion/gate status, record retrospective outcome notes, "
-            "or update review_date / decision status."
+            "Update a recorded Council decision's post-verdict lifecycle: mark cortex_logged=true, flip a "
+            "kill-criterion/gate status, resolve a Brier forecast outcome (0 or 1), record retrospective "
+            "outcome notes, or update review_date / decision status."
         ),
         "inputSchema": {
             "type": "object",
@@ -357,9 +523,15 @@ TOOLS: List[Dict[str, Any]] = [
                 "review_date": {"type": "string"},
                 "outcome_notes": {"type": "string"},
                 "artifact_path": {"type": "string"},
+                "minority_dissent_md": {"type": "string"},
                 "gate_id": {"type": "integer"},
                 "gate_uid": {"type": "string"},
                 "gate_status": {"type": "string", "enum": ["armed", "passed", "triggered", "mitigated"]},
+                "gate_verify_cmd": {"type": "string"},
+                "forecast_id": {"type": "integer"},
+                "forecast_uid": {"type": "string"},
+                "forecast_outcome": {"type": "integer", "enum": [0, 1]},
+                "forecast_notes": {"type": "string"},
             },
             "required": ["session_id"],
         },
@@ -398,6 +570,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "workspace": {"type": "string", "default": ""},
                 "status": {"type": "string", "default": ""},
                 "tier": {"type": "string", "default": ""},
+                "topology": {"type": "string", "default": ""},
                 "door_type": {"type": "string", "default": ""},
                 "uncommitted_only": {"type": "boolean", "default": False},
                 "limit": {"type": "integer", "default": 60},
@@ -408,18 +581,22 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "council_ui_mutate",
-        "description": "App-only mutation handler for gates, status, outcome notes, review date, Cortex badge, or session deletion.",
+        "description": "App-only mutation handler for gates, Brier forecasts, status, outcome notes, review date, Cortex badge, or session deletion.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["update_gate", "update_session", "delete_session"],
+                    "enum": ["update_gate", "update_forecast", "update_session", "recover_stale", "delete_session"],
                 },
                 "session_id": {"type": "string"},
                 "gate_id": {"type": "integer"},
                 "gate_uid": {"type": "string"},
                 "gate_status": {"type": "string"},
+                "forecast_id": {"type": "integer"},
+                "forecast_uid": {"type": "string"},
+                "forecast_outcome": {"type": ["integer", "null"]},
+                "forecast_notes": {"type": "string"},
                 "status": {"type": "string"},
                 "review_date": {"type": "string"},
                 "outcome_notes": {"type": "string"},
@@ -427,7 +604,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "cortex_memory_id": {"type": "integer"},
                 "cortex_memory_uuid": {"type": "string"},
             },
-            "required": ["action", "session_id"],
+            "required": ["action"],
         },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
@@ -476,16 +653,17 @@ def handle_tool(
         if active:
             s = active["session"]
             t = active["telemetry"]
+            fam_tag = f" [BICAMERAL {t['gemini_seat_count']}G+{t['claude_seat_count']}C]" if t.get("is_bicameral") else ""
             summary = (
-                f"Council Ledger HUD ready — Session {s['id']} [{s['tier'].upper()} · {s['phase']}] "
+                f"Council Ledger HUD v2.0 ready — Session {s['id']} [{s['tier'].upper()} · {s.get('topology','roundtable')} · {s['phase']}]{fam_tag} "
                 f"\"{s['title']}\" | Stance: {s['verdict_stance'] or 'IN PROGRESS'} ({s['confidence']}%) | "
-                f"Seats: {t['seat_count']} | Evidence: {t['evidence_count']} | Gates: {t['gate_count']} | "
+                f"Seats: {t['seat_count']} | Evidence: {t['evidence_count']} | Gates: {t['gate_count']} ({t.get('executable_gates',0)} exec) | "
                 f"Cortex Logged: {'Yes' if s['cortex_logged'] else 'Pending'} | Total Ledger Decisions: {snap['stats']['total_sessions']}"
             )
         else:
             summary = (
-                f"Council Ledger HUD ready (0 decisions recorded yet in ledger). "
-                f"Use /council or council_session_upsert to convene a deliberation."
+                "Council Ledger HUD v2.0 ready (0 decisions recorded yet in ledger). "
+                "Use /council or council_session_upsert to convene a deliberation."
             )
         return _json_result(snap, structured=True, summary_text=summary)
 
@@ -501,10 +679,14 @@ def handle_tool(
             workspace=ws,
             tier=args.get("tier"),
             engine=args.get("engine"),
+            topology=args.get("topology"),
             phase=args.get("phase"),
             status=args.get("status"),
             door_type=args.get("door_type"),
             model_policy=args.get("model_policy"),
+            research_session_ids=args.get("research_session_ids"),
+            moderator_cruxes=args.get("moderator_cruxes"),
+            minority_dissent_md=args.get("minority_dissent_md"),
             conversation_id=args.get("conversation_id"),
             tags=args.get("tags"),
             seats=args.get("seats"),
@@ -516,8 +698,11 @@ def handle_tool(
             "session_id": s["id"],
             "title": s["title"],
             "tier": s["tier"],
+            "engine": s["engine"],
+            "topology": s.get("topology", "roundtable"),
             "phase": s["phase"],
             "status": s["status"],
+            "research_session_ids": s.get("research_session_ids", []),
             "telemetry": bundle["telemetry"],
         }
         return _json_result(compact, structured=True)
@@ -532,7 +717,12 @@ def handle_tool(
             confidence=int(args["confidence"]),
             consensus_ratio=str(args.get("consensus_ratio") or ""),
             door_type=args.get("door_type"),
+            topology=args.get("topology"),
+            engine=args.get("engine"),
             runner_up_steelman=str(args.get("runner_up_steelman") or ""),
+            minority_dissent_md=str(args.get("minority_dissent_md") or ""),
+            moderator_cruxes=args.get("moderator_cruxes"),
+            research_session_ids=args.get("research_session_ids"),
             execution_plan_md=str(args.get("execution_plan_md") or ""),
             artifact_path=str(args.get("artifact_path") or ""),
             review_date=str(args.get("review_date") or ""),
@@ -541,11 +731,14 @@ def handle_tool(
             evidence=args.get("evidence"),
             fault_lines=args.get("fault_lines"),
             kill_criteria=args.get("kill_criteria"),
+            forecasts=args.get("forecasts"),
         )
         s = bundle["session"]
         compact = {
             "session_id": s["id"],
             "title": s["title"],
+            "engine": s["engine"],
+            "topology": s.get("topology", "roundtable"),
             "verdict_stance": s["verdict_stance"],
             "confidence": s["confidence"],
             "consensus_ratio": s["consensus_ratio"],
@@ -560,6 +753,7 @@ def handle_tool(
         sid = str(args.get("session_id") or "").strip()
         if sid:
             bundle = council_db.get_session_bundle(conn, sid)
+            _annotate_bundle_artifact(bundle, extra_artifact_roots)
             return _json_result(bundle, structured=True)
         res = council_db.query_sessions(
             conn,
@@ -567,6 +761,7 @@ def handle_tool(
             workspace=str(args.get("workspace") or ""),
             status=str(args.get("status") or ""),
             tier=str(args.get("tier") or ""),
+            topology=str(args.get("topology") or ""),
             door_type=str(args.get("door_type") or ""),
             uncommitted_only=bool(args.get("uncommitted_only", False)),
             limit=int(args.get("limit", 20)),
@@ -586,9 +781,15 @@ def handle_tool(
             review_date=args.get("review_date"),
             outcome_notes=args.get("outcome_notes"),
             artifact_path=args.get("artifact_path"),
+            minority_dissent_md=args.get("minority_dissent_md"),
             gate_id=args.get("gate_id"),
             gate_uid=args.get("gate_uid"),
             gate_status=args.get("gate_status"),
+            gate_verify_cmd=args.get("gate_verify_cmd"),
+            forecast_id=args.get("forecast_id"),
+            forecast_uid=args.get("forecast_uid"),
+            forecast_outcome=args.get("forecast_outcome"),
+            forecast_notes=args.get("forecast_notes"),
         )
         return _json_result(
             {
@@ -616,10 +817,7 @@ def handle_tool(
 
     if name == "council_ui_session":
         bundle = council_db.get_session_bundle(conn, str(args["session_id"]))
-        ap = bundle["session"].get("artifact_path") or ""
-        safe_ap = safe_artifact_path(ap, extra_roots=extra_artifact_roots)
-        bundle["session"]["artifact_uri"] = safe_ap.as_uri() if safe_ap else ""
-        bundle["session"]["artifact_exists"] = bool(safe_ap and safe_ap.is_file())
+        _annotate_bundle_artifact(bundle, extra_artifact_roots)
         return _json_result(bundle, structured=True)
 
     if name == "council_ui_search":
@@ -629,6 +827,7 @@ def handle_tool(
             workspace=str(args.get("workspace") or ""),
             status=str(args.get("status") or ""),
             tier=str(args.get("tier") or ""),
+            topology=str(args.get("topology") or ""),
             door_type=str(args.get("door_type") or ""),
             uncommitted_only=bool(args.get("uncommitted_only", False)),
             limit=int(args.get("limit", 60)),
@@ -638,6 +837,9 @@ def handle_tool(
 
     if name == "council_ui_mutate":
         action = str(args["action"])
+        if action == "recover_stale":
+            recovered = council_db.recover_stale_sessions(conn)
+            return _json_result({"recovered": recovered, "stats": council_db.get_calibration_stats(conn)}, structured=True)
         sid = str(args["session_id"])
         if action == "delete_session":
             deleted = council_db.delete_session(conn, sid)
@@ -650,6 +852,20 @@ def handle_tool(
                 gate_uid=args.get("gate_uid"),
                 gate_status=str(args["gate_status"]),
             )
+            _annotate_bundle_artifact(bundle, extra_artifact_roots)
+            return _json_result({"bundle": bundle, "stats": council_db.get_calibration_stats(conn)}, structured=True)
+        if action == "update_forecast":
+            raw_out = args.get("forecast_outcome")
+            bundle = council_db.update_decision(
+                conn,
+                session_id=sid,
+                forecast_id=int(args["forecast_id"]) if args.get("forecast_id") is not None else None,
+                forecast_uid=args.get("forecast_uid"),
+                forecast_outcome=int(raw_out) if raw_out in (0, 1) else None,
+                clear_forecast_outcome=(raw_out is None),
+                forecast_notes=args.get("forecast_notes"),
+            )
+            _annotate_bundle_artifact(bundle, extra_artifact_roots)
             return _json_result({"bundle": bundle, "stats": council_db.get_calibration_stats(conn)}, structured=True)
         if action == "update_session":
             bundle = council_db.update_decision(
@@ -662,16 +878,22 @@ def handle_tool(
                 cortex_memory_id=args.get("cortex_memory_id"),
                 cortex_memory_uuid=args.get("cortex_memory_uuid"),
             )
+            _annotate_bundle_artifact(bundle, extra_artifact_roots)
             return _json_result({"bundle": bundle, "stats": council_db.get_calibration_stats(conn)}, structured=True)
         raise ValueError(f"Unsupported mutation action: {action}")
 
     if name == "council_ui_read_artifact":
         bundle = council_db.get_session_bundle(conn, str(args["session_id"]))
-        ap = str(bundle["session"].get("artifact_path") or "").strip()
+        s = bundle["session"]
+        ap = str(s.get("artifact_path") or "").strip()
         if not ap:
             return _json_result({"exists": False, "resolved_path": "", "file_uri": "", "content": ""}, structured=True)
-        p = safe_artifact_path(ap, extra_roots=extra_artifact_roots)
-        if p is None:
+        p, rejected = resolve_session_artifact_path(
+            ap,
+            origin_host=str(s.get("origin_host") or ""),
+            extra_roots=extra_artifact_roots,
+        )
+        if rejected or p is None:
             return _json_result(
                 {"exists": False, "rejected": True, "reason": "path_outside_allowed_roots", "resolved_path": "", "file_uri": "", "content": ""},
                 structured=True,
@@ -708,7 +930,8 @@ def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
 
 def serve_stdio(db_path: Optional[Path] = None) -> None:
     conn = council_db.connect_db(db_path)
-    extra_artifact_roots = [db_path.parent] if db_path is not None else None
+    base_extra_roots: List[Path] = [db_path.parent] if db_path is not None else []
+    dynamic_doc_roots: List[Path] = []
     client_supports_roots = False
     roots_req_seq = 0
     default_workspace = ""
@@ -761,9 +984,11 @@ def serve_stdio(db_path: Optional[Path] = None) -> None:
 
         if method is None and ("result" in msg or "error" in msg):
             if str(req_id or "").startswith("council-roots-") and isinstance(msg.get("result"), dict):
-                ws = _workspace_from_roots(msg["result"].get("roots"))
+                ws, doc_dirs = _roots_to_council_doc_dirs(msg["result"].get("roots"))
                 if ws:
                     default_workspace = ws
+                if doc_dirs:
+                    dynamic_doc_roots = doc_dirs
             continue
 
         if req_id is None:
@@ -786,9 +1011,9 @@ def serve_stdio(db_path: Optional[Path] = None) -> None:
                     },
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                     "instructions": (
-                        "Executive Council & Decision Ledger: track live multi-agent council deliberations, "
-                        "R1->R2 belief-shift telemetry, Phase 0 evidence dossiers, fault-line rulings, "
-                        "pre-mortem kill criteria, and open the tactical Decision Ledger HUD via open_council_hub."
+                        "Executive Council & Decision Ledger v2.0: track cross-family Gemini + Claude deliberations, "
+                        "Full-Anonymized Round 2 Borda rankings, Deep Research hydrated evidence, Protected Minority Dissents, "
+                        "executable verify_cmd risk gates, Brier forecasts, and open the tactical HUD via open_council_hub."
                     ),
                 }
             elif method == "ping":
@@ -797,13 +1022,14 @@ def serve_stdio(db_path: Optional[Path] = None) -> None:
                 result = {"tools": TOOLS}
             elif method == "tools/call":
                 params = msg.get("params") or {}
+                combined_roots = [*base_extra_roots, *dynamic_doc_roots] or None
                 try:
                     result = handle_tool(
                         str(params.get("name") or ""),
                         params.get("arguments") or {},
                         conn,
                         default_workspace=default_workspace,
-                        extra_artifact_roots=extra_artifact_roots,
+                        extra_artifact_roots=combined_roots,
                     )
                 except Exception as exc:
                     try:
@@ -818,7 +1044,7 @@ def serve_stdio(db_path: Optional[Path] = None) -> None:
                         {
                             "uri": APP_URI,
                             "name": "Council",
-                            "description": "Tactical multi-agent deliberation observatory: live pipeline HUD, belief-delta seat topology, cross-examination diff, evidence dossier, interactive kill-criteria gates, FTS5 ledger archive, and calibration telemetry.",
+                            "description": "Tactical cross-family deliberation observatory: live pipeline HUD, GEMINI/CLAUDE seat topology, Borda rankings, Protected Minority Dissent, executable gates, FTS5 ledger, and Brier calibration.",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": {"ui": {"prefersBorder": False}},
                         }

@@ -1,32 +1,36 @@
-# Executive Council Roster & Specialist Drafting Guide
+# Executive Council v2.0 Roster: Epistemic Checklists & Bicameral Drafting
 
-Every counselor runs strictly on `model="inherit"` (the user's selected model).
+Every native counselor runs strictly on `model="inherit"` (the user's selected model). Cross-family **Claude Opus** seats join via 1-hop read-only `claude-peer` whenever `AGENT_BRIDGE_DEPTH == 0` and Bitflux `min(5h_rem, 7d_rem)` permits (see [claude-seats.md](./claude-seats.md)).
 
-## Core 5 Seats (Default for Tier 2 Deep Council & Tier 3 Swarm War Room)
+> **Design Principle (DR-20261223-F385):** Theatrical biographical roleplay shifts activations off the high-competence Assistant Axis without breaking inter-seat convergence. Every Council v2.0 seat is defined instead by **(1) a reference-class base-rate anchor**, **(2) an orthogonal verification checklist**, and **(3) an asymmetric scoring penalty**.
 
-| Seat Key | Title | Primary Lens | Signature Question |
+## Core 5 Native Seats (`model_family = "gemini"`)
+
+| Seat Key | Title | Reference-Class Prior | Asymmetric Scoring Penalty |
 | :--- | :--- | :--- | :--- |
-| `architect` | **First-Principles Architect** | Structural invariants, scalability, boundaries, long-term compounding | *"What breaks at 10x scale or after 2 years of compounding?"* |
-| `operator` | **Pragmatic Operator** | Shipping velocity, simplicity, leverage, TCO & maintenance cost | *"What is the 20% move that captures 80% of value this week?"* |
-| `contrarian` | **Red-Team Contrarian** | Pre-mortem failure modes, regressions, security & lock-in traps | *"Assume this failed catastrophically in 6 months — what killed it?"* |
-| `auditor` | **Epistemic & Evidence Auditor** | Primary-source facts, base rates, falsifiability, opportunity cost | *"Which premise is unverified, and what empirical check disproves it?"* |
-| `advocate` | **Principal & Human Advocate** | Ergonomics, cognitive load, aesthetic craft, real human joy of use | *"Will the principal actually enjoy living with this day to day?"* |
+| `architect` | **First-Principles Architect** | ~60% of coupled schema/state shortcuts force a breaking rewrite within 18 months. | Heavy penalty for unisolated global state or cosmetic layers lacking invariant enforcement. |
+| `operator` | **Pragmatic Operator** | ~65% of multi-week rewrites underperform a focused strangler-fig patch with fast rollback. | Penalized for approving new daemons/tables when a `<=20%`-effort fix captures `>=80%` value. |
+| `contrarian` | **Red-Team Contrarian** | ~70% of consensus approvals miss at least one fatal edge case or silent regression. | **Zero credit** for *"approve if we add a gate"*; scored strictly on fatal premise flaws or `<=20%` substitutes. |
+| `auditor` | **Epistemic & Evidence Auditor** | ~50% of unmeasured perf/security claims fail live empirical verification. | Penalized for `>85%` confidence without primary citations or unisolated `hybrid` door claims. |
+| `advocate` | **Principal & Human Advocate** | Tools adding config ceremony or `>1`-click friction decay to abandonment within 30 days. | Penalized for clever backend machinery that increases daily cognitive friction. |
 
-> For **Tier 1 Quick Council** (minor reversible audits), use the tight 3-seat subset: `architect`, `operator`, `contrarian`.
+## Dynamic Domain Specialists (`Draft 0–2`, `model_family = "gemini"`)
 
-## Dynamic Specialist Seats (Draft 0–2 Based on Decision Domain)
-
-Draft specialists ONLY when the decision touches their domain — avoid bloating the panel beyond **7 total seats**:
+Draft specialists ONLY when the decision touches their domain:
 
 | Seat Key | Title | Draft When Decision Involves... |
 | :--- | :--- | :--- |
-| `capital` | **Capital & ROI Allocator** | Money, subscriptions, GPU/cloud compute burn, investments, pricing, build-vs-buy economics |
-| `statutory` | **Statutory & Privacy Counsel** | Legal exposure, privacy/PII, CCPA/CPRA, open-source licenses, contracts, debt/consumer disputes |
-| `security` | **Security Threat Modeler** | Auth flows, network/homelab exposure, credentials, sandbox boundaries, MCP/API attack surface |
-| `scientific` | **Formal & Scientific Auditor** | Lean 4 proofs, math/physics claims, benchmarks, negative controls, experimental methodology |
-| `strategist` | **Second-Order Strategist** | Multi-year career/product/monorepo bets, irreversible ecosystem positioning, path-dependency |
+| `capital` | **Capital & ROI Allocator** | Subscriptions, GPU/cloud compute burn, quota ceilings, pricing, build-vs-buy unit economics |
+| `statutory` | **Statutory & Privacy Counsel** | CCPA/CPRA, PII/secret redaction, open-source licenses, contracts, consumer/debt statutes |
+| `security` | **Security Threat Modeler** | Auth surfaces, sandbox/path confinement, CLI/MCP trust boundaries, prompt-injection blast radius |
+| `scientific` | **Formal & Scientific Auditor** | Lean 4 / formal proofs, axiom/TCB audits, benchmarks, negative controls, statistical validity |
+| `strategist` | **Second-Order Strategist** | 12-to-36-month optionality, monorepo/ecosystem positioning, irreversible path-dependency |
 
-## Lead Arbiter (Chair)
+## On-Axis Cross-Family Claude Seats (`model_family = "claude"`)
 
-- Neutral judge who synthesizes all rounds without averaging into bland compromise.
-- Must explicitly resolve every contested fault line, steelman the rejected runner-up option, assign a calibrated `0–100` confidence score and `Type 1 / Type 2 / Hybrid` door classification, and emit falsifiable `kill_criteria` and `go_gate`s.
+Full cognitive definitions and `claude-peer` payloads live in [claude-seats.md](./claude-seats.md):
+- `claude-falsifier` *(Prosecutor — Tier 1/2/3/Tribunal)*
+- `claude-code-surgeon` *(Line-by-line Symbol & Error-Path Verifier — Tier 2/3)*
+- `claude-minimalist` *(Subtractive LOC/Daemon Deleter — Tier 3 Architecture/Ops)*
+- `claude-formal-guardian` *(Fail-Closed TCB & Boundary Auditor — Tier 3 Security/Formal)*
+- `claude-shadow-arbiter` *(Independent Cross-Family Minority Dissent Judge — Tier 3 Co-Arbiter)*

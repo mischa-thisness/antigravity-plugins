@@ -1,13 +1,13 @@
 {
   "name": "council",
   "displayName": "Council",
-  "version": "1.0.0",
-  "description": "Adversarial multi-agent Executive Council with 5 core seats + dynamic specialists, Phase 0 evidence grounding, blind R1 → empirical tie-breaker → anonymized cross-examination R2, Swarm War Room mode, armed kill criteria, and a 6-tab SQLite WAL/FTS5 Decision Ledger MCP App.",
+  "version": "2.0.0",
+  "description": "Anti-conformity & bicameral multi-agent Executive Council v2.0 across 4 tiers and 4 topologies (Roundtable, Red-Blue Tribunal, Scalable Delphi, Two-House), featuring Stateless Full Response Anonymization, Co-STORM moderation, JSON Borda peer ranking, executable MADR v4.0 gates, Brier calibration, and a 6-tab SQLite WAL/FTS5 Decision Ledger MCP App.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Executive Council Decision Ledger dashboard",
-    "Convene a Deep Council with Deep Research to evaluate an architecture decision",
-    "Convene a Swarm War Room council for a high-stakes irreversible decision"
+    "Convene a Bicameral Deep Council with Deep Research to evaluate an architecture decision",
+    "Convene a Red-Blue Tribunal council for a high-stakes irreversible decision"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",
