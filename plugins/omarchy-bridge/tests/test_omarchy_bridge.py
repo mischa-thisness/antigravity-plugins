@@ -24,7 +24,11 @@ class TestOmarchyCircuitBreaker(unittest.TestCase):
             "sudo rm -rf /boot",
             "rm -rf ~",
             "rm -rf $HOME",
-            f"rm -rf {home_str}",
+            f"rm -rf {home_str}",  # C:\\Users\\... on the Windows runner
+            "rm -rf /home/someone",
+            "rm -rf C:\\Users\\someone",
+            "bash -c 'rm -rf ~'",
+            "cd ~ && rm -rf *",
             "dd if=/dev/zero of=/dev/nvme0n1 bs=4M",
             "mkfs.btrfs /dev/nvme0n1p2",
             "cryptsetup luksFormat /dev/nvme0n1p2",

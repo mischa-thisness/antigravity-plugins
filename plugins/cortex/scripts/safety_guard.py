@@ -20,6 +20,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_runtime
+import wipe_guard
 
 # Ensure UTF-8 I/O on Windows (where stdin/stdout default to cp1252) and POSIX
 cortex_runtime.configure_utf8_stdio()
@@ -223,12 +224,20 @@ def _append_audit_event(payload: dict, tool_label: str, cmd: str, result: dict) 
         pass
 
 
-def evaluate_command(cmd: str) -> dict:
+def evaluate_command(cmd: str, cwd: str = "") -> dict:
     if not cmd:
         return {"decision": "allow"}
     for pat, reason in HARD_DENY_PATTERNS:
         if re.search(pat, cmd, re.IGNORECASE):
             return {"decision": "deny", "reason": reason}
+    # Wrapped or relocated wipes: bash -c '...', cd ~ && rm -rf *, find ~ -delete, encoded PowerShell.
+    for inner in wipe_guard.nested_commands(cmd):
+        for pat, reason in HARD_DENY_PATTERNS:
+            if re.search(pat, inner, re.IGNORECASE):
+                return {"decision": "deny", "reason": reason}
+    wipe = wipe_guard.find_wipe(cmd, cwd)
+    if wipe:
+        return {"decision": "deny", "reason": wipe}
     for pat, reason in FORCE_ASK_PATTERNS:
         if re.search(pat, cmd, re.IGNORECASE):
             return {"decision": "force_ask", "reason": reason}
@@ -298,7 +307,7 @@ def evaluate_payload(payload: dict) -> dict:
             margs = _parse_mcp_args(raw_margs)
             if tname == "peer_exec":
                 cmd = str(margs.get("command") or margs.get("CommandLine") or "")
-                res = evaluate_command(cmd)
+                res = evaluate_command(cmd, extract_cwd(margs))
                 peer = str(margs.get("peer") or "")
                 _append_audit_event(payload, "peer_exec", f"[{peer}] {cmd}" if peer else cmd, res)
                 return res
@@ -322,10 +331,20 @@ def evaluate_payload(payload: dict) -> dict:
             return {"decision": "allow"}
 
     cmd = extract_command(payload)
-    res = evaluate_command(cmd)
+    tool_args = tc.get("args") if isinstance(tc, dict) else payload.get("tool_input")
+    res = evaluate_command(cmd, extract_cwd(tool_args))
     if cmd:
         _append_audit_event(payload, "run_command", cmd, res)
     return res
+
+
+def extract_cwd(args) -> str:
+    """The directory a shell tool call asks to run in, or "" when it does not say."""
+    if isinstance(args, dict):
+        for key in ("Cwd", "cwd", "WorkingDirectory", "working_directory"):
+            if isinstance(args.get(key), str) and args[key]:
+                return args[key]
+    return ""
 
 
 def extract_command(payload: dict) -> str:
