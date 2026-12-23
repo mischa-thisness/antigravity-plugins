@@ -413,6 +413,9 @@
         <label class="row-flex muted" style="font-size:11.5px;cursor:pointer;">
           <input id="arcUncommitted" type="checkbox" /> Uncommitted to Cortex
         </label>
+        <label class="row-flex muted" style="font-size:11.5px;cursor:pointer;">
+          <input id="arcStale" type="checkbox" /> Stale Only
+        </label>
       </div>
       <div class="archive-grid">
         <div id="archiveList" class="archive-list"></div>
@@ -454,17 +457,35 @@
       </div>
       <div class="grid-2" style="gap:10px;">
         <div>
+          <label class="muted mono" style="font-size:10.5px;">OUTPUT PROFILE</label>
+          <select id="nrProfile" class="input">
+            <option value="decision" selected>Decision &amp; Architecture (/council Pack)</option>
+            <option value="formal_spec">Formal Spec &amp; TCB / SPDX Firewall</option>
+            <option value="fact_check">Investigative Fact-Check &amp; Scorecard</option>
+            <option value="literature_review">Academic Literature Review (PRISMA)</option>
+            <option value="statutory">Statutory &amp; Regulatory Analysis</option>
+          </select>
+        </div>
+        <div>
           <label class="muted mono" style="font-size:10.5px;">FRESHNESS WINDOW</label>
           <select id="nrFreshness" class="input">
-            <option value="current" selected>Current (prefer 2025–2026 primary sources)</option>
-            <option value="90d">Last 90 days (bleeding edge / recent releases)</option>
-            <option value="all_time">All time (historical / foundational literature)</option>
+            <option value="current" selected>Current (90d TTL, prefer latest primary)</option>
+            <option value="90d">Last 90 days (30d TTL, bleeding edge)</option>
+            <option value="all_time">All time (730d TTL, foundational)</option>
+          </select>
+        </div>
+      </div>
+      <div class="grid-2" style="gap:10px;">
+        <div>
+          <label class="muted mono" style="font-size:10.5px;">CROSS-FAMILY BLIND REVIEW (CLAUDE-PEER)</label>
+          <select id="nrCrossModel" class="input">
+            <option value="auto" selected>Auto (exhaustive Tier-2 when Claude headroom &gt; 60%)</option>
+            <option value="on">Always On (read-only dual-model entailment)</option>
+            <option value="off">Off (Gemini-only inherited model)</option>
           </select>
         </div>
         <div style="display:flex;align-items:flex-end;">
-          <label class="row-flex" style="font-size:11.5px;cursor:pointer;padding-bottom:6px;">
-            <input id="nrBrowser" type="checkbox" checked /> Escalate key primary URLs to Browser Reader
-          </label>
+          <span class="muted" style="font-size:11px;padding-bottom:6px;">Synchronous primary fetching via zero-key <code>primary_fetch.py</code> &amp; isolated CDP.</span>
         </div>
       </div>
     </div>
@@ -534,6 +555,49 @@ let fetchFilter = "all";
 let demoMode = false;
 let lastArtifactMeta = null;
 let archiveDebounce = null;
+let livePollTimer = null;
+let pollInFlight = false;
+
+function fmtTokens(n) {
+  const v = Number(n) || 0;
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
+  if (v >= 1_000) return `${Math.round(v / 1_000)}K`;
+  return String(v);
+}
+
+function syncLivePolling() {
+  const shouldPoll = Boolean(!demoMode && curBundle && curBundle.session && curBundle.session.status === "active");
+  if (shouldPoll && !livePollTimer) {
+    livePollTimer = setInterval(async () => {
+      if (document.hidden || pollInFlight || demoMode || !curBundle || !curBundle.session || curBundle.session.status !== "active") {
+        if (!curBundle || !curBundle.session || curBundle.session.status !== "active") {
+          clearInterval(livePollTimer); livePollTimer = null;
+        }
+        return;
+      }
+      pollInFlight = true;
+      try {
+        const res = await callTool("research_ui_session", { session_id: curBundle.session.id });
+        if (res && res.bundle) {
+          curBundle = res.bundle;
+          if (res.stats) bootState.stats = res.stats;
+          renderHeader(); renderPipeline(); renderTabCounts();
+          if (activeTab === "observatory") renderObservatory();
+          else if (activeTab === "claims") renderClaims();
+          else if (activeTab === "sources") renderSources();
+          else if (activeTab === "conflicts") renderConflicts();
+          if (curBundle.session.status !== "active") {
+            clearInterval(livePollTimer); livePollTimer = null;
+            renderAll();
+          }
+        }
+      } catch (e) {}
+      finally { pollInFlight = false; }
+    }, 3500);
+  } else if (!shouldPoll && livePollTimer) {
+    clearInterval(livePollTimer); livePollTimer = null;
+  }
+}
 
 function rpcSend(method, params) {
   const id = rpcId++;
@@ -656,9 +720,10 @@ function sourceTierBadge(t) {
 function fetchBadge(m) {
   const s = String(m || "").toLowerCase();
   if (s === "search_snippet") return { cls: "pill-warn", label: "SNIPPET ONLY" };
-  if (s === "browser_read") return { cls: "pill-violet", label: "BROWSER READ" };
+  if (s === "browser_read") return { cls: "pill-violet", label: "ISOLATED CDP" };
   if (s === "repo_read") return { cls: "pill-ok", label: "REPO SOURCE" };
   if (s === "academic_api") return { cls: "pill-cyan", label: "ACADEMIC API" };
+  if (s === "empirical_probe") return { cls: "pill-warn", label: "EMPIRICAL PROBE" };
   if (s === "cortex_recall") return { cls: "pill-accent", label: "CORTEX" };
   return { cls: "pill-ok", label: "PRIMARY READ" };
 }
@@ -818,6 +883,7 @@ function hydrateFromPayload(payload) {
   }
   if (payload.initial_tab && VALID_TABS.has(payload.initial_tab)) activeTab = payload.initial_tab;
   renderAll();
+  syncLivePolling();
 }
 
 function switchTab(tab) {
@@ -879,11 +945,17 @@ function renderPipeline() {
   const meta = document.getElementById("pipeMeta");
   if (s && t) {
     const ws = s.workspace ? `<span class="pill">${esc(s.workspace)}</span>` : "";
-    const primCls = t.primary_ratio_pct >= 70 ? "pill-ok" : t.primary_ratio_pct >= 45 ? "pill-warn" : "pill-rose";
+    const primCls = t.primary_ratio_pct >= 75 ? "pill-ok" : t.primary_ratio_pct >= 45 ? "pill-warn" : "pill-rose";
     const laun = t.laundering_flags > 0 ? `<span class="pill pill-rose">⚠ ${t.laundering_flags} LAUNDERING</span>` : "";
-    meta.innerHTML = `${ws}<span class="pill pill-cyan">${t.tracks_done}/${t.track_count} TRACKS</span><span class="pill ${primCls}">${t.primary_ratio_pct}% PRIMARY</span>${laun}`;
+    const splits = t.cross_model_splits > 0 ? `<span class="pill pill-violet">⚡ ${t.cross_model_splits} SPLIT</span>` : "";
+    const k1 = t.k1_fragile_claims > 0 ? `<span class="pill pill-warn" title="Claims relying on k=1 single origin">k=1: ${t.k1_fragile_claims}</span>` : "";
+    const liveBadge = s.status === "active" ? `<span class="pill pill-cyan">● LIVE 3.5s</span>` : "";
+    const tb = t.token_burn && t.token_burn.tracked
+      ? `<span class="pill" title="Recursive parent+subagent tokens (${t.token_burn.agent_conversations} convs)">${fmtTokens(t.token_burn.total_tokens)} TOK · ${t.token_burn.cache_hit_pct}% CACHE</span>`
+      : "";
+    meta.innerHTML = `${liveBadge}${ws}<span class="pill pill-cyan">${t.tracks_done}/${t.track_count} TRACKS</span><span class="pill ${primCls}">${t.primary_ratio_pct}% PRIMARY</span>${tb}${k1}${splits}${laun}`;
   } else {
-    meta.innerHTML = `<span class="pill">SCOUTS + SKEPTIC + CITATION AUDITOR</span>`;
+    meta.innerHTML = `<span class="pill">SCOUTS + EMPIRICAL + SKEPTIC + AUDITOR</span>`;
   }
 }
 
@@ -919,35 +991,71 @@ function renderConfidenceRing(conf, grade) {
 
 function renderTrackTopologySvg(bundle) {
   const tracks = bundle.tracks || [];
+  const sources = bundle.sources || [];
+  const claims = bundle.claims || [];
   const s = bundle.session;
-  const cx = 190, cy = 132, maxR = 96;
+  const cx = 190, cy = 132, midR = 72, outerR = 112;
   if (!tracks.length) {
     return `<div style="flex:1;display:grid;place-items:center;color:var(--muted);font-family:var(--mono);font-size:11px;">AWAITING TRACK INITIALIZATION...</div>`;
   }
   const gt = gradeTone(s.evidence_grade);
-  const rings = [48, 96].map(r => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.15)" stroke-dasharray="${r === 96 ? "" : "3 3"}"/>`).join("");
+  const rings = [42, midR, outerR].map((r, idx) =>
+    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,${idx === 2 ? "0.10" : "0.15"})" stroke-dasharray="${idx === 1 ? "" : "3 3"}"/>`
+  ).join("");
+
+  // Ring 3 (Outer): top domain/origin clusters colored by fetch hygiene
+  const domMap = new Map();
+  for (const src of sources) {
+    const key = src.domain || src.source_tier || "primary";
+    if (!domMap.has(key)) domMap.set(key, { key, count: 0, snippetOnly: true, retracted: false });
+    const entry = domMap.get(key);
+    entry.count += 1;
+    if (src.fetch_method !== "search_snippet") entry.snippetOnly = false;
+    if (src.retracted) entry.retracted = true;
+  }
+  const origins = Array.from(domMap.values()).sort((a, b) => b.count - a.count).slice(0, 10);
+  const outerNodes = origins.map((o, i) => {
+    const angle = (-Math.PI / 2) + ((i + 0.5) * 2 * Math.PI / Math.max(1, origins.length));
+    const ox = cx + Math.cos(angle) * outerR, oy = cy + Math.sin(angle) * outerR;
+    const col = o.retracted ? "#f43f5e" : o.snippetOnly ? "#f59e0b" : "#10b981";
+    const isSingle = o.count === 1;
+    return `
+      <g opacity="0.88">
+        ${isSingle ? `<circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="7" fill="none" stroke="#f59e0b" stroke-opacity="0.45" stroke-dasharray="2 2"/>` : ""}
+        <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="4.2" fill="${col}"><title>${esc(o.key)} (${o.count} source${o.count === 1 ? "" : "s"})</title></circle>
+      </g>
+    `;
+  }).join("");
+
+  // Ring 2 (Middle): Tracks with k=1 fragility halo & laundering dashed link
   const nodes = tracks.map((tr, i) => {
     const angle = (-Math.PI / 2) + (i * 2 * Math.PI / tracks.length);
-    const x = cx + Math.cos(angle) * maxR, y = cy + Math.sin(angle) * maxR;
-    const tx = cx + Math.cos(angle) * (maxR + 17), ty = cy + Math.sin(angle) * (maxR + 15);
+    const x = cx + Math.cos(angle) * midR, y = cy + Math.sin(angle) * midR;
+    const tx = cx + Math.cos(angle) * (midR + 20), ty = cy + Math.sin(angle) * (midR + 18);
     const anchor = Math.cos(angle) > 0.25 ? "start" : (Math.cos(angle) < -0.25 ? "end" : "middle");
     const col = tr.color || "#22d3ee";
     const isSel = tr.track_key === selectedTrackKey;
+    const tClaims = claims.filter(c => c.track_key === tr.track_key);
+    const hasLaun = tClaims.some(c => c.laundering_flag);
+    const hasK1 = tClaims.some(c => c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source"));
     const statusStroke = tr.status === "done" ? "#10b981" : tr.status === "running" ? "#22d3ee" : tr.status === "error" ? "#f43f5e" : "#64748b";
     return `
       <g class="track-node" data-action="select-track" data-track="${esc(tr.track_key)}">
-        <line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${col}" stroke-opacity="${isSel ? "0.85" : "0.35"}" stroke-width="${isSel ? "2.2" : "1.4"}"/>
-        ${isSel ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="14" fill="none" stroke="${col}" stroke-opacity="0.6" stroke-width="1.6"/>` : ""}
+        <line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"
+              stroke="${hasLaun ? "#f43f5e" : col}" stroke-opacity="${isSel ? "0.9" : "0.42"}"
+              stroke-width="${isSel ? "2.3" : "1.5"}" ${hasLaun ? 'stroke-dasharray="4 2"' : ""}/>
+        ${hasK1 ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12.5" fill="none" stroke="#f59e0b" stroke-opacity="0.6" stroke-width="1.3" stroke-dasharray="3 2"/>` : ""}
+        ${isSel ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="15.5" fill="none" stroke="${col}" stroke-opacity="0.7" stroke-width="1.6"/>` : ""}
         <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="${col}" stroke="${statusStroke}" stroke-width="2.2"/>
         <text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="middle" fill="#070a10" font-family="var(--mono)" font-size="8.5" font-weight="900">${tr.primary_sources_found || 0}</text>
-        <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="${isSel ? "#ffffff" : "var(--fg)"}" font-family="var(--mono)" font-size="8.8" font-weight="800">${esc(tr.short || tr.role_kind.toUpperCase())}</text>
-        <text x="${tx.toFixed(1)}" y="${(ty + 10).toFixed(1)}" text-anchor="${anchor}" fill="var(--muted)" font-family="var(--mono)" font-size="7.8">${esc(tr.tool_lane)} · ${tr.budget_used}/${tr.budget_max}</text>
+        <text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" fill="${isSel ? "#ffffff" : "var(--fg)"}" font-family="var(--mono)" font-size="8.5" font-weight="800">${esc(tr.short || tr.role_kind.toUpperCase())}</text>
+        <text x="${tx.toFixed(1)}" y="${(ty + 9.5).toFixed(1)}" text-anchor="${anchor}" fill="var(--muted)" font-family="var(--mono)" font-size="7.4">${esc(tr.tool_lane)} · ${tr.budget_used}/${tr.budget_max}</text>
       </g>
     `;
   }).join("");
   return `
-    <svg class="topo-svg" viewBox="0 0 380 264" role="img" aria-label="Deep Research track and primary-source topology">
-      ${rings}${nodes}
+    <svg class="topo-svg" viewBox="0 0 380 264" role="img" aria-label="3-ring epistemic provenance topology">
+      ${rings}${outerNodes}${nodes}
       <circle cx="${cx}" cy="${cy}" r="18" fill="${gt.color}" stroke="#f8fafc" stroke-width="2"/>
       <text x="${cx}" y="${cy + 5}" text-anchor="middle" fill="#070a10" font-family="var(--mono)" font-size="14" font-weight="900">${esc(s.evidence_grade || "…")}</text>
     </svg>
@@ -1015,7 +1123,10 @@ function renderObservatory() {
       <div>
         <div class="row-flex">
           <span class="pill ${gt.cls}">${gt.label}</span>
+          ${t.structural_grade_ceiling ? `<span class="pill" title="Deterministic structural ceiling">CEILING: ${esc(t.structural_grade_ceiling)}</span>` : ""}
+          ${s.output_profile ? `<span class="pill pill-accent">${esc(String(s.output_profile).toUpperCase())}</span>` : ""}
           <span class="pill">AS OF ${esc(s.as_of_date || "TODAY")}</span>
+          ${s.is_stale ? `<span class="pill pill-rose">STALE · REFRESH DUE</span>` : ""}
           <span class="pill ${s.cortex_logged ? "pill-ok" : "pill-warn"}">${s.cortex_logged ? `CORTEX #${s.cortex_memory_id || "LOGGED"}` : "NOT YET IN CORTEX"}</span>
           ${s.council_session_id ? `<span class="pill pill-violet">COUNCIL ${esc(s.council_session_id)}</span>` : ""}
         </div>
@@ -1028,9 +1139,10 @@ function renderObservatory() {
           <span class="mono" style="font-size:11px;font-weight:800;color:${primColor};">${t.primary_ratio_pct}% (${t.primary_source_count}/${t.source_count})</span>
         </div>
         <div class="hero-actions">
-          ${s.artifact_path ? `<button class="btn-cyan btn-sm" data-action="open-artifact">📄 Open Report Artifact</button>` : ""}
-          ${!s.cortex_logged && !demoMode ? `<button class="btn-ok btn-sm" data-action="commit-cortex">✦ Commit to Cortex Memory</button>` : ""}
+          ${(s.artifact_path || s.repo_doc_path || s.artifact_exists) ? `<button class="btn-cyan btn-sm" data-action="open-artifact">📄 Open Report Artifact</button>` : ""}
+          ${!s.cortex_logged && !demoMode ? `<button class="btn-ok btn-sm" data-action="commit-cortex">✦ Commit to Cortex + KG</button>` : ""}
           <button class="btn-accent btn-sm" data-action="escalate-council">⚖ Escalate to /council</button>
+          ${s.is_stale && !demoMode ? `<button class="btn-warn btn-sm" data-action="delta-refresh">↻ Delta Refresh</button>` : ""}
           <button class="btn-sm" data-action="attach-dossier">📎 Attach to Chat</button>
           <button class="btn-sm" data-action="copy-dossier">⧉ Copy Brief</button>
         </div>
@@ -1077,12 +1189,16 @@ function renderClaims() {
   const filtered = claims.filter(c => {
     if (claimFilter === "all") return true;
     if (claimFilter === "laundering") return c.laundering_flag;
+    if (claimFilter === "k1_fragile") return c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source");
+    if (claimFilter === "split") return c.cross_model_split;
     return c.verification === claimFilter;
   });
   const chips = [
     ["all", `All (${claims.length})`],
     ["verified", "Verified"], ["corroborated", "Corroborated"], ["single_source", "Single Source"],
     ["contested", "Contested"], ["refuted", "Refuted"], ["unverified", "Unverified"],
+    ["k1_fragile", `k=1 Fragile (${claims.filter(c => c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source")).length})`],
+    ["split", `⚡ Split (${claims.filter(c => c.cross_model_split).length})`],
     ["laundering", `⚠ Laundering (${claims.filter(c => c.laundering_flag).length})`],
   ];
   el.innerHTML = `
@@ -1103,6 +1219,8 @@ function renderClaims() {
                 <span class="pill">${esc(c.category)}</span>
                 <span class="pill ${sourceTierBadge(c.source_tier)}">${esc(c.source_tier)}</span>
                 <span class="mono muted" style="font-size:10.5px;">${c.confidence}% · As of ${esc(c.as_of_date || "—")}</span>
+                ${c.k_origins === 1 && (c.verification === "verified" || c.verification === "single_source") ? `<span class="pill pill-warn" title="Single-origin cut-vertex fragility">k=1 FRAGILE</span>` : ""}
+                ${c.cross_model_split ? `<span class="pill pill-violet">⚡ CROSS-MODEL SPLIT</span>` : ""}
                 ${c.laundering_flag ? `<span class="pill pill-rose">⚠ LAUNDERING RISK</span>` : ""}
               </div>
               ${!demoMode ? `
@@ -1153,7 +1271,7 @@ function renderSources() {
       </div>
       <div class="filter-bar">
         <span class="mono muted" style="font-size:10px;">FETCH LANE:</span>
-        ${["all", "primary_read", "browser_read", "repo_read", "academic_api", "cortex_recall", "search_snippet"].map(k =>
+        ${["all", "primary_read", "browser_read", "repo_read", "academic_api", "empirical_probe", "cortex_recall", "search_snippet"].map(k =>
           `<button class="chip ${fetchFilter === k ? "active" : ""}" data-action="fetch-filter" data-val="${k}">${k.replace("_", " ")}</button>`
         ).join("")}
       </div>
@@ -1340,7 +1458,9 @@ function renderAnalytics() {
       <div class="kpi-card"><div class="kpi-val" style="color:var(--rose-fg);">${st.laundering_catches || 0}</div><div class="kpi-lbl">Laundering Catches</div></div>
       <div class="kpi-card"><div class="kpi-val">${st.total_sources || 0}</div><div class="kpi-lbl">Tracked Sources</div></div>
       <div class="kpi-card"><div class="kpi-val" style="color:var(--violet-fg);">${st.council_escalated || 0}</div><div class="kpi-lbl">Escalated to Council</div></div>
+      <div class="kpi-card"><div class="kpi-val" style="color:${st.stale_sessions ? "var(--warn-fg)" : "var(--ok-fg)"};">${st.stale_sessions || 0}</div><div class="kpi-lbl">Stale Dossiers (TTL)</div></div>
     </div>
+    ${!demoMode ? `<div class="row-between card"><span class="muted">Non-destructively heal cross-OS Windows/macOS/Linux artifact paths across all recorded dossiers (never alters historical grades).</span><button class="btn-cyan btn-sm" data-action="repair-paths">🔧 Repair Cross-OS Paths</button></div>` : ""}
     <div class="grid-2">
       ${renderBars("SOURCE TIER DISTRIBUTION", st.by_source_tier, "#10b981")}
       ${renderBars("FETCH METHOD HYGIENE", st.by_fetch_method, "#22d3ee")}
@@ -1364,6 +1484,7 @@ async function loadSession(sid) {
     }
     if (res.stats) bootState.stats = res.stats;
     renderAll();
+    syncLivePolling();
   } catch (e) { toast("Failed to load dossier: " + e.message); }
 }
 
@@ -1375,6 +1496,7 @@ async function loadArchiveSearch() {
       tier: document.getElementById("arcTier").value,
       mode: document.getElementById("arcMode").value,
       uncommitted_only: document.getElementById("arcUncommitted").checked,
+      stale_only: Boolean(document.getElementById("arcStale") && document.getElementById("arcStale").checked),
       limit: 50,
     });
     archiveItems = res.items || [];
@@ -1480,8 +1602,22 @@ document.addEventListener("click", async (ev) => {
   }
   if (act === "escalate-council" && curBundle) {
     const s = curBundle.session;
-    const msg = `/council [tier=deep | deep_research=off] Evaluate our decision using verified Deep Research Dossier ${s.id} ("${s.title}") as Phase 0 ground truth. Fetch full evidence via research_ledger_query(session_id="${s.id}") and link the resulting council session via research_dossier_update(session_id="${s.id}", council_session_id=<council_id>).`;
+    const msg = `/council [tier=deep | deep_research=off] Evaluate our decision using verified Deep Research Dossier ${s.id} ("${s.title}") as Phase 0 ground truth. Export structured evidence & kill-criterion candidates via research_dossier_update(action="export_council_pack", session_id="${s.id}") and link the resulting council session via research_dossier_update(session_id="${s.id}", council_session_id=<council_id>).`;
     await sendChatMessage(msg, false); return;
+  }
+  if (act === "delta-refresh" && curBundle) {
+    const s = curBundle.session;
+    const msg = `/deep-research [tier=deep | mode=${s.mode} | refresh=${s.id}] Run a targeted Delta Refresh on stale dossier ${s.id} ("${s.title}", as of ${s.as_of_date}) focusing on time-sensitive claims and open gaps.`;
+    await sendChatMessage(msg, false); return;
+  }
+  if (act === "repair-paths" && !demoMode) {
+    try {
+      const res = await callTool("research_ui_mutate", { action: "repair_paths" });
+      const r = res.repair || {};
+      toast(`Paths repaired: ${r.direct || 0} direct · ${r.healed_local || 0} healed · ${r.mirror_pending || 0} mirror-pending`);
+      await refreshAll();
+    } catch (e) { toast("Path repair failed: " + e.message); }
+    return;
   }
   if (act === "followup-gap" && curBundle) {
     const s = curBundle.session;
@@ -1494,9 +1630,10 @@ document.addEventListener("click", async (ev) => {
     if (!q) { toast("Enter a research question first"); return; }
     const tier = document.getElementById("nrTier").value;
     const mode = document.getElementById("nrMode").value;
+    const profile = document.getElementById("nrProfile").value;
     const freshness = document.getElementById("nrFreshness").value;
-    const br = document.getElementById("nrBrowser").checked;
-    const flags = [`tier=${tier}`, `mode=${mode}`, `freshness=${freshness}`, `browser_verify=${br ? "on" : "off"}`];
+    const cma = document.getElementById("nrCrossModel").value;
+    const flags = [`tier=${tier}`, `mode=${mode}`, `output_profile=${profile}`, `freshness=${freshness}`, `cross_model_audit=${cma}`];
     closeModals();
     await sendChatMessage(`/deep-research [${flags.join(" | ")}] ${q}`, false);
     return;
@@ -1556,6 +1693,8 @@ document.getElementById("arcQ").addEventListener("input", () => { clearTimeout(a
 document.getElementById("arcTier").addEventListener("change", loadArchiveSearch);
 document.getElementById("arcMode").addEventListener("change", loadArchiveSearch);
 document.getElementById("arcUncommitted").addEventListener("change", loadArchiveSearch);
+const arcStaleEl = document.getElementById("arcStale");
+if (arcStaleEl) arcStaleEl.addEventListener("change", loadArchiveSearch);
 document.getElementById("jumpInput").addEventListener("input", (e) => renderJumpResults(e.target.value));
 
 document.addEventListener("keydown", (ev) => {

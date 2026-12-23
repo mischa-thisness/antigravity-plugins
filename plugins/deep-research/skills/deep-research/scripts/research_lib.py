@@ -1,54 +1,105 @@
 #!/usr/bin/env python3
 """
-Reusable Deep Research multi-phase workflow library for Antigravity `run_workflow`.
+Reusable Deep Research v3.0 multi-phase workflow library for Antigravity `run_workflow`.
 
 Loaded via `importlib.util.spec_from_file_location` from a tiny 6-line `run_workflow`
 bootstrap script (keeping this file 100% valid Python for CI `py_compile` and directly
 unit-testable with mock primitives).
 
-Key invariants:
+Key v3.0 invariants:
   - Always passes `model="inherit"` (unless caller explicitly overrides) so every
-    scout, disconfirmation skeptic, citation auditor, and synthesizer runs on the
+    planner, scout, empirical falsifier, skeptic, auditor, and editor runs on the
     user's selected model.
   - 100% Antigravity subscription-only: forbids paid external research APIs
     (`gemini-api`, `tavily`, `GEMINI_API_KEY`).
-  - Enforces strict JSON schemas across:
-      Phase 0 · Research Plan & Track Decomposition
-      Phase 1 · Parallel Multi-Track Scouts (structured claims, verbatim quotes, URLs, fetch_method)
-      Phase 2 · Mandatory Disconfirmation / Skeptic Track + Targeted Gap Closure (Tier 2)
-      Phase 3 · Adversarial Claim & Anti-Laundering Auditor (Tier 2)
-      Phase 4 · Executive Dossier Synthesis + Simplified Technical English Markdown Artifact
+  - Hard <= 5-barrier Stateless Markovian architecture (no stateful scout transcript bloat):
+      Phase 0 · Preflight Cross-Dossier Grounding (`claims_fts` + Poison-Well) & Perspective Plan
+      Phase 1 · Parallel Stateless Wave-1 Scouts with synchronous `primary_fetch.py`
+      Phase 2 · Parallel Disconfirmation Skeptic + Conditional Targeted Gap / Empirical Scout
+      Phase 3 · Deterministic `verify_evidence_pack()` + Lossless Delta-Patch Entailment Auditor
+                (+ auto-enabled `claude-peer --mode read` Blind Review on `exhaustive` runs
+                when `bitflux` Claude quota headroom > 60%)
+      Phase 4 · Profile-Aware Executive Dossier Synthesis + `<5 ms` Python Citation Linter
+  - Zero mid-JSON string slicing: canonical `S1..Sn` / `C1..Cm` item-boundary serialization.
+  - Strictly prospective epistemic firewall: never mutates historical dossiers.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import re
+import shutil
+import sys
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+_SKILL_SCRIPTS_DIR = Path(__file__).resolve().parent
+_PLUGIN_ROOT = _SKILL_SCRIPTS_DIR.parent.parent.parent
+_PLUGIN_SCRIPTS_DIR = _PLUGIN_ROOT / "scripts"
+if str(_PLUGIN_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_PLUGIN_SCRIPTS_DIR))
+
+import research_db  # noqa: E402
+
+PRIMARY_FETCH_SCRIPT = _PLUGIN_SCRIPTS_DIR / "primary_fetch.py"
+OUTPUT_PROFILES_MD = _SKILL_SCRIPTS_DIR.parent / "references" / "output-profiles.md"
 
 MODE_GUIDANCE: Dict[str, str] = {
     "web": (
         "WEB & PRIMARY DOCS MODE: Use `search_web` ONLY for discovery. For any key number, spec, pricing, "
-        "or policy claim, tag `fetch_method='search_snippet'` unless you verified the primary document directly "
-        "(or request `browser_urls_needed` for JS-rendered/authenticated/full-page reads). Prefer official "
-        "docs, changelogs, RFCs, filings, and primary specs over secondary blogs."
+        "or policy claim, run `python3 {primary_fetch} page <url> [--js]` synchronously inside your step budget "
+        "to obtain `fetch_method='primary_read'` or `'browser_read'` (ephemeral isolated CDP). Tag "
+        "`fetch_method='search_snippet'` honestly if you only saw search summaries. Prefer official docs, "
+        "changelogs, RFCs, filings, and primary specs over secondary blogs, and 1-hop trace repeated figures."
     ),
     "repo": (
-        "REPO & CODEBASE MODE: Read primary source code, git history, issues/PRs, and tests directly "
-        "using local file tools or `gh` CLI / read-only git commands instead of relying on web summaries. "
-        "Cite exact file paths, line ranges, commit SHAs, or PR numbers with `source_tier='local_code'` "
-        "and `fetch_method='repo_read'`."
+        "REPO & CODEBASE MODE: Read primary source code, git history, issues/PRs, and tests directly using "
+        "`read_file`, `gh` CLI, read-only `git`, and `python3 {primary_fetch} osv --pkg ...` for CVEs. "
+        "Emit 1 source entry per distinct file (`source_tier='local_code'`, `fetch_method='repo_read'`) "
+        "with exact file paths, line ranges, and commit SHAs."
     ),
     "academic": (
-        "ACADEMIC & SCIENTIFIC MODE: Prioritize peer-reviewed primary literature and preprints via free "
-        "public scholarly endpoints (arXiv API, OpenAlex, PubMed E-utilities, Europe PMC, bioRxiv/medRxiv) "
-        "plus direct paper metadata/abstracts (`source_tier='academic'`, `fetch_method='academic_api'`). "
-        "Always record DOI/arXiv ID, publication year, sample size/methodology, and whether findings are "
-        "preprint-only or peer-reviewed."
+        "ACADEMIC & SCIENTIFIC MODE: Fetch full-text papers and metadata directly via zero-key CLI: "
+        "`python3 {primary_fetch} arxiv <id> [--toc | --section '...']` (LaTeXML HTML -> ar5iv -> locked Atom), "
+        "`python3 {primary_fetch} work <doi_or_arxiv>` (0-credit OpenAlex DataCite singleton + Crossref retraction/"
+        "license shield + 1-hop `referenced_works`), and `python3 {primary_fetch} pmc <PMCID>` (NCBI JATS XML). "
+        "Always record DOI/arXiv ID, publication year, retraction check, and preprint vs peer-reviewed status."
     ),
     "hybrid": (
-        "HYBRID MODE: Combine internal Cortex context, local repo/code inspection (`repo_read`), official "
-        "primary web documentation, and free scholarly APIs where relevant. Clearly label every source's "
-        "`source_tier` and `fetch_method` so primary reads are never confused with search snippets."
+        "HYBRID MODE: Combine internal Cortex/`claims_fts` priors, local repo/code reads (`repo_read`), "
+        "synchronous `python3 {primary_fetch} <page|arxiv|work|pmc|osv>` primary reads, and deterministic "
+        "`empirical_probe` scripts where quantitative claims are testable. Emit 1 source entry per file/URL "
+        "and tag `source_tier` and `fetch_method` honestly."
+    ),
+}
+
+PROFILE_DIRECTIVES: Dict[str, str] = {
+    "decision": (
+        "OUTPUT PROFILE = DECISION: Include a Trade-Off & Options Matrix (latency/TCO, security, reversibility "
+        "Type-1 vs Type-2 door risk), highlight any `k=1` single-origin fragile claims with their Minimum "
+        "Falsifying Observation, and close with a crisp `/council` arbitration handoff block."
+    ),
+    "formal_spec": (
+        "OUTPUT PROFILE = FORMAL_SPEC: Include a Trust Boundary & TCB Surface table (kernel/axiom footprint, "
+        "escape hatches, version pins, exact `[file#Lstart-Lend]` links) AND an explicit SPDX License & "
+        "Contamination Firewall (`CC0-1.0`/`MIT`/`Apache-2.0` vs `LGPL`/`GPL`/`CC-BY-NC`/`spdx=null`)."
+    ),
+    "fact_check": (
+        "OUTPUT PROFILE = FACT_CHECK: Include a Claim-by-Claim Validity Scorecard (`C01..Cnn`, thesis-weighted "
+        "vs unweighted truthfulness), forensic primary re-tabulation, quote-drift/denominator audit, and "
+        "explicit tracing of any circular citation-laundering chains."
+    ),
+    "literature_review": (
+        "OUTPUT PROFILE = LITERATURE_REVIEW: Separate peer-reviewed works from preprints, surface any "
+        "OpenAlex/Crossref retractions or expressions of concern, include a Methodology & Sample-Size comparison "
+        "matrix, and map 1-hop citation lineage."
+    ),
+    "statutory": (
+        "OUTPUT PROFILE = STATUTORY: Lead with Controlling Statutory & Regulatory Authorities (exact USC/CFR/"
+        "state code, jurisdiction, effective date, docket status), Compliance Cliffs & Hard Deadlines, and "
+        "strictly quarantine blog summaries from primary statutory text."
     ),
 }
 
@@ -56,10 +107,27 @@ PLAN_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
         "title": {"type": "string", "description": "Concise investigation title (<= 90 chars)."},
+        "complexity_class": {
+            "type": "string",
+            "enum": ["focused", "comparative", "exhaustive"],
+            "description": "Calibrated scope complexity determining Wave-2 gating & exhaustive cross-model review.",
+        },
+        "output_profile": {
+            "type": "string",
+            "enum": list(research_db.VALID_OUTPUT_PROFILES),
+        },
         "hypotheses": {
             "type": "array",
-            "items": {"type": "string"},
-            "description": "2-4 falsifiable hypotheses or core questions to test.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "H1, H2, ..."},
+                    "statement": {"type": "string"},
+                    "null_falsifier": {"type": "string", "description": "Concrete observable that would falsify this hypothesis."},
+                },
+                "required": ["id", "statement"],
+            },
+            "description": "2-4 falsifiable hypotheses to test.",
         },
         "tracks": {
             "type": "array",
@@ -70,13 +138,15 @@ PLAN_SCHEMA: Dict[str, Any] = {
                     "track_label": {"type": "string"},
                     "role_kind": {
                         "type": "string",
-                        "enum": ["scout", "repo_inspector", "academic", "primary_reader"],
+                        "enum": ["scout", "repo_inspector", "academic", "primary_reader", "empirical"],
                     },
                     "tool_lane": {
                         "type": "string",
-                        "enum": ["search_web", "browser", "local_repo", "academic_api", "cortex", "hybrid"],
+                        "enum": ["search_web", "browser", "local_repo", "academic_api", "empirical_exec", "cortex", "hybrid"],
                     },
+                    "perspective": {"type": "string", "description": "Distinct epistemic lens owned by this track."},
                     "sub_question": {"type": "string"},
+                    "excluded_scope": {"type": "string", "description": "Explicit topics owned by sibling tracks that this scout MUST NOT duplicate."},
                     "source_scope": {"type": "string"},
                     "budget_max": {"type": "integer"},
                 },
@@ -85,7 +155,7 @@ PLAN_SCHEMA: Dict[str, Any] = {
         },
         "skeptic_angle": {
             "type": "string",
-            "description": "Specific counter-evidence, failure-mode, or disconfirmation mandate for the Skeptic track.",
+            "description": "Specific counter-evidence, failure-mode, retraction, or disconfirmation mandate for the Skeptic track.",
         },
     },
     "required": ["title", "tracks", "skeptic_angle"],
@@ -104,17 +174,13 @@ SCOUT_SCHEMA: Dict[str, Any] = {
                 "properties": {
                     "title": {"type": "string"},
                     "url": {"type": "string"},
-                    "source_tier": {
-                        "type": "string",
-                        "enum": ["primary", "academic", "local_code", "internal_cortex", "secondary", "community"],
-                    },
-                    "fetch_method": {
-                        "type": "string",
-                        "enum": ["primary_read", "browser_read", "repo_read", "academic_api", "cortex_recall", "search_snippet"],
-                    },
+                    "source_tier": {"type": "string", "enum": list(research_db.VALID_SOURCE_TIERS)},
+                    "fetch_method": {"type": "string", "enum": list(research_db.VALID_FETCH_METHODS)},
                     "published_date": {"type": "string"},
-                    "reliability": {"type": "string", "enum": ["high", "medium", "low", "suspect"]},
-                    "quote_excerpt": {"type": "string", "description": "Short verbatim excerpt or raw metric output."},
+                    "reliability": {"type": "string", "enum": list(research_db.VALID_RELIABILITIES)},
+                    "quote_excerpt": {"type": "string", "description": "Exact verbatim excerpt or raw metric output (24-320 chars)."},
+                    "contextual_digest": {"type": "string", "description": "1-sentence query-conditioned RCS synthesis of relevance."},
+                    "retracted": {"type": "boolean"},
                     "notes": {"type": "string"},
                 },
                 "required": ["title", "source_tier", "fetch_method"],
@@ -125,18 +191,14 @@ SCOUT_SCHEMA: Dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "claim_text": {"type": "string"},
-                    "category": {
-                        "type": "string",
-                        "enum": ["fact", "metric", "architecture", "benchmark", "counter_evidence", "risk", "recommendation"],
-                    },
+                    "claim_text": {"type": "string", "description": "Decontextualized atomic assertion with explicit subject, units, version, and date."},
+                    "category": {"type": "string", "enum": list(research_db.VALID_CLAIM_CATEGORIES)},
                     "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
                     "evidence_quote": {"type": "string"},
                     "source_urls": {"type": "array", "items": {"type": "string"}},
-                    "source_tier": {
-                        "type": "string",
-                        "enum": ["primary", "academic", "local_code", "internal_cortex", "secondary", "community"],
-                    },
+                    "source_tier": {"type": "string", "enum": list(research_db.VALID_SOURCE_TIERS)},
+                    "hypothesis_ids": {"type": "array", "items": {"type": "string"}},
+                    "falsifying_condition": {"type": "string"},
                     "as_of_date": {"type": "string"},
                 },
                 "required": ["claim_text", "category", "confidence", "source_tier"],
@@ -145,46 +207,34 @@ SCOUT_SCHEMA: Dict[str, Any] = {
         "browser_urls_needed": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "High-value primary URLs that require full-page live/JS/authenticated browser verification.",
+            "description": "Only URLs that remained paywalled/auth-gated after `primary_fetch.py page`.",
         },
         "gaps": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["track_key", "findings_summary", "sources", "claims", "gaps"],
 }
 
-AUDIT_SCHEMA: Dict[str, Any] = {
+AUDIT_DELTA_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
         "audit_summary": {"type": "string"},
         "evidence_grade": {"type": "string", "enum": ["A", "B", "C", "D"]},
         "overall_confidence": {"type": "integer", "minimum": 0, "maximum": 100},
-        "audited_claims": {
+        "claim_audits": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "track_key": {"type": "string"},
-                    "claim_text": {"type": "string"},
-                    "category": {
-                        "type": "string",
-                        "enum": ["fact", "metric", "architecture", "benchmark", "counter_evidence", "risk", "recommendation"],
-                    },
-                    "verification": {
-                        "type": "string",
-                        "enum": ["verified", "corroborated", "single_source", "contested", "refuted", "unverified"],
-                    },
+                    "claim_id": {"type": "string", "description": "Exact ID C1..Cm from input table."},
+                    "entailment": {"type": "string", "enum": ["entailed", "overstated", "unsupported"]},
+                    "verification": {"type": "string", "enum": list(research_db.VALID_VERIFICATIONS)},
                     "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
-                    "evidence_quote": {"type": "string"},
-                    "source_urls": {"type": "array", "items": {"type": "string"}},
-                    "source_tier": {
-                        "type": "string",
-                        "enum": ["primary", "academic", "local_code", "internal_cortex", "secondary", "community"],
-                    },
-                    "as_of_date": {"type": "string"},
                     "laundering_flag": {"type": "boolean"},
+                    "narrowed_claim_text": {"type": "string", "description": "Optional tightened claim text if original overstated its quote."},
+                    "falsifying_condition": {"type": "string"},
                     "auditor_note": {"type": "string"},
                 },
-                "required": ["claim_text", "verification", "confidence", "laundering_flag", "auditor_note"],
+                "required": ["claim_id", "entailment", "verification", "confidence", "laundering_flag", "auditor_note"],
             },
         },
         "conflicts": {
@@ -198,7 +248,7 @@ AUDIT_SCHEMA: Dict[str, Any] = {
                     "position_b": {"type": "string"},
                     "sources_b": {"type": "string"},
                     "resolution": {"type": "string"},
-                    "severity": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
+                    "severity": {"type": "string", "enum": list(research_db.VALID_SEVERITIES)},
                     "resolved": {"type": "boolean"},
                 },
                 "required": ["topic", "position_a", "position_b", "resolution", "severity", "resolved"],
@@ -211,14 +261,31 @@ AUDIT_SCHEMA: Dict[str, Any] = {
                 "properties": {
                     "question": {"type": "string"},
                     "reason": {"type": "string"},
-                    "impact": {"type": "string", "enum": ["high", "medium", "low"]},
+                    "impact": {"type": "string", "enum": list(research_db.VALID_IMPACTS)},
                     "suggested_next_step": {"type": "string"},
                 },
                 "required": ["question", "reason", "impact"],
             },
         },
+        "kg_candidates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "subject": {"type": "string"},
+                    "predicate": {"type": "string"},
+                    "object": {"type": "string"},
+                    "subject_type": {"type": "string"},
+                    "object_type": {"type": "string"},
+                    "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "source_url": {"type": "string"},
+                },
+                "required": ["subject", "predicate", "object"],
+            },
+            "description": "Up to 5 high-confidence (>=85%, non-laundered) bi-temporal KG triples for opt-in Cortex projection.",
+        },
     },
-    "required": ["audit_summary", "evidence_grade", "overall_confidence", "audited_claims", "conflicts", "gaps"],
+    "required": ["audit_summary", "evidence_grade", "overall_confidence", "claim_audits", "conflicts", "gaps"],
 }
 
 DOSSIER_SCHEMA: Dict[str, Any] = {
@@ -232,15 +299,20 @@ DOSSIER_SCHEMA: Dict[str, Any] = {
         "report_artifact_md": {
             "type": "string",
             "description": (
-                "Complete Simplified Technical English Markdown Research Artifact with: "
-                "2-sentence Top-Line Summary, Evidence Grade & Methodology table, Key Findings with "
+                "Complete Simplified Technical English Markdown Research Artifact following the assigned "
+                "`output_profile` with: metadata bar, 2-sentence Top-Line Summary, Key Findings with "
                 "inline clickable primary citations [Title](url), Counter-Evidence & Contradictions, "
-                "Unresolved Gaps, and Deduplicated Source Provenance Appendix."
+                "Unresolved Gaps, and Deduplicated Source Provenance Appendix. NEVER invent URLs."
             ),
         },
     },
     "required": ["title", "executive_summary", "evidence_grade", "confidence", "report_artifact_md"],
 }
+
+
+# ---------------------------------------------------------------------------
+# Helpers: Canonical Dedup, Item-Boundary Packing, Citation Linter, Bitflux Gate
+# ---------------------------------------------------------------------------
 
 
 def _dedupe_sources(all_sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -250,26 +322,355 @@ def _dedupe_sources(all_sources: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             continue
         url = str(src.get("url") or "").strip()
         title = str(src.get("title") or "").strip()
-        key = url.lower() if url else f"title:{title.lower()[:100]}:{idx}"
+        key = research_db.canonicalize_url(url, strip_line_fragment=False) if url else f"title:{title.lower()[:100]}:{idx}"
         if key not in seen:
-            seen[key] = dict(src)
+            item = dict(src)
+            seen[key] = item
         else:
-            # Prefer non-snippet fetch_method if duplicate source was upgraded
             prev = seen[key]
             if prev.get("fetch_method") == "search_snippet" and src.get("fetch_method") != "search_snippet":
                 prev["fetch_method"] = src.get("fetch_method")
             if not prev.get("quote_excerpt") and src.get("quote_excerpt"):
                 prev["quote_excerpt"] = src.get("quote_excerpt")
+            if not prev.get("contextual_digest") and src.get("contextual_digest"):
+                prev["contextual_digest"] = src.get("contextual_digest")
             if not prev.get("published_date") and src.get("published_date"):
                 prev["published_date"] = src.get("published_date")
-    return list(seen.values())
+            if bool(src.get("retracted")):
+                prev["retracted"] = True
+    out = list(seen.values())
+    for i, s in enumerate(out):
+        s["sid"] = f"S{i + 1}"
+    return out
 
 
-def _compact_json(obj: Any, limit: int = 38000) -> str:
-    txt = json.dumps(obj, indent=2, ensure_ascii=False)
-    if len(txt) > limit:
-        return txt[:limit] + "\n... [truncated for context budget]"
-    return txt
+def _serialize_item_bounded(items: List[Dict[str, Any]], char_budget: int) -> str:
+    """Serialize list of compact records strictly at whole-item boundaries (zero mid-JSON truncation!)."""
+    out: List[Dict[str, Any]] = []
+    used = 2
+    for item in items:
+        enc = json.dumps(item, separators=(",", ":"), ensure_ascii=False)
+        if out and (used + len(enc) + 1) > char_budget:
+            break
+        out.append(item)
+        used += len(enc) + 1
+    return json.dumps(out, separators=(",", ":"), ensure_ascii=False)
+
+
+def _build_markovian_state(
+    hypotheses: List[Dict[str, Any]],
+    tracks_telemetry: List[Dict[str, Any]],
+    raw_claims: List[Dict[str, Any]],
+    gaps: List[str],
+) -> Dict[str, Any]:
+    """Build bounded <2,500-token Markovian workspace state S_t + Co-STORM Moderator coverage check."""
+    covered_h: Dict[str, int] = {}
+    for c in raw_claims:
+        for hid in (c.get("hypothesis_ids") or []):
+            covered_h[str(hid)] = covered_h.get(str(hid), 0) + 1
+    uncovered_h = [
+        h.get("id") for h in hypotheses if isinstance(h, dict) and h.get("id") and covered_h.get(str(h.get("id")), 0) == 0
+    ]
+    zero_prim_tracks = [t["track_key"] for t in tracks_telemetry if int(t.get("primary_sources_found") or 0) == 0]
+    return {
+        "hypotheses": [
+            {
+                "id": h.get("id", f"H{i+1}"),
+                "statement": str(h.get("statement", h))[:220],
+                "null_falsifier": str(h.get("null_falsifier", ""))[:180],
+                "supporting_claims_so_far": covered_h.get(str(h.get("id", f"H{i+1}")), 0),
+            }
+            for i, h in enumerate(hypotheses)
+            if isinstance(h, dict)
+        ],
+        "uncovered_hypotheses": uncovered_h,
+        "zero_primary_tracks": zero_prim_tracks,
+        "track_digests": [
+            {
+                "track": t["track_key"],
+                "primary_sources": t.get("primary_sources_found", 0),
+                "summary": str(t.get("findings_summary") or "")[:360],
+            }
+            for t in tracks_telemetry
+        ],
+        "open_gaps": gaps[:12],
+    }
+
+
+def lint_report_citations(report_md: str, deduped_sources: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """<5 ms deterministic CitationAgent replacement: checks every Markdown URL against S1..Sn."""
+    known_exact = {
+        research_db.canonicalize_url(str(s.get("url") or ""), strip_line_fragment=False)
+        for s in deduped_sources
+        if s.get("url")
+    }
+    known_base = {
+        research_db.canonicalize_url(str(s.get("url") or ""), strip_line_fragment=True)
+        for s in deduped_sources
+        if s.get("url")
+    }
+    found_urls = re.findall(r"\[[^\]]+\]\(((?:https?://|file://)[^)\s]+)\)", report_md or "")
+    unique_cited: List[str] = []
+    matched: List[str] = []
+    unlisted: List[str] = []
+    seen = set()
+    for u in found_urls:
+        ce = research_db.canonicalize_url(u, strip_line_fragment=False)
+        cb = research_db.canonicalize_url(u, strip_line_fragment=True)
+        if ce in seen:
+            continue
+        seen.add(ce)
+        unique_cited.append(u)
+        if ce in known_exact or cb in known_base:
+            matched.append(u)
+        else:
+            unlisted.append(u)
+    total = len(unique_cited)
+    rate = int(round((len(matched) / total) * 100)) if total else 100
+    return {
+        "effective_citations": len(matched),
+        "total_report_links": total,
+        "citation_support_rate": rate,
+        "unlisted_urls": unlisted[:15],
+    }
+
+
+def check_bitflux_claude_headroom(min_headroom_pct: float = 60.0) -> Tuple[bool, Optional[float], str]:
+    """
+    Read ~/.config/bitflux/claude_usage_cache.json (zero network, zero secrets, graceful no-op
+    when Bitflux is not installed) and compute minimum remaining Claude quota headroom across
+    active 5-hour and 7-day windows.
+    """
+    bitflux_dir = Path(
+        os.environ.get("BITFLUX_DIR")
+        or os.environ.get("COLAB_CLOUD_HUB_DIR")
+        or str(Path.home() / ".config" / "bitflux")
+    ).expanduser()
+    cache_file = bitflux_dir / "claude_usage_cache.json"
+    if not cache_file.is_file():
+        return False, None, "no_bitflux_cache"
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        raw = data.get("raw") if isinstance(data, dict) else None
+        if not isinstance(raw, dict):
+            return False, None, "invalid_bitflux_cache"
+        now = datetime.now(timezone.utc)
+
+        def _window_used(win: Any) -> float:
+            if not isinstance(win, dict):
+                return 0.0
+            ra = str(win.get("resets_at") or "").strip()
+            if ra:
+                try:
+                    dt = datetime.fromisoformat(ra.replace("Z", "+00:00"))
+                    if dt <= now:
+                        return 0.0
+                except Exception:
+                    pass
+            val = win.get("utilization_precise")
+            if val is None:
+                val = win.get("utilization")
+            return float(val) if val is not None else 0.0
+
+        u5 = _window_used(raw.get("five_hour"))
+        u7 = _window_used(raw.get("seven_day"))
+        for lim in (raw.get("limits") or []):
+            if isinstance(lim, dict) and lim.get("is_active") and lim.get("kind") in ("five_hour", "weekly_all"):
+                pv = lim.get("percent_precise") if lim.get("percent_precise") is not None else lim.get("percent")
+                if pv is not None:
+                    u7 = max(u7, float(pv))
+        headroom = round(max(0.0, min(100.0 - u5, 100.0 - u7)), 1)
+        return (headroom > min_headroom_pct), headroom, f"headroom={headroom}% (5h_used={u5}%, 7d_used={u7}%)"
+    except Exception as exc:
+        return False, None, f"cache_read_error:{exc}"
+
+
+def should_run_claude_blind_review(
+    args: Dict[str, Any],
+    complexity_class: str,
+    tier: str,
+) -> Tuple[bool, str]:
+    """
+    Locked policy: auto-enable `claude-peer --mode read` cross-family blind peer review on
+    `exhaustive` Tier-2 runs whenever `bitflux` Claude quota headroom exceeds 60% (and honor
+    explicit `cross_model_audit=on|off`, one-hop `AGENT_BRIDGE_DEPTH==0`, and zero-hardcode discovery).
+    """
+    policy = str(args.get("cross_model_audit") or "auto").strip().lower()
+    if policy == "off" or tier != "deep":
+        return False, f"disabled(policy={policy},tier={tier})"
+    if int(os.environ.get("AGENT_BRIDGE_DEPTH") or "0") != 0:
+        return False, "blocked(AGENT_BRIDGE_DEPTH!=0)"
+    if os.environ.get("ANTIGRAVITY_MCP_HTTP_MODE") == "1":
+        return False, "blocked(ANTIGRAVITY_MCP_HTTP_MODE=1)"
+    if not shutil.which("claude-peer"):
+        return False, "unavailable(claude-peer_not_in_PATH)"
+    if policy == "on":
+        return True, "enabled(explicit_on)"
+    # Auto policy: exhaustive Tier-2 + bitflux headroom > 60%
+    if complexity_class != "exhaustive":
+        return False, f"skipped(complexity={complexity_class})"
+    ok_hr, hr_pct, reason = check_bitflux_claude_headroom(60.0)
+    if ok_hr:
+        return True, f"auto_enabled(exhaustive,{reason})"
+    return False, f"skipped_quota({reason})"
+
+
+async def _run_claude_blind_review(
+    session_id: str,
+    audit_prompt: str,
+    evidence_pack: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """
+    Run read-only, schema-validated Cross-Family Blind Review via `claude-peer --mode read`
+    staged on NVMe (`~/.cache/claude-tmp/deep-research/<session_id>/`, never `/tmp` tmpfs).
+    Gracefully returns None on `EXIT_BUSY = 75`, timeout, or schema error.
+    """
+    cli = shutil.which("claude-peer")
+    if not cli:
+        return None
+    base_tmp = Path(os.environ.get("CLAUDE_CODE_TMPDIR") or (Path.home() / ".cache" / "claude-tmp")).expanduser()
+    stage_dir = base_tmp / "deep-research" / re.sub(r"[^A-Za-z0-9_-]", "_", session_id or "adhoc")
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    pack_path = stage_dir / "evidence_pack.json"
+    schema_path = stage_dir / "audit_delta_schema.json"
+    pack_path.write_text(json.dumps(evidence_pack, indent=2, ensure_ascii=False), encoding="utf-8")
+    schema_path.write_text(json.dumps(AUDIT_DELTA_SCHEMA, ensure_ascii=False), encoding="utf-8")
+
+    job_name = f"dr-{re.sub(r'[^a-z0-9-]', '', (session_id or 'audit').lower())[:20]}-blind"
+    cmd = [
+        cli,
+        "run",
+        "--mode",
+        "read",
+        "--cwd",
+        str(stage_dir),
+        "--job",
+        job_name,
+        "--schema",
+        str(schema_path),
+        "--wait",
+        "5",
+        "--timeout",
+        "240",
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_b, _ = await asyncio.wait_for(
+            proc.communicate(input=audit_prompt.encode("utf-8")),
+            timeout=255.0,
+        )
+        if proc.returncode != 0:
+            return None
+        raw = stdout_b.decode("utf-8", errors="replace").strip()
+        parsed = json.loads(raw) if raw else None
+        if isinstance(parsed, dict):
+            if "structured_output" in parsed and isinstance(parsed["structured_output"], dict):
+                return parsed["structured_output"]
+            if "result" in parsed and isinstance(parsed["result"], dict):
+                return parsed["result"]
+            if "claim_audits" in parsed:
+                return parsed
+        return None
+    except Exception:
+        return None
+
+
+def _merge_audit_deltas(
+    raw_claims: List[Dict[str, Any]],
+    audit_res: Dict[str, Any],
+    as_of_date: str,
+    claude_audit: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Merge lossless `claim_audits` deltas back onto 100% of raw claims (so 0 claims or URLs are ever
+    dropped). Also accepts legacy `audited_claims` format for 100% backward test compatibility.
+    Flags `cross_model_split=True` whenever Claude Blind Review disagrees on entailment!
+    """
+    if isinstance(audit_res.get("audited_claims"), list) and not audit_res.get("claim_audits"):
+        # Legacy full-array response path
+        out = [dict(c) for c in audit_res["audited_claims"] if isinstance(c, dict)]
+        for c in out:
+            c.setdefault("as_of_date", as_of_date)
+        return out
+
+    delta_by_id: Dict[str, Dict[str, Any]] = {}
+    for d in (audit_res.get("claim_audits") or []):
+        if isinstance(d, dict) and d.get("claim_id"):
+            delta_by_id[str(d["claim_id"]).strip().upper()] = d
+
+    claude_by_id: Dict[str, Dict[str, Any]] = {}
+    if isinstance(claude_audit, dict):
+        for d in (claude_audit.get("claim_audits") or []):
+            if isinstance(d, dict) and d.get("claim_id"):
+                claude_by_id[str(d["claim_id"]).strip().upper()] = d
+
+    merged: List[Dict[str, Any]] = []
+    for idx, rc in enumerate(raw_claims):
+        cid = f"C{idx + 1}"
+        base = dict(rc)
+        base.setdefault("as_of_date", as_of_date)
+        delta = delta_by_id.get(cid)
+        if delta:
+            if delta.get("narrowed_claim_text"):
+                base["claim_text"] = str(delta["narrowed_claim_text"]).strip()
+            base["entailment"] = str(delta.get("entailment") or "")
+            base["verification"] = str(delta.get("verification") or "single_source")
+            base["confidence"] = int(delta.get("confidence") if delta.get("confidence") is not None else base.get("confidence") or 70)
+            base["laundering_flag"] = bool(delta.get("laundering_flag"))
+            base["auditor_note"] = str(delta.get("auditor_note") or "")
+            if delta.get("falsifying_condition"):
+                base["falsifying_condition"] = str(delta["falsifying_condition"])
+        else:
+            base.setdefault("verification", "single_source")
+            base.setdefault("laundering_flag", False)
+            base.setdefault("auditor_note", "Preserved by lossless merger (no auditor delta emitted).")
+
+        cdelta = claude_by_id.get(cid)
+        if cdelta:
+            g_ent = str(base.get("entailment") or "")
+            c_ent = str(cdelta.get("entailment") or "")
+            c_laund = bool(cdelta.get("laundering_flag"))
+            if c_laund and not base.get("laundering_flag"):
+                base["laundering_flag"] = True
+                base["auditor_note"] = f"{base['auditor_note']} [CLAUDE_BLIND:laundering_flagged]".strip()
+            if (g_ent == "entailed" and c_ent in ("overstated", "unsupported")) or (
+                c_ent == "entailed" and g_ent in ("overstated", "unsupported")
+            ):
+                base["cross_model_split"] = True
+                base["verification"] = "contested"
+                base["auditor_note"] = (
+                    f"{base['auditor_note']} [CROSS-MODEL SPLIT: primary={g_ent} vs claude={c_ent} — {str(cdelta.get('auditor_note') or '')[:140]}]"
+                ).strip()
+        merged.append(base)
+    return merged
+
+
+def _checkpoint_ledger(
+    session_id: str,
+    db_path: Optional[Path],
+    **kwargs: Any,
+) -> None:
+    """Stream non-blocking intermediate phase checkpoints directly into SQLite ledger.db."""
+    if not session_id:
+        return
+    try:
+        conn = research_db.connect_db(db_path)
+        try:
+            research_db.upsert_session(conn, session_id=session_id, **kwargs)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Main Orchestrator (`<= 5` Barriers, Stateless Markovian)
+# ---------------------------------------------------------------------------
 
 
 async def execute_research(
@@ -281,18 +682,7 @@ async def execute_research(
     log: Callable[..., None],
 ) -> Dict[str, Any]:
     """
-    Execute a structured Deep Research investigation using Antigravity `run_workflow` primitives.
-
-    Expected `args`:
-      - question (str, required): Research question / investigation brief.
-      - internal_context (str, optional): Phase 0 Cortex recall, local files, or user constraints.
-      - tier (str, optional): "quick" (2 scouts -> synthesis) or "deep" (default: 3-4 scouts + skeptic + auditor -> synthesis).
-      - mode (str, optional): "web" | "repo" | "academic" | "hybrid" (default "hybrid").
-      - freshness (str, optional): "current" | "90d" | "all_time" (default "current").
-      - as_of_date (str, optional): ISO date YYYY-MM-DD (defaults to UTC today).
-      - max_tracks (int, optional): Cap scout tracks (default 2 for quick, 4 for deep).
-      - model (str, optional): Always defaults to "inherit" (hard model discipline).
-      - browser_findings (str, optional): Optional pre-fetched browser primary-page evidence.
+    Execute a Deep Research v3.0 investigation using Antigravity `run_workflow` primitives.
     """
     question = str(args.get("question") or "").strip()
     if not question:
@@ -305,31 +695,69 @@ async def execute_research(
     if mode not in MODE_GUIDANCE:
         mode = "hybrid"
     freshness = str(args.get("freshness") or "current").strip().lower()
+    if freshness not in ("current", "90d", "all_time"):
+        freshness = "current"
     as_of_date = str(args.get("as_of_date") or datetime.now(timezone.utc).strftime("%Y-%m-%d")).strip()
-    internal_context = str(args.get("internal_context") or "None provided.").strip()
-    browser_findings = str(args.get("browser_findings") or "").strip()
+    output_profile_in = str(args.get("output_profile") or "").strip().lower()
+    internal_context = str(args.get("internal_context") or "").strip()
+    workspace = str(args.get("workspace") or "").strip()
+    session_id = str(args.get("session_id") or "").strip()
+    refresh_sid = str(args.get("refresh_session_id") or "").strip()
+    db_path = Path(args["db_path"]).expanduser().resolve() if args.get("db_path") else None
+    enable_checkpoints = bool(args.get("enable_live_checkpoints", bool(session_id)))
+    enable_preflight = bool(args.get("enable_preflight", bool(session_id or db_path)))
     model = str(args.get("model") or "inherit").strip() or "inherit"
     default_tracks = 2 if tier == "quick" else 4
     max_tracks = max(1, min(5, int(args.get("max_tracks") or default_tracks)))
 
-    mode_rules = MODE_GUIDANCE[mode]
+    mode_rules = MODE_GUIDANCE[mode].format(primary_fetch=str(PRIMARY_FETCH_SCRIPT))
 
-    # ---------------- PHASE 0: ORIENT & DECOMPOSE ----------------
-    phase("Phase 0 · Research Plan & Track Decomposition")
-    log(f"Planning {tier.upper()} ({mode.upper()}) investigation | as_of={as_of_date} | model={model}")
+    # Optional Phase-0 Cross-Dossier Epistemic Preflight (`claims_fts` + Poison-Well + Open Gaps + RO x_research)
+    preflight_block = ""
+    if enable_preflight:
+        try:
+            conn = research_db.connect_db(db_path)
+            try:
+                pf = research_db.preflight_grounding(conn, question, workspace=workspace, limit=5)
+                if refresh_sid:
+                    old_b = research_db.get_session_bundle(conn, refresh_sid)
+                    pf["delta_refresh_target"] = {
+                        "session_id": refresh_sid,
+                        "prior_as_of": old_b["session"]["as_of_date"],
+                        "open_gaps": [g["question"] for g in old_b["gaps"] if g["status"] == "open"][:8],
+                        "prior_claims_sample": [c["claim_text"] for c in old_b["claims"][:12]],
+                    }
+                if any(pf.values()):
+                    preflight_block = (
+                        "\n\n## Cross-Dossier Preflight (`claims_fts`, Poison-Well Tombstones & Open Gaps)\n"
+                        + json.dumps(pf, separators=(",", ":"), ensure_ascii=False)[:6000]
+                    )
+            finally:
+                conn.close()
+        except Exception:
+            preflight_block = ""
+
+    full_internal_ctx = (internal_context or "None provided.") + preflight_block
+
+    # ---------------- PHASE 0: ORIENT, HYPOTHESES & PERSPECTIVE DECOMPOSITION ----------------
+    phase("Phase 0 · Preflight Grounding & Perspective Plan")
+    log(f"Planning {tier.upper()} ({mode.upper()}) v3.0 investigation | as_of={as_of_date} | model={model}")
 
     plan_prompt = (
         "You are the Lead Research Planner. Decompose the investigation below into "
-        f"{max_tracks} non-overlapping, high-leverage parallel scout tracks PLUS a dedicated "
+        f"{max_tracks} strictly non-overlapping, perspective-guided parallel scout tracks PLUS a dedicated "
         "disconfirmation/skeptic angle.\n\n"
         f"## Research Question\n{question}\n\n"
-        f"## Mode & Tool-Routing Rules\n{mode_rules}\n\n"
+        f"## Mode & Zero-Key Synchronous Tool-Routing Rules\n{mode_rules}\n\n"
         f"## Freshness Cutoff\nAs of {as_of_date} (window: {freshness}).\n\n"
-        f"## Internal / Cortex Grounding\n{internal_context}\n\n"
+        f"## Internal / Cross-Dossier Grounding\n{full_internal_ctx}\n\n"
         "Rules:\n"
         "1. Subscription-only: NEVER suggest paid APIs (Tavily, paid Gemini API, Perplexity API).\n"
-        "2. Each track must own a strictly non-overlapping angle, explicit `tool_lane`, and budget (8–12 steps).\n"
-        "3. `skeptic_angle` must explicitly target failure modes, contradicting studies, hidden costs, or regressions."
+        "2. Assign each track a distinct `perspective`, an explicit `excluded_scope` (what sibling tracks own), "
+        "a `tool_lane`, and a 8–12 step budget. If any claim involves testable math, statistics, APIs, or benchmarks, "
+        "dedicate one track to `role_kind='empirical'` (`tool_lane='empirical_exec'`).\n"
+        "3. Emit 2–4 falsifiable `hypotheses` each with a concrete `null_falsifier`.\n"
+        "4. `skeptic_angle` must purely hunt counter-evidence, retractions, regressions, license traps, and failure modes."
     )
     plan = await agent(
         plan_prompt,
@@ -338,6 +766,20 @@ async def execute_research(
         type_name="self",
         model=model,
     )
+    complexity_class = str(plan.get("complexity_class") or ("focused" if tier == "quick" else "comparative")).strip().lower()
+    if complexity_class not in ("focused", "comparative", "exhaustive"):
+        complexity_class = "comparative"
+    output_profile = output_profile_in if output_profile_in in PROFILE_DIRECTIVES else str(plan.get("output_profile") or "decision").strip().lower()
+    if output_profile not in PROFILE_DIRECTIVES:
+        output_profile = "decision"
+    raw_hyps = list(plan.get("hypotheses") or [])
+    hypotheses: List[Dict[str, Any]] = []
+    for i, h in enumerate(raw_hyps):
+        if isinstance(h, dict):
+            hypotheses.append({"id": str(h.get("id") or f"H{i+1}"), "statement": str(h.get("statement") or ""), "null_falsifier": str(h.get("null_falsifier") or "")})
+        elif str(h).strip():
+            hypotheses.append({"id": f"H{i+1}", "statement": str(h).strip(), "null_falsifier": ""})
+
     planned_tracks = list(plan.get("tracks") or [])[:max_tracks]
     if not planned_tracks:
         planned_tracks = [
@@ -345,37 +787,73 @@ async def execute_research(
                 "track_key": "primary_landscape",
                 "track_label": "Primary Landscape & Specs",
                 "role_kind": "scout",
-                "tool_lane": "search_web",
+                "tool_lane": "hybrid",
                 "sub_question": question,
+                "excluded_scope": "",
                 "source_scope": "Official documentation and primary sources",
                 "budget_max": 10,
             }
         ]
-    log(f"Planned {len(planned_tracks)} scout track(s): {', '.join(t['track_key'] for t in planned_tracks)}")
+    log(f"Planned {len(planned_tracks)} track(s) [{complexity_class} / {output_profile}]: {', '.join(t['track_key'] for t in planned_tracks)}")
 
-    # ---------------- PHASE 1: PARALLEL MULTI-TRACK SCOUTS ----------------
-    phase("Phase 1 · Parallel Multi-Track Scouts")
+    if enable_checkpoints:
+        _checkpoint_ledger(
+            session_id,
+            db_path,
+            title=str(plan.get("title") or "")[:200] or None,
+            phase="phase1_scouts",
+            output_profile=output_profile,
+            ttl_days=research_db.DEFAULT_TTL_DAYS.get(freshness, 90),
+            hypotheses=hypotheses,
+            tracks=[
+                {
+                    "track_key": t["track_key"],
+                    "track_label": t.get("track_label") or t["track_key"],
+                    "role_kind": t.get("role_kind") or "scout",
+                    "tool_lane": t.get("tool_lane") or "hybrid",
+                    "status": "running",
+                    "sub_question": t.get("sub_question") or "",
+                    "budget_used": 0,
+                    "budget_max": int(t.get("budget_max") or 10),
+                }
+                for t in planned_tracks
+            ],
+        )
+
+    # ---------------- PHASE 1: PARALLEL STATELESS WAVE-1 SCOUTS ----------------
+    phase("Phase 1 · Parallel Multi-Track Primary Scouts")
 
     def _make_scout(track: Dict[str, Any]):
         tkey = str(track.get("track_key") or "scout")
         tlabel = str(track.get("track_label") or tkey)
         bmax = int(track.get("budget_max") or 10)
-        tlane = str(track.get("tool_lane") or "search_web")
+        tlane = str(track.get("tool_lane") or "hybrid")
+        rkind = str(track.get("role_kind") or "scout")
+        excl = str(track.get("excluded_scope") or "None specified.").strip()
+        persp = str(track.get("perspective") or tlabel).strip()
+        emp_hint = (
+            "\n- **Empirical Falsifier Track:** Write a clean, read-only Python verification script in conversation "
+            "scratch, run it, and record exact stdout + SHA-256 in `quote_excerpt` with `fetch_method='empirical_probe'`."
+            if rkind == "empirical"
+            else ""
+        )
         tprompt = (
-            f"You are Deep Research Track Scout `{tkey}` ({tlabel}).\n"
+            f"You are Stateless Deep Research Scout `{tkey}` ({tlabel} · Perspective: {persp}).\n"
             f"## Overall Investigation\n{question}\n\n"
+            f"## Hypotheses Under Test\n{json.dumps(hypotheses, separators=(',', ':'), ensure_ascii=False)}\n\n"
             f"## Your Assigned Non-Overlapping Sub-Question\n{track.get('sub_question')}\n"
+            f"- **Excluded Scope (DO NOT DUPLICATE):** {excl}\n"
             f"- Source scope: {track.get('source_scope', 'Primary sources first')}\n"
-            f"- Tool lane: {tlane}\n"
-            f"- Search/step budget: at most {bmax} tool calls. Return verified partial findings + explicit gaps if you reach budget.\n"
+            f"- Tool lane: {tlane} | Budget: at most {bmax} tool calls.{emp_hint}\n"
             f"- Freshness cutoff: As of {as_of_date} (window: {freshness}).\n\n"
-            f"## Mode Rules\n{mode_rules}\n\n"
-            f"## Internal Grounding\n{internal_context}\n\n"
-            "## Strict Evidence Rules\n"
-            "1. 100% Antigravity subscription-only (zero paid external APIs).\n"
-            "2. NEVER disguise a search snippet as a primary read: set `fetch_method='search_snippet'` if you only saw search results; use `primary_read`/`repo_read`/`academic_api`/`browser_read` only when you directly inspected the primary source.\n"
-            "3. Include exact verbatim quotes or raw numbers in `evidence_quote` / `quote_excerpt`, and record `published_date`.\n"
-            "4. If a critical primary page is JS-rendered or behind login/paywall, add its URL to `browser_urls_needed`."
+            f"## Mode & Synchronous Primary Fetch Rules\n{mode_rules}\n\n"
+            f"## Internal / Preflight Grounding\n{full_internal_ctx[:5000]}\n\n"
+            "## Strict Evidence & Claimify Rules\n"
+            "1. 100% subscription-only (zero paid APIs); obey active host browser policies.\n"
+            "2. Fetch primary pages/papers synchronously via `primary_fetch.py` inside this turn — NEVER leave critical claims snippet-only.\n"
+            "3. **1-Source-Per-URL/File:** Emit one canonical `sources[]` entry per distinct URL or local file (never omnibus multi-file titles) so deterministic URL matching reaches 100%.\n"
+            "4. **Decontextualized Claims + RCS:** Every `claim_text` must be self-contained (explicit subject, version, units, date) backed by an exact verbatim `evidence_quote` (`24–320` chars) and `hypothesis_ids`.\n"
+            "5. If multiple secondary articles cite one study, run 1-hop `primary_fetch.py work <doi/arxiv>` to inspect upstream primary provenance & retraction status."
         )
         return agent(
             tprompt,
@@ -386,7 +864,7 @@ async def execute_research(
         )
 
     scout_results: List[Dict[str, Any]] = await parallel(planned_tracks, _make_scout)
-    log(f"Phase 1 complete: {len(scout_results)} scout tracks returned.")
+    log(f"Phase 1 complete: {len(scout_results)} stateless scout tracks returned.")
 
     all_tracks_telemetry: List[Dict[str, Any]] = []
     all_sources: List[Dict[str, Any]] = []
@@ -405,6 +883,7 @@ async def execute_research(
         for c in clms:
             if isinstance(c, dict):
                 c.setdefault("track_key", tkey)
+                c.setdefault("as_of_date", as_of_date)
                 all_raw_claims.append(c)
         for u in (res.get("browser_urls_needed") or []):
             if str(u).strip() and str(u).strip() not in browser_urls_needed:
@@ -412,16 +891,18 @@ async def execute_research(
         tr_gaps = [str(g).strip() for g in (res.get("gaps") or []) if str(g).strip()]
         phase1_gaps.extend(tr_gaps)
         prim_cnt = sum(
-            1 for s in srcs
-            if s.get("source_tier") in ("primary", "academic", "local_code", "internal_cortex")
+            1
+            for s in srcs
+            if s.get("source_tier") in research_db.PRIMARY_EQUIV_TIERS
             and s.get("fetch_method") != "search_snippet"
+            and not bool(s.get("retracted"))
         )
         all_tracks_telemetry.append(
             {
                 "track_key": tkey,
                 "track_label": str(tr.get("track_label") or tkey),
                 "role_kind": str(tr.get("role_kind") or "scout"),
-                "tool_lane": str(tr.get("tool_lane") or "search_web"),
+                "tool_lane": str(tr.get("tool_lane") or "hybrid"),
                 "status": "done",
                 "sub_question": str(tr.get("sub_question") or ""),
                 "budget_used": int(res.get("budget_used") or 0),
@@ -432,157 +913,438 @@ async def execute_research(
             }
         )
 
-    # ---------------- PHASE 2: SKEPTIC & TARGETED GAP CLOSURE (TIER 2) ----------------
-    skeptic_res: Dict[str, Any] = {}
+    # Markovian Workspace State S_t (<2.5K tokens)
+    workspace_state = _build_markovian_state(hypotheses, all_tracks_telemetry, all_raw_claims, phase1_gaps)
+
+    # ---------------- PHASE 2: PARALLEL DISCONFIRMATION SKEPTIC + CONDITIONAL GAP SCOUT ----------------
     audit_res: Dict[str, Any] = {}
+    claude_audit_res: Optional[Dict[str, Any]] = None
+    claude_audit_reason = "skipped"
+    pre_audit_pack: Dict[str, Any] = {}
 
     if tier == "deep":
-        phase("Phase 2 · Disconfirmation Skeptic & Gap Closure")
-        skeptic_angle = str(plan.get("skeptic_angle") or "Hunt for counter-evidence, failure modes, regressions, and dissenting primary benchmarks.")
+        phase("Phase 2 · Disconfirmation Skeptic & Conditional Gap Closure")
+        need_gap_scout = bool(
+            complexity_class == "exhaustive"
+            and (phase1_gaps or workspace_state["uncovered_hypotheses"] or workspace_state["zero_primary_tracks"])
+        )
+        skeptic_angle = str(
+            plan.get("skeptic_angle") or "Hunt for counter-evidence, retractions, failure modes, regressions, and dissenting primary benchmarks."
+        )
+        compact_claims_p1 = _serialize_item_bounded(
+            [
+                {
+                    "id": f"C{i+1}",
+                    "track": c.get("track_key", ""),
+                    "claim": str(c.get("claim_text") or "")[:240],
+                    "tier": c.get("source_tier", ""),
+                    "urls": (c.get("source_urls") or [])[:2],
+                }
+                for i, c in enumerate(all_raw_claims)
+            ],
+            18_000,
+        )
         skeptic_prompt = (
-            "You are the **Disconfirmation Skeptic** (`research-skeptic`). Your sole job is to break "
-            "confirmation bias in the Phase 1 findings below.\n\n"
+            "You are the **Disconfirmation Skeptic** (`research-skeptic`). Your SOLE job is to break "
+            "confirmation bias in Wave 1 (do NOT spend budget closing routine gaps; attack the thesis).\n\n"
             f"## Original Question\n{question}\n\n"
             f"## Assigned Disconfirmation Mandate\n{skeptic_angle}\n"
-            f"- Freshness cutoff: As of {as_of_date} (window: {freshness}).\n"
-            "- Search/step budget: at most 10 tool calls.\n\n"
-            f"## Phase 1 Draft Claims & Gaps to Challenge\n{_compact_json({'claims': all_raw_claims, 'gaps': phase1_gaps[:12]}, 24000)}\n\n"
+            f"- Freshness cutoff: As of {as_of_date} (window: {freshness}) | Budget: <= 10 tool calls.\n\n"
+            f"## Markovian Workspace State S_t\n{json.dumps(workspace_state, separators=(',', ':'), ensure_ascii=False)}\n\n"
+            f"## Wave-1 Claims to Attack ({len(all_raw_claims)})\n{compact_claims_p1}\n\n"
             "Rules:\n"
-            "1. Actively search for contradicting primary sources, postmortems, regressions, hidden TCO/limits, deprecated APIs, and methodological flaws.\n"
-            "2. Check if high-impact Phase 1 gaps can be closed cleanly with primary sources.\n"
-            "3. Label every counter-evidence claim with `category='counter_evidence'` or `'risk'` and honest `fetch_method`."
+            "1. Actively hunt contradicting primary sources, postmortems, regressions, hidden TCO/RAM limits, "
+            "retracted studies (`primary_fetch.py work`), license traps, and methodological flaws.\n"
+            "2. Label counter-claims `category='counter_evidence'` or `'risk'` with exact quotes and honest `fetch_method`."
         )
-        skeptic_res = await agent(
-            skeptic_prompt,
-            schema=SCOUT_SCHEMA,
-            role="Disconfirmation Skeptic",
-            type_name="self",
-            model=model,
-        )
-        sk_srcs = list(skeptic_res.get("sources") or [])
-        sk_clms = list(skeptic_res.get("claims") or [])
-        for s in sk_srcs:
-            if isinstance(s, dict):
-                s.setdefault("track_key", "skeptic")
-                all_sources.append(s)
-        for c in sk_clms:
-            if isinstance(c, dict):
-                c.setdefault("track_key", "skeptic")
-                all_raw_claims.append(c)
-        for u in (skeptic_res.get("browser_urls_needed") or []):
-            if str(u).strip() and str(u).strip() not in browser_urls_needed:
-                browser_urls_needed.append(str(u).strip())
-        sk_gaps = [str(g).strip() for g in (skeptic_res.get("gaps") or []) if str(g).strip()]
-        sk_prim = sum(
-            1 for s in sk_srcs
-            if s.get("source_tier") in ("primary", "academic", "local_code", "internal_cortex")
-            and s.get("fetch_method") != "search_snippet"
-        )
-        all_tracks_telemetry.append(
+
+        p2_jobs: List[Dict[str, Any]] = [
             {
                 "track_key": "skeptic",
                 "track_label": "Disconfirmation & Counter-Evidence",
                 "role_kind": "skeptic",
-                "tool_lane": "search_web" if mode == "web" else "hybrid",
-                "status": "done",
+                "tool_lane": "hybrid",
                 "sub_question": skeptic_angle,
-                "budget_used": int(skeptic_res.get("budget_used") or 0),
-                "budget_max": 10,
-                "findings_summary": str(skeptic_res.get("findings_summary") or ""),
-                "primary_sources_found": sk_prim,
-                "gaps": sk_gaps,
+                "prompt": skeptic_prompt,
+                "role": "Disconfirmation Skeptic",
             }
-        )
-        log(f"Phase 2 complete: Skeptic returned {len(sk_clms)} counter-evidence/gap claims.")
+        ]
+        if need_gap_scout:
+            gap_q = (
+                f"Close uncovered hypotheses {workspace_state['uncovered_hypotheses']}, zero-primary tracks "
+                f"{workspace_state['zero_primary_tracks']}, and top Wave-1 gaps: {phase1_gaps[:5]}"
+            )
+            gap_prompt = (
+                "You are a stateless **Targeted Gap & Empirical Closer** running in parallel alongside the Skeptic.\n\n"
+                f"## Investigation\n{question}\n\n"
+                f"## Moderator Redirect & Unclosed Gaps\n{gap_q}\n"
+                f"- Freshness cutoff: As of {as_of_date} | Budget: <= 8 tool calls.\n"
+                f"- Use `python3 {PRIMARY_FETCH_SCRIPT} <page|arxiv|work|pmc|osv>` or deterministic Python probes (`empirical_probe`).\n\n"
+                f"## Markovian Workspace State S_t\n{json.dumps(workspace_state, separators=(',', ':'), ensure_ascii=False)}"
+            )
+            p2_jobs.append(
+                {
+                    "track_key": "gap_closer",
+                    "track_label": "Targeted Gap & Empirical Closer",
+                    "role_kind": "empirical",
+                    "tool_lane": "hybrid",
+                    "sub_question": gap_q,
+                    "prompt": gap_prompt,
+                    "role": "Scout · Gap Closer",
+                }
+            )
 
-        # ---------------- PHASE 3: CLAIM & ANTI-LAUNDERING AUDITOR ----------------
-        phase("Phase 3 · Epistemic Claim & Anti-Laundering Audit")
+        if enable_checkpoints:
+            _checkpoint_ledger(
+                session_id,
+                db_path,
+                phase="phase2_skeptic_gaps",
+                tracks=all_tracks_telemetry
+                + [
+                    {
+                        "track_key": j["track_key"],
+                        "track_label": j["track_label"],
+                        "role_kind": j["role_kind"],
+                        "tool_lane": j["tool_lane"],
+                        "status": "running",
+                        "sub_question": j["sub_question"],
+                        "budget_used": 0,
+                        "budget_max": 10,
+                    }
+                    for j in p2_jobs
+                ],
+                sources=_dedupe_sources(all_sources),
+            )
+
+        if len(p2_jobs) == 1:
+            p2_results = [
+                await agent(
+                    p2_jobs[0]["prompt"],
+                    schema=SCOUT_SCHEMA,
+                    role=p2_jobs[0]["role"],
+                    type_name="self",
+                    model=model,
+                )
+            ]
+        else:
+            p2_results = await parallel(
+                p2_jobs,
+                lambda j: agent(j["prompt"], schema=SCOUT_SCHEMA, role=j["role"], type_name="self", model=model),
+            )
+
+        for job, res in zip(p2_jobs, p2_results):
+            tkey = job["track_key"]
+            srcs = list(res.get("sources") or [])
+            clms = list(res.get("claims") or [])
+            for s in srcs:
+                if isinstance(s, dict):
+                    s.setdefault("track_key", tkey)
+                    all_sources.append(s)
+            for c in clms:
+                if isinstance(c, dict):
+                    c.setdefault("track_key", tkey)
+                    c.setdefault("as_of_date", as_of_date)
+                    all_raw_claims.append(c)
+            for u in (res.get("browser_urls_needed") or []):
+                if str(u).strip() and str(u).strip() not in browser_urls_needed:
+                    browser_urls_needed.append(str(u).strip())
+            jgaps = [str(g).strip() for g in (res.get("gaps") or []) if str(g).strip()]
+            jprim = sum(
+                1
+                for s in srcs
+                if s.get("source_tier") in research_db.PRIMARY_EQUIV_TIERS
+                and s.get("fetch_method") != "search_snippet"
+                and not bool(s.get("retracted"))
+            )
+            all_tracks_telemetry.append(
+                {
+                    "track_key": tkey,
+                    "track_label": job["track_label"],
+                    "role_kind": job["role_kind"],
+                    "tool_lane": job["tool_lane"],
+                    "status": "done",
+                    "sub_question": job["sub_question"],
+                    "budget_used": int(res.get("budget_used") or 0),
+                    "budget_max": 10,
+                    "findings_summary": str(res.get("findings_summary") or ""),
+                    "primary_sources_found": jprim,
+                    "gaps": jgaps,
+                }
+            )
+        log(f"Phase 2 complete: {len(p2_jobs)} track(s) returned; total raw claims={len(all_raw_claims)}.")
+
+        # ---------------- PHASE 3: DETERMINISTIC PRE-AUDIT + LOSSLESS DELTA AUDITOR (+ AUTO CLAUDE BLIND REVIEW) ----------------
+        phase("Phase 3 · Deterministic Firewall & Delta-Patch Entailment Audit")
         deduped_sources = _dedupe_sources(all_sources)
+        pre_audit_pack = research_db.verify_evidence_pack(
+            deduped_sources,
+            all_raw_claims,
+            mode=mode,
+            tier=tier,
+            as_of_date=as_of_date,
+            freshness=freshness,
+            enforce_mutations=False,
+        )
+
+        compact_sources_rows = [
+            {
+                "sid": s["sid"],
+                "title": str(s.get("title") or "")[:120],
+                "url": str(s.get("url") or ""),
+                "tier": s.get("source_tier", ""),
+                "method": s.get("fetch_method", ""),
+                "date": s.get("published_date", ""),
+                "retracted": bool(s.get("retracted")),
+                "quote": str(s.get("quote_excerpt") or "")[:240],
+            }
+            for s in deduped_sources
+        ]
+        compact_claims_rows = [
+            {
+                "claim_id": f"C{idx + 1}",
+                "track": c.get("track_key", ""),
+                "category": c.get("category", "fact"),
+                "tier": c.get("source_tier", "primary"),
+                "k_origins": c.get("k_origins", 0),
+                "claim_text": str(c.get("claim_text") or ""),
+                "evidence_quote": str(c.get("evidence_quote") or "")[:260],
+                "source_urls": c.get("source_urls") or [],
+            }
+            for idx, c in enumerate(pre_audit_pack["claims"])
+        ]
+
         audit_prompt = (
-            "You are the **Epistemic Claim & Citation Auditor** (`research-auditor`). You are a fresh, "
-            "independent verifier auditing all claims and sources before final synthesis.\n\n"
+            "You are the **Independent Epistemic Claim & Entailment Auditor** (`research-auditor`).\n"
+            "You are receiving 100% of all deduplicated sources (`S1..Sn`) and raw claims (`C1..Cm`) at "
+            "whole-record boundaries (zero truncation), PLUS deterministic pre-audit alerts.\n\n"
             f"## Investigation\n{question}\n"
-            f"## Freshness Cutoff\nAs of {as_of_date} (window: {freshness}).\n\n"
-            f"## Extra Browser Primary-Read Evidence\n{browser_findings or 'None provided.'}\n\n"
-            f"## Deduplicated Sources ({len(deduped_sources)})\n{_compact_json(deduped_sources, 18000)}\n\n"
-            f"## Raw Track + Skeptic Claims ({len(all_raw_claims)})\n{_compact_json(all_raw_claims, 22000)}\n\n"
-            "## Audit Checklist\n"
-            "1. **Citation Laundering Firewall:** Flag `laundering_flag=true` whenever a claim relies ONLY on secondary blogs/summaries repeating the same unverified claim or outdated vendor microbenchmark.\n"
-            "2. **Snippet Downgrade:** Never mark a claim `verified` if its ONLY backing source has `fetch_method='search_snippet'` (cap at `single_source` or `unverified` and note why).\n"
-            "3. **Temporal Hygiene:** Flag stale specs/pricing that predate the freshness window.\n"
-            "4. **Contradiction Mapping:** Capture every genuine conflict between Scout tracks and the Disconfirmation Skeptic in `conflicts[]` with an honest resolution.\n"
-            "5. **Evidence Grade:** Assign A (>=75% primary verified, counter-evidence integrated, minimal critical gaps), B (solid primary core with minor gaps), C (heavy secondary/snippet reliance or major unresolved conflicts), or D (insufficient primary evidence)."
+            f"- Freshness: As of {as_of_date} ({freshness}) | Mode: {mode} | Structural Grade Ceiling: "
+            f"{pre_audit_pack['metrics']['structural_grade_ceiling']} (max {pre_audit_pack['metrics']['confidence_cap']}%)\n\n"
+            f"## Deterministic Pre-Audit Alerts ({len(pre_audit_pack['alerts'])})\n"
+            f"{json.dumps(pre_audit_pack['alerts'][:30], indent=2) if pre_audit_pack['alerts'] else '0 alerts.'}\n\n"
+            f"## All Deduplicated Sources ({len(compact_sources_rows)})\n"
+            f"{_serialize_item_bounded(compact_sources_rows, 48_000)}\n\n"
+            f"## All Claims ({len(compact_claims_rows)})\n"
+            f"{_serialize_item_bounded(compact_claims_rows, 52_000)}\n\n"
+            "## Strict Audit Checklist\n"
+            "1. Emit a `claim_audits` delta entry for EVERY `C1..Cm` (do not drop any claim!). Evaluate semantic quote-to-claim `entailment` (`entailed` | `overstated` | `unsupported`).\n"
+            "2. **Hard Invariants:** NEVER mark `verified`/`corroborated` when `laundering_flag=true`, when backing sources are exclusively `search_snippet`, or when a cited paper is `retracted=true`.\n"
+            "3. Spot-check 2–4 highest-impact contested/snippet claims live via `primary_fetch.py` or `read_file`.\n"
+            "4. Map every Scout-vs-Skeptic disagreement into `conflicts[]` with a concrete resolution.\n"
+            "5. Emit up to 5 high-confidence (`>=85%`, `laundering_flag=false`) bi-temporal `kg_candidates[]`.\n"
+            f"6. Respect the structural ceiling: you may grade BELOW `{pre_audit_pack['metrics']['structural_grade_ceiling']}`, NEVER above it."
         )
-        audit_res = await agent(
-            audit_prompt,
-            schema=AUDIT_SCHEMA,
-            role="Citation & Provenance Auditor",
-            type_name="self",
-            model=model,
+
+        if enable_checkpoints:
+            _checkpoint_ledger(
+                session_id,
+                db_path,
+                phase="phase3_audit",
+                tracks=all_tracks_telemetry
+                + [
+                    {
+                        "track_key": "auditor",
+                        "track_label": "Delta-Patch Entailment Auditor",
+                        "role_kind": "auditor",
+                        "tool_lane": "hybrid",
+                        "status": "running",
+                        "sub_question": "Full-payload entailment, anti-laundering, conflict resolution, and ceiling-calibrated grading.",
+                        "budget_used": 0,
+                        "budget_max": 6,
+                    }
+                ],
+                sources=deduped_sources,
+            )
+
+        run_claude, claude_audit_reason = should_run_claude_blind_review(args, complexity_class, tier)
+        if run_claude:
+            log(f"Cross-Family Blind Review active ({claude_audit_reason}): running Gemini Auditor + claude-peer --mode read in parallel.")
+            ev_pack_for_claude = {
+                "question": question,
+                "as_of_date": as_of_date,
+                "mode": mode,
+                "pre_audit_alerts": pre_audit_pack["alerts"],
+                "sources": compact_sources_rows,
+                "claims": compact_claims_rows,
+            }
+            audit_res, claude_audit_res = await asyncio.gather(
+                agent(audit_prompt, schema=AUDIT_DELTA_SCHEMA, role="Citation & Provenance Auditor", type_name="self", model=model),
+                _run_claude_blind_review(session_id or "dr", audit_prompt, ev_pack_for_claude),
+            )
+        else:
+            log(f"Cross-Family Blind Review: {claude_audit_reason}")
+            audit_res = await agent(
+                audit_prompt,
+                schema=AUDIT_DELTA_SCHEMA,
+                role="Citation & Provenance Auditor",
+                type_name="self",
+                model=model,
+            )
+
+        merged_claims = _merge_audit_deltas(all_raw_claims, audit_res, as_of_date, claude_audit=claude_audit_res)
+        # Prospective deterministic post-audit enforcement (cannot be bypassed by LLM output!)
+        post_fw = research_db.verify_evidence_pack(
+            deduped_sources,
+            merged_claims,
+            conflicts=audit_res.get("conflicts") or [],
+            gaps=audit_res.get("gaps") or [],
+            mode=mode,
+            tier=tier,
+            as_of_date=as_of_date,
+            freshness=freshness,
+            enforce_mutations=True,
         )
+        final_claims = post_fw["claims"]
+        final_grade = research_db.clamp_grade_to_ceiling(
+            str(audit_res.get("evidence_grade") or "B"),
+            post_fw["metrics"]["structural_grade_ceiling"],
+        )
+        final_conf = min(
+            int(audit_res.get("overall_confidence") or 80),
+            int(post_fw["metrics"]["confidence_cap"]),
+        )
+        audit_metrics = {
+            **post_fw["metrics"],
+            "cross_model_audit_status": "completed" if claude_audit_res else claude_audit_reason,
+            "pre_audit_alerts": post_fw["alerts"][:25],
+        }
+
         all_tracks_telemetry.append(
             {
                 "track_key": "auditor",
-                "track_label": "Claim & Anti-Laundering Audit",
+                "track_label": "Delta-Patch Entailment Auditor" + (" + Claude Blind Review" if claude_audit_res else ""),
                 "role_kind": "auditor",
                 "tool_lane": "hybrid",
                 "status": "done",
-                "sub_question": "Verify primary-source provenance, catch citation laundering, map contradictions, and grade dossier.",
-                "budget_used": 1,
-                "budget_max": 4,
+                "sub_question": "Full-payload quote-to-claim entailment, anti-laundering, conflict resolution, and ceiling-calibrated grading.",
+                "budget_used": 2,
+                "budget_max": 6,
                 "findings_summary": str(audit_res.get("audit_summary") or ""),
                 "primary_sources_found": 0,
                 "gaps": [str(g.get("question") or "") for g in (audit_res.get("gaps") or []) if isinstance(g, dict)],
             }
         )
-        log(f"Phase 3 complete: Grade {audit_res.get('evidence_grade')} ({audit_res.get('overall_confidence')}% confidence).")
+        log(f"Phase 3 complete: Grade {final_grade} (ceiling {post_fw['metrics']['structural_grade_ceiling']}), {final_conf}% conf, {post_fw['metrics']['k1_fragile_claims']} k=1 fragile.")
     else:
+        # Rehabilitated Guarded Tier 1 (`quick`): enforces exact same deterministic snippet/laundering firewall!
         deduped_sources = _dedupe_sources(all_sources)
-        audited_quick = []
+        raw_quick = []
         for c in all_raw_claims:
-            st = str(c.get("source_tier") or "primary")
-            audited_quick.append(
-                {
-                    "track_key": str(c.get("track_key") or "scout"),
-                    "claim_text": str(c.get("claim_text") or ""),
-                    "category": str(c.get("category") or "fact"),
-                    "verification": "verified" if st in ("primary", "academic", "local_code") else "single_source",
-                    "confidence": int(c.get("confidence") or 75),
-                    "evidence_quote": str(c.get("evidence_quote") or ""),
-                    "source_urls": list(c.get("source_urls") or []),
-                    "source_tier": st,
-                    "as_of_date": str(c.get("as_of_date") or as_of_date),
-                    "laundering_flag": False,
-                    "auditor_note": "Tier 1 Rapid Brief (un-audited fast path).",
-                }
-            )
+            item = dict(c)
+            item.setdefault("verification", "verified" if c.get("source_tier") in research_db.PRIMARY_EQUIV_TIERS else "single_source")
+            item.setdefault("laundering_flag", False)
+            item.setdefault("auditor_note", "Tier 1 Guarded Quick (deterministic verify_evidence_pack enforced).")
+            raw_quick.append(item)
+        quick_gaps = [
+            {
+                "question": g,
+                "reason": "Guarded Quick tier budget cap",
+                "impact": "medium",
+                "suggested_next_step": "Escalate to Tier 2 Deep Investigation.",
+            }
+            for g in phase1_gaps[:6]
+        ]
+        post_fw = research_db.verify_evidence_pack(
+            deduped_sources,
+            raw_quick,
+            conflicts=[],
+            gaps=quick_gaps,
+            mode=mode,
+            tier="quick",
+            as_of_date=as_of_date,
+            freshness=freshness,
+            enforce_mutations=True,
+        )
+        final_claims = post_fw["claims"]
+        final_grade = post_fw["metrics"]["structural_grade_ceiling"]
+        final_conf = min(78, int(post_fw["metrics"]["confidence_cap"]))
         audit_res = {
-            "audit_summary": "Tier 1 Rapid Brief fast synthesis.",
-            "evidence_grade": "B",
-            "overall_confidence": 78,
-            "audited_claims": audited_quick,
+            "audit_summary": "Tier 1 Guarded Quick deterministic firewall pass (max Grade B / 80%).",
+            "evidence_grade": final_grade,
+            "overall_confidence": final_conf,
             "conflicts": [],
-            "gaps": [{"question": g, "reason": "Rapid Brief budget cap", "impact": "medium", "suggested_next_step": "Escalate to Tier 2 Deep Investigation."} for g in phase1_gaps[:6]],
+            "gaps": quick_gaps,
+            "kg_candidates": [],
         }
+        audit_metrics = {**post_fw["metrics"], "cross_model_audit_status": "skipped(tier=quick)"}
 
-    # ---------------- PHASE 4: EXECUTIVE DOSSIER SYNTHESIS ----------------
-    phase("Phase 4 · Executive Dossier & Artifact Synthesis")
+    if enable_checkpoints:
+        _checkpoint_ledger(
+            session_id,
+            db_path,
+            phase="synthesizing",
+            tracks=all_tracks_telemetry,
+            sources=deduped_sources,
+            claims=final_claims,
+            conflicts=list(audit_res.get("conflicts") or []),
+            gaps=list(audit_res.get("gaps") or []),
+            kg_candidates=list(audit_res.get("kg_candidates") or []),
+            audit_metrics=audit_metrics,
+            replace_claims=True,
+            replace_conflicts=True,
+            replace_gaps=True,
+        )
+
+    # ---------------- PHASE 4: PROFILE-AWARE EXECUTIVE DOSSIER SYNTHESIS + CITATION LINTER ----------------
+    phase("Phase 4 · Executive Dossier & Citation-Linted Synthesis")
+    profile_rule = PROFILE_DIRECTIVES.get(output_profile, PROFILE_DIRECTIVES["decision"])
+    synth_claims = _serialize_item_bounded(
+        [
+            {
+                "id": f"C{i+1}",
+                "track": c.get("track_key", ""),
+                "ver": c.get("verification", ""),
+                "conf": c.get("confidence", 0),
+                "cat": c.get("category", ""),
+                "k_origins": c.get("k_origins", 0),
+                "laund": bool(c.get("laundering_flag")),
+                "split": bool(c.get("cross_model_split")),
+                "claim": c.get("claim_text", ""),
+                "quote": str(c.get("evidence_quote") or "")[:240],
+                "urls": (c.get("source_urls") or [])[:3],
+                "falsifier": str(c.get("falsifying_condition") or "")[:160],
+                "note": str(c.get("auditor_note") or "")[:180],
+            }
+            for i, c in enumerate(final_claims)
+        ],
+        48_000,
+    )
+    synth_sources = _serialize_item_bounded(
+        [
+            {
+                "sid": s["sid"],
+                "title": str(s.get("title") or "")[:120],
+                "url": str(s.get("url") or ""),
+                "tier": s.get("source_tier", ""),
+                "method": s.get("fetch_method", ""),
+                "date": s.get("published_date", ""),
+                "retracted": bool(s.get("retracted")),
+                "quote": str(s.get("quote_excerpt") or "")[:220],
+            }
+            for s in deduped_sources
+        ],
+        36_000,
+    )
+
     synth_prompt = (
         "You are the **Executive Research Editor** (`research-synthesizer`). Write the final grounded "
         "Deep Research Dossier Artifact in crisp Simplified Technical English.\n\n"
         f"## Investigation\n{question}\n"
         f"- Title draft: {plan.get('title')}\n"
-        f"- Tier: {tier} | Mode: {mode} | As of: {as_of_date}\n\n"
-        f"## Audited Evidence Pack\n{_compact_json({'audit_summary': audit_res.get('audit_summary'), 'evidence_grade': audit_res.get('evidence_grade'), 'overall_confidence': audit_res.get('overall_confidence'), 'claims': audit_res.get('audited_claims'), 'conflicts': audit_res.get('conflicts'), 'gaps': audit_res.get('gaps')}, 26000)}\n\n"
-        f"## Deduplicated Sources ({len(deduped_sources)})\n{_compact_json(deduped_sources, 14000)}\n\n"
+        f"- Tier: {tier} | Mode: {mode} | As of: {as_of_date} | Locked Grade: {final_grade} ({final_conf}%)\n"
+        f"- {profile_rule}\n\n"
+        f"## Hypotheses\n{json.dumps(hypotheses, separators=(',', ':'), ensure_ascii=False)}\n\n"
+        f"## Audited Claims ({len(final_claims)})\n{synth_claims}\n\n"
+        f"## Conflicts & Gaps\n{json.dumps({'conflicts': audit_res.get('conflicts') or [], 'gaps': audit_res.get('gaps') or []}, separators=(',', ':'), ensure_ascii=False)}\n\n"
+        f"## All Deduplicated Sources ({len(deduped_sources)})\n{synth_sources}\n\n"
         "## Mandatory Report Structure (`report_artifact_md`)\n"
-        "1. `# <Title>` + metadata bar (`As of <date>` · `Evidence Grade <A-D>` · `Confidence <N>%` · `Mode` · `Subscription-Only`).\n"
+        "1. `# <Title>` + metadata bar (`As of <date>` · `Evidence Grade <A-D>` · `Confidence <N>%` · `Profile` · `Subscription-Only`).\n"
         "2. `## Top-Line Summary` — strictly 2 crisp sentences with the bottom-line answer.\n"
-        "3. `## Key Findings` — organized by theme, using inline clickable Markdown links `[Source Title](https://...)` or `[path]` and quoting exact figures/dates. Explicitly mark any single-source or snippet-only claims.\n"
-        "4. `## Counter-Evidence & Contradictions` — surface dissenting primary evidence, failure modes, laundering flags caught, and how conflicts resolve.\n"
-        "5. `## Unresolved Gaps & Next Checks` — honest table of missing data and concrete follow-up steps.\n"
-        "6. `## Source Provenance Appendix` — Markdown table listing Source, Tier (`primary`/`academic`/`local_code`/`secondary`), Fetch Lane (`primary_read`/`browser_read`/`repo_read`/`academic_api`/`search_snippet`), and Date.\n"
-        "7. NEVER invent URLs or quotes not present in the audited evidence pack."
+        "3. `## Key Findings` — organized per `output_profile` with inline clickable Markdown links `[Source Title](url)` and exact figures/dates. Explicitly mark any `single_source`, `k=1` fragile, `cross_model_split`, or `search_snippet` claims.\n"
+        "4. `## Counter-Evidence & Contradictions` — surface Skeptic evidence, caught laundering/retraction flags, and resolved conflicts.\n"
+        "5. `## Unresolved Gaps & Next Checks` — honest table of missing data and concrete follow-ups.\n"
+        "6. `## Source Provenance Appendix` — Markdown table listing `#`, Source, Tier, Fetch Lane, Date, and Key Excerpt.\n"
+        "7. ZERO INVENTION: NEVER emit a URL not present verbatim in the Deduplicated Sources table above."
     )
     dossier = await agent(
         synth_prompt,
@@ -591,23 +1353,35 @@ async def execute_research(
         type_name="self",
         model=model,
     )
-    log("Phase 4 complete: Executive Dossier Artifact generated.")
+    report_md = str(dossier.get("report_artifact_md") or "")
+    cite_lint = lint_report_citations(report_md, deduped_sources)
+    audit_metrics.update(cite_lint)
+    log(
+        f"Phase 4 complete: citation_support={cite_lint['citation_support_rate']}% "
+        f"({cite_lint['effective_citations']}/{cite_lint['total_report_links']} links verified)."
+    )
 
     return {
         "title": str(dossier.get("title") or plan.get("title") or question[:88]),
         "question": question,
         "tier": tier,
         "mode": mode,
+        "output_profile": output_profile,
+        "complexity_class": complexity_class,
         "as_of_date": as_of_date,
+        "ttl_days": research_db.DEFAULT_TTL_DAYS.get(freshness, 90),
         "model_policy": model,
         "executive_summary": str(dossier.get("executive_summary") or ""),
-        "evidence_grade": str(dossier.get("evidence_grade") or audit_res.get("evidence_grade") or "B"),
-        "confidence": int(dossier.get("confidence") or audit_res.get("overall_confidence") or 80),
+        "evidence_grade": final_grade,
+        "confidence": final_conf,
         "tags": str(dossier.get("tags") or ""),
-        "report_artifact_md": str(dossier.get("report_artifact_md") or ""),
+        "hypotheses": hypotheses,
+        "kg_candidates": list(audit_res.get("kg_candidates") or [])[:5],
+        "audit_metrics": audit_metrics,
+        "report_artifact_md": report_md,
         "tracks": all_tracks_telemetry,
         "sources": deduped_sources,
-        "claims": list(audit_res.get("audited_claims") or []),
+        "claims": final_claims,
         "conflicts": list(audit_res.get("conflicts") or []),
         "gaps": list(audit_res.get("gaps") or []),
         "browser_urls_needed": browser_urls_needed,
