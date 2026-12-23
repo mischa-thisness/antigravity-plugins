@@ -1,0 +1,67 @@
+{
+"epoch":1798045200000,
+"data":{
+"snapshot":{
+"ok":true,
+"host":"studio-mac",
+"bridge_version":"2.1.0",
+"fetched_at":"2026-12-23T10:00:37Z",
+"remote_control_instance":"studio-mac",
+"active_jobs":[
+{"id":"job-demo-012","status":"running","kind":"ask","skill":"","model":"gemini-4-neon-medium","node":"studio-win","prompt":"Run the Sunroom test suite on the Windows computer and list anything that fails.","response":"","error":"","created_at":"2026-12-23T16:58:36Z","duration_ms":null,"webhook_routine":"inbox","webhook_sent":false,"conversation_id":"demo0012-conversation","report_path":"","pid":4821,"pid_alive":true}
+],
+"recent_jobs":[
+{"id":"job-demo-011","status":"completed","kind":"ask","skill":"","model":"gemini-4-neon-medium","node":"studio-mac","prompt":"What changed in the sync engine this week?","response":"Three changes:\n1. Events now carry a logical clock.\n2. Replay skips events it has already seen.\n3. The old wall-clock sort is gone.","error":"","created_at":"2026-12-23T16:22:00Z","duration_ms":48200,"webhook_routine":"inbox","webhook_sent":true,"conversation_id":"demo0011-conversation","report_path":"","pid":null,"pid_alive":null},
+{"id":"job-demo-010","status":"completed","kind":"skill","skill":"research","model":"gemini-4-neon-medium","node":"studio-mac","prompt":"Research event log libraries that work offline.","response":"Report DR-DEMO-0003 is ready. The short answer: a small append-only log is enough for homes with fewer than ten devices.","error":"","created_at":"2026-12-23T14:55:00Z","duration_ms":192400,"webhook_routine":"inbox","webhook_sent":true,"conversation_id":"demo0010-conversation","report_path":"~/reports/DR-DEMO-0003.md","pid":null,"pid_alive":null},
+{"id":"job-demo-009","status":"failed","kind":"ask","skill":"","model":"gemini-4-neon-medium","node":"studio-mac","prompt":"Restart the greenhouse sensor.","response":"","error":"studio-win did not answer within 30 seconds.","created_at":"2026-12-23T12:40:00Z","duration_ms":30100,"webhook_routine":"inbox","webhook_sent":false,"conversation_id":"demo0009-conversation","report_path":"","pid":null,"pid_alive":null},
+{"id":"job-demo-008","status":"completed","kind":"ask","skill":"","model":"gemini-4-neon-medium","node":"studio-mac","prompt":"Is the water heater visit still on for tomorrow?","response":"Yes. Harbor Heating confirmed 9:00 to 12:00.","error":"","created_at":"2026-12-22T16:00:00Z","duration_ms":21700,"webhook_routine":"inbox","webhook_sent":true,"conversation_id":"demo0008-conversation","report_path":"","pid":null,"pid_alive":null}
+],
+"events":[
+{"seq":31,"ts":"2026-12-23T16:58:36Z","direction":"grokbot->antigravity","channel":"mcp-http","action":"antigravity_ask_async","status":"ok","duration_ms":84,"actor":"Scout","summary":"Queued job-demo-012 on studio-win","detail_json":"{\"job_id\": \"job-demo-012\", \"node\": \"studio-win\"}"},
+{"seq":30,"ts":"2026-12-23T16:23:00Z","direction":"antigravity->grokbot","channel":"webhook","action":"job.completed","status":"ok","duration_ms":212,"actor":"studio-mac","summary":"Sent the sync engine answer to Scout","detail_json":"{\"http_status\": 200, \"routine\": \"inbox\"}"},
+{"seq":29,"ts":"2026-12-23T16:21:12Z","direction":"grokbot->antigravity","channel":"mcp-http","action":"antigravity_ask","status":"ok","duration_ms":48200,"actor":"Scout","summary":"What changed in the sync engine this week?","detail_json":"{\"job_id\": \"job-demo-011\"}"},
+{"seq":28,"ts":"2026-12-23T15:56:00Z","direction":"antigravity->grokbot","channel":"cli","action":"grokbot ask","status":"ok","duration_ms":9400,"actor":"studio-mac","summary":"Asked Caller to confirm the dentist's opening hours","detail_json":"{\"agent\": \"Caller\"}"},
+{"seq":27,"ts":"2026-12-23T14:58:00Z","direction":"antigravity->grokbot","channel":"webhook","action":"job.completed","status":"ok","duration_ms":189,"actor":"studio-mac","summary":"Sent report DR-DEMO-0003","detail_json":"{\"http_status\": 200, \"routine\": \"inbox\"}"},
+{"seq":26,"ts":"2026-12-23T14:55:00Z","direction":"grokbot->antigravity","channel":"mcp-http","action":"antigravity_skill","status":"ok","duration_ms":192400,"actor":"Scout","summary":"/research event log libraries","detail_json":"{\"job_id\": \"job-demo-010\"}"},
+{"seq":25,"ts":"2026-12-23T12:40:00Z","direction":"grokbot->antigravity","channel":"mcp-http","action":"antigravity_ask","status":"timeout","duration_ms":30100,"actor":"Scout","summary":"Restart the greenhouse sensor.","detail_json":"{\"error\": \"peer timeout\"}"},
+{"seq":24,"ts":"2026-12-23T10:10:00Z","direction":"antigravity->grokbot","channel":"cli","action":"grokbot tell","status":"ok","duration_ms":2100,"actor":"studio-win","summary":"Told Scout that the build is green","detail_json":"{\"agent\": \"Scout\"}"},
+{"seq":23,"ts":"2026-12-22T16:00:00Z","direction":"grokbot->antigravity","channel":"mcp-http","action":"life_briefing","status":"ok","duration_ms":640,"actor":"Caller","summary":"Read today's calendar","detail_json":"{\"events\": 2}"}
+],
+"mesh_grokbot_events":[
+{"seq":7,"id":"mesh-demo-7","started_at":"2026-12-23T15:57:00Z","client":"grokbot-mcp","kind":"run","status":"ok","duration_ms":1310,"source_peer":"studio-mac","summary":"Opened a draft on studio-win","stdout_preview":"opened","stderr_preview":""}
+],
+"job_counts":{
+"completed":41,
+"failed":2,
+"running":1
+},
+"event_counts":{
+"grokbot->antigravity":63,
+"antigravity->grokbot":48
+},
+"webhook_default":"inbox",
+"webhook_routines":{
+"inbox":{"has_secret":true,"url_set":true}
+},
+"source_host":"studio-mac",
+"health":{
+"local_mcp":{"ok":true,"configured":true,"rtt_ms":3},
+"funnel":{"ok":true,"configured":true,"rtt_ms":46},
+"fallback_funnel":{"ok":false,"configured":false},
+"cloudflare":{"ok":true,"configured":true,"rtt_ms":71},
+"grok_bots":[{"name":"Scout","id":"bot-scout"},{"name":"Caller","id":"bot-caller"}]
+},
+"config":{
+"primary_funnel_url":"https://bridge.example.com",
+"fallback_funnel_url":"",
+"secondary_custom_url":"https://agents.example.org",
+"primary_node":"studio-mac",
+"grok_cli_node":"studio-mac",
+"peers":["studio-mac","studio-win"],
+"grok_bots":[{"name":"Scout","id":"bot-scout"},{"name":"Caller","id":"bot-caller"}],
+"mcp_token_op_ref":"",
+"webhook_op_ref":""
+}
+}
+}
+}

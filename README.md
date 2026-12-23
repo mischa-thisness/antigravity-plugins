@@ -19,7 +19,7 @@ A suite of **14 consolidated, cross-platform plugins** for [Google Antigravity](
 
 *In plain English: a modular plugin ecosystem that equips Google Antigravity with persistent cross-session memory, structured multi-agent decision councils, deep web/code research, personal finance/privacy tracking, a 3D homelab & network NOC, Tri-Ultra cloud GPU telemetry, and native macOS/Windows/Android hardware bridges — all installed with one zero-dependency Python script.*
 
-[Live Schema Atlas](https://mischa-thisness.github.io/antigravity-plugins/) · [Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Changelog](CHANGELOG.md)
+[Live Schema Atlas](https://mischa-thisness.github.io/antigravity-plugins/) · [Try the live demo](https://mischa-thisness.github.io/antigravity-plugins/demo/index.html) · [Highlights](#highlights) · [AI Agent & MCP](#ai-agent--mcp-plugin-manager) · [Plugin Catalog](#plugin-catalog) · [Repository Layout](#repository-layout) · [Quick Start](#quick-start) · [Configuration](#configuration--credentials) · [Security Model](#security-model) · [Changelog](CHANGELOG.md)
 
 **Built by M-Gemini** — architected, directed, and live-tested across macOS, Windows 11, Linux, and homelab hardware by **Mischa** ([`@mischa-thisness`](https://github.com/mischa-thisness)) in direct collaboration with **Gemini** (Google Antigravity), which composed and audited the codebase alongside him · [AI Authorship & Provenance](#ai-authorship--provenance) · Licensed under the [MIT License](LICENSE).
 
@@ -216,6 +216,7 @@ antigravity-plugins/
 │   └── windows-bridge/                  # Native Windows 11 Telemetry, AudioGuard, Runbook & PreToolUse Circuit Breaker
 ├── docs/assets/                         # Hero banner, social preview, architecture blueprint & MCP App showcases
 ├── scripts/
+│   ├── atlas_demo/                      # Playable demo of the 8 MCP Apps (refresh its made-up data: seed/seed_fixtures.py)
 │   └── build_pages_atlas.py             # Zero-dep static OLED GitHub Pages Schema Atlas generator
 ├── .github/
 │   ├── ISSUE_TEMPLATE/session-goal.yml  # Structured session-scoped goal issue form
