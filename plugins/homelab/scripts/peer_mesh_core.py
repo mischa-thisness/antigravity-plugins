@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import errno
 import json
 import os
 import platform
@@ -62,15 +63,23 @@ def _load_config() -> tuple[dict, str]:
     return cfg, token
 
 
+class PeerUnreachable(RuntimeError):
+    """The daemon was never reached, so it cannot have acted on the request."""
+
+
 def _resolve_peer(cfg: dict, peer: str) -> tuple[str, dict]:
+    """Find a peer by its exact name; case may differ. A partial name is an error, never a guess."""
     peers = cfg.get("peers") or {}
-    if peer in peers:
-        return peer, peers[peer]
-    low = peer.lower()
-    for name, meta in peers.items():
-        if name.lower() == low or low in name.lower():
-            return name, meta
-    raise ValueError(f"Unknown peer '{peer}'. Available peers: {', '.join(sorted(peers.keys()))}")
+    wanted = str(peer or "").strip()
+    if wanted in peers:
+        return wanted, peers[wanted]
+    low = wanted.lower()
+    same = [name for name in peers if name.lower() == low]
+    if low and len(same) == 1:
+        return same[0], peers[same[0]]
+    close = same or [name for name in sorted(peers) if low and low in name.lower()]
+    hint = f" Did you mean: {', '.join(close)}?" if close else ""
+    raise ValueError(f"Unknown peer '{peer}'.{hint} Available peers: {', '.join(sorted(peers))}")
 
 
 def _peer_base_url(cfg: dict, peer_name: str, peer_meta: dict) -> str:
@@ -80,7 +89,7 @@ def _peer_base_url(cfg: dict, peer_name: str, peer_meta: dict) -> str:
         return f"http://127.0.0.1:{port}"
     url = (peer_meta.get("url") or "").strip()
     if not url:
-        raise ValueError(f"Peer '{peer_name}' has no daemon 'url' configured")
+        raise PeerUnreachable(f"Peer '{peer_name}' has no daemon 'url' configured")
     return url.rstrip("/")
 
 
@@ -126,20 +135,50 @@ def _http_call(
         body = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {exc.code} from {url}: {body[:1000]}") from exc
     except urllib.error.URLError as exc:
-        raise RuntimeError(f"Connection failed to {url}: {exc.reason}") from exc
+        error = PeerUnreachable if _never_connected(exc.reason) else RuntimeError
+        raise error(f"Connection failed to {url}: {exc.reason}") from exc
 
 
-def _ssh_fallback_exec(peer_meta: dict, command: str, timeout: int = 60) -> dict:
+def _never_connected(reason: object) -> bool:
+    """True only when no connection was opened. A timeout or a dropped connection stays False,
+    because the daemon may already have received the request."""
+    if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
+        return True
+    return isinstance(reason, OSError) and reason.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EHOSTDOWN)
+
+
+def _build_ssh_command(peer_meta: dict, command: str, cwd: str = "", shell: str = "auto") -> str:
+    """Remote command line for running over SSH, honouring cwd and shell like the daemon's /v1/exec."""
+    shell = (shell or "auto").lower()
+    if (peer_meta.get("os") or "").lower() == "windows":
+        if shell not in ("auto", "powershell", "pwsh"):
+            raise ValueError(f"shell='{shell}' is not available over SSH on a Windows peer (use auto, powershell or pwsh)")
+        script = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        if cwd:
+            quoted = cwd.replace("'", "''")
+            script += f"Set-Location -LiteralPath '{quoted}' -ErrorAction Stop; "
+        encoded = base64.b64encode((script + command).encode("utf-16le")).decode("ascii")
+        return f"{'pwsh' if shell == 'pwsh' else 'powershell'} -NoProfile -NonInteractive -EncodedCommand {encoded}"
+    script = command
+    if cwd:
+        # Leave a leading ~ unquoted so the remote shell still expands it.
+        home, rest = ("~/", cwd[2:]) if cwd.startswith("~/") else ("", cwd)
+        target = "~" if cwd == "~" else home + (shlex.quote(rest) if rest else "")
+        script = f"cd {target} || exit 1\n{command}"
+    if shell == "auto":
+        return script
+    if shell in ("bash", "zsh"):
+        return f"{shell} -lc {shlex.quote(script)}"
+    if shell == "sh":
+        return f"/bin/sh -c {shlex.quote(script)}"
+    raise ValueError(f"shell='{shell}' is not available over SSH on a macOS or Linux peer")
+
+
+def _ssh_exec(peer_meta: dict, command: str, timeout: int = 60, *, cwd: str = "", shell: str = "auto") -> dict:
     ssh_host = peer_meta.get("ssh")
     if not ssh_host:
-        raise RuntimeError("No SSH host configured for fallback")
-    is_win_target = (peer_meta.get("os") or "").lower() == "windows"
-    if is_win_target:
-        utf8_prefix = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-        encoded = base64.b64encode((utf8_prefix + command).encode("utf-16le")).decode("ascii")
-        remote_cmd = f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
-    else:
-        remote_cmd = command
+        raise RuntimeError("No SSH host configured for this peer")
+    remote_cmd = _build_ssh_command(peer_meta, command, cwd, shell)
     extra_kw: dict = {}
     if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
         extra_kw["creationflags"] = subprocess.CREATE_NO_WINDOW
@@ -156,7 +195,7 @@ def _ssh_fallback_exec(peer_meta: dict, command: str, timeout: int = 60) -> dict
     )
     return {
         "ok": proc.returncode == 0,
-        "transport": "ssh-fallback",
+        "transport": "ssh",
         "returncode": proc.returncode,
         "duration_ms": int((time.time() - t0) * 1000),
         "stdout": (proc.stdout or "")[:1000000],
@@ -1837,7 +1876,7 @@ TOOLS = [
     },
     {
         "name": "peer_exec",
-        "description": "Execute a command on a peer machine inside its interactive desktop session (automatically falls back to SSH if daemon is unreachable).",
+        "description": "Execute a command on a peer machine inside its interactive desktop session (falls back to SSH only when the daemon could not be contacted at all; a command that may have started is never repeated).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1848,6 +1887,11 @@ TOOLS = [
                     "type": "string",
                     "enum": ["auto", "powershell", "pwsh", "bash", "cmd", "zsh", "sh"],
                     "description": "Optional shell: auto, powershell, pwsh, bash, cmd, zsh, sh.",
+                },
+                "transport": {
+                    "type": "string",
+                    "enum": ["auto", "ssh"],
+                    "description": "auto (default): mesh daemon first. ssh: skip the daemon, for example when it is down behind tailscale serve.",
                 },
                 "timeout": {"type": "integer", "description": "Timeout in seconds (default 60, max 300)."},
             },
@@ -2316,28 +2360,43 @@ def handle_tool(name: str, args: dict) -> dict:
     if name == "peer_exec":
         pname, meta = _resolve_peer(cfg, args["peer"])
         timeout = min(max(int(args.get("timeout", 60)), 1), 300)
-        try:
-            res = _http_call(
-                meta,
-                token,
-                "POST",
-                "/v1/exec",
-                payload={
-                    "command": args["command"],
-                    "cwd": args.get("cwd"),
-                    "shell": args.get("shell", "auto"),
-                    "timeout": timeout,
-                },
-                timeout=timeout + 15,
-                base_url_override=_peer_base_url(cfg, pname, meta),
-                self_name=self_name,
-                client="peer-mesh-mcp",
-            )
-            return _tool_resp(res)
-        except Exception as http_err:
-            fb = _ssh_fallback_exec(meta, args["command"], timeout=timeout)
-            fb["daemon_error"] = str(http_err)
-            return _tool_resp(fb)
+        cwd, shell = str(args.get("cwd") or ""), str(args.get("shell") or "auto")
+        transport = str(args.get("transport") or "auto").lower()
+        if transport not in ("auto", "ssh"):
+            raise ValueError("transport must be 'auto' or 'ssh'")
+        daemon_error = ""
+        if transport == "auto":
+            try:
+                res = _http_call(
+                    meta,
+                    token,
+                    "POST",
+                    "/v1/exec",
+                    payload={"command": args["command"], "cwd": args.get("cwd"), "shell": shell, "timeout": timeout},
+                    timeout=timeout + 15,
+                    base_url_override=_peer_base_url(cfg, pname, meta),
+                    self_name=self_name,
+                    client="peer-mesh-mcp",
+                )
+                return _tool_resp(res)
+            except PeerUnreachable as exc:
+                daemon_error = str(exc)  # nothing was sent, so SSH cannot run the command a second time
+            except Exception as exc:
+                return _tool_resp(
+                    {
+                        "ok": False,
+                        "peer": pname,
+                        "error": str(exc),
+                        "may_have_run": True,
+                        "hint": "The daemon answered with an error or the connection dropped, so the command may already "
+                        "have run. It was not repeated. Check its effect first; to run it over SSH, call "
+                        "peer_exec again with transport='ssh'.",
+                    }
+                )
+        res = _ssh_exec(meta, args["command"], timeout=timeout, cwd=cwd, shell=shell)
+        if daemon_error:
+            res["daemon_error"] = daemon_error
+        return _tool_resp(res)
 
     if name == "peer_read_file":
         pname, meta = _resolve_peer(cfg, args["peer"])

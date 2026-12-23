@@ -12,13 +12,17 @@ import sqlite3
 import sys
 from pathlib import Path
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_files import private_file  # noqa: E402
+
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
 SECRET_RE = re.compile(
     r"(?:ops_eyJ[A-Za-z0-9_-]{20,}|gho_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|"
     r"ghu_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|ghr_[A-Za-z0-9]{20,}|"
     r"fmu1-[A-Za-z0-9_-]{10,}|aas_et/[A-Za-z0-9_-]{10,}|tskey-[A-Za-z0-9_-]{10,}|"
-    r"BEGIN (?:OPENSSH|RSA|EC|PRIVATE) PRIVATE KEY|"
+    r"BEGIN (?:[A-Z]+ )?PRIVATE KEY|"
     r"sk-proj-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{24,}|"
     r"AIza[0-9A-Za-z_-]{20,}|tvly-[A-Za-z0-9_-]{15,})"
 )
@@ -30,7 +34,7 @@ def redact_secrets(text: str) -> str:
 
 def init_db(data_dir: Path) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(data_dir / "cortex.db"), timeout=15.0)
+    conn = sqlite3.connect(private_file(data_dir / "cortex.db"), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")

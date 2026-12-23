@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- **`peer_exec` no longer runs a command twice (`scripts/peer_mesh_core.py`):** Any daemon error, including a dropped connection or a timeout, used to repeat the command over SSH. SSH is now used only when no connection was opened; otherwise the result carries `may_have_run: true`. `transport="ssh"` runs over SSH on request, and `cwd` and `shell` are now honoured there.
+- **Exact peer names (`scripts/peer_mesh_core.py`, `scripts/mesh_watch.py`):** A partial name could select the wrong machine (`min` matched `mac-mini`). Names must now match exactly, ignoring case; near misses are listed in the error.
+- **Dashboard click handlers (`scripts/dashboard_ui.html`):** Values from devices and peers are now encoded for the script context, so a name with quotes can no longer break out of a button's handler.
 - **Cross-OS Ultra Fleet OAuth & Dynamic Peer Resolution (`scripts/ultra_fleet_core.py`, `scripts/dashboard_ui.html`):**
   - Replaced hardcoded node aliases with dynamic `peers.json` lookup (`_resolve_node_info`), added PowerShell-safe SSH commands for Windows targets, added a base64 Peer Mesh Aqua-GUI FIFO bridge for remote macOS targets so macOS Login Keychain stays unlocked during OAuth, added `cancel_session` daemon recovery + post-login slot verification, and added **Skip → Continue** on failed nodes in `dashboard_ui.html` instead of clearing `ultraSyncQueue`.
 

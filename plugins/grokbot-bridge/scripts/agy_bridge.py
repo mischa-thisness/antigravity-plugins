@@ -47,6 +47,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_files import private_file  # noqa: E402
+
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -306,7 +310,7 @@ def detached_kwargs() -> Dict[str, Any]:
 def init_jobs_db() -> sqlite3.Connection:
     BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(JOBS_DB), timeout=20.0)
+    conn = sqlite3.connect(private_file(JOBS_DB), timeout=20.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")

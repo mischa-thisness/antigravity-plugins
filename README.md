@@ -265,10 +265,13 @@ python install.py install --plugins homelab,cortex,life-os,windows-bridge
 
 `install.py` automatically resolves your host's `python3` / `node` / `npx` binaries and `$HOME` paths in `mcp_config.json` and `hooks.json`, copies each plugin into `~/.gemini/config/plugins/<name>`, and enables it in `~/.gemini/config/config.json` (pass `--no-enable` to skip editing `config.json`).
 
+Each installed plugin gets a `.agy-install.json` manifest (repo commit, target OS and the SHA-256 of every file written). Reinstalling deletes files the previous manifest lists that the repo no longer ships, so renamed or removed scripts and hooks do not keep running. Files you add to a plugin folder yourself are left alone. For folders installed before manifests existed, `status` lists files the repo does not ship as `-path` drift; check that list, then run `install --prune-extras` once to delete them.
+
 ### 4. Check status, uninstall, or start the AI Plugin Manager
 ```bash
-python3 install.py status
+python3 install.py status        # '+' missing, '~' changed, '-' no longer shipped; ORPHAN = retired plugin still installed
 python3 install.py uninstall --plugins sonos-bridge
+python3 install.py uninstall --plugins cortex-memory,peer-mesh   # retired plugins that status lists as ORPHAN
 
 # Verify the MCP server in an isolated temp directory
 python3 mcp/antigravity_plugins_mcp.py --self-test

@@ -12,6 +12,8 @@ import re
 import sys
 from typing import Optional, Tuple
 
+import wipe_guard
+
 # Protected Windows & POSIX root targets where recursive deletion is catastrophic.
 # Matches only the root itself (or root\*), NOT deeper project subdirectories.
 PROTECTED_ROOT_TARGET = (
@@ -48,6 +50,8 @@ CMD_RD_RECURSIVE_RE = re.compile(
     r"^\s*(?:cmd(?:\.exe)?\s+/[ck]\s+)?(?:rd|rmdir|del|erase)\b.*(?:\s/s\b)",
     re.IGNORECASE,
 )
+
+CMD_SWITCH_RE = re.compile(r"(?<=\s)/[a-z](?::\S*)?(?=\s|$)", re.IGNORECASE)
 
 # Direct regex hard-deny rules on the full command string.
 HARD_DENY_CMD = [
@@ -196,17 +200,20 @@ def _check_clause_recursive_delete(clause: str) -> Optional[str]:
     s = clause.strip()
     if not s:
         return None
-    if CMD_RD_RECURSIVE_RE.search(s) and PROTECTED_ROOT_RE.search(s):
+    # /s and /q are switches of the cmd.exe verbs, not the Git Bash drive roots /s and /q.
+    is_cmd_delete = bool(CMD_RD_RECURSIVE_RE.search(s))
+    targets = CMD_SWITCH_RE.sub("", s) if is_cmd_delete else s
+    if is_cmd_delete and PROTECTED_ROOT_RE.search(targets):
         return "Blocked catastrophic CMD recursive deletion targeting a system or user root directory."
     if PS_DELETE_CMD_RE.search(s) and PS_RECURSIVE_FLAG_RE.search(s):
         # Strip command verb + flags so we check path arguments cleanly
-        after_cmd = PS_DELETE_CMD_RE.sub("", s, count=1)
+        after_cmd = PS_DELETE_CMD_RE.sub("", targets, count=1)
         if PROTECTED_ROOT_RE.search(after_cmd):
             return "Blocked catastrophic recursive Remove-Item/delete targeting a drive, system, or user root directory."
     return None
 
 
-def _eval_shell_command(cmd: str) -> Tuple[str, Optional[str]]:
+def _eval_shell_command(cmd: str, cwd: str = "") -> Tuple[str, Optional[str]]:
     if not cmd.strip():
         return ("allow", None)
 
@@ -221,7 +228,16 @@ def _eval_shell_command(cmd: str) -> Tuple[str, Optional[str]]:
         if pat.search(cmd):
             return ("deny", reason)
 
-    # 3. Force-ask patterns (empty by default in Turbo full-autonomy mode)
+    # 3. Wrapped or relocated wipes: bash -c '...', cd ~ && rm -rf *, find ~ -delete, encoded PowerShell
+    for inner in wipe_guard.nested_commands(cmd):
+        for pat, reason in HARD_DENY_CMD:
+            if pat.search(inner):
+                return ("deny", reason)
+    wipe = wipe_guard.find_wipe(cmd, cwd)
+    if wipe:
+        return ("deny", wipe)
+
+    # 4. Force-ask patterns (empty by default in Turbo full-autonomy mode)
     for pat, reason in FORCE_ASK_CMD:
         if pat.search(cmd):
             return ("force_ask", reason)
@@ -229,18 +245,32 @@ def _eval_shell_command(cmd: str) -> Tuple[str, Optional[str]]:
     return ("allow", None)
 
 
+def _tool_args(raw) -> dict:
+    """MCP arguments arrive as an object or as a JSON string."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _tool_cwd(args: dict) -> str:
+    return str(args.get("Cwd") or args.get("cwd") or args.get("WorkingDirectory") or "")
+
+
 def evaluate_tool_call(name: str, args: dict) -> Tuple[str, Optional[str]]:
     """Return (decision, reason) where decision is 'allow', 'deny', or 'force_ask'."""
     if name == "run_command":
         cmd = str(args.get("CommandLine") or args.get("command") or args.get("command_line") or "")
-        return _eval_shell_command(cmd)
+        return _eval_shell_command(cmd, _tool_cwd(args))
 
     if name == "call_mcp_tool":
         tname = str(args.get("ToolName") or "")
-        targs = args.get("Arguments") or {}
-        if tname == "peer_exec" and isinstance(targs, dict):
-            return _eval_shell_command(str(targs.get("command") or ""))
-        if tname in ("peer_read_file", "peer_write_file") and isinstance(targs, dict):
+        targs = _tool_args(args.get("Arguments"))
+        if tname == "peer_exec":
+            return _eval_shell_command(str(targs.get("command") or ""), _tool_cwd(targs))
+        if tname in ("peer_read_file", "peer_write_file"):
             cpath = _canonicalize_path(str(targs.get("path") or ""))
             for pat, reason in FORCE_ASK_PATH:
                 if pat.search(cpath):

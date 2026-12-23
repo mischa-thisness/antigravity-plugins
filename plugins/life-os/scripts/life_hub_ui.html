@@ -2286,7 +2286,10 @@ function esc(s) {
 }
 
 function jsArg(s) {
-  return String(s == null ? "" : s).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r?\n/g, " ");
+  // For '${jsArg(x)}' inside an inline handler. The browser decodes HTML entities before it runs the
+  // handler, so quoting characters are written as JS escapes, which survive that step.
+  return String(s == null ? "" : s).replace(/\r?\n/g, " ")
+    .replace(/[^\w \/.,:@+-]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
 function toast(msg) {
@@ -3714,7 +3717,7 @@ function renderCalendar() {
             ${selHdr.rel ? `<span class="pill ${selHdr.isToday ? 'crit' : 'info'}">${esc(selHdr.rel)}</span>` : ""}
             <span class="pill">${selItems.length} item${selItems.length === 1 ? '' : 's'}</span>
           </div>
-          <button class="btn-ghost btn-xs" onclick="openActionModal('', '', '${esc(selectedCalDay)}')">+ Add on ${esc(selectedCalDay.slice(5))}</button>
+          <button class="btn-ghost btn-xs" onclick="openActionModal('', '', '${jsArg(selectedCalDay)}')">+ Add on ${esc(selectedCalDay.slice(5))}</button>
         </div>
         ${selItems.length
           ? selItems.map(renderCalItemRow).join("")

@@ -3,9 +3,13 @@
 //   UPSTREAM_URL          = "https://<primary-host>.<your-tailnet>.ts.net"
 //   FALLBACK_UPSTREAM_URL = "https://<backup-host>.<your-tailnet>.ts.net"  (optional 24/7 backup)
 //   HEALTH_TIMEOUT_MS     = "2500"                                         (optional probe timeout)
+//
+// Only the antigravity-mcp endpoints below are relayed, and only to the configured upstream origin.
 
 const GATEWAY_FAIL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
 const HEALTH_CACHE_TTL_MS = 5000;
+const ALLOWED_PATHS = new Set(["/mcp", "/sse", "/messages", "/health", "/healthz"]);
+const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "DELETE", "OPTIONS"]);
 
 let primaryHealthCache = { ts: 0, healthy: true };
 
@@ -26,6 +30,23 @@ function isAuthorizedEdge(request, env) {
   const apiKey = request.headers.get("x-api-key") || "";
   const got = auth.startsWith("Bearer ") ? auth.slice(7).trim() : apiKey.trim();
   return timingSafeEqualStr(got, expected);
+}
+
+// Anything that is not a relayed endpoint, including a scheme-relative "//host" path, is refused.
+export function requestError(method, pathname) {
+  if (!ALLOWED_METHODS.has(method)) return { status: 405, error: "Method not allowed" };
+  if (!ALLOWED_PATHS.has(pathname)) return { status: 404, error: "Not found" };
+  return null;
+}
+
+// `new URL("//evil.example/x", base)` leaves the base host, so copy only the path and query onto it.
+export function buildUpstreamUrl(baseUrl, srcUrl) {
+  const base = new URL(baseUrl);
+  const upstream = new URL(base);
+  upstream.pathname = srcUrl.pathname;
+  upstream.search = srcUrl.search;
+  if (upstream.origin !== base.origin) throw new Error("upstream origin mismatch");
+  return upstream;
 }
 
 async function probeHealth(baseUrl, timeoutMs) {
@@ -59,7 +80,7 @@ function withBridgeHeaders(resp, upstreamLabel, failoverUsed) {
 }
 
 async function forwardTo(baseUrl, srcUrl, method, srcHeaders, bodyBuf, timeoutMs) {
-  const upstream = new URL(srcUrl.pathname + srcUrl.search, baseUrl);
+  const upstream = buildUpstreamUrl(baseUrl, srcUrl);
   const headers = new Headers(srcHeaders);
   headers.delete("host");
   const init = {
@@ -95,6 +116,13 @@ export default {
     }
 
     const srcUrl = new URL(request.url);
+    const refused = requestError(request.method, srcUrl.pathname);
+    if (refused) {
+      return new Response(
+        JSON.stringify({ ok: false, error: refused.error }),
+        { status: refused.status, headers: { "Content-Type": "application/json" } }
+      );
+    }
     const healthTimeoutMs = Math.max(800, Number(env.HEALTH_TIMEOUT_MS || 2500) || 2500);
     const method = request.method;
     const isHealth = method === "GET" && (srcUrl.pathname === "/health" || srcUrl.pathname === "/healthz");

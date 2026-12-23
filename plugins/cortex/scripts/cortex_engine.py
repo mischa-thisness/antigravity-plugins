@@ -37,6 +37,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_artifacts
+from private_files import private_file
 
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 BRAIN_DIR = Path(os.environ.get("ANTIGRAVITY_BRAIN_DIR", os.path.expanduser("~/.gemini/antigravity/brain")))
@@ -502,7 +503,7 @@ def init_cortex_db(cortex_dir: Path = CORTEX_DIR, readonly: bool = False, timeou
         return conn
 
     cortex_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=timeout)
+    conn = sqlite3.connect(private_file(db_path), timeout=timeout)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(f"PRAGMA busy_timeout={int(timeout * 1000)}")

@@ -31,6 +31,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import life_finance as lf  # noqa: E402
+from private_files import private_file  # noqa: E402
 
 DEFAULT_PORT = 18765
 SESSION_TTL_SEC = 1800
@@ -458,7 +459,7 @@ class PlaidLinkBridge:
 
             def _open_db(self) -> sqlite3.Connection:
                 bridge.data_dir.mkdir(parents=True, exist_ok=True)
-                conn = sqlite3.connect(str(bridge.data_dir / "life_os.db"), timeout=25.0)
+                conn = sqlite3.connect(private_file(bridge.data_dir / "life_os.db"), timeout=25.0)
                 conn.row_factory = sqlite3.Row
                 conn.execute("PRAGMA journal_mode = WAL")
                 conn.execute("PRAGMA busy_timeout = 25000")
