@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Antigravity Plugins live demo</title>
+<meta name="description" content="Try all eight Antigravity plugin dashboards in the browser with made-up data. Nothing to install and nothing is sent anywhere." />
+<link rel="stylesheet" href="host.css" />
+</head>
+<body>
+<header>
+  <a class="home" id="home" href="../index.html">Atlas</a>
+  <nav id="apps" aria-label="Dashboards"></nav>
+  <div class="tools">
+    <button type="button" id="reset">Reset</button>
+    <button type="button" id="toggle-log" aria-expanded="false" aria-controls="log">Tool calls <span id="count">0</span></button>
+  </div>
+</header>
+<p class="hint"><strong>Made-up data.</strong> <span id="hint"></span></p>
+<main>
+  <div id="stage"><p id="status" role="status">Loading</p></div>
+  <aside id="log" aria-label="Tool calls" hidden>
+    <div class="log-head"><h2>Tool calls</h2><button type="button" id="close-log">Close</button></div>
+    <p class="log-note">The dashboard sends these to its MCP server. Here, this page answers them.</p>
+    <ol id="calls"></ol>
+  </aside>
+</main>
+<div id="notice" role="status" aria-live="polite"></div>
+<script src="apps.js"></script>
+<script src="host.js"></script>
+</body>
+</html>

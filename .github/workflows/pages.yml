@@ -9,6 +9,7 @@ on:
       - "skills/**"
       - "docs/assets/**"
       - "scripts/build_pages_atlas.py"
+      - "scripts/atlas_demo/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
