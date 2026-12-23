@@ -409,7 +409,7 @@ def lint_report_citations(report_md: str, deduped_sources: List[Dict[str, Any]])
         for s in deduped_sources
         if s.get("url")
     }
-    found_urls = re.findall(r"\[[^\]]+\]\(((?:https?://|file://)[^)\s]+)\)", report_md or "")
+    found_urls = re.findall(r"\[[^\]]+\]\(((?:https?://|file://)(?:\([^)\s]*\)|[^)\s])+)\)", report_md or "")
     unique_cited: List[str] = []
     matched: List[str] = []
     unlisted: List[str] = []
@@ -519,15 +519,15 @@ async def _run_claude_blind_review(
     session_id: str,
     audit_prompt: str,
     evidence_pack: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
+) -> Tuple[Optional[Dict[str, Any]], str]:
     """
     Run read-only, schema-validated Cross-Family Blind Review via `claude-peer --mode read`
     staged on NVMe (`~/.cache/claude-tmp/deep-research/<session_id>/`, never `/tmp` tmpfs).
-    Gracefully returns None on `EXIT_BUSY = 75`, timeout, or schema error.
+    Gracefully returns `(None, diagnostic_reason)` on `EXIT_BUSY = 75`, timeout, or schema error.
     """
     cli = shutil.which("claude-peer")
     if not cli:
-        return None
+        return None, "unavailable(claude-peer_not_in_PATH)"
     base_tmp = Path(os.environ.get("CLAUDE_CODE_TMPDIR") or (Path.home() / ".cache" / "claude-tmp")).expanduser()
     stage_dir = base_tmp / "deep-research" / re.sub(r"[^A-Za-z0-9_-]", "_", session_id or "adhoc")
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -546,6 +546,8 @@ async def _run_claude_blind_review(
         str(stage_dir),
         "--job",
         job_name,
+        "--origin",
+        "antigravity-deep-research",
         "--schema",
         str(schema_path),
         "--wait",
@@ -560,24 +562,37 @@ async def _run_claude_blind_review(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout_b, _ = await asyncio.wait_for(
+        stdout_b, stderr_b = await asyncio.wait_for(
             proc.communicate(input=audit_prompt.encode("utf-8")),
             timeout=255.0,
         )
         if proc.returncode != 0:
-            return None
+            if proc.returncode == 75:
+                return None, "fallback(EXIT_BUSY=75)"
+            err_tail = (stderr_b or stdout_b).decode("utf-8", errors="replace").strip()[-120:]
+            return None, f"fallback(rc={proc.returncode}:{err_tail})"
         raw = stdout_b.decode("utf-8", errors="replace").strip()
         parsed = json.loads(raw) if raw else None
         if isinstance(parsed, dict):
-            if "structured_output" in parsed and isinstance(parsed["structured_output"], dict):
-                return parsed["structured_output"]
-            if "result" in parsed and isinstance(parsed["result"], dict):
-                return parsed["result"]
+            # claude-peer wraps validated schema output in {"output": {...}, "cost_usd": ...}
+            for key in ("output", "structured_output", "result"):
+                val = parsed.get(key)
+                if isinstance(val, dict):
+                    return val, "completed"
+                if isinstance(val, str) and val.strip().startswith("{"):
+                    try:
+                        inner = json.loads(val)
+                        if isinstance(inner, dict):
+                            return inner, "completed"
+                    except Exception:
+                        pass
             if "claim_audits" in parsed:
-                return parsed
-        return None
-    except Exception:
-        return None
+                return parsed, "completed"
+        return None, "fallback(unexpected_envelope)"
+    except asyncio.TimeoutError:
+        return None, "fallback(timeout_255s)"
+    except Exception as exc:
+        return None, f"fallback({type(exc).__name__})"
 
 
 def _merge_audit_deltas(
@@ -1086,6 +1101,13 @@ async def execute_research(
             enforce_mutations=False,
         )
 
+        url_to_sid: Dict[str, str] = {}
+        for s in deduped_sources:
+            u = str(s.get("url") or "")
+            if u:
+                url_to_sid[research_db.canonicalize_url(u, strip_line_fragment=False)] = s["sid"]
+                url_to_sid.setdefault(research_db.canonicalize_url(u, strip_line_fragment=True), s["sid"])
+
         compact_sources_rows = [
             {
                 "sid": s["sid"],
@@ -1095,7 +1117,7 @@ async def execute_research(
                 "method": s.get("fetch_method", ""),
                 "date": s.get("published_date", ""),
                 "retracted": bool(s.get("retracted")),
-                "quote": str(s.get("quote_excerpt") or "")[:240],
+                "quote": str(s.get("quote_excerpt") or "")[:220],
             }
             for s in deduped_sources
         ]
@@ -1107,8 +1129,13 @@ async def execute_research(
                 "tier": c.get("source_tier", "primary"),
                 "k_origins": c.get("k_origins", 0),
                 "claim_text": str(c.get("claim_text") or ""),
-                "evidence_quote": str(c.get("evidence_quote") or "")[:260],
-                "source_urls": c.get("source_urls") or [],
+                "evidence_quote": str(c.get("evidence_quote") or "")[:240],
+                "sids": [
+                    url_to_sid.get(research_db.canonicalize_url(str(u), strip_line_fragment=False))
+                    or url_to_sid.get(research_db.canonicalize_url(str(u), strip_line_fragment=True))
+                    or str(u)
+                    for u in (c.get("source_urls") or [])
+                ],
             }
             for idx, c in enumerate(pre_audit_pack["claims"])
         ]
@@ -1123,9 +1150,9 @@ async def execute_research(
             f"## Deterministic Pre-Audit Alerts ({len(pre_audit_pack['alerts'])})\n"
             f"{json.dumps(pre_audit_pack['alerts'][:30], indent=2) if pre_audit_pack['alerts'] else '0 alerts.'}\n\n"
             f"## All Deduplicated Sources ({len(compact_sources_rows)})\n"
-            f"{_serialize_item_bounded(compact_sources_rows, 48_000)}\n\n"
+            f"{_serialize_item_bounded(compact_sources_rows, 140_000)}\n\n"
             f"## All Claims ({len(compact_claims_rows)})\n"
-            f"{_serialize_item_bounded(compact_claims_rows, 52_000)}\n\n"
+            f"{_serialize_item_bounded(compact_claims_rows, 160_000)}\n\n"
             "## Strict Audit Checklist\n"
             "1. Emit a `claim_audits` delta entry for EVERY `C1..Cm` (do not drop any claim!). Evaluate semantic quote-to-claim `entailment` (`entailed` | `overstated` | `unsupported`).\n"
             "2. **Hard Invariants:** NEVER mark `verified`/`corroborated` when `laundering_flag=true`, when backing sources are exclusively `search_snippet`, or when a cited paper is `retracted=true`.\n"
@@ -1157,6 +1184,7 @@ async def execute_research(
             )
 
         run_claude, claude_audit_reason = should_run_claude_blind_review(args, complexity_class, tier)
+        claude_exec_status = claude_audit_reason
         if run_claude:
             log(f"Cross-Family Blind Review active ({claude_audit_reason}): running Gemini Auditor + claude-peer --mode read in parallel.")
             ev_pack_for_claude = {
@@ -1167,10 +1195,11 @@ async def execute_research(
                 "sources": compact_sources_rows,
                 "claims": compact_claims_rows,
             }
-            audit_res, claude_audit_res = await asyncio.gather(
+            audit_res, (claude_audit_res, claude_run_status) = await asyncio.gather(
                 agent(audit_prompt, schema=AUDIT_DELTA_SCHEMA, role="Citation & Provenance Auditor", type_name="self", model=model),
                 _run_claude_blind_review(session_id or "dr", audit_prompt, ev_pack_for_claude),
             )
+            claude_exec_status = f"completed({claude_audit_reason})" if claude_audit_res else f"{claude_run_status}|{claude_audit_reason}"
         else:
             log(f"Cross-Family Blind Review: {claude_audit_reason}")
             audit_res = await agent(
@@ -1205,7 +1234,7 @@ async def execute_research(
         )
         audit_metrics = {
             **post_fw["metrics"],
-            "cross_model_audit_status": "completed" if claude_audit_res else claude_audit_reason,
+            "cross_model_audit_status": claude_exec_status,
             "pre_audit_alerts": post_fw["alerts"][:25],
         }
 
@@ -1307,7 +1336,7 @@ async def execute_research(
             }
             for i, c in enumerate(final_claims)
         ],
-        48_000,
+        160_000,
     )
     synth_sources = _serialize_item_bounded(
         [
@@ -1323,7 +1352,7 @@ async def execute_research(
             }
             for s in deduped_sources
         ],
-        36_000,
+        140_000,
     )
 
     synth_prompt = (

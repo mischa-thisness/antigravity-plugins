@@ -494,6 +494,15 @@ class TestResearchWorkflowLib(unittest.TestCase):
         self.assertTrue(merged[99].get("cross_model_split"))
         self.assertEqual(merged[99]["verification"], "contested")
 
+        # Regression test: balanced parentheses in DOI / Wikipedia links (e.g., Elsevier S0140-6736(97)11096-0)
+        doi_url = "https://api.openalex.org/works/https://doi.org/10.1016/S0140-6736(97)11096-0"
+        lint = mod.lint_report_citations(
+            f"See [Lancet Retraction]({doi_url}) for details.",
+            [{"url": doi_url}],
+        )
+        self.assertEqual(lint["citation_support_rate"], 100)
+        self.assertEqual(lint["unlisted_urls"], [])
+
 
 class TestResearchMcpProtocolAndUi(unittest.TestCase):
     def test_ui_html_and_turn0_rules_budget(self) -> None:
@@ -503,6 +512,9 @@ class TestResearchMcpProtocolAndUi(unittest.TestCase):
         self.assertIn("ui/initialize", html)
         self.assertIn("ev.source !== window.parent", html)
         self.assertIn("syncLivePolling", html)
+        self.assertIn('id="councilModal"', html)
+        self.assertIn('id="kgModal"', html)
+        self.assertIn('data-action="sync-peers"', html)
         for tab in ("observatory", "claims", "sources", "conflicts", "archive", "analytics"):
             self.assertIn(f'id="pane-{tab}"', html)
 
@@ -611,12 +623,124 @@ class TestResearchMcpProtocolAndUi(unittest.TestCase):
                         "params": {"name": "research_dossier_update", "arguments": {"session_id": sid, "action": "export_council_pack"}},
                     })
                     self.assertEqual(cpack["result"]["structuredContent"]["council_pack"]["source_session_id"], sid)
+
+                    # App-only HUD actions: export_council_pack, kg_preview, and sync_peers (guarded by DEEP_RESEARCH_NO_SYNC)
+                    ui_cp = rpc({
+                        "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+                        "params": {"name": "research_ui_mutate", "arguments": {"action": "export_council_pack", "session_id": sid}},
+                    })
+                    self.assertEqual(ui_cp["result"]["structuredContent"]["council_pack"]["source_session_id"], sid)
+
+                    ui_kg = rpc({
+                        "jsonrpc": "2.0", "id": 14, "method": "tools/call",
+                        "params": {"name": "research_ui_mutate", "arguments": {"action": "kg_preview", "session_id": sid}},
+                    })
+                    self.assertEqual(ui_kg["result"]["structuredContent"]["session_id"], sid)
+                    self.assertIsInstance(ui_kg["result"]["structuredContent"]["kg_candidates"], list)
                 finally:
                     proc.stdin.close()
                     proc.stdout.close()
                     if proc.stderr:
                         proc.stderr.close()
                     proc.wait(timeout=5)
+
+
+class TestResearchSyncAndKgDerivation(unittest.TestCase):
+    def test_sync_cli_roundtrip_no_pingpong_and_no_sync_guard(self) -> None:
+        import research_sync
+
+        # Cross-OS remote research dir derivation
+        self.assertEqual(
+            research_sync._remote_research_dir({"os": "linux", "cortex_dir": "/home/username/.gemini/cortex"}),
+            "/home/username/.config/deep-research",
+        )
+        self.assertEqual(
+            research_sync._remote_research_dir({"os": "darwin", "cortex_dir": "/Users/username/.gemini/cortex"}),
+            "/Users/username/.config/deep-research",
+        )
+        self.assertEqual(
+            research_sync._remote_research_dir({"os": "windows", "cortex_dir": r"C:\Users\username\.gemini\cortex"}),
+            r"C:\Users\username\.config\deep-research",
+        )
+
+        # CORTEX_NO_SYNC / DEEP_RESEARCH_NO_SYNC guard MUST short-circuit
+        old = os.environ.get("DEEP_RESEARCH_NO_SYNC")
+        os.environ["DEEP_RESEARCH_NO_SYNC"] = "1"
+        try:
+            sk = research_sync.sync_with_peers()
+            self.assertTrue(sk["ok"])
+            self.assertEqual(sk.get("skipped"), "DEEP_RESEARCH_NO_SYNC")
+        finally:
+            if old is None:
+                os.environ.pop("DEEP_RESEARCH_NO_SYNC", None)
+            else:
+                os.environ["DEEP_RESEARCH_NO_SYNC"] = old
+
+        # Two isolated ledgers round-trip via CLI --export -> --merge-file -> --out
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            db_a = t / "a" / "ledger.db"
+            db_b = t / "b" / "ledger.db"
+            snap_in = t / "snap_in.json"
+            snap_out = t / "snap_out.json"
+
+            ca = research_db.connect_db(db_a)
+            try:
+                up = research_db.upsert_session(ca, title="Sync Alpha", question="How does CRDT sync converge?", workspace="demo")
+                sid = up["session"]["id"]
+                research_db.record_dossier(
+                    ca,
+                    session_id=sid,
+                    executive_summary="CRDT sync converges deterministically.",
+                    evidence_grade="A",
+                    confidence=90,
+                    claims=[
+                        {
+                            "claim_text": "LWW by updated_at converges cleanly without mutating historical grades.",
+                            "category": "architecture",
+                            "verification": "verified",
+                            "confidence": 91,
+                            "source_tier": "local_code",
+                            "source_urls": ["file:///repo/sync.py"],
+                        }
+                    ],
+                )
+                bundle_a = research_db.get_session_bundle(ca, sid)
+                kg_derived = research_db.derive_kg_candidates(bundle_a)
+                self.assertEqual(len(kg_derived), 1)
+                self.assertEqual(kg_derived[0]["predicate"], "uses_architecture")
+            finally:
+                ca.close()
+
+            sync_script = SCRIPTS_DIR / "research_sync.py"
+            p1 = subprocess.run([sys.executable, str(sync_script), "--db-path", str(db_a), "--export", str(snap_in)], capture_output=True, text=True)
+            self.assertEqual(p1.returncode, 0, p1.stderr)
+            p2 = subprocess.run(
+                [sys.executable, str(sync_script), "--db-path", str(db_b), "--merge-file", str(snap_in), "--out", str(snap_out)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p2.returncode, 0, p2.stderr)
+            merge_stats = json.loads(p2.stdout.strip())
+            self.assertEqual(merge_stats["imported"], 1)
+            self.assertFalse(snap_in.exists())
+
+            # Merging post-merge snapshot back into A MUST skip 100% (zero LWW ping-pong!)
+            ca2 = research_db.connect_db(db_a)
+            try:
+                back = research_db.merge_sync_snapshot(ca2, json.loads(snap_out.read_text(encoding="utf-8")), heal_paths=True, db_path=db_a)
+                self.assertEqual(back["imported"], 0)
+                self.assertEqual(back["skipped"], 1)
+            finally:
+                ca2.close()
+
+            # Peer B claims_fts MUST be searchable immediately
+            cb = research_db.connect_db(db_b)
+            try:
+                pf = research_db.preflight_grounding(cb, "CRDT converges", include_x_research=False)
+                self.assertGreaterEqual(len(pf["verified_priors"]), 1)
+            finally:
+                cb.close()
 
 
 if __name__ == "__main__":

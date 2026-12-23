@@ -2081,6 +2081,90 @@ def preflight_grounding(
     }
 
 
+def derive_kg_candidates(bundle: Dict[str, Any], *, limit: int = 5) -> List[Dict[str, Any]]:
+    """Return up to `limit` high-confidence (>=85%, non-laundered) bi-temporal KG triples for opt-in Cortex projection."""
+    s = bundle.get("session") or {}
+    explicit = s.get("kg_candidates") or []
+    out: List[Dict[str, Any]] = []
+    seen: Set[Tuple[str, str, str]] = set()
+    as_of = str(s.get("as_of_date") or today_iso())
+
+    for item in explicit:
+        if not isinstance(item, dict):
+            continue
+        subj = redact_secrets(str(item.get("subject") or "")).strip()[:120]
+        pred = redact_secrets(str(item.get("predicate") or "")).strip()[:80]
+        obj = redact_secrets(str(item.get("object") or "")).strip()[:180]
+        if not (subj and pred and obj):
+            continue
+        key = (subj.lower(), pred.lower(), obj.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(
+            {
+                "subject": subj,
+                "predicate": pred,
+                "object": obj,
+                "valid_from": str(item.get("valid_from") or as_of)[:32],
+                "confidence": _clamp_int(item.get("confidence"), 0, 100, 90),
+                "notes": redact_secrets(str(item.get("notes") or f"From dossier {s.get('id', '')}")).strip()[:240],
+                "source_url": str(item.get("source_url") or ""),
+                "origin": "explicit",
+            }
+        )
+        if len(out) >= limit:
+            return out
+
+    # Deterministically derive clean opt-in triples from top verified/corroborated >=85% claims
+    pred_map = {
+        "architecture": "uses_architecture",
+        "benchmark": "benchmarked_at",
+        "metric": "measured_metric",
+        "recommendation": "recommends",
+        "fact": "verified_finding",
+        "counter_evidence": "bounded_by",
+        "risk": "mitigates_risk",
+    }
+    subject_default = (str(s.get("workspace") or "").strip() or str(s.get("title") or "").split(":")[0].strip() or str(s.get("id") or ""))[:96]
+    ranked = sorted(
+        [
+            c
+            for c in (bundle.get("claims") or [])
+            if c.get("verification") in ("verified", "corroborated")
+            and not c.get("laundering_flag")
+            and int(c.get("confidence") or 0) >= 85
+            and str(c.get("claim_text") or "").strip()
+        ],
+        key=lambda c: (-int(c.get("confidence") or 0), -(int(c.get("k_origins") or 0)), int(c.get("id") or 0)),
+    )
+    for c in ranked:
+        if len(out) >= limit:
+            break
+        pred = pred_map.get(str(c.get("category") or "fact"), "verified_finding")
+        obj = redact_secrets(str(c.get("claim_text") or "").strip())
+        if len(obj) > 160:
+            obj = obj[:157].rstrip() + "..."
+        key = (subject_default.lower(), pred.lower(), obj.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        urls = c.get("source_urls") or []
+        out.append(
+            {
+                "subject": subject_default,
+                "predicate": pred,
+                "object": obj,
+                "valid_from": str(c.get("as_of_date") or as_of)[:32],
+                "confidence": int(c.get("confidence") or 85),
+                "notes": f"Dossier {s.get('id', '')} ({c.get('verification')}, {c.get('confidence')}%)",
+                "source_url": str(urls[0]) if urls else "",
+                "origin": "derived",
+            }
+        )
+    return out
+
+
 def export_council_pack(conn: sqlite3.Connection, session_id: str) -> Dict[str, Any]:
     """Convert a completed Deep Research dossier into ready-to-ingest /council Phase-0 evidence & kill criteria."""
     bundle = get_session_bundle(conn, session_id)
@@ -2127,7 +2211,7 @@ def export_council_pack(conn: sqlite3.Connection, session_id: str) -> Dict[str, 
         "conflicts": bundle["conflicts"],
         "kill_criterion_candidates": kill_candidates[:8],
         "empirical_claims_to_verify": empirical_to_verify,
-        "kg_candidates": s.get("kg_candidates") or [],
+        "kg_candidates": derive_kg_candidates(bundle),
     }
 
 
@@ -2163,19 +2247,42 @@ def export_sync_snapshot(conn: sqlite3.Connection, *, since_utc: str = "") -> Di
     }
 
 
-def merge_sync_snapshot(conn: sqlite3.Connection, snapshot: Dict[str, Any]) -> Dict[str, int]:
-    """Merge a peer Schema v2 snapshot via deterministic LWW-by-updated_at on session ID."""
+def merge_sync_snapshot(
+    conn: sqlite3.Connection,
+    snapshot: Dict[str, Any],
+    *,
+    heal_paths: bool = True,
+    db_path: Optional[Path] = None,
+) -> Dict[str, int]:
+    """Merge a peer Schema v2 snapshot via deterministic ping-pong-free LWW-by-updated_at on session ID."""
     imported = 0
     skipped = 0
+    healed = 0
     for item in snapshot.get("bundles") or []:
         s = item.get("session") or {}
         sid = str(s.get("id") or "").strip()
         if not sid:
             continue
-        existing = conn.execute("SELECT updated_at FROM sessions WHERE id = ?", (sid,)).fetchone()
+        existing = conn.execute(
+            "SELECT updated_at, artifact_path, repo_doc_path FROM sessions WHERE id = ?",
+            (sid,),
+        ).fetchone()
         if existing and str(existing["updated_at"]) >= str(s.get("updated_at") or ""):
             skipped += 1
             continue
+
+        # Preserve valid local host paths so cross-OS sync never overwrites a working local path
+        keep_local_ap = ""
+        if existing and existing["artifact_path"]:
+            sp = safe_artifact_path(existing["artifact_path"], db_path=db_path)
+            if sp is not None and sp.is_file():
+                keep_local_ap = str(existing["artifact_path"])
+        keep_local_rdp = ""
+        if existing and existing["repo_doc_path"]:
+            sp = safe_artifact_path(existing["repo_doc_path"], db_path=db_path)
+            if sp is not None and sp.is_file():
+                keep_local_rdp = str(existing["repo_doc_path"])
+
         upsert_session(
             conn,
             session_id=sid,
@@ -2197,46 +2304,71 @@ def merge_sync_snapshot(conn: sqlite3.Connection, snapshot: Dict[str, Any]) -> D
             hypotheses=_safe_json_obj(s.get("hypotheses_json"), []),
             kg_candidates=_safe_json_obj(s.get("kg_candidates_json"), []),
             audit_metrics=_safe_json_obj(s.get("audit_metrics_json"), {}),
-            tracks=item.get("tracks"),
             sources=item.get("sources"),
-            claims=item.get("claims"),
             conflicts=item.get("conflicts"),
             gaps=item.get("gaps"),
             replace_sources=True,
-            replace_claims=True,
             replace_conflicts=True,
             replace_gaps=True,
+        )
+        # Replace tracks and replay peer claims verbatim (preserving historical grades/rows prospectively)
+        conn.execute("DELETE FROM tracks WHERE session_id = ?", (sid,))
+        if item.get("tracks"):
+            _upsert_tracks(conn, sid, item.get("tracks") or [], reconcile_terminal=False)
+        _upsert_claims(conn, sid, item.get("claims") or [], replace=True, enforce_claim_invariants=False)
+
+        eff_ap = keep_local_ap or redact_secrets(s.get("artifact_path") or "")
+        eff_rdp = keep_local_rdp or redact_secrets(s.get("repo_doc_path") or "")
+        eff_stale = str(s.get("stale_after") or "") or compute_stale_after(
+            str(s.get("as_of_date") or today_iso()), _clamp_int(s.get("ttl_days"), 1, 3650, 90)
         )
         # Preserve peer's exact recorded grade/summary/timestamps without mutating historical values
         conn.execute(
             """
             UPDATE sessions SET
-                executive_summary = ?, evidence_grade = ?, confidence = ?,
-                artifact_path = ?, repo_doc_path = ?, artifact_mirror_rel = ?,
+                executive_summary = ?, evidence_grade = ?, confidence = ?, primary_source_ratio = ?,
+                artifact_path = ?, repo_doc_path = ?, artifact_mirror_rel = ?, artifact_sha256 = ?,
                 cortex_logged = ?, cortex_memory_id = ?, cortex_memory_uuid = ?,
-                council_session_id = ?, origin_host = ?, updated_at = ?
+                council_session_id = ?, origin_host = ?, ttl_days = ?, stale_after = ?,
+                created_at = COALESCE(NULLIF(?, ''), created_at), updated_at = ?
             WHERE id = ?
             """,
             (
                 redact_secrets(s.get("executive_summary") or ""),
                 _norm_enum(s.get("evidence_grade"), VALID_GRADES, ""),
                 _clamp_int(s.get("confidence"), 0, 100, 0),
-                redact_secrets(s.get("artifact_path") or ""),
-                redact_secrets(s.get("repo_doc_path") or ""),
+                _clamp_int(s.get("primary_source_ratio"), 0, 100, 0),
+                eff_ap,
+                eff_rdp,
                 redact_secrets(s.get("artifact_mirror_rel") or ""),
+                redact_secrets(s.get("artifact_sha256") or ""),
                 1 if s.get("cortex_logged") else 0,
                 s.get("cortex_memory_id"),
                 redact_secrets(s.get("cortex_memory_uuid") or ""),
                 redact_secrets(s.get("council_session_id") or ""),
                 redact_secrets(s.get("origin_host") or ""),
+                _clamp_int(s.get("ttl_days"), 1, 3650, 90),
+                eff_stale,
+                str(s.get("created_at") or ""),
                 str(s.get("updated_at") or utc_now()),
                 sid,
             ),
         )
         _rebuild_fts_for_session(conn, sid)
         conn.commit()
+        if heal_paths:
+            row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
+            if row:
+                res = resolve_and_heal_artifact_path(conn, dict(row), db_path=db_path, persist_heal=True)
+                if res.get("exists") and res.get("rung") != "direct":
+                    healed += 1
         imported += 1
-    return {"imported": imported, "skipped": skipped}
+    if imported > 0:
+        try:
+            conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        except sqlite3.OperationalError:
+            pass
+    return {"imported": imported, "skipped": skipped, "healed": healed}
 
 
 # ---------------------------------------------------------------------------

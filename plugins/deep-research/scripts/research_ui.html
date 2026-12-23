@@ -524,6 +524,50 @@
   </div>
 </div>
 
+<!-- Council Pack Escalation Modal -->
+<div id="councilModal" class="modal-backdrop" data-backdrop="1">
+  <div class="modal wide">
+    <div class="modal-head">
+      <div>
+        <strong class="mono">⚖ ESCALATE TO /COUNCIL · PHASE-0 EVIDENCE &amp; KILL-CRITERIA PACK</strong>
+        <div id="councilModalSub" class="mono muted" style="font-size:10px;"></div>
+      </div>
+      <button class="btn-sm" data-action="close-modals">✕</button>
+    </div>
+    <div id="councilModalBody" class="modal-body" style="max-height:58vh;display:flex;flex-direction:column;gap:10px;"></div>
+    <div class="modal-foot">
+      <button data-action="close-modals">Cancel</button>
+      <button class="btn-sm" data-action="copy-council-pack">⧉ Copy Council JSON</button>
+      <button class="btn-accent" data-action="dispatch-council-pack">⚖ Dispatch /council with Pack</button>
+    </div>
+  </div>
+</div>
+
+<!-- Opt-In Cortex Memory & Bi-Temporal KG Triple Modal -->
+<div id="kgModal" class="modal-backdrop" data-backdrop="1">
+  <div class="modal wide">
+    <div class="modal-head">
+      <div>
+        <strong class="mono">✦ OPT-IN CORTEX MEMORY &amp; BI-TEMPORAL KG TRIPLE PROJECTION</strong>
+        <div id="kgModalSub" class="mono muted" style="font-size:10px;">Review and approve triples before projecting into Cortex HippoRAG 2-Hop PPR (zero silent mutations).</div>
+      </div>
+      <button class="btn-sm" data-action="close-modals">✕</button>
+    </div>
+    <div id="kgModalBody" class="modal-body" style="max-height:58vh;display:flex;flex-direction:column;gap:10px;"></div>
+    <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <label class="row-flex muted" style="font-size:11px;cursor:pointer;">
+        <input id="kgAlsoMemory" type="checkbox" checked />
+        <span>Also commit summary (<code>memory_store</code>) + artifact (<code>artifact_upsert</code>)</span>
+      </label>
+      <div class="row-flex">
+        <button data-action="close-modals">Cancel</button>
+        <button class="btn-sm" data-action="copy-kg-json">⧉ Copy KG JSON</button>
+        <button class="btn-ok" data-action="dispatch-kg-commit">✦ Approve &amp; Send to Chat</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toastBar" class="toast"></div>
 
 <script>
@@ -554,6 +598,8 @@ let sourceTierFilter = "all";
 let fetchFilter = "all";
 let demoMode = false;
 let lastArtifactMeta = null;
+let lastCouncilPack = null;
+let lastKgPreview = null;
 let archiveDebounce = null;
 let livePollTimer = null;
 let pollInFlight = false;
@@ -1140,7 +1186,7 @@ function renderObservatory() {
         </div>
         <div class="hero-actions">
           ${(s.artifact_path || s.repo_doc_path || s.artifact_exists) ? `<button class="btn-cyan btn-sm" data-action="open-artifact">📄 Open Report Artifact</button>` : ""}
-          ${!s.cortex_logged && !demoMode ? `<button class="btn-ok btn-sm" data-action="commit-cortex">✦ Commit to Cortex + KG</button>` : ""}
+          ${!demoMode ? `<button class="${s.cortex_logged ? "btn-sm" : "btn-ok btn-sm"}" data-action="commit-cortex">${s.cortex_logged ? "✦ Promote KG Triples" : "✦ Commit to Cortex + KG"}</button>` : ""}
           <button class="btn-accent btn-sm" data-action="escalate-council">⚖ Escalate to /council</button>
           ${s.is_stale && !demoMode ? `<button class="btn-warn btn-sm" data-action="delta-refresh">↻ Delta Refresh</button>` : ""}
           <button class="btn-sm" data-action="attach-dossier">📎 Attach to Chat</button>
@@ -1460,7 +1506,7 @@ function renderAnalytics() {
       <div class="kpi-card"><div class="kpi-val" style="color:var(--violet-fg);">${st.council_escalated || 0}</div><div class="kpi-lbl">Escalated to Council</div></div>
       <div class="kpi-card"><div class="kpi-val" style="color:${st.stale_sessions ? "var(--warn-fg)" : "var(--ok-fg)"};">${st.stale_sessions || 0}</div><div class="kpi-lbl">Stale Dossiers (TTL)</div></div>
     </div>
-    ${!demoMode ? `<div class="row-between card"><span class="muted">Non-destructively heal cross-OS Windows/macOS/Linux artifact paths across all recorded dossiers (never alters historical grades).</span><button class="btn-cyan btn-sm" data-action="repair-paths">🔧 Repair Cross-OS Paths</button></div>` : ""}
+    ${!demoMode ? `<div class="row-between card" style="flex-wrap:wrap;gap:8px;"><span class="muted">Cross-OS path self-healing &amp; Peer Mesh CRDT ledger sync (non-destructive; never alters historical grades).</span><div class="row-flex"><button class="btn-accent btn-sm" data-action="sync-peers">⇄ Sync Peers</button><button class="btn-cyan btn-sm" data-action="repair-paths">🔧 Repair Cross-OS Paths</button></div></div>` : ""}
     <div class="grid-2">
       ${renderBars("SOURCE TIER DISTRIBUTION", st.by_source_tier, "#10b981")}
       ${renderBars("FETCH METHOD HYGIENE", st.by_fetch_method, "#22d3ee")}
@@ -1532,6 +1578,133 @@ async function openArtifactAction() {
   } catch (e) { toast("Could not read artifact: " + e.message); }
 }
 
+async function openCouncilPackModal() {
+  if (!curBundle || !curBundle.session) return;
+  const s = curBundle.session;
+  let pack = null;
+  if (demoMode) {
+    pack = {
+      source_session_id: s.id, title: s.title, evidence_grade: s.evidence_grade, confidence: s.confidence,
+      primary_source_ratio: s.primary_source_ratio, executive_summary: s.executive_summary,
+      evidence: (curBundle.claims || []).slice(0, 12).map(c => ({
+        source_kind: "deep_research", title: `[${s.id}] ${String(c.category || "fact").toUpperCase()} (${c.confidence}%)`,
+        claim: c.claim_text, verification: c.verification === "verified" || c.verification === "corroborated" ? "verified" : "partial",
+        citation: (c.source_urls && c.source_urls[0]) || s.id,
+      })),
+      conflicts: curBundle.conflicts || [],
+      kill_criterion_candidates: (curBundle.claims || []).filter(c => c.falsifying_condition || c.k_origins === 1).slice(0, 8).map(c => ({
+        claim: c.claim_text.slice(0, 180),
+        falsifying_condition: c.falsifying_condition || `Single-origin k=1 fragility on: ${c.claim_text.slice(0, 120)}`,
+      })),
+      empirical_claims_to_verify: (curBundle.gaps || []).filter(g => g.status === "open").map(g => g.question).slice(0, 6),
+    };
+  } else {
+    try {
+      const res = await callTool("research_ui_mutate", { action: "export_council_pack", session_id: s.id });
+      pack = res.council_pack || null;
+    } catch (e) { toast("Failed to export Council pack: " + e.message); return; }
+  }
+  if (!pack) { toast("No Council pack data available"); return; }
+  lastCouncilPack = pack;
+  document.getElementById("councilModalSub").textContent =
+    `${pack.source_session_id} · Grade ${pack.evidence_grade || "—"} (${pack.confidence || 0}%, ${pack.primary_source_ratio || 0}% primary) · ${(pack.evidence || []).length} evidence · ${(pack.kill_criterion_candidates || []).length} kill-criteria candidates`;
+  const evHtml = (pack.evidence || []).slice(0, 12).map((ev, i) => `
+    <label class="item-card" style="cursor:pointer;gap:4px;">
+      <div class="row-flex">
+        <input type="checkbox" class="cp-ev-chk" data-idx="${i}" checked />
+        <span class="pill ${ev.verification === "verified" ? "pill-ok" : "pill-warn"}">${esc(ev.verification)}</span>
+        <strong style="font-size:11.5px;">${esc(ev.title)}</strong>
+      </div>
+      <div style="font-size:12px;">${esc(ev.claim)}</div>
+    </label>
+  `).join("") || `<div class="muted">No claims recorded.</div>`;
+  const kcHtml = (pack.kill_criterion_candidates || []).map((kc, i) => `
+    <label class="item-card" style="cursor:pointer;gap:4px;">
+      <div class="row-flex">
+        <input type="checkbox" class="cp-kc-chk" data-idx="${i}" checked />
+        <span class="pill pill-warn">KILL CRITERION #${i + 1}</span>
+      </div>
+      <div style="font-size:12px;font-weight:600;">${esc(kc.falsifying_condition)}</div>
+      <div class="muted" style="font-size:11px;">Backed claim: ${esc(kc.claim)}</div>
+    </label>
+  `).join("") || `<div class="muted">No k=1 fragile or explicit falsifying conditions detected.</div>`;
+  const empHtml = (pack.empirical_claims_to_verify || []).length
+    ? `<div class="card"><div class="card-head"><span class="card-title">OPEN GAPS FOR COUNCIL TIE-BREAKER (${pack.empirical_claims_to_verify.length})</span></div>${pack.empirical_claims_to_verify.map(q => `<div style="font-size:11.5px;">• ${esc(q)}</div>`).join("")}</div>`
+    : "";
+  document.getElementById("councilModalBody").innerHTML = `
+    <div class="card"><div class="card-head"><span class="card-title">KILL-CRITERION CANDIDATES (FROM k=1 CUT-VERTICES &amp; FALSIFIERS)</span></div>${kcHtml}</div>
+    <div class="card"><div class="card-head"><span class="card-title">VERIFIED PHASE-0 EVIDENCE (${(pack.evidence || []).length} total, top 12 selectable)</span></div>${evHtml}</div>
+    ${empHtml}
+  `;
+  openModal("councilModal");
+}
+
+function collectCuratedCouncilPack() {
+  if (!lastCouncilPack) return null;
+  const evIdxs = new Set(Array.from(document.querySelectorAll(".cp-ev-chk:checked")).map(el => Number(el.dataset.idx)));
+  const kcIdxs = new Set(Array.from(document.querySelectorAll(".cp-kc-chk:checked")).map(el => Number(el.dataset.idx)));
+  return {
+    ...lastCouncilPack,
+    evidence: (lastCouncilPack.evidence || []).filter((_, i) => evIdxs.has(i)),
+    kill_criterion_candidates: (lastCouncilPack.kill_criterion_candidates || []).filter((_, i) => kcIdxs.has(i)),
+  };
+}
+
+async function openKgModal() {
+  if (!curBundle || !curBundle.session) return;
+  const s = curBundle.session;
+  try {
+    const res = await callTool("research_ui_mutate", { action: "kg_preview", session_id: s.id });
+    lastKgPreview = res;
+  } catch (e) { toast("Failed to load KG candidates: " + e.message); return; }
+  const cands = (lastKgPreview && lastKgPreview.kg_candidates) || [];
+  const alsoEl = document.getElementById("kgAlsoMemory");
+  if (alsoEl) alsoEl.checked = !s.cortex_logged;
+  document.getElementById("kgModalSub").textContent =
+    `${s.id} ("${s.title}") · ${cands.length} high-confidence (>=85%, 0 laundering) bi-temporal triple candidate${cands.length === 1 ? "" : "s"}`;
+  document.getElementById("kgModalBody").innerHTML = cands.length
+    ? cands.map((tr, i) => `
+      <div class="item-card" data-kg-row="${i}">
+        <div class="row-between">
+          <label class="row-flex" style="cursor:pointer;">
+            <input type="checkbox" class="kg-chk" data-idx="${i}" checked />
+            <span class="pill pill-ok">TRIPLE #${i + 1} · ${tr.confidence || 90}%</span>
+            <span class="pill">${esc(tr.origin || "derived")}</span>
+          </label>
+          <span class="mono muted" style="font-size:10px;">valid_from: ${esc(tr.valid_from || s.as_of_date || "")}</span>
+        </div>
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;">
+          <input class="input kg-subj" data-idx="${i}" value="${esc(tr.subject || "")}" placeholder="Subject entity" />
+          <input class="input kg-pred" data-idx="${i}" value="${esc(tr.predicate || "")}" placeholder="Predicate relation" />
+        </div>
+        <input class="input kg-obj" data-idx="${i}" value="${esc(tr.object || "")}" placeholder="Object / verified finding" />
+      </div>
+    `).join("")
+    : `<div class="muted">No >=85% verified non-laundered claims available for automatic triple extraction. You can still commit the dossier summary &amp; artifact below.</div>`;
+  openModal("kgModal");
+}
+
+function collectSelectedKgTriples() {
+  const base = (lastKgPreview && lastKgPreview.kg_candidates) || [];
+  const out = [];
+  document.querySelectorAll(".kg-chk:checked").forEach(chk => {
+    const i = Number(chk.dataset.idx);
+    const subj = (document.querySelector(`.kg-subj[data-idx="${i}"]`) || {}).value || "";
+    const pred = (document.querySelector(`.kg-pred[data-idx="${i}"]`) || {}).value || "";
+    const obj = (document.querySelector(`.kg-obj[data-idx="${i}"]`) || {}).value || "";
+    if (subj.trim() && pred.trim() && obj.trim()) {
+      out.push({
+        subject: subj.trim(),
+        predicate: pred.trim(),
+        object: obj.trim(),
+        valid_from: (base[i] && base[i].valid_from) || (curBundle && curBundle.session.as_of_date) || "",
+        notes: (base[i] && base[i].notes) || "",
+      });
+    }
+  });
+  return out;
+}
+
 function renderJumpResults(q) {
   const term = String(q || "").trim().toLowerCase();
   const list = (bootState.recent_sessions || []).filter(s => {
@@ -1596,19 +1769,67 @@ document.addEventListener("click", async (ev) => {
     return;
   }
   if (act === "commit-cortex" && curBundle) {
+    await openKgModal(); return;
+  }
+  if (act === "copy-kg-json" && curBundle) {
+    const triples = collectSelectedKgTriples();
+    copyText(JSON.stringify({ session_id: curBundle.session.id, triples }, null, 2), `Copied ${triples.length} KG triples`);
+    return;
+  }
+  if (act === "dispatch-kg-commit" && curBundle) {
     const s = curBundle.session;
-    const msg = `Commit Deep Research Dossier ${s.id} ("${s.title}") to Cortex Memory: register artifact "${s.artifact_path || "none"}" via artifact_upsert (doc_type="deep-research"), store key durable findings via memory_store if appropriate, and mark committed via research_dossier_update(session_id="${s.id}", cortex_logged=true, cortex_memory_id=<stored_id>).`;
-    await sendChatMessage(msg, false); return;
+    const triples = collectSelectedKgTriples();
+    const alsoMem = Boolean(document.getElementById("kgAlsoMemory") && document.getElementById("kgAlsoMemory").checked);
+    const parts = [];
+    if (alsoMem) {
+      parts.push(`Commit Deep Research Dossier ${s.id} ("${s.title}") to Cortex Memory: register artifact "${s.repo_doc_path || s.artifact_path || "none"}" via artifact_upsert(doc_type="research"), store key durable findings via memory_store, and link via research_dossier_update(session_id="${s.id}", cortex_logged=true, cortex_memory_id=<stored_id>, cortex_memory_uuid=<uuid>).`);
+    }
+    if (triples.length) {
+      parts.push(`Also upsert these user-approved bi-temporal KG triples via kg_upsert_relation:\n${triples.map(t => `- (${t.subject}) -[${t.predicate}]-> (${t.object}) [valid_from=${t.valid_from}]`).join("\n")}`);
+    }
+    if (!parts.length) { toast("Select at least one triple or check Memory + Artifact commit"); return; }
+    closeModals();
+    await sendChatMessage(parts.join("\n\n"), false); return;
   }
   if (act === "escalate-council" && curBundle) {
+    await openCouncilPackModal(); return;
+  }
+  if (act === "copy-council-pack") {
+    const curated = collectCuratedCouncilPack();
+    if (!curated) return;
+    copyText(JSON.stringify(curated, null, 2), "Copied /council Phase-0 Pack JSON");
+    return;
+  }
+  if (act === "dispatch-council-pack" && curBundle) {
     const s = curBundle.session;
-    const msg = `/council [tier=deep | deep_research=off] Evaluate our decision using verified Deep Research Dossier ${s.id} ("${s.title}") as Phase 0 ground truth. Export structured evidence & kill-criterion candidates via research_dossier_update(action="export_council_pack", session_id="${s.id}") and link the resulting council session via research_dossier_update(session_id="${s.id}", council_session_id=<council_id>).`;
+    const curated = collectCuratedCouncilPack();
+    if (!curated) return;
+    const kcLines = (curated.kill_criterion_candidates || []).map(k => `- ${k.falsifying_condition}`).join("\n");
+    const msg = `/council [tier=deep | deep_research=off] Evaluate our decision using verified Deep Research Dossier ${s.id} ("${s.title}", Grade ${s.evidence_grade}, ${s.confidence}%) as Phase 0 ground truth (${(curated.evidence || []).length} selected evidence items via research_dossier_update(action="export_council_pack", session_id="${s.id}")).${kcLines ? `\n\nPre-selected Kill-Criterion Candidates:\n${kcLines}` : ""}\n\nLink the resulting council session via research_dossier_update(session_id="${s.id}", council_session_id=<council_id>).`;
+    closeModals();
     await sendChatMessage(msg, false); return;
   }
   if (act === "delta-refresh" && curBundle) {
     const s = curBundle.session;
     const msg = `/deep-research [tier=deep | mode=${s.mode} | refresh=${s.id}] Run a targeted Delta Refresh on stale dossier ${s.id} ("${s.title}", as of ${s.as_of_date}) focusing on time-sensitive claims and open gaps.`;
     await sendChatMessage(msg, false); return;
+  }
+  if (act === "sync-peers" && !demoMode) {
+    try {
+      toast("Syncing Deep Research ledger with reachable peers...");
+      const res = await callTool("research_ui_mutate", { action: "sync_peers" });
+      const sy = res.sync || {};
+      if (sy.skipped) {
+        toast(`Peer sync skipped (${sy.skipped})`);
+      } else if (sy.ok) {
+        const imp = (sy.results || []).reduce((acc, r) => acc + ((r.local_merge && r.local_merge.imported) || 0), 0);
+        toast(`Synced ${sy.synced_count || 0}/${sy.total_peers || 0} peers · ${imp} dossiers imported`);
+      } else {
+        toast(`Peer sync notice: ${sy.error || "check reachable peers"}`);
+      }
+      await refreshAll();
+    } catch (e) { toast("Peer sync failed: " + e.message); }
+    return;
   }
   if (act === "repair-paths" && !demoMode) {
     try {
@@ -1713,7 +1934,7 @@ document.addEventListener("keydown", (ev) => {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Research", version: "2.0.0" },
+      appInfo: { name: "Research", version: "3.0.0" },
       appCapabilities: {},
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;

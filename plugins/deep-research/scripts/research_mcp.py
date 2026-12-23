@@ -483,11 +483,23 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "research_ui_mutate",
-        "description": "App-only interactive mutations (gap status, claim verification, notes/status, repair_paths, delete session).",
+        "description": "App-only interactive mutations & handoffs (gap status, claim verification, notes/status, repair_paths, sync_peers, export_council_pack, kg_preview, delete session).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["update_gap", "update_claim", "update_session", "repair_paths", "delete_session"]},
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "update_gap",
+                        "update_claim",
+                        "update_session",
+                        "repair_paths",
+                        "sync_peers",
+                        "export_council_pack",
+                        "kg_preview",
+                        "delete_session",
+                    ],
+                },
                 "session_id": {"type": "string"},
                 "gap_id": {"type": "integer"},
                 "gap_status": {"type": "string"},
@@ -779,6 +791,31 @@ def handle_tool(
         if action == "repair_paths":
             rep = research_db.repair_all_artifact_paths(conn, extra_roots=extra_roots, db_path=db_path)
             return _json_result({"repair": rep, "stats": research_db.get_research_analytics(conn)}, structured=True)
+        if action == "export_council_pack":
+            pack = research_db.export_council_pack(conn, sid)
+            return _json_result({"council_pack": pack}, structured=True)
+        if action == "kg_preview":
+            bundle = _decorate_bundle(
+                conn,
+                research_db.get_session_bundle(conn, sid),
+                db_path=db_path,
+                extra_roots=extra_roots,
+            )
+            return _json_result(
+                {
+                    "session_id": sid,
+                    "session": bundle["session"],
+                    "kg_candidates": research_db.derive_kg_candidates(bundle),
+                },
+                structured=True,
+            )
+        if action == "sync_peers":
+            try:
+                import research_sync
+                sync_res = research_sync.sync_with_peers(db_path=db_path, timeout=18.0)
+            except Exception as exc:
+                sync_res = {"ok": False, "error": research_db.redact_secrets(str(exc)), "results": []}
+            return _json_result({"sync": sync_res, "stats": research_db.get_research_analytics(conn)}, structured=True)
         if action == "delete_session":
             ok = research_db.delete_session(conn, sid)
             return _json_result({"deleted": ok, "stats": research_db.get_research_analytics(conn)}, structured=True)
