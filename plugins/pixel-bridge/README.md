@@ -7,7 +7,7 @@
 
 # Pixel 10 Pro XL & DeskPresence Bridge (`v2.0.0`)
 
-Cross-platform (macOS, Windows, and Linux) remote control & proximity MCP bridge for Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN, built with pure Python 3.9+ stdlib (`28` total MCP tools across `pixel_mcp.py v2.0.0` and `desk_presence_mcp.py v1.4.2`; canonical Android sources in [`mischa-thisness/pixel`](https://github.com/mischa-thisness/pixel) `v2.0.0`).
+Cross-platform (macOS, Windows, and Linux) remote control & proximity MCP bridge for Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN, built with pure Python 3.9+ stdlib (`28` total MCP tools across `pixel_mcp.py v2.0.0` and `desk_presence_mcp.py v1.4.2`).
 
 ## 3-Tier Execution Architecture
 1. **Tier 0 — Deterministic Zero-UI (10–80 ms):** Authenticated **`Homelab` Android Tailscale HTTP bridge (`:1822`)** + Shizuku UID 2000 shell (`us.thisness.sovereigndeck`, `pixel/android/Homelab`), wireless ADB auto-discovery/self-heal (`POST :1822/adb/enable`), and optional Termux OpenSSH (`:8022`). *(SMS/MMS/RCS is handled exclusively by `messages-mesh`.)*
