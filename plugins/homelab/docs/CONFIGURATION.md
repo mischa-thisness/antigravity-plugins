@@ -139,7 +139,8 @@ To monitor and coordinate multiple workstations (and optional Android mobile edg
    chmod 600 ~/.config/antigravity-mesh/token
    ```
 3. Run your Peer Mesh daemon on `127.0.0.1:18789` (exposed strictly to your tailnet via `tailscale serve --bg --https=8443 http://127.0.0.1:18789`).
-4. Even without the HTTPS daemon running, `peer_exec`, `peer_activity`, and `peer_read_file` gracefully fall back to SSH where configured.
+4. `peer_exec` falls back to SSH (where configured) only when the daemon could not be contacted at all. If the daemon answers with an error or the connection drops, the command may already have run, so it is reported with `may_have_run: true` and not repeated. Pass `transport="ssh"` to run over SSH on purpose, for example when the daemon is down behind `tailscale serve`.
+5. Peer names must match exactly (case is ignored). A partial name such as `mac` returns the close matches instead of picking one.
 
 ---
 

@@ -112,8 +112,8 @@ def _peer_url(cfg: dict, peer: str) -> tuple[str, str]:
     if peer in peers:
         pname = peer
     else:
-        matches = [k for k in peers if peer.lower() in k.lower()]
-        if not matches:
+        matches = [k for k in peers if k.lower() == peer.strip().lower()]
+        if len(matches) != 1:
             raise SystemExit(f"Unknown peer '{peer}'. Known: {', '.join(peers.keys())}")
         pname = matches[0]
     if pname == self_name:
