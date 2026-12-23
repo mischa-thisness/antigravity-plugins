@@ -12,6 +12,7 @@ remote staging files in a finally block.
 from __future__ import annotations
 
 import argparse
+import base64
 import http.client
 import json
 import os
@@ -24,6 +25,7 @@ import sys
 import urllib.parse
 import urllib.request
 import uuid
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -213,6 +215,35 @@ def _is_peer_offline_in_tailscale(ts_map: Dict[str, bool], meta: Dict[str, Any])
     return False
 
 
+ZLIB_WIRE_THRESHOLD_BYTES = 3_500_000
+
+
+def _encode_wire_snapshot(snap: Dict[str, Any], *, force_zlib: bool = False) -> str:
+    """Serialize snapshot, wrapping in zlib+b64 envelope above 3.5 MiB to stay well under Peer Mesh's 5 MiB limit."""
+    raw_str = json.dumps(snap, ensure_ascii=False)
+    raw_bytes = raw_str.encode("utf-8")
+    if force_zlib or len(raw_bytes) > ZLIB_WIRE_THRESHOLD_BYTES:
+        comp = zlib.compress(raw_bytes, level=6)
+        return json.dumps(
+            {
+                "_dr_sync_encoding": "zlib+b64",
+                "raw_bytes": len(raw_bytes),
+                "payload_b64": base64.b64encode(comp).decode("ascii"),
+            },
+            separators=(",", ":"),
+        )
+    return raw_str
+
+
+def _decode_wire_snapshot(text: str) -> Dict[str, Any]:
+    """Decode either a plain Schema v2 JSON snapshot or a zlib+b64 wire envelope."""
+    parsed = json.loads(text)
+    if isinstance(parsed, dict) and parsed.get("_dr_sync_encoding") == "zlib+b64":
+        raw_bytes = zlib.decompress(base64.b64decode(str(parsed.get("payload_b64") or "")))
+        return json.loads(raw_bytes.decode("utf-8"))
+    return parsed
+
+
 def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
@@ -256,7 +287,7 @@ def sync_with_peer(
             token,
             "POST",
             "/v1/file/write",
-            {"path": in_path, "content": json.dumps(local_snap, ensure_ascii=False)},
+            {"path": in_path, "content": _encode_wire_snapshot(local_snap)},
             timeout=timeout,
         )
         if not write_res.get("ok"):
@@ -296,7 +327,7 @@ def sync_with_peer(
         read_res = _http_call(peer_meta, token, "POST", "/v1/file/read", {"path": out_path}, timeout=timeout)
         if not read_res.get("ok"):
             raise RuntimeError(f"Failed reading post-merge snapshot from {peer_name}: {read_res}")
-        remote_snap = json.loads(read_res["content"])
+        remote_snap = _decode_wire_snapshot(read_res["content"])
 
         conn = research_db.connect_db(resolved_db)
         try:
@@ -426,7 +457,7 @@ def main() -> int:
 
     if args.merge_file:
         in_p = Path(args.merge_file)
-        incoming = json.loads(in_p.read_text(encoding="utf-8"))
+        incoming = _decode_wire_snapshot(in_p.read_text(encoding="utf-8"))
         conn = research_db.connect_db(resolved_db)
         try:
             stats = research_db.merge_sync_snapshot(conn, incoming, heal_paths=True, db_path=resolved_db)
@@ -438,7 +469,7 @@ def main() -> int:
         except Exception:
             pass
         if args.out and post_snap is not None:
-            Path(args.out).write_text(json.dumps(post_snap, ensure_ascii=False), encoding="utf-8", newline="\n")
+            Path(args.out).write_text(_encode_wire_snapshot(post_snap), encoding="utf-8", newline="\n")
         print(json.dumps(stats, ensure_ascii=False))
         return 0
 

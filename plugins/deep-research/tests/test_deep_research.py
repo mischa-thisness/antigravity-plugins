@@ -739,6 +739,11 @@ class TestResearchSyncAndKgDerivation(unittest.TestCase):
             try:
                 pf = research_db.preflight_grounding(cb, "CRDT converges", include_x_research=False)
                 self.assertGreaterEqual(len(pf["verified_priors"]), 1)
+                snap_b = research_db.export_sync_snapshot(cb)
+                z_wire = research_sync._encode_wire_snapshot(snap_b, force_zlib=True)
+                self.assertIn("zlib+b64", z_wire)
+                decoded = research_sync._decode_wire_snapshot(z_wire)
+                self.assertEqual(decoded["session_count"], 1)
             finally:
                 cb.close()
 
