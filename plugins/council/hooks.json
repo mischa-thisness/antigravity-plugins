@@ -1,0 +1,12 @@
+{
+  "council-weekly-review": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/review_reminder.py",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -4,6 +4,24 @@ All notable changes to **Executive Council & Decision Ledger (`council`)** are d
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] — 2026-12-23
+
+### Added
+- **Hindsight Scoring (`scripts/council_db.py`, `scripts/council_mcp.py`):** Rulings can be scored `right`, `mixed`, `wrong`, or `unclear` through `council_decision_update(outcome_verdict=...)`. The new track record compares stated confidence with actual success and scores each seat's vote. `adopted_option` makes `OPTION_A`/`OPTION_B` votes scoreable under an `APPROVE`-style ruling, and `forecast_void` closes a forecast nobody can answer.
+- **Review Queue (`council_ledger_query(view="review")`):** Lists decisions whose revisit date or forecast deadline has passed, including reversed and superseded ones, with their due forecasts and gates.
+- **Weekly Reminder (`hooks.json`, `scripts/review_reminder.py`):** A `SessionStart` hook that mentions due reviews at most once every 7 days. It passes only a count to the model.
+- **Dashboard (`scripts/council_ui.html`):** "Was the Council Right?" card, per-seat right calls and vote Brier score, ruling score buttons, and a "Can't tell" forecast state.
+- **Command Provenance (Schema v4):** `kill_criteria.verify_cmd_host` records which machine wrote each `verify_cmd`. Commands that arrive by sync are never labelled as local.
+
+### Changed
+- "Verify Gate" and "Verify All" now ask the agent to show each command and wait for approval before running it.
+- The revisit count includes decisions with an unanswered forecast past its deadline, and leaves out decisions already scored since their revisit date.
+- A forecast's prediction is frozen once it has an outcome, and a scored ruling can no longer be re-recorded.
+
+### Fixed
+- Updating a gate or forecast that does not exist now returns an error instead of silently doing nothing.
+- Snoozing or marking a reversed or superseded decision reviewed no longer changes its status back to decided.
+
 ## [2.0.0] — 2026-12-22
 
 ### Added

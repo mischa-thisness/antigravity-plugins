@@ -1,6 +1,6 @@
 # Antigravity Plugins (14 Consolidated Cross-Platform Plugins + Stdlib MCP Manager & Live Schema Atlas)
 
-> 14 cross-platform Google Antigravity plugins (11 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native, 1 Linux/Omarchy-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 278 MCP tools (270 plugin + 8 manager), 33 plugin skills, 2 persistent specialist subagents, 8 1-word interactive SEP-1865 MCP Apps, and 7 deterministic safety/boot hook groups — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager and live searchable Schema Atlas at https://mischa-thisness.github.io/antigravity-plugins/. Built collaboratively by **M-Gemini** (Mischa + Gemini via Google Antigravity).
+> 14 cross-platform Google Antigravity plugins (11 portable across macOS/Windows 11/Linux, 1 macOS-native, 1 Windows 11-native, 1 Linux/Omarchy-native) totaling 16 MCP servers (15 plugin servers + Manager :18437), 278 MCP tools (270 plugin + 8 manager), 33 plugin skills, 2 persistent specialist subagents, 8 1-word interactive SEP-1865 MCP Apps, and 8 deterministic safety/boot hook groups — plus a zero-dependency MCP/REST/OpenAPI/SSE plugin manager and live searchable Schema Atlas at https://mischa-thisness.github.io/antigravity-plugins/. Built collaboratively by **M-Gemini** (Mischa + Gemini via Google Antigravity).
 
 ## Quick AI Agent Connection
 

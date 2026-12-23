@@ -153,7 +153,7 @@ def build(home: Path) -> Dict[str, Any]:
                 "exists": True, "resolved_path": f"~/Reports/{rec['session_id']}.md", "file_uri": "",
                 "content": ARTIFACT.format(**{**rec, "minority_dissent_md": rec["minority_dissent_md"] or "None recorded."}),
             }
-        srv.call("council_decision_update", session_id="CNL-DEMO-0002", cortex_logged=True, cortex_memory_id=3, outcome_notes="Search is faster and the hosted bill is gone. Two people asked for typo tolerance.")
+        srv.call("council_decision_update", session_id="CNL-DEMO-0002", cortex_logged=True, cortex_memory_id=3, outcome_notes="Search is faster and the hosted bill is gone. Two people asked for typo tolerance.", outcome_verdict="right")
         db = next(home.rglob("*.db"))
         con = sqlite3.connect(db)
         for _tier, age, rec in items:
