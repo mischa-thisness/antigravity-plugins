@@ -47,8 +47,13 @@ PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
 BEEPER_SELF_CHAT = os.environ.get("BEEPER_SELF_CHAT", "")
 
+# Older versions shipped Auto-Clean switched on and stored that default in every database, so a stored
+# auto_clean_enabled=true is no evidence of a choice. Only this key, written when the user flips the
+# switch, turns scheduled cleaning on.
+AUTO_CLEAN_OPT_IN_KEY = "auto_clean_opt_in"
+
 DEFAULT_CONFIG: Dict[str, Any] = {
-    "auto_clean_enabled": True,
+    "auto_clean_enabled": False,  # opt-in: see AUTO_CLEAN_OPT_IN_KEY
     "mode": "action_only",  # conservative | action_only | aggressive
     "channels": {"gmail": True, "fastmail": True, "beeper": True},
     "mark_read_on_archive": True,
@@ -268,12 +273,15 @@ def get_cleaner_config(conn: sqlite3.Connection) -> Dict[str, Any]:
                     cfg["channels"] = merged_ch
         except Exception:
             pass
+    cfg["auto_clean_enabled"] = cfg[AUTO_CLEAN_OPT_IN_KEY] = cfg.get(AUTO_CLEAN_OPT_IN_KEY) is True
     return cfg
 
 
 def save_cleaner_config(conn: sqlite3.Connection, patch: Dict[str, Any]) -> Dict[str, Any]:
     cfg = get_cleaner_config(conn)
-    for k in ("auto_clean_enabled", "mode", "mark_read_on_archive", "interval_minutes", "gmail_ai_interval_minutes", "min_age_minutes", "last_auto_clean_at", "last_gmail_clean_at"):
+    if patch.get("auto_clean_enabled") is not None:
+        cfg["auto_clean_enabled"] = cfg[AUTO_CLEAN_OPT_IN_KEY] = patch["auto_clean_enabled"] is True
+    for k in ("mode", "mark_read_on_archive", "interval_minutes", "gmail_ai_interval_minutes", "min_age_minutes", "last_auto_clean_at", "last_gmail_clean_at"):
         if k in patch and patch[k] is not None:
             cfg[k] = patch[k]
     if isinstance(patch.get("channels"), dict):
@@ -1369,32 +1377,18 @@ def execute_clean(
         else:
             # Spawn fast background agent to run `gmail mutate batch-modify` cleanly with managed OAuth!
             import life_agent_runner as lar
-            items_compact = [
-                {
-                    "external_id": x["external_id"],
-                    "thread_id": x.get("thread_id", ""),
-                    "sender": x.get("sender", ""),
-                    "subject": x.get("subject", ""),
-                    "bucket": x.get("bucket", "non_actionable"),
-                    "reason": x.get("reason", "Selected for archive"),
-                }
-                for x in by_ch["gmail"][:60]
-            ]
-            rem = "INBOX,UNREAD" if mark_read else "INBOX"
-            id_csv = ",".join(x["external_id"] for x in items_compact)
-            inst = (
-                f"Execute an immediate Gmail Archive batch for these {len(items_compact)} user-approved non-actionable Gmail IDs:\n"
-                f"1. Run: `gmail mutate batch-modify \"{id_csv}\" --remove-labels \"{rem}\"`\n"
-                f"2. Call `life_cleaner_record_external` with trigger=\"{trigger}\", mode=\"{eff_mode}\", and these archived items JSON:\n"
-                f"```json\n{json.dumps(items_compact)}\n```\n"
-                "3. Do NOT trash or delete anything; archive only. Report exact archived count."
-            )
             gmail_agent_run = lar.spawn_run(
                 conn,
                 data_dir,
                 slug="__inbox_clean__",
                 playbook="inbox_clean",
-                instruction=inst,
+                gmail_job={
+                    "op": "archive",
+                    "ids": [x["external_id"] for x in by_ch["gmail"][:60]],
+                    "mark_read": mark_read,
+                    "trigger": trigger,
+                    "mode": eff_mode,
+                },
                 effort="low",
                 timeout_sec=180,
             )
@@ -1446,6 +1440,14 @@ def record_external_clean(
         if not eid:
             continue
         chans.add(ch)
+        if not it.get("subject") and not it.get("sender"):
+            # The Gmail archive job is given ids only; fill in the display fields from the local index.
+            known = conn.execute(
+                "SELECT sender_or_owner, title_or_subject, thread_id FROM correspondence_index WHERE source = ? AND external_id = ? LIMIT 1",
+                (ch, eid),
+            ).fetchone()
+            if known:
+                it = {**it, "sender": known[0], "subject": known[1], "thread_id": it.get("thread_id") or known[2]}
         norm_items.append({
             "channel": ch,
             "external_id": eid,
@@ -1499,17 +1501,12 @@ def undo_cleanup_item(
         direct = restore_gmail_direct([eid])
         if direct is None:
             import life_agent_runner as lar
-            inst = (
-                f"Restore Gmail message `{eid}` back to INBOX immediately:\n"
-                f"1. Run: `gmail mutate add-label {eid} INBOX`\n"
-                f"2. Confirm restoration cleanly (Life OS cleanup item #{int(item_id)})."
-            )
             agent_run = lar.spawn_run(
                 conn,
                 data_dir,
                 slug="__inbox_clean__",
                 playbook="inbox_clean",
-                instruction=inst,
+                gmail_job={"op": "restore", "ids": [eid]},
                 effort="low",
                 timeout_sec=120,
             )

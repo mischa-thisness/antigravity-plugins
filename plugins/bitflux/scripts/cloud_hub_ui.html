@@ -1545,6 +1545,17 @@ function slotDefaultGc(slot) { return slot === "tertiary" ? "ultra-tertiary" : (
 
 function ico(name) { return SVG_ICONS[name] || ""; }
 
+// For '${jsArg(x)}' inside an inline handler. The browser decodes HTML entities before it runs the
+// handler, so esc() is not enough there; JS escapes survive that step.
+function jsArg(s) {
+  return String(s == null ? "" : s)
+    .replace(/[^\w \/.,:@+-]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+function jsStr(s) {
+  return `'${jsArg(s)}'`;
+}
+
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
@@ -2454,7 +2465,7 @@ function renderTopoInspector(nid) {
       </div>
       <div style="color:#cbd5e1;font-size:11.1px;">${esc(meta.plain)}</div>
     </div>
-    <button class="btn btn-sm" onclick="switchTab('${esc(meta.actionTab)}')">${esc(meta.actionLabel)}</button>
+    <button class="btn btn-sm" onclick="switchTab('${jsArg(meta.actionTab)}')">${esc(meta.actionLabel)}</button>
   `;
 }
 
@@ -2482,11 +2493,11 @@ function buildSessionCardsHtml() {
               <span class="pill p-purple">${esc(s.project || "general")}</span>
             </div>
             <div class="card-actions">
-              ${s.log_path ? `<button class="btn-ghost btn-sm" onclick="openLogModal(${JSON.stringify(s.host || state.self_host).replace(/"/g, '&quot;')}, ${JSON.stringify(s.log_path).replace(/"/g, '&quot;')}, ${JSON.stringify(s.name).replace(/"/g, '&quot;')})">Tail Log</button>` : ""}
+              ${s.log_path ? `<button class="btn-ghost btn-sm" onclick="openLogModal(${jsStr(s.host || state.self_host)}, ${jsStr(s.log_path)}, ${jsStr(s.name)})">Tail Log</button>` : ""}
               ${confirming
-                ? `<button class="btn-danger btn-sm" onclick="executeStopSession(${JSON.stringify(s.name).replace(/"/g, '&quot;')}, ${JSON.stringify(s.host || state.self_host).replace(/"/g, '&quot;')}, ${JSON.stringify(s.config_path || '').replace(/"/g, '&quot;')}, ${JSON.stringify(s.account_slot || '').replace(/"/g, '&quot;')})">Confirm Stop</button>
+                ? `<button class="btn-danger btn-sm" onclick="executeStopSession(${jsStr(s.name)}, ${jsStr(s.host || state.self_host)}, ${jsStr(s.config_path || '')}, ${jsStr(s.account_slot || '')})">Confirm Stop</button>
                    <button class="btn-ghost btn-sm" onclick="confirmStopKey=null;renderColabTab();renderOverviewTab()">Cancel</button>`
-                : `<button class="btn-danger btn-sm" onclick="confirmStopKey=${JSON.stringify(key).replace(/"/g, '&quot;')};renderColabTab();renderOverviewTab()">Stop VM</button>`
+                : `<button class="btn-danger btn-sm" onclick="confirmStopKey=${jsStr(key)};renderColabTab();renderOverviewTab()">Stop VM</button>`
               }
             </div>
           </div>
@@ -2546,7 +2557,7 @@ function buildSuggestionsHtml(limit) {
             <span class="pill ${s.priority === 'high' ? 'p-colab' : (s.priority === 'ok' ? 'p-ok' : 'p-u2')}">${ico(s.icon || 'zap')} ${esc(s.category)}</span>
             <span class="pill p-teal">${esc(s.est_savings)}</span>
           </div>
-          ${s.action_copy ? `<button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(s.action_copy).replace(/"/g, '&quot;')}, this)">${esc(s.action_label || "Copy")}</button>` : ""}
+          ${s.action_copy ? `<button class="btn-ghost btn-sm" onclick="copyText(${jsStr(s.action_copy)}, this)">${esc(s.action_label || "Copy")}</button>` : ""}
         </div>
         <div style="font-weight:800;font-size:12.5px;margin-bottom:5px;">${esc(s.title)}</div>
         <div class="sug-plain">${esc(s.plain_english)}</div>
@@ -2586,7 +2597,7 @@ function renderWatchdogBanner() {
               <span class="pill p-colab">${esc(a.hardware)} · ${fmtNum(a.est_cu_hr, 2)} CU/hr</span>
               <span style="color:var(--muted);">Idle <strong>${Math.round(a.idle_minutes)}m</strong> (~${fmtNum(a.wasted_cu_est, 1)} CU burned)</span>
             </div>
-            <button class="btn-danger btn-sm" onclick="executeStopSession(${JSON.stringify(a.session).replace(/"/g, '&quot;')}, ${JSON.stringify(a.host || state.self_host).replace(/"/g, '&quot;')}, ${JSON.stringify(a.config_path || '').replace(/"/g, '&quot;')}, ${JSON.stringify(a.account_slot || '').replace(/"/g, '&quot;')})">Stop Idle GPU Now</button>
+            <button class="btn-danger btn-sm" onclick="executeStopSession(${jsStr(a.session)}, ${jsStr(a.host || state.self_host)}, ${jsStr(a.config_path || '')}, ${jsStr(a.account_slot || '')})">Stop Idle GPU Now</button>
           </div>
         `).join("")}
       </div>
@@ -2890,7 +2901,7 @@ function renderColabTab() {
               </div>
               ${live
                 ? `<span class="pill p-ok">● ${esc(modeTxt)}</span>`
-                : `<button class="btn btn-sm" onclick="toggleAcctDrawer();startCloudOAuth('start_colab_adc_login','${esc(sl.slot)}')">Connect ADC</button>`
+                : `<button class="btn btn-sm" onclick="toggleAcctDrawer();startCloudOAuth('start_colab_adc_login','${jsArg(sl.slot)}')">Connect ADC</button>`
               }
             </div>
             <div style="font-size:15px;font-weight:800;color:${live ? 'var(--colab-fg)' : 'var(--muted)'};">${esc(balTxt)} <span style="font-size:10.8px;color:var(--muted);font-weight:600;">(${esc(eqTxt)})</span></div>
@@ -2950,7 +2961,7 @@ function renderColabTab() {
             Run up to <strong>3× simultaneous G4 (288 GB VRAM total)</strong>, H100, or A100 workers across isolated U1 / U2 / U3 pools without touching sibling VMs.
           </div>
         </div>
-        <button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(swarmSnippet).replace(/"/g, '&quot;')}, this)">Copy 3× G4 Swarm Burst</button>
+        <button class="btn-ghost btn-sm" onclick="copyText(${jsStr(swarmSnippet)}, this)">Copy 3× G4 Swarm Burst</button>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:9px;">
         ${slotList.map(sl => {
@@ -2974,10 +2985,10 @@ function renderColabTab() {
                 ${busy ? `Running: <code>${esc(slotVms.map(v => v.name).join(", "))}</code>` : `0 VMs active · Instant launch on isolated <code>--slot ${esc(shortSlot)}</code>`}
               </div>
               <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                <button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(cmdG4).replace(/"/g, '&quot;')}, this)">Copy G4</button>
-                <button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(cmdH100).replace(/"/g, '&quot;')}, this)">Copy H100</button>
-                <button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(cmdA100).replace(/"/g, '&quot;')}, this)">Copy A100</button>
-                <button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(cmdCpu).replace(/"/g, '&quot;')}, this)">Copy CPU</button>
+                <button class="btn-ghost btn-sm" onclick="copyText(${jsStr(cmdG4)}, this)">Copy G4</button>
+                <button class="btn-ghost btn-sm" onclick="copyText(${jsStr(cmdH100)}, this)">Copy H100</button>
+                <button class="btn-ghost btn-sm" onclick="copyText(${jsStr(cmdA100)}, this)">Copy A100</button>
+                <button class="btn-ghost btn-sm" onclick="copyText(${jsStr(cmdCpu)}, this)">Copy CPU</button>
               </div>
             </div>
           `;
@@ -3046,9 +3057,9 @@ function renderRuns() {
             </div>
             <div class="card-actions">
               <span class="pill p-dim">${fmtRel(r.updated_at)}</span>
-              <button class="btn-ghost btn-sm" onclick="toggleRunTail(${JSON.stringify(r.id).replace(/"/g, '&quot;')})">${expanded ? "Hide" : "Preview"}</button>
-              ${r.log_path ? `<button class="btn-ghost btn-sm" onclick="openLogModal(${JSON.stringify(r.host).replace(/"/g, '&quot;')}, ${JSON.stringify(r.log_path).replace(/"/g, '&quot;')}, ${JSON.stringify(r.project + ' / ' + r.session).replace(/"/g, '&quot;')})">Log</button>` : ""}
-              ${(r.log_path && canOpenLocal) ? `<button class="btn-ghost btn-sm" onclick="openLocalFile(${JSON.stringify(r.log_path).replace(/"/g, '&quot;')})">Open</button>` : ""}
+              <button class="btn-ghost btn-sm" onclick="toggleRunTail(${jsStr(r.id)})">${expanded ? "Hide" : "Preview"}</button>
+              ${r.log_path ? `<button class="btn-ghost btn-sm" onclick="openLogModal(${jsStr(r.host)}, ${jsStr(r.log_path)}, ${jsStr(r.project + ' / ' + r.session)})">Log</button>` : ""}
+              ${(r.log_path && canOpenLocal) ? `<button class="btn-ghost btn-sm" onclick="openLocalFile(${jsStr(r.log_path)})">Open</button>` : ""}
             </div>
           </div>
           <div class="prog-wrap">
@@ -3101,8 +3112,8 @@ function renderGCloud() {
               ${cf.is_active ? `<span class="pill p-ok">● ACTIVE CLI</span>` : `<span class="pill p-dim">STANDBY</span>`}
             </div>
             <div class="card-actions">
-              ${!cf.is_active ? `<button class="btn-ghost btn-sm" onclick="switchCloudGcloud('${esc(cf.slot)}')">Activate ${esc(cf.badge)}</button>` : ""}
-              ${!cf.credentialed ? `<button class="btn btn-sm" onclick="toggleAcctDrawer();startCloudOAuth('start_gcloud_login','${esc(cf.slot)}')">Sign In OAuth</button>` : `<span class="pill p-ok">✓ Credentialed</span>`}
+              ${!cf.is_active ? `<button class="btn-ghost btn-sm" onclick="switchCloudGcloud('${jsArg(cf.slot)}')">Activate ${esc(cf.badge)}</button>` : ""}
+              ${!cf.credentialed ? `<button class="btn btn-sm" onclick="toggleAcctDrawer();startCloudOAuth('start_gcloud_login','${jsArg(cf.slot)}')">Sign In OAuth</button>` : `<span class="pill p-ok">✓ Credentialed</span>`}
             </div>
           </div>
           <div class="card-meta">
@@ -3129,7 +3140,7 @@ function renderGCloud() {
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <code style="background:var(--surface2);padding:6px 10px;border-radius:7px;">${esc(setupCmd)}</code>
-          <button class="btn-ghost" onclick="copyText(${JSON.stringify(setupCmd).replace(/"/g, '&quot;')}, this)">Copy</button>
+          <button class="btn-ghost" onclick="copyText(${jsStr(setupCmd)}, this)">Copy</button>
           <button class="btn" onclick="toggleAcctDrawer()">Open OAuth Switcher</button>
         </div>
       </div>
@@ -3275,7 +3286,7 @@ function renderCreditsTab(fillInputs) {
             Sustainable daily burn across 3× Ultra: <strong>${fmtNum(radar.daily_sustainable_cu || 250, 0)} CU/day</strong> (~<strong>${fmtNum(dh.g4_hours || 24.9, 1)}h G4</strong> or <strong>${fmtNum(dh.h100_hours || 17.2, 1)}h H100</strong> every single day). Zero-PII feed active at <code>~/.config/bitflux/surplus_budget.json</code>.
           </div>
         </div>
-        <button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(recCmd).replace(/"/g, '&quot;')}, this)">Copy ${esc(radar.recommended_burn_badge || "U1")} Burn Cmd</button>
+        <button class="btn-ghost btn-sm" onclick="copyText(${jsStr(recCmd)}, this)">Copy ${esc(radar.recommended_burn_badge || "U1")} Burn Cmd</button>
       </div>
       <div class="kv-row" style="margin-bottom:9px;">
         <div class="kv-box">
@@ -3333,7 +3344,7 @@ function renderCreditsTab(fillInputs) {
                   ? `<span class="pill p-ok">Active ($100/mo)</span>`
                   : `<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
                        <button class="btn btn-sm" onclick="openExternal('https://me.developers.google.com/benefits')">Claim +$100/mo ↗</button>
-                       <button class="btn-ghost btn-sm" onclick="copyText(${JSON.stringify(guardCmd).replace(/"/g, '&quot;')}, this)">$1 Cap CLI</button>
+                       <button class="btn-ghost btn-sm" onclick="copyText(${jsStr(guardCmd)}, this)">$1 Cap CLI</button>
                      </div>`
                 }
               </td>
@@ -3858,7 +3869,7 @@ function renderBitfluxFleetNodes(d) {
       <div style="display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid var(--border);font-size:11px;">
         <strong>${esc(nm)}</strong>
         <span class="pill ${pillCls}">${esc(bdg)} · ${esc(pct)}</span>
-        <button class="btn-ghost btn-sm" style="padding:2px 6px;font-size:10px;" onclick="startBitfluxNodeSwitch(${JSON.stringify(nm).replace(/"/g, '&quot;')}, bitfluxFleetTarget)">Switch</button>
+        <button class="btn-ghost btn-sm" style="padding:2px 6px;font-size:10px;" onclick="startBitfluxNodeSwitch(${jsStr(nm)}, bitfluxFleetTarget)">Switch</button>
       </div>
     `;
   }).join("");
@@ -3907,8 +3918,8 @@ async function syncBitfluxFleetSlot(target) {
         `4-Node Fleet Sync → ${label}: ${cur}${rem}`;
       document.getElementById("cloudUltraAuthUrl").innerHTML =
         s.browser_opened
-          ? `Opened in Chrome automatically for <strong>${esc(cur)}</strong>. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(s.auth_url).replace(/"/g, '&quot;')});return false;">Re-open OAuth link ↗</a>`
-          : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(s.auth_url).replace(/"/g, '&quot;')});return false;">Open Official Google Sign-In for ${esc(cur)} ↗</a>`;
+          ? `Opened in Chrome automatically for <strong>${esc(cur)}</strong>. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${jsStr(s.auth_url)});return false;">Re-open OAuth link ↗</a>`
+          : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${jsStr(s.auth_url)});return false;">Open Official Google Sign-In for ${esc(cur)} ↗</a>`;
       document.getElementById("cloudUltraCodeInput").value = "";
       document.getElementById("cloudUltraAuthBox").style.display = "block";
       setCloudUltraMsg(`gcloud synced to ${label} · Pick ${label} for ${cur} → Allow → Click Copy (auto-advances across remaining nodes).`, false);
@@ -3947,8 +3958,8 @@ async function startBitfluxNodeSwitch(node, target) {
       `Google OAuth (${d.node || node} → ${label})${rem} — Click "Copy" in Browser`;
     document.getElementById("cloudUltraAuthUrl").innerHTML =
       d.browser_opened
-        ? `Opened in your desktop browser automatically. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(d.auth_url).replace(/"/g, '&quot;')});return false;">Re-open OAuth link ↗</a>`
-        : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(d.auth_url).replace(/"/g, '&quot;')});return false;">Open Official Google Sign-In Link ↗</a>`;
+        ? `Opened in your desktop browser automatically. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${jsStr(d.auth_url)});return false;">Re-open OAuth link ↗</a>`
+        : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${jsStr(d.auth_url)});return false;">Open Official Google Sign-In Link ↗</a>`;
     document.getElementById("cloudUltraCodeInput").value = "";
     document.getElementById("cloudUltraAuthBox").style.display = "block";
     _startCloudAuthPoll(d.session_id);
@@ -4101,8 +4112,8 @@ async function startCloudOAuth(action, target, force = false) {
       `Google OAuth (${d.kind} → ${target.toUpperCase()}) — Click "Copy" in Browser`;
     document.getElementById("cloudUltraAuthUrl").innerHTML =
       d.browser_opened
-        ? `Opened in your desktop browser automatically. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(d.auth_url).replace(/"/g, '&quot;')});return false;">Re-open OAuth link ↗</a>`
-        : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${JSON.stringify(d.auth_url).replace(/"/g, '&quot;')});return false;">Open Official Google Sign-In Link ↗</a>`;
+        ? `Opened in your desktop browser automatically. <a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${jsStr(d.auth_url)});return false;">Re-open OAuth link ↗</a>`
+        : `<a href="#" style="color:var(--gcloud-fg);" onclick="openExternal(${jsStr(d.auth_url)});return false;">Open Official Google Sign-In Link ↗</a>`;
     document.getElementById("cloudUltraCodeInput").value = "";
     document.getElementById("cloudUltraAuthBox").style.display = "block";
     _startCloudAuthPoll(d.session_id);

@@ -54,6 +54,7 @@ import life_cleaner as lc  # noqa: E402
 import life_finance as lf  # noqa: E402
 import life_plaid_link as lpl  # noqa: E402
 import privacy_mcp as pm  # noqa: E402
+from private_files import private_file  # noqa: E402
 
 PLUGIN_ROOT = SCRIPT_DIR.parent
 DEFAULT_DATA_DIR = Path(
@@ -161,7 +162,7 @@ def slugify(text: str, prefix: str = "") -> str:
 def init_db(data_dir: Path) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "life_os.db"
-    conn = sqlite3.connect(str(db_path), timeout=25.0)
+    conn = sqlite3.connect(private_file(db_path), timeout=25.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
@@ -2680,7 +2681,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
             res_payload: Dict[str, Any] = {"ok": True, "action_item": created}
             if args.get("run_agent"):
                 res_payload["agent_run"] = lar.spawn_run(
-                    conn, data_dir, slug=created["slug"], playbook="autopilot"
+                    conn, data_dir, slug=created["slug"], playbook="autopilot", origin="ingestion"
                 )
             return _text_result(res_payload)
 
