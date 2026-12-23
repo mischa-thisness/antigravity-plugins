@@ -7,6 +7,7 @@ hooks.json, rules/*.md, and mcp/antigravity_plugins_mcp.py (8 Manager MCP tools)
   - <out>/catalog.json      (Machine-readable 14-plugin / 278-tool / 33-skill schema catalog)
   - <out>/.nojekyll
   - <out>/assets/...        (Copied docs/assets/ visuals and per-plugin icons/screenshots)
+  - <out>/demo/...          (Playable demo of the 8 MCP Apps on made-up data; see scripts/atlas_demo/)
 """
 from __future__ import annotations
 
@@ -19,6 +20,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent / "atlas_demo"))
+from build_demo import build_demo  # noqa: E402
+
 REPO_URL = "https://github.com/mischa-thisness/antigravity-plugins"
 
 # 1-word flagship MCP App showcase metadata (8 interactive SEP-1865 MCP Apps)
@@ -496,6 +500,7 @@ def render_index_html(catalog: Dict[str, Any]) -> str:
       border-color: var(--cyan);
       box-shadow: 0 0 14px rgba(0, 229, 255, 0.3);
     }}
+    .btn-primary {{ background: var(--cyan); border-color: var(--cyan); color: #00141a; }}
     .telemetry-grid {{
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -766,6 +771,7 @@ def render_index_html(catalog: Dict[str, Any]) -> str:
             <p class="subtitle">Cross-platform MIT plugin suite for macOS, Windows 11, and Linux — searchable across all {t['plugins']} plugins, {t['mcp_servers']} MCP servers, {t['tools']} tools ({t['plugin_tools']} plugin + {t['manager_tools']} manager), {t['skills']} skills, and {t['apps']} interactive SEP-1865 MCP Apps.</p>
           </div>
           <div class="btn-row">
+            <a class="btn btn-primary" href="demo/index.html">Try the live demo</a>
             <a class="btn" href="{REPO_URL}">GitHub Repo</a>
             <a class="btn" href="catalog.json">Raw catalog.json</a>
             <a class="btn" href="{REPO_URL}/blob/main/mcp/README.md">MCP Setup</a>
@@ -778,7 +784,7 @@ def render_index_html(catalog: Dict[str, Any]) -> str:
     <section class="panel">
       <div class="panel-head">
         <h2>1-Word Interactive MCP App Showcase ({t['apps']} SEP-1865 Apps)</h2>
-        <span class="badge b-violet">Click any screenshot to inspect full resolution</span>
+        <span class="badge b-violet">Made-up data · runs in your browser</span>
       </div>
       <div id="apps-grid" class="apps-grid"></div>
       {sc_imgs}
@@ -896,6 +902,7 @@ python3 mcp/antigravity_plugins_mcp.py --self-test</pre>
         meta.appendChild(el("span", {{ className: "badge b-emerald" }}, app.tool_count + " tools"));
         meta.appendChild(el("span", {{ className: "badge b-violet" }}, app.skill_count + " skills"));
         body.appendChild(meta);
+        body.appendChild(el("a", {{ className: "btn", href: "demo/index.html#" + app.word.toLowerCase(), style: "justify-content:center;border-color:" + app.accent }}, "Try " + app.word));
         card.appendChild(body);
         appsGrid.appendChild(card);
       }});
@@ -1102,6 +1109,7 @@ def build_atlas(repo_root: Path, out_dir: Path) -> Dict[str, Any]:
         encoding="utf-8",
         newline="\n",
     )
+    build_demo(repo_root, out_dir, catalog["apps"])
     return catalog
 
 

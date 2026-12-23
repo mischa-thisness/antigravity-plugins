@@ -262,6 +262,36 @@ jobs:
               assert not (tdir / "sonos-bridge").exists()
           print("install.py smoke test OK")
 
+  atlas-demo:
+    name: Atlas live demo in a browser (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.66.1
+          npx playwright install --with-deps --only-shell chromium
+
+      - name: Build the Atlas and press every button
+        run: |
+          python scripts/build_pages_atlas.py --out _site
+          node scripts/atlas_demo/test_demo.js _site
+
   agy-e2e:
     name: Antigravity Strict Validate & Mock-Gemini E2E (Ubuntu)
     runs-on: ubuntu-latest
