@@ -284,6 +284,13 @@ window.addEventListener("message", (ev) => {
   }
 });
 
+// For '${jsArg(x)}' inside an inline handler. The browser decodes HTML entities before it runs the
+// handler, so esc() is not enough there; JS escapes survive that step.
+function jsArg(s) {
+  return String(s == null ? "" : s)
+    .replace(/[^\w \/.,:@+-]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 }
@@ -425,12 +432,12 @@ function renderEndpointsCard() {
   const sUrl = cfg.secondary_custom_url ? `${cfg.secondary_custom_url}/mcp` : "";
   let rows = "";
   if (pUrl) {
-    rows += `<div class="code-row"><span><strong>Primary (Tailscale Funnel):</strong> ${esc(pUrl)}</span><button class="btn-ghost" onclick="copyText('${esc(pUrl)}', this)">Copy</button></div>`;
+    rows += `<div class="code-row"><span><strong>Primary (Tailscale Funnel):</strong> ${esc(pUrl)}</span><button class="btn-ghost" onclick="copyText('${jsArg(pUrl)}', this)">Copy</button></div>`;
   } else {
     rows += `<div class="code-row"><span><strong>Local MCP HTTP:</strong> http://127.0.0.1:18791/mcp</span><button class="btn-ghost" onclick="copyText('http://127.0.0.1:18791/mcp', this)">Copy</button></div>`;
   }
   if (sUrl) {
-    rows += `<div class="code-row"><span><strong>Secondary (Custom Domain):</strong> ${esc(sUrl)}</span><button class="btn-ghost" onclick="copyText('${esc(sUrl)}', this)">Copy</button></div>`;
+    rows += `<div class="code-row"><span><strong>Secondary (Custom Domain):</strong> ${esc(sUrl)}</span><button class="btn-ghost" onclick="copyText('${jsArg(sUrl)}', this)">Copy</button></div>`;
   }
   rows += `<div class="code-row"><span><strong>Antigravity Remote Control UI:</strong> https://antigravity.google.com</span><button class="btn-ghost" onclick="openExternal('https://antigravity.google.com')">Open</button></div>`;
 
@@ -550,7 +557,7 @@ function renderJobCard(j, isActive) {
   const durStr = isActive ? `Elapsed ${fmtElapsed(j.created_at)}` : fmtDur(j.duration_ms);
 
   return `
-    <div class="${cls}" ${isActive ? "" : `onclick="toggleJob('${esc(j.id)}')"`}>
+    <div class="${cls}" ${isActive ? "" : `onclick="toggleJob('${jsArg(j.id)}')"`}>
       <div class="card-head">
         <div class="badges">
           ${statusPill(j.status)}
@@ -562,7 +569,7 @@ function renderJobCard(j, isActive) {
         </div>
         <div class="badges" onclick="event.stopPropagation()">
           <span style="font-size:11px;color:var(--muted);">${esc(durStr)} · ${fmtRel(j.created_at)}</span>
-          ${isActive ? `<button class="btn-danger" onclick="cancelJob('${esc(j.id)}')">Cancel</button>` : ""}
+          ${isActive ? `<button class="btn-danger" onclick="cancelJob('${jsArg(j.id)}')">Cancel</button>` : ""}
         </div>
       </div>
       <div class="summary">${esc(j.prompt)}</div>
@@ -577,8 +584,8 @@ function renderJobCard(j, isActive) {
           ${j.error ? `<div class="term term-err">${esc(j.error)}</div>` : ""}
           ${j.response ? `<div class="term">${esc(j.response)}</div>` : (isActive ? `<div class="term">Running in background worker on ${esc(j.node || "local")}… Polling live every 2s.</div>` : "")}
           <div class="btn-row">
-            ${j.report_path ? `<button class="btn" onclick="openFileInPane('${esc(j.report_path.replace(/\\/g, "\\\\"))}')">Open Report</button>` : ""}
-            ${j.conversation_id ? `<button class="btn-ghost" onclick="copyText('agy --resume ${esc(j.conversation_id)}', this)">Copy agy --resume</button>` : ""}
+            ${j.report_path ? `<button class="btn" onclick="openFileInPane('${jsArg(j.report_path)}')">Open Report</button>` : ""}
+            ${j.conversation_id ? `<button class="btn-ghost" onclick="copyText('agy --resume ${jsArg(j.conversation_id)}', this)">Copy agy --resume</button>` : ""}
             <button class="btn-ghost" onclick="openExternal('https://antigravity.google.com')">Open Remote Control</button>
           </div>
         </div>
@@ -658,7 +665,7 @@ function renderEvents() {
     let prettyDetail = e.detail || "";
     try { prettyDetail = JSON.stringify(JSON.parse(prettyDetail), null, 2); } catch (_) {}
     return `
-      <div class="card expandable ${e.status === "error" || e.status === "timeout" ? "failed" : ""}" onclick="toggleEvent('${esc(e.key)}')">
+      <div class="card expandable ${e.status === "error" || e.status === "timeout" ? "failed" : ""}" onclick="toggleEvent('${jsArg(e.key)}')">
         <div class="card-head">
           <div class="badges">
             ${dirPill(e.direction)}

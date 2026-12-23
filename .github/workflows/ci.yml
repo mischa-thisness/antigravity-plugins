@@ -129,10 +129,10 @@ jobs:
           secret_re = re.compile(
               r"(?:ops_eyJ[A-Za-z0-9_-]{20,}|gh[opusr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
               r"fmu1-[A-Za-z0-9_-]{10,}|aas_et/[A-Za-z0-9_-]{10,}|tskey-[A-Za-z0-9_-]{10,}|"
-              r"BEGIN (?:OPENSSH|RSA|EC|DSA|PRIVATE) PRIVATE KEY|"
+              r"BEGIN (?:[A-Z]+ )?PRIVATE KEY|"
               r"sk-(?:proj-|ant-[A-Za-z0-9_-]+-)?[A-Za-z0-9_-]{20,}|tvly-[A-Za-z0-9_-]{15,}|"
               r"xox[baprs]-[A-Za-z0-9-]{15,}|AIza[0-9A-Za-z_-]{35}|"
-              r"crsr_[0-9a-fA-F]{32,}|whsec_[A-Za-z0-9+/=_-]{20,}|agy_mcp_[A-Za-z0-9_-]{24,})"
+              r"access-(?:production|sandbox|development)-[0-9a-fA-F-]{20,}|crsr_[0-9a-fA-F]{32,}|xai-[A-Za-z0-9]{40,}|whsec_[A-Za-z0-9+/=_-]{20,}|agy_mcp_[A-Za-z0-9_-]{24,})"
           )
           pii_re = re.compile(
               r"(?:(?<![a-z0-9-])(?!your-tailnet\.|example\.|tailnet\.)[a-z0-9-]+\.ts\.net|"
@@ -197,7 +197,7 @@ jobs:
           import subprocess, sys
           from pathlib import Path
 
-          test_dirs = sorted(p for p in Path("plugins").glob("*/tests") if p.is_dir())
+          test_dirs = [Path("tests")] + sorted(p for p in Path("plugins").glob("*/tests") if p.is_dir())
           assert test_dirs, "Expected at least one plugin tests/ directory"
           for tdir in test_dirs:
               print(f"=== Running unit tests: {tdir} ===")

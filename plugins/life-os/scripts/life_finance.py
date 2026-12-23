@@ -42,6 +42,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_files import private_file  # noqa: E402
+
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -2774,7 +2778,7 @@ def main() -> int:
     ns = parser.parse_args()
     data_dir = Path(ns.data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(data_dir / "life_os.db"), timeout=25.0)
+    conn = sqlite3.connect(private_file(data_dir / "life_os.db"), timeout=25.0)
     conn.row_factory = sqlite3.Row
     ensure_finance_schema(conn)
 

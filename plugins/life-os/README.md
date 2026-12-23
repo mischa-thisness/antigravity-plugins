@@ -32,6 +32,11 @@ Cross-platform (macOS `mac-host` + Windows `win-host`) Antigravity plugin & inte
   - Direct local delta sync + 4-hour Plaid financial refresh via LaunchAgent (`us.thisness.life-os-sync.plist`) on macOS and Task Scheduler (`LifeOS-AutoSync`) on Windows (`auto_sync_tick.py`).
   - Lossless bidirectional CRDT sync (`life_sync.py`) over Tailscale Peer Mesh HTTPS `:8443` (`mac-host <-> win-host`), mirroring BOTH `life_os.db` and `privacy_cases.db` without ever transferring Plaid tokens or plaintext passwords.
 
+## Safety Model for Agent Runs and Auto-Clean
+- **Agent permissions**: spawned `agy` runs keep the host's permission checks. Set `LIFE_OS_AGENT_SKIP_PERMISSIONS=user-runs` in the environment that starts the Life OS server to let runs of to-dos you wrote yourself skip them. Sweeps, thread and document chats, and to-dos promoted from a message never skip them, because they put other people's text in the prompt.
+- **Message text is data**: emails, texts and documents reach an agent inside marked data blocks with links removed. Gmail archive and undo jobs carry message ids only.
+- **Auto-Clean is opt-in**: scheduled inbox cleaning runs only after you switch it on in the Inbox tab (or `life_cleaner_config`). A switch position saved by an older version does not count, so switch it on once after upgrading if you want it.
+
 ## MCP Tools (`life-os_hub`)
 
 | Category | Tools |
