@@ -28,10 +28,9 @@ import threading
 import time
 import urllib.parse
 import uuid
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 CORTEX_DIR_DEFAULT = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 
@@ -388,9 +387,9 @@ def file_lock(lock_path: Path, wait_sec: float = 25.0, stale_sec: float = 60.0) 
             if isinstance(exc, FileExistsError) and _lock_is_stale(lock_path, stale_sec):
                 try:
                     lock_path.unlink(missing_ok=True)
+                    continue
                 except Exception:
-                    pass
-                continue
+                    pass  # e.g. still open on Windows: fall through so the deadline applies
             if time.monotonic() >= deadline:
                 break
             time.sleep(0.025)
@@ -562,8 +561,7 @@ def normalize_git_remote(url: str) -> str:
     return f"{host}/{p.lower()}" if host else p.lower()
 
 
-@dataclass
-class WorkspaceInfo:
+class WorkspaceInfo(NamedTuple):  # not a dataclass: importing dataclasses costs every hook ~10 ms
     path: Optional[Path]
     git_root: Optional[Path]
     name: str
@@ -655,7 +653,7 @@ def has_user_explicit_input(transcript_path: str) -> bool:
     try:
         with p.open("rb") as fh:
             head = fh.read(65536).decode("utf-8", errors="ignore")
-        for line in head.splitlines():
+        for line in head.split("\n"):
             if '"USER_INPUT"' in line and '"USER_EXPLICIT"' in line:
                 return True
     except Exception:
@@ -696,7 +694,7 @@ def extract_latest_user_prompt_from_transcript(transcript_path: str) -> str:
                 fh.seek(size - read_len)
             tail = fh.read(read_len).decode("utf-8", errors="ignore")
         latest = ""
-        for line in tail.splitlines():
+        for line in tail.split("\n"):  # not splitlines(): JSON strings may hold raw U+2028/U+0085
             line = line.strip()
             if not line or '"USER_INPUT"' not in line:
                 continue
@@ -1383,8 +1381,11 @@ def write_worker_notice(cortex_dir: Path, message: str, source: str = "capture")
         pass
 
 
-def clear_worker_notice(cortex_dir: Path) -> None:
+def clear_worker_notice(cortex_dir: Path, source: str) -> None:
+    """Clear the notice this source left; a good capture must not hide a failed sync (or vice versa)."""
     try:
+        if _read_json_dict(worker_notice_path(cortex_dir)).get("source", source) != source:
+            return
         worker_notice_path(cortex_dir).unlink(missing_ok=True)
     except Exception:
         pass

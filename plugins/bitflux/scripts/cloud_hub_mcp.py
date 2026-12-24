@@ -15,6 +15,7 @@ and Content-Length framed transport. Exposes:
 """
 from __future__ import annotations
 
+import argparse
 import ctypes
 import json
 import os
@@ -118,10 +119,33 @@ def _open_cloud_browser(url: str) -> bool:
         return False
 
 SERVER_NAME = "bitflux_cloud"
-SERVER_VERSION = "2.3.0"
+SERVER_VERSION = "2.4.1"
 APP_URI = "ui://bitflux/app.html"
 UI_HTML_PATH = SCRIPT_DIR / "cloud_hub_ui.html"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
+
+CLAUDE_TOOLSET_ALLOWLIST = frozenset({
+    "cloud_status",
+    "cloud_credits",
+    "cloud_token_analytics",
+    "cloud_claude_status",
+    "cloud_hub_snapshot",
+    "cloud_run_log",
+    "cloud_stop_session",
+})
+ACTIVE_TOOLSET = "all"
+
+
+def _active_tools() -> List[Dict[str, Any]]:
+    if ACTIVE_TOOLSET == "claude":
+        return [t for t in TOOLS if t.get("name") in CLAUDE_TOOLSET_ALLOWLIST]
+    return list(TOOLS)
+
+
+def _tool_allowed(name: str) -> bool:
+    if ACTIVE_TOOLSET == "claude":
+        return name in CLAUDE_TOOLSET_ALLOWLIST
+    return True
 
 PANE_META = {
     "ui": {"resourceUri": APP_URI, "visibility": ["model", "app"]},
@@ -140,17 +164,17 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "open_cloud_hub",
         "description": (
             "Open the interactive Bitflux dashboard in the side pane or sidebar: "
-            "multi-account (U1/U2/U3) AI token usage & quota reset analytics, interactive topology flow map, "
-            "smart token optimizer, live Colab GPU/CPU sessions & project run progress bars across "
-            "Peer Mesh workstations, live log tail viewer, GCloud fleet & BigQuery service spend, and "
-            "combined Colab Compute Units + Google Cloud credits treasury."
+            "multi-account (U1/U2/U3) AI token usage & quota reset analytics, Anthropic Claude Desktop/Code "
+            "quotas & prompt-cache ROI, interactive topology flow map, smart token optimizer, live Colab "
+            "GPU/CPU sessions & project run progress bars across Peer Mesh workstations, live log tail viewer, "
+            "GCloud fleet & BigQuery service spend, and combined Colab Compute Units + Google Cloud credits treasury."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "tab": {
                     "type": "string",
-                    "enum": ["overview", "live", "tokens", "colab", "gcloud", "events", "credits", "glossary"],
+                    "enum": ["overview", "claude", "live", "tokens", "colab", "gcloud", "events", "credits", "glossary"],
                     "description": "Optional initial tab (default: overview).",
                 },
                 "host": {
@@ -220,6 +244,60 @@ TOOLS: List[Dict[str, Any]] = [
         "_meta": MODEL_AND_APP,
     },
     {
+        "name": "cloud_claude_status",
+        "description": (
+            "Return live Anthropic Claude module telemetry across local & Peer Mesh hosts: "
+            "Claude Desktop & Claude Code CLI install/running status, live 5-hour/7-day (+ Opus/Sonnet) "
+            "OAuth subscription quotas, Extra Usage overdraft guard, 5h/24h/7d/30d token & prompt-cache "
+            "analytics, per-project & per-model tables, subscription ROI, smart optimization tips, "
+            "and unified Tri-Ultra + Claude renewal calendar."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "window": {
+                    "type": "string",
+                    "enum": ["5h", "24h", "7d", "30d"],
+                    "description": "Time window for primary Claude token summary (default: 7d).",
+                },
+                "force": {"type": "boolean", "description": "Force fresh live OAuth & transcript probes."},
+                "include_peers": {"type": "boolean", "description": "Aggregate Peer Mesh hosts (default true)."},
+            },
+        },
+        "_meta": MODEL_AND_APP,
+    },
+    {
+        "name": "cloud_configure_claude",
+        "description": (
+            "Update the Bitflux Claude subscription ledger (~/.config/bitflux/claude_config.json) "
+            "and mirror it across online Peer Mesh hosts: plan tier (evaluating/free/pro/max_5x/max_20x/team/api), "
+            "monthly cost USD, billing renewal day, subscription status, Extra Usage guard, manual quota snapshot, and notes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plan_tier": {
+                    "type": "string",
+                    "enum": ["evaluating", "free", "pro", "max_5x", "max_20x", "team", "api"],
+                    "description": "Claude subscription plan tier.",
+                },
+                "plan_label": {"type": "string", "description": "Optional display label override."},
+                "monthly_cost_usd": {"type": "number", "description": "Monthly subscription cost in USD (e.g. 20, 100, 200)."},
+                "billing_day": {"type": "integer", "description": "Monthly billing renewal day of month (1-31)."},
+                "subscription_status": {
+                    "type": "string",
+                    "enum": ["evaluating", "active", "canceled", "paused"],
+                    "description": "Subscription lifecycle status.",
+                },
+                "extra_usage_guard": {"type": "boolean", "description": "Alert if Anthropic Extra Usage pay-per-token overdraft is enabled."},
+                "manual_five_h_used_pct": {"type": "number", "description": "Optional observed 5H % used when OAuth CLI is not linked."},
+                "manual_seven_d_used_pct": {"type": "number", "description": "Optional observed 7D % used when OAuth CLI is not linked."},
+                "notes": {"type": "string", "description": "Optional notes."},
+            },
+        },
+        "_meta": MODEL_AND_APP,
+    },
+    {
         "name": "cloud_hub_snapshot",
         "description": "App-only live refresh snapshot for the Bitflux UI.",
         "inputSchema": {
@@ -264,7 +342,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "enum": ["info", "provisioning", "running", "completed", "failed", "warning"],
                     "description": "Event lifecycle status.",
                 },
-                "platform": {"type": "string", "enum": ["colab", "gcloud", "hybrid"], "description": "Target cloud platform."},
+                "platform": {"type": "string", "enum": ["colab", "gcloud", "claude", "hybrid"], "description": "Target cloud platform."},
                 "session": {"type": "string", "description": "Optional Colab session or GCP VM/job name."},
                 "gpu": {"type": "string", "description": "Optional accelerator (e.g. G4, L4, A100, H100, CPU High-RAM)."},
                 "stage": {"type": "string", "description": "Optional current stage label (e.g. 'Cell 3/6' or 'Pass 1 50/80')."},
@@ -380,6 +458,8 @@ TOOLS: List[Dict[str, Any]] = [
                         "refresh_hud",
                         "toggle_ai_credits",
                         "sync_peer",
+                        "launch_claude_desktop",
+                        "refresh_claude_usage",
                     ],
                 },
                 "target": {"type": "string", "enum": ["primary", "secondary", "tertiary"]},
@@ -452,6 +532,27 @@ def _compact_status_text(snap: Dict[str, Any]) -> str:
         )
     else:
         lines.append("GCloud: CLI installed, not signed in yet (`gcloud auth login --no-launch-browser`).")
+
+    cl = snap.get("claude") or {}
+    if cl:
+        c_rt = cl.get("runtime") or {}
+        c_pl = cl.get("plan") or {}
+        c_q = cl.get("quota") or {}
+        c_5h = (c_q.get("five_hour") or {}).get("remaining_pct")
+        c_7d = (c_q.get("seven_day") or {}).get("remaining_pct")
+        c_w7 = ((cl.get("tokens") or {}).get("windows") or {}).get("7d") or {}
+        q_str = (
+            f"7D {c_7d:.1f}% / 5H {c_5h:.1f}% left"
+            if (c_7d is not None and c_5h is not None)
+            else f"quota={c_q.get('status') or 'unlinked'}"
+        )
+        desk_st = "running" if c_rt.get("desktop_running") else ("installed" if c_rt.get("desktop_installed") else "not installed")
+        cli_st = f"CLI v{c_rt.get('cli_version') or '?'}" if c_rt.get("cli_installed") else "CLI not installed"
+        lines.append(
+            f"Claude ({c_pl.get('plan_label') or 'Claude'} · {c_pl.get('status') or 'evaluating'}): "
+            f"Desktop {desk_st} ({c_rt.get('desktop_version') or '—'}), {cli_st}, {q_str}, "
+            f"7D {c_w7.get('total', 0):,} tok (~${c_w7.get('est_api_usd', 0.0):.2f} API eq)."
+        )
     return "\n".join(lines)
 
 
@@ -494,6 +595,58 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             "structuredContent": payload,
         }
 
+    if name == "cloud_claude_status":
+        force = bool(args.get("force", False))
+        include_peers = args.get("include_peers", True) is not False
+        win = str(args.get("window") or "7d").strip().lower()
+        if win not in ("5h", "24h", "7d", "30d"):
+            win = "7d"
+        snap = core.build_combined_snapshot(force=force, include_peers=include_peers)
+        cl = snap.get("claude") or {}
+        tok = cl.get("tokens") or {}
+        payload = {
+            "ok": bool(cl.get("ok", True)),
+            "generated_at": snap.get("generated_at"),
+            "selected_window": win,
+            "runtime": cl.get("runtime") or {},
+            "hosts": cl.get("hosts") or [],
+            "plan": cl.get("plan") or {},
+            "quota": cl.get("quota") or {},
+            "window_summary": (tok.get("windows") or {}).get(win) or {},
+            "all_windows": tok.get("windows") or {},
+            "top_projects": ((tok.get("projects_by_window") or {}).get(win) or tok.get("by_project") or [])[:12],
+            "by_model": tok.get("by_model") or [],
+            "context_buckets": tok.get("context_buckets") or [],
+            "recent_sessions": tok.get("recent_sessions") or [],
+            "suggestions": cl.get("suggestions") or [],
+            "subscription_portfolio": cl.get("subscription_portfolio") or {},
+        }
+        return {
+            "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}],
+            "structuredContent": payload,
+        }
+
+    if name == "cloud_configure_claude":
+        patch: Dict[str, Any] = {}
+        for k in ("plan_tier", "plan_label", "monthly_cost_usd", "billing_day", "subscription_status", "extra_usage_guard", "notes"):
+            if k in args and args[k] is not None:
+                patch[k] = args[k]
+        mq: Dict[str, Any] = {}
+        if "manual_five_h_used_pct" in args and args["manual_five_h_used_pct"] is not None:
+            mq["five_h_used_pct"] = float(args["manual_five_h_used_pct"])
+            mq["recorded_at"] = core.utc_now_iso()
+        if "manual_seven_d_used_pct" in args and args["manual_seven_d_used_pct"] is not None:
+            mq["seven_d_used_pct"] = float(args["manual_seven_d_used_pct"])
+            mq["recorded_at"] = core.utc_now_iso()
+        if mq:
+            patch["manual_quota"] = mq
+        res = core.save_claude_config(patch, sync_peer=True)
+        return {
+            "content": [{"type": "text", "text": json.dumps(res, indent=2, ensure_ascii=False)}],
+            "structuredContent": res,
+            "isError": res.get("ok") is False,
+        }
+
     if name == "cloud_hub_snapshot":
         force = bool(args.get("force", False))
         include_peers = args.get("include_peers", True) is not False
@@ -522,6 +675,13 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "running_vms_count": (snap.get("gcloud") or {}).get("running_vms_count"),
                 "vms": (snap.get("gcloud") or {}).get("vms") or [],
                 "cloud_run_jobs": (snap.get("gcloud") or {}).get("cloud_run_jobs") or [],
+            },
+            "claude": {
+                "runtime": (snap.get("claude") or {}).get("runtime") or {},
+                "plan": (snap.get("claude") or {}).get("plan") or {},
+                "quota": (snap.get("claude") or {}).get("quota") or {},
+                "tokens_7d": (((snap.get("claude") or {}).get("tokens") or {}).get("windows") or {}).get("7d") or {},
+                "subscription_portfolio": (snap.get("claude") or {}).get("subscription_portfolio") or {},
             },
             "runs": [
                 {
@@ -950,6 +1110,21 @@ def _handle_cloud_switch_account(args: Dict[str, Any]) -> Dict[str, Any]:
     if action == "sync_peer":
         return core.sync_tri_ultra_to_peer("", include_plugin_pull=False, force_probe=True)
 
+    if action == "launch_claude_desktop":
+        if core.claude_mod is None:
+            return {"ok": False, "error": "claude_telemetry_unavailable"}
+        res = core.claude_mod.launch_claude_desktop()
+        core._CACHE.pop("local_snapshot", None)
+        core._CACHE.pop("combined_snapshot", None)
+        return res
+
+    if action == "refresh_claude_usage":
+        if core.claude_mod is None:
+            return {"ok": False, "error": "claude_telemetry_unavailable"}
+        core._CACHE.pop("local_snapshot", None)
+        core._CACHE.pop("combined_snapshot", None)
+        return core.claude_mod.collect_claude_local(force=True)
+
     if action == "start_gcloud_login":
         _run_ultra_cli(["cloud", "--target", target, "--json"], timeout=15.0)
         return _spawn_oauth_session("gcloud", ["gcloud", "auth", "login", "--no-launch-browser"], target)
@@ -1055,10 +1230,7 @@ def _handle_cloud_switch_account(args: Dict[str, Any]) -> Dict[str, Any]:
                 src_p, dst_p = copy_pair
                 try:
                     if src_p.is_file():
-                        dst_p.parent.mkdir(parents=True, exist_ok=True)
-                        dst_p.write_bytes(src_p.read_bytes())
-                        if os.name != "nt":
-                            os.chmod(dst_p, 0o600)
+                        core.write_private_file(dst_p, src_p.read_bytes())
                 except Exception:
                     pass
             core._CACHE.clear()
@@ -1087,7 +1259,18 @@ def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
     sys.stdout.buffer.flush()
 
 
-def main() -> int:
+def main(argv: List[str] | None = None) -> int:
+    global ACTIVE_TOOLSET
+    parser = argparse.ArgumentParser(description="Bitflux Cloud & Token Analytics MCP Server")
+    parser.add_argument(
+        "--toolset",
+        choices=("all", "claude"),
+        default="all",
+        help="Restrict exposed/callable MCP tools (default: all; 'claude' exposes the read/ops allowlist).",
+    )
+    args = parser.parse_args(argv)
+    ACTIVE_TOOLSET = args.toolset
+
     while True:
         line = sys.stdin.buffer.readline()
         if not line:
@@ -1098,24 +1281,32 @@ def main() -> int:
         use_cl = False
         if raw.lower().startswith(b"content-length:"):
             use_cl = True
-            length = int(raw.split(b":", 1)[1].strip())
+            try:
+                length = max(0, int(raw.split(b":", 1)[1]))
+            except ValueError:
+                continue
             while True:
                 sep = sys.stdin.buffer.readline()
                 if sep in (b"\r\n", b"\n", b""):
                     break
-            body = sys.stdin.buffer.read(length)
-            msg = json.loads(body.decode("utf-8"))
-        else:
-            try:
-                msg = json.loads(raw.decode("utf-8"))
-            except Exception:
-                continue
+            raw = sys.stdin.buffer.read(length)
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, use_cl)
+            continue
+        if not isinstance(msg, dict):
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}, use_cl)
+            continue
 
         req_id = msg.get("id")
         method = msg.get("method", "")
         params = msg.get("params") or {}
 
         if req_id is None:
+            continue
+        if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+            _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Params and arguments must be objects"}}, use_cl)
             continue
 
         try:
@@ -1131,7 +1322,8 @@ def main() -> int:
                     },
                     "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                     "instructions": (
-                        "Bitflux v2.2 MCP App: multi-account (U1/U2/U3) AI token & quota analytics, "
+                        "Bitflux v2.4 MCP App: multi-account (U1/U2/U3) AI token & quota analytics, "
+                        "Anthropic Claude Desktop/Code quotas & prompt-cache ROI module, "
                         "simultaneous Tri-Ultra Colab GPU/CPU CU treasury & isolated ADC connector, "
                         "interactive topology diagram, smart token optimizer, live Colab sessions & project "
                         "run progress across Peer Mesh workstations, and multi-slot GCloud BigQuery billing."
@@ -1140,10 +1332,24 @@ def main() -> int:
             elif method == "ping":
                 result = {}
             elif method == "tools/list":
-                result = {"tools": TOOLS}
+                result = {"tools": _active_tools()}
             elif method == "tools/call":
                 try:
-                    result = handle_tool(str(params.get("name") or ""), params.get("arguments") or {})
+                    tname = str(params.get("name") or "")
+                    if not _tool_allowed(tname):
+                        result = {
+                            "isError": True,
+                            "content": [{
+                                "type": "text",
+                                "text": json.dumps({
+                                    "ok": False,
+                                    "rejected": True,
+                                    "error": f"Forbidden: tool '{tname}' is disabled in --toolset {ACTIVE_TOOLSET} mode.",
+                                }),
+                            }],
+                        }
+                    else:
+                        result = handle_tool(tname, params.get("arguments") or {})
                 except Exception as exc:
                     result = {
                         "isError": True,

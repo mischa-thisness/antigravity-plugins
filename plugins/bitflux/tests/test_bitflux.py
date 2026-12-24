@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hermetic unit and hygiene test suite for Bitflux (`bitflux` v2.3.0)."""
+"""Hermetic unit and hygiene test suite for Bitflux (`bitflux` v2.4.0)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -18,6 +18,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import bitflux_colab as bf_colab  # noqa: E402
+import claude_telemetry as cl_tel  # noqa: E402
 import cloud_hub_core as core  # noqa: E402
 import cloud_hub_mcp as mcp_srv  # noqa: E402
 import cloud_quota_analytics as cta  # noqa: E402
@@ -301,7 +302,9 @@ class TestBitfluxV2(unittest.TestCase):
             },
         }
         credits_cfg = {"gcloud": {"bigquery_billing": {"enabled": True, "project_id": "my-gcp-project", "dataset": "billing_export"}}}
-        with mock.patch.object(core, "_get_gcloud_access_token", side_effect=fake_token):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(core, "SHARED_CACHE_DIR", pathlib.Path(td)), \
+                mock.patch.object(core, "_get_gcloud_access_token", side_effect=fake_token):
             res = core._collect_bigquery_billing("gcloud", gcloud_info, credits_cfg, force=True)
         self.assertEqual(captured.get("account"), "u1@example.com")
         self.assertEqual(res.get("account"), "u1@example.com")
@@ -500,6 +503,185 @@ class TestBitfluxV2(unittest.TestCase):
         self.assertAlmostEqual(tr["gcloud"]["by_slot"]["secondary"]["remaining_usd"], 87.50, places=2)
         self.assertAlmostEqual(tr["gcloud"]["by_slot"]["tertiary"]["remaining_usd"], 100.0, places=2)
         self.assertAlmostEqual(tr["combined"]["total_usd_equiv"], 1209.60, places=2)
+
+    def test_claude_module_jsonl_dedup_oauth_rollover_and_portfolio(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            proj_dir = tmp / "projects" / "-home-demo-Projects-demo-repo"
+            proj_dir.mkdir(parents=True)
+            now = dt.datetime.now(dt.timezone.utc)
+            t1 = (now - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            t2 = (now - dt.timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            # Streaming chunks for msg_1 repeat usage twice; deduplication must NOT double count!
+            lines = [
+                json.dumps({
+                    "type": "assistant",
+                    "sessionId": "sess-aaa-111",
+                    "timestamp": t1,
+                    "message": {
+                        "id": "msg_1",
+                        "model": "claude-sonnet-4-5-20250929",
+                        "usage": {
+                            "input_tokens": 1000,
+                            "cache_creation_input_tokens": 4000,
+                            "cache_read_input_tokens": 20000,
+                            "output_tokens": 200,
+                        },
+                    },
+                }),
+                json.dumps({
+                    "type": "assistant",
+                    "sessionId": "sess-aaa-111",
+                    "timestamp": t1,
+                    "message": {
+                        "id": "msg_1",
+                        "model": "claude-sonnet-4-5-20250929",
+                        "usage": {
+                            "input_tokens": 1000,
+                            "cache_creation_input_tokens": 4000,
+                            "cache_read_input_tokens": 20000,
+                            "output_tokens": 600,
+                        },
+                    },
+                }),
+                json.dumps({
+                    "type": "assistant",
+                    "sessionId": "sess-aaa-111",
+                    "timestamp": t2,
+                    "message": {
+                        "id": "msg_2",
+                        "model": "claude-opus-4-6-20260101",
+                        "usage": {
+                            "input_tokens": 2000,
+                            "cache_creation_input_tokens": 0,
+                            "cache_read_input_tokens": 50000,
+                            "output_tokens": 1000,
+                        },
+                    },
+                }),
+            ]
+            (proj_dir / "sess-aaa-111.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            tok = cl_tel.scan_claude_local_usage(tmp, now=now)
+            w5 = tok["windows"]["5h"]
+            self.assertEqual(w5["calls"], 2)
+            self.assertEqual(w5["input"], 3000)
+            self.assertEqual(w5["cache_write"], 4000)
+            self.assertEqual(w5["cache_read"], 70000)
+            self.assertEqual(w5["output"], 1600)
+            self.assertEqual(w5["total"], 78600)
+            self.assertGreater(w5["cache_hit_pct"], 90.0)
+            self.assertEqual(tok["by_project"][0]["key"], "demo-repo")
+            self.assertEqual(len(tok["by_model"]), 2)
+            self.assertEqual(cl_tel.format_claude_model_label("claude-opus-4-6-20260101"), "Claude Opus 4.6")
+
+            # Verify OAuth quota normalization & deterministic post-reset 100% rollover
+            past_5h = (now - dt.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            fut_7d = (now + dt.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            norm = cl_tel._normalize_oauth_usage_payload(
+                {
+                    "five_hour": {"utilization": 82.5, "resets_at": past_5h},
+                    "seven_day": {"utilization": 34.0, "resets_at": fut_7d},
+                    "seven_day_opus": {"utilization": 12.0, "resets_at": fut_7d},
+                    "extra_usage": {"is_enabled": True, "monthly_limit": 50, "used_credits": 4.2, "utilization": 8.4},
+                },
+                status="live",
+                fetched_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                subscription_type="max",
+                rate_limit_tier="default_claude_max_20x",
+                now=now,
+            )
+            self.assertTrue(norm["five_hour"]["auto_reset"])
+            self.assertEqual(norm["five_hour"]["remaining_pct"], 100.0)
+            self.assertEqual(norm["seven_day"]["remaining_pct"], 66.0)
+            self.assertEqual(norm["seven_day_opus"]["remaining_pct"], 88.0)
+            self.assertTrue(norm["extra_usage"]["is_enabled"])
+
+            # Verify unified Tri-Ultra + Claude Subscription Portfolio & urgent renewal detection
+            plan = cl_tel._inferred_plan_meta(
+                {"plan_tier": "max_20x", "monthly_cost_usd": 200.0, "billing_day": 25, "subscription_status": "active"},
+                norm,
+            )
+            port = cl_tel.build_subscription_portfolio(
+                plan,
+                credits_cfg=core.DEFAULT_CREDITS_CONFIG,
+                analytics_accounts=[],
+                today=dt.date(2026, 12, 21),
+            )
+            by_id = {it["id"]: it for it in port["items"]}
+            self.assertEqual(by_id["primary"]["next_renewal_date"], "2026-12-23")
+            self.assertTrue(by_id["primary"]["urgent"])
+            self.assertEqual(by_id["secondary"]["next_renewal_date"], "2027-01-15")
+            self.assertEqual(by_id["tertiary"]["next_renewal_date"], "2027-01-16")
+            self.assertEqual(by_id["claude"]["next_renewal_date"], "2026-12-25")
+            self.assertTrue(by_id["claude"]["urgent"])
+
+            # Verify MCP tools & UI HTML Claude integration
+            tool_names = {t["name"] for t in mcp_srv.TOOLS}
+            self.assertIn("cloud_claude_status", tool_names)
+            self.assertIn("cloud_configure_claude", tool_names)
+            open_t = next(t for t in mcp_srv.TOOLS if t["name"] == "open_cloud_hub")
+            self.assertIn("claude", open_t["inputSchema"]["properties"]["tab"]["enum"])
+            html = mcp_srv._load_ui_html()
+            self.assertIn('id="pane-claude"', html)
+            self.assertIn("renderClaudeTab", html)
+            self.assertIn("claude_vault", html)
+
+            # Verify Cowork scratch project label & ~/.claude.json non-PII plan auto-detection
+            self.assertEqual(
+                cl_tel.decode_claude_project_name(
+                    "-home-user-.config-Claude-scratch-workspaces-a3a250d4-scratch-2026-12-21"
+                ),
+                "Claude Cowork Scratch",
+            )
+            fake_cj = tmp / ".claude.json"
+            fake_cj.write_text(
+                json.dumps({
+                    "oauthAccount": {
+                        "billingType": "stripe_subscription",
+                        "organizationType": "claude_max",
+                        "organizationRateLimitTier": "default_claude_max_20x",
+                        "hasExtraUsageEnabled": True,
+                        "subscriptionCreatedAt": "2025-06-25T22:07:05Z",
+                    },
+                    "cachedExtraUsageDisabledReason": "out_of_credits",
+                }),
+                encoding="utf-8",
+            )
+            meta = cl_tel._read_claude_account_profile_meta(fake_cj)
+            self.assertEqual(meta["rate_limit_tier"], "default_claude_max_20x")
+            self.assertEqual(meta["inferred_billing_day"], 25)
+            self.assertTrue(meta["has_extra_usage_enabled"])
+
+    def test_bitflux_mcp_claude_toolset_fail_closed(self) -> None:
+        import subprocess
+        reqs = "\n".join(
+            json.dumps(m)
+            for m in [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "cloud_switch_account", "arguments": {"action": "status"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "open_cloud_hub", "arguments": {}}},
+            ]
+        ) + "\n"
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "cloud_hub_mcp.py"), "--toolset", "claude"],
+            input=reqs,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        resps = {r["id"]: r["result"] for r in (json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip())}
+        offered = {t["name"] for t in resps[2]["tools"]}
+        self.assertEqual(offered, set(mcp_srv.CLAUDE_TOOLSET_ALLOWLIST))
+        self.assertNotIn("cloud_switch_account", offered)
+        self.assertNotIn("cloud_configure_credits", offered)
+        self.assertNotIn("open_cloud_hub", offered)
+        self.assertTrue(resps[3]["isError"])
+        self.assertIn("disabled in --toolset claude", resps[3]["content"][0]["text"])
+        self.assertTrue(resps[4]["isError"])
 
     def test_zero_pii_and_no_hardcoded_user_paths(self) -> None:
         forbidden = re.compile(

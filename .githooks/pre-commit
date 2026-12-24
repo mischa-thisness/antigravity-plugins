@@ -41,16 +41,16 @@ BAD_NAMES = re.compile(
     re.IGNORECASE,
 )
 
-files = subprocess.check_output(
-    ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"], text=True
-).splitlines()
+# -z: git quotes names with spaces or non-ASCII letters otherwise. R: a renamed file can carry new content.
+files = [f for f in subprocess.check_output(
+    ["git", "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT"]).decode("utf-8", "surrogateescape").split("\0") if f]
 
 failed = False
 for f in files:
     if f in (".githooks/pre-commit", ".github/workflows/ci.yml"):
         continue
     if BAD_NAMES.search(f):
-        print(f"[pre-commit BLOCKED] Forbidden filename pattern: {f}", file=sys.stderr)
+        print(f"[pre-commit BLOCKED] Forbidden filename pattern: {f!a}", file=sys.stderr)
         failed = True
         continue
     try:
@@ -59,14 +59,15 @@ for f in files:
             text = blob.decode("utf-8", errors="ignore")
             m = SECRET_RE.search(text)
             if m:
-                print(f"[pre-commit BLOCKED] Potential secret in {f}: {m.group(0)[:18]}...", file=sys.stderr)
+                print(f"[pre-commit BLOCKED] Potential secret in {f!a}: {m.group(0)[:18]}...", file=sys.stderr)
                 failed = True
             p = PII_RE.search(text)
             if p:
-                print(f"[pre-commit BLOCKED] Personal path/host/ID in {f}: {p.group(0)[:40]}", file=sys.stderr)
+                print(f"[pre-commit BLOCKED] Personal path/host/ID in {f!a}: {p.group(0)[:40]}", file=sys.stderr)
                 failed = True
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[pre-commit BLOCKED] Could not check {f!a}: {exc!r}", file=sys.stderr)
+        failed = True
 
 sys.exit(1 if failed else 0)
 PYEOF

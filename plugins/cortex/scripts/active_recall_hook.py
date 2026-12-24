@@ -22,7 +22,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-import cortex_engine
 import cortex_runtime
 
 cortex_runtime.configure_utf8_stdio()
@@ -156,6 +155,10 @@ def main() -> int:
         if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 0:
             cortex_runtime.write_hook_json({})
             return 0
+
+        # Imported only once a real recall is due: this hook runs before every model call, and the
+        # engine takes longer to load than everything above.
+        import cortex_engine
 
         cortex_dir = cortex_runtime.get_cortex_dir()
         ws_info = cortex_runtime.resolve_workspace(payload, plugin_dir=SCRIPT_DIR.parent)

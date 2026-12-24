@@ -6,8 +6,8 @@ as 0600 first; SQLite then gives -wal, -shm and -journal the same mode. Files le
 versions are narrowed the next time they are opened. On Windows the profile ACLs already restrict
 these paths, so modes are left alone there.
 
-Plugins install as standalone folders, so this file is copied byte for byte into life-os, cortex and
-grokbot-bridge. life-os/tests/test_safety.py fails if the copies differ.
+Plugins install as standalone folders, so this file is copied byte for byte into life-os, cortex,
+council, deep-research and grokbot-bridge. life-os/tests/test_safety.py fails if the copies differ.
 """
 from __future__ import annotations
 
@@ -30,9 +30,13 @@ def private_file(path) -> str:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
-        os.close(os.open(str(p), os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o600))
+        # O_EXCL: closing a second handle on an open SQLite file would drop this process's locks on it
+        os.close(os.open(str(p), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        if p.is_symlink():
+            return str(p)  # let the caller's own open decide
     except OSError:
-        return str(p)  # a symlink or an unwritable file: let the caller's own open decide
+        return str(p)
     for suffix in ("", "-wal", "-shm", "-journal"):
         _narrow(str(p) + suffix, 0o600)
     return str(p)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import secrets
 import sqlite3
 import sys
@@ -222,11 +223,11 @@ async function refreshStatus() {
             <strong>${esc(it.institution_name || it.item_id)}</strong>
             <span class="pill ${it.status === 'active' ? 'ok' : ''}">${esc(it.status)}</span>
             <span class="pill accent">${esc(it.env)}</span>
-            <div class="muted">${(it.products || []).join(", ") || "syncing"} · last sync: ${esc(it.last_sync_at || "pending")}</div>
+            <div class="muted">${esc((it.products || []).join(", ")) || "syncing"} · last sync: ${esc(it.last_sync_at || "pending")}</div>
           </div>
           <div style="display:flex;gap:6px;">
-            <button onclick="reauthItem('${it.item_id}')">🔄 Re-Auth (0 Slots)</button>
-            <button onclick="syncOne('${it.item_id}')">↻ Sync Now</button>
+            <button data-item="${esc(it.item_id)}" onclick="reauthItem(this.dataset.item)">🔄 Re-Auth (0 Slots)</button>
+            <button data-item="${esc(it.item_id)}" onclick="syncOne(this.dataset.item)">↻ Sync Now</button>
           </div>
         </div>
       `).join("");
@@ -417,6 +418,16 @@ refreshStatus().then(() => {
 """
 
 
+def _js(value: str) -> str:
+    """JSON string that is also safe inside an inline <script> ("</script>" in a value would end the block)."""
+    return json.dumps(value).replace("<", "\\u003c")
+
+
+class _BridgeServer(ThreadingHTTPServer):
+    # On Windows, address reuse lets a second process bind the same port and receive this bridge's requests.
+    allow_reuse_address = os.name != "nt"
+
+
 class PlaidLinkBridge:
     def __init__(self, data_dir: Path, port: int = DEFAULT_PORT) -> None:
         self.data_dir = Path(data_dir)
@@ -475,9 +486,9 @@ class PlaidLinkBridge:
                 if parsed.path in ("/", "/link", "/setup", "/oauth-callback"):
                     html = (
                         BRIDGE_HTML
-                        .replace("__INITIAL_LINK_TOKEN__", json.dumps(sess.get("link_token") or ""))
-                        .replace("__INITIAL_ENV__", json.dumps(sess.get("env") or "production"))
-                        .replace("__INITIAL_UPDATE_ITEM__", json.dumps(sess.get("update_item_id") or ""))
+                        .replace("__INITIAL_LINK_TOKEN__", _js(sess.get("link_token") or ""))
+                        .replace("__INITIAL_ENV__", _js(sess.get("env") or "production"))
+                        .replace("__INITIAL_UPDATE_ITEM__", _js(sess.get("update_item_id") or ""))
                     )
                     # Consume auto-launch token after first page load so refresh doesn't loop
                     sess["link_token"] = ""
@@ -582,7 +593,7 @@ class PlaidLinkBridge:
 
         for candidate_port in (port, 0):
             try:
-                return ThreadingHTTPServer(("127.0.0.1", candidate_port), Handler)
+                return _BridgeServer(("127.0.0.1", candidate_port), Handler)
             except OSError:
                 continue
         raise RuntimeError("Could not bind localhost Plaid Link bridge port")

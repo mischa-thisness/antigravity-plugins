@@ -1,7 +1,7 @@
 <!-- oled-neon:plugin-header:start -->
 <table><tr>
   <td width="80" align="center"><img src="assets/icon.png" width="64" height="64" alt="Bitflux icon" /></td>
-  <td><strong>Bitflux</strong> (`bitflux` v2.3) &nbsp;·&nbsp; <code>Tokens · Colab · GCP</code><br/><sub>Tri-Ultra (U1/U2/U3) AI token analytics, simultaneous Colab GPU/CU treasury, 90-day expiry radar, idle-GPU watchdog &amp; zero-overage GCP BigQuery guard</sub></td>
+  <td><strong>Bitflux</strong> (`bitflux` v2.4) &nbsp;·&nbsp; <code>Tokens · Claude · Colab · GCP</code><br/><sub>Tri-Ultra (U1/U2/U3) + Anthropic Claude token/quota analytics, simultaneous Colab GPU/CU treasury, 90-day expiry radar, idle-GPU watchdog &amp; zero-overage GCP BigQuery guard</sub></td>
 </tr></table>
 
 <p align="center">
@@ -13,9 +13,17 @@
 </p>
 <!-- oled-neon:plugin-header:end -->
 
-# Bitflux (`bitflux` v2.3.0)
+# Bitflux (`bitflux` v2.4.0)
 
-Unified **Tri-Ultra (`U1` / `U2` / `U3`) AI Token Quota**, **Simultaneous Multi-Account Google Colab GPU/TPU/High-RAM Compute Units**, and **Google Cloud (`gcloud`) Multi-Slot Billing & Credit Guard** Mission Control MCP App across local and Peer Mesh workstations.
+Unified **Tri-Ultra (`U1` / `U2` / `U3`) AI Token Quota**, **Anthropic Claude (`Claude Desktop` + `Claude Code CLI` 5H/7D Quotas, Prompt-Cache ROI & Subscription Portfolio)**, **Simultaneous Multi-Account Google Colab GPU/TPU/High-RAM Compute Units**, and **Google Cloud (`gcloud`) Multi-Slot Billing & Credit Guard** Mission Control MCP App across local and Peer Mesh workstations.
+
+## What's New in v2.4.0
+
+- **First-Class Anthropic Claude Module (`claude_telemetry.py`, `cloud_claude_status`, `cloud_configure_claude`, `tab="claude"`)**:
+  - Auto-detects **Claude Desktop** (installed version, live process state, non-secret MCP server names, 1-click Launch button) and **Claude Code CLI** across Linux/Omarchy, macOS, Windows, and Peer Mesh hosts.
+  - Polls live **5-Hour Burst**, **7-Day Weekly**, **Opus/Sonnet Sub-Caps**, and **Extra Usage Overdraft Guard** via Anthropic's OAuth usage endpoint with strict 5-minute TTL caching, 429 backoff, and deterministic post-reset 100% rollover (zero tokens ever stored or leaked).
+  - Parses local `~/.claude/projects/*/*.jsonl` transcripts with streaming-chunk deduplication by `(sessionId, message.id)` and `~/.claude/stats-cache.json` across `5h` / `24h` / `7d` / `30d` windows (fresh input, `1.25×` prompt cache writes, `0.1×` cache reads, output, API-equivalent USD, Subscription ROI, per-project & per-model tables, 14d/24h charts).
+  - Adds a terracotta **Claude Vault** node to the Interactive Flow Map and a **Unified AI Subscription Portfolio & Renewal Radar** comparing Tri-Ultra (`U1`/`U2`/`U3`) vs. Claude monthly costs, renewal dates, and live remaining quotas side-by-side.
 
 ## What's New in v2.3.0
 
@@ -58,5 +66,5 @@ Unified **Tri-Ultra (`U1` / `U2` / `U3`) AI Token Quota**, **Simultaneous Multi-
   - Decluttered 2-tier navigation chrome with a collapsible **Sanctioned Account Switcher Drawer**, instant `<120ms` floating glass tooltips on every metric, and a searchable **Plain-English + Technical Glossary** modal (`? Glossary`).
 
 - **Category:** Cloud Compute & Token Analytics
-- **Version:** `2.3.0`
+- **Version:** `2.4.0`
 - **License:** MIT

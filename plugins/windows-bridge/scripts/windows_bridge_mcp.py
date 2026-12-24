@@ -355,6 +355,7 @@ def _run_ps_encoded(script: str, timeout: float = 15.0, sta: bool = False) -> Tu
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     proc = subprocess.run(
         cmd,
+        stdin=subprocess.DEVNULL,  # Else PowerShell reads the MCP client's request stream.
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -414,6 +415,7 @@ def _run_audio_guard(action: str, mic_match: str = "", out_match: str = "", devi
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     proc = subprocess.run(
         cmd,
+        stdin=subprocess.DEVNULL,  # Else PowerShell reads the MCP client's request stream.
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -430,8 +432,15 @@ def _run_audio_guard(action: str, mic_match: str = "", out_match: str = "", devi
     for line in reversed(raw.splitlines()):
         line = line.strip()
         if line.startswith("{"):
-            return json.loads(line)
-    return json.loads(raw)
+            return _checked_switch(json.loads(line))
+    return _checked_switch(json.loads(raw))
+
+
+def _checked_switch(res: Dict[str, Any]) -> Dict[str, Any]:
+    """The script always says ok; whether Windows accepted the new default is in pin_ok / switch_ok."""
+    if res.get("pin_ok") is False or res.get("switch_ok") is False:
+        res.update(ok=False, error="Windows refused to change the default audio device.")
+    return res
 
 
 def _get_battery_status() -> Optional[Dict[str, Any]]:
@@ -997,6 +1006,7 @@ def send_windows_toast(title: str, message: str) -> Dict[str, Any]:
         f'<toast><visual><binding template="ToastGeneric"><text>{t_esc}</text><text>{m_esc}</text></binding></visual></toast>'.encode("utf-8")
     ).decode("ascii")
     ps = f"""
+$ErrorActionPreference = 'Stop'
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $xmlStr = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{xml_b64}'))
@@ -1059,7 +1069,7 @@ def search_files(
             for ext in exts:
                 cmd.extend(["-g", f"*.{ext}"])
             cmd.extend(["--", query, search_root])
-            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, creationflags=creationflags)
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, creationflags=creationflags)
             matches = []
             for ln in proc.stdout.splitlines():
                 if not ln.strip():
@@ -1101,7 +1111,8 @@ def search_files(
         return {"backend": "python_content", "query": query, "root": search_root, "count": len(matches), "results": matches}
 
     # 1. Everything CLI (es.exe) if available & responsive
-    es = _find_es_exe() if mode in ("auto", "everything") else None
+    # es.exe has no "--", and "-exit" or "-reindex" would be obeyed, so such queries go to fd.
+    es = _find_es_exe() if mode in ("auto", "everything") and not query.startswith(("-", "/")) else None
     if es:
         cmd = [es, "-n", str(limit)]
         if root_path:
@@ -1111,7 +1122,7 @@ def search_files(
             q_terms.append("ext:" + ";".join(exts))
         cmd.extend(q_terms)
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6.0, creationflags=creationflags)
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6.0, creationflags=creationflags)
             if proc.returncode == 0:
                 lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:limit]
                 return {"backend": "everything", "query": query, "root": root_path or "*", "count": len(lines), "results": lines}
@@ -1125,8 +1136,8 @@ def search_files(
         cmd = [fd, "--max-results", str(limit), "--color", "never", "--ignore-case"]
         for ext in exts:
             cmd.extend(["-e", ext])
-        cmd.extend([query, search_root])
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, creationflags=creationflags)
+        cmd.extend(["--", query, search_root])
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, creationflags=creationflags)
         if proc.returncode in (0, 1):
             lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:limit]
             return {"backend": "fd", "query": query, "root": search_root, "count": len(lines), "results": lines}
@@ -1135,7 +1146,7 @@ def search_files(
     rg = (shutil.which("rg") or shutil.which("rg.exe")) if mode in ("auto", "rg_files") else None
     if rg:
         cmd = [rg, "--files", search_root]
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, creationflags=creationflags)
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, creationflags=creationflags)
         q_low = query.lower()
         hits = []
         for ln in proc.stdout.splitlines():
@@ -1204,6 +1215,7 @@ def _capture_bbox_to_png(bbox: Tuple[int, int, int, int], dest: Path, max_width:
         out_h = max(1, int(h * (max_width / float(w))))
     dest_b64 = base64.b64encode(str(dest).encode("utf-8")).decode("ascii")
     ps = f"""
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $dest = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{dest_b64}'))
 $bmp = New-Object System.Drawing.Bitmap({w}, {h})
@@ -1335,6 +1347,7 @@ def _list_windows_scripts(include_scheduled_tasks: bool = True) -> Dict[str, Any
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             proc = subprocess.run(
                 ["schtasks.exe", "/Query", "/FO", "CSV", "/NH"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -1833,6 +1846,9 @@ def serve_stdio() -> None:
             _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}, use_cl)
             continue
 
+        if not isinstance(msg, dict):
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid JSON-RPC request"}}, use_cl)
+            continue
         method = msg.get("method")
         req_id = msg.get("id")
         if req_id is None:

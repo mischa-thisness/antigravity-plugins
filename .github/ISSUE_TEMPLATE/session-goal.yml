@@ -15,7 +15,6 @@ body:
         - "cortex (Cortex)"
         - "council (Council)"
         - "deep-research (Research)"
-        - "fastmail-bridge"
         - "grokbot-bridge (Bridge)"
         - "homelab (Homelab)"
         - "life-os (Life)"

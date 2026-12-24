@@ -97,10 +97,32 @@ def _child() -> None:
     core._collect_log_runs_local = lambda *_a, **_k: fake["runs"]
     core._collect_colab_history_local = lambda *_a, **_k: ([], fake["events"])
     core._maybe_notify_idle_gpu_hud = lambda *_a, **_k: None
+    # Never look at the Claude programs on the computer that runs this script.
+    core.claude_mod._detect_running_claude_procs = lambda: (False, True, 1)
+    core.claude_mod._find_claude_cli_bin = core.claude_mod._find_claude_desktop_bin = lambda: None
     core._load_mesh_peers = lambda: ({}, "studio-mac", "")
     core.token_analytics._probe_fleet_quotas = lambda *_a, **_k: fake["fleet"]
     core.token_analytics._refresh_command_deck_index_fast = lambda *_a, **_k: None
     json.dump({"snapshot": core.build_combined_snapshot(force=True), "fleet": fake["fleet"], "logs": LOGS}, sys.stdout)
+
+
+def _claude_sessions(home: Path) -> None:
+    """Two weeks of invented Claude Code sessions, in the transcript format the dashboard reads."""
+    rng = random.Random(5)
+    for n in range(24):
+        project = ("sunroom", "greenhouse", "life")[n % 3]
+        start = NOW - timedelta(hours=2 + n * 13.5)
+        folder = home / f".claude/projects/-Users-username-{project}"
+        folder.mkdir(parents=True, exist_ok=True)
+        rows = []
+        for step in range(rng.randint(6, 18)):
+            usage = {"input_tokens": rng.randint(20, 900), "cache_creation_input_tokens": rng.randint(800, 6000), "cache_read_input_tokens": 12000 + step * 5200, "output_tokens": rng.randint(180, 2100)}
+            at = (start + timedelta(minutes=step * 2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            model = "claude-opus-5-6" if n % 4 else "claude-sonnet-5-6"
+            rows.append(json.dumps({"type": "assistant", "sessionId": f"demo-{n:03d}", "cwd": f"/Users/username/{project}", "timestamp": at, "requestId": f"req-{n}-{step}", "message": {"id": f"msg-{n}-{step}", "role": "assistant", "model": model, "usage": usage, "content": []}}))
+        (folder / f"demo-{n:03d}.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    config = {"plan_tier": "max_5x", "monthly_cost_usd": 100, "billing_day": 12, "subscription_status": "active", "manual_quota": {"five_h_used_pct": 34, "seven_d_used_pct": 52, "recorded_at": t(-0.5)}}
+    (home / ".config/bitflux/claude_config.json").write_text(json.dumps(config), encoding="utf-8")
 
 
 def build(home: Path) -> Dict[str, Any]:
@@ -121,6 +143,7 @@ def build(home: Path) -> Dict[str, Any]:
     (conf / "credits.json").write_text(json.dumps({"gcloud": {"manual_mtd_spend_usd": 37.6, "notes": "Demo ledger", "auto_accrual": grant}}), encoding="utf-8")
     ledger = {"slots": {"secondary": {"weekly_left_pct": 91.0, "weekly_reset": t(118), "five_h_left_pct": 100.0, "five_h_reset": t(4.8), "claude_weekly_pct": 96.0, "use_ai_credits": False}}, "host_intervals": {"studio-win": [{"slot": "secondary", "start": "2026-01-01T00:00:00Z", "end": t(-60)}, {"slot": "primary", "start": t(-60), "end": ""}]}}
     (conf / "account_ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
+    _claude_sessions(home)
     env = {"HOME": str(home), "USERPROFILE": str(home), "PATH": os.defpath, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1", "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9"}
     out = subprocess.run([sys.executable, __file__], env=env, cwd=home, capture_output=True, text=True, timeout=120)
     if out.returncode:

@@ -1,8 +1,8 @@
 {
   "name": "life-os",
   "displayName": "Life",
-  "version": "3.0.0",
-  "description": "Cross-platform (macOS + Windows) CRDT-synced SQLite personal operations hub & 10-view MCP App unifying Tasks & Deadlines, Plaid Money Manager (Robinhood, Chime, Venmo, PayPal), 7-Pillar Privacy & Debt Defense Command Center (155+ brokers, CCPA/DROP, 1Password metadata audit, RFC 8058 spam, FDCPA/FCRA), multi-inbox FTS5 search, and autonomous runners.",
+  "version": "3.5.0",
+  "description": "Cross-platform (Linux + macOS + Windows) CRDT-synced SQLite personal operations hub & True-OLED 4-Layer MCP App unifying Tri-Temporal Tasks & Two-Tier Reconciler, Plaid Money Manager (Robinhood, Chime, Venmo, PayPal), 7-Pillar Privacy & Debt Defense Command Center (155+ brokers, CCPA/DROP, 1Password metadata audit, RFC 8058 spam, FDCPA/FCRA), messages-mesh + multi-inbox FTS5 search, and <=180s Chrome :9223 micro-playbooks.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open my Life OS Command Center and give me a full briefing across urgent tasks, net worth, and privacy alerts",

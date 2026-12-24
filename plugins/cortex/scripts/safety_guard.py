@@ -45,6 +45,20 @@ CORTEX_READ_ONLY_TOOLS = {
     "cortex_ui_omnibox",
     "cortex_ui_visual_guide",
     "cortex_ui_x_research",
+    "cortex_comms_search",
+    "open_messages_hub",
+    "messages_status",
+    "messages_list_threads",
+    "messages_get_thread",
+    "messages_list_messages",
+    "messages_search",
+    "messages_search_contacts",
+    "messages_get_otp",
+    "messages_download_media",
+    "fastmail_status",
+    "fastmail_list_mailboxes",
+    "fastmail_search",
+    "fastmail_read_thread",
 }
 _CORTEX_SERVER_RE = re.compile(r"^(?:cortex(?:[-_]memory)?[-_])?vault$", re.IGNORECASE)
 _CORTEX_EAGER_RE = re.compile(r"^mcp_(?:cortex(?:[-_]memory)?[-_])?vault_(.+)$", re.IGNORECASE)
@@ -52,7 +66,7 @@ _CORTEX_EAGER_RE = re.compile(r"^mcp_(?:cortex(?:[-_]memory)?[-_])?vault_(.+)$",
 _CURRENT_HOME_REL = str(Path.home()).lstrip("/")
 _EXTRA_HOME_SEG = (
     f"|{re.escape(_CURRENT_HOME_REL)}"
-    if _CURRENT_HOME_REL and _CURRENT_HOME_REL not in ("home/m", "home/mischa", "root")
+    if _CURRENT_HOME_REL and _CURRENT_HOME_REL not in ("root",)
     else ""
 )
 
@@ -60,7 +74,7 @@ _EXTRA_HOME_SEG = (
 _POSIX_CRITICAL_TARGETS = (
     r"""["']?(?:"""
     r"""/+(?:\*)?"""
-    r"""|/(?:boot|efi|etc|usr|var|sys|proc|dev|home|home/m|home/mischa|root|srv|srv/zima-mirror"""
+    r"""|/(?:boot|efi|etc|usr|var|sys|proc|dev|home|root|srv|srv/zima-mirror"""
     + _EXTRA_HOME_SEG
     + r"""|Users|Users/[^/\s;&|"'`]+|Applications|System|Library|private|Volumes)(?:/+\*?|[\\/]+)?"""
     r"""|~(?:/+\*?|[\\/]+)?"""
@@ -175,7 +189,12 @@ def _resolve_audit_log_path() -> Path | None:
 
 
 def _redact_audit_text(text: str) -> str:
-    return _AUDIT_SECRET_RE.sub("[REDACTED]", text)
+    out = _AUDIT_SECRET_RE.sub("[REDACTED]", text)
+    try:
+        import cortex_engine  # loaded only for commands that are logged, to keep the guard fast
+    except Exception:
+        return out
+    return cortex_engine.redact_secrets(out)
 
 
 def _append_audit_event(payload: dict, tool_label: str, cmd: str, result: dict) -> None:
@@ -224,14 +243,47 @@ def _append_audit_event(payload: dict, tool_label: str, cmd: str, result: dict) 
         pass
 
 
+# Commands whose arguments are text or names, never something to run.
+_TEXT_VERBS = frozenset(
+    {"git", "gh", "grep", "egrep", "fgrep", "rg", "ag", "select-string", "man", "which", "whereis", "whatis", "apropos"}
+)
+
+
+# ... except through these, which do run what they are given (git bisect run, -c alias.x=!cmd, rg --pre).
+_RUNS_ARGS_RE = re.compile(
+    r"\s-c\s|\s--(?:exec|pre|pager|upload-pack|receive-pack|extcmd)\b|\b(?:bisect|submodule|rebase|filter-branch|difftool|mergetool)\b"
+)
+
+
+def _runnable_text(cmd: str) -> str:
+    """cmd without the clauses that only mention a command, such as `git commit -m "explain mkfs"`.
+
+    $(...) and `...` inside them still run; wipe_guard.nested_commands returns those separately.
+    """
+    try:
+        clauses = wipe_guard._clauses(cmd)
+        kept = []
+        for i, clause in enumerate(clauses):
+            verb = wipe_guard._command(clause.text)[0]
+            piped_on = any("|" in later.sep for later in clauses[i + 1:])
+            if (verb in _TEXT_VERBS and not _RUNS_ARGS_RE.search(clause.text)) or (verb in ("echo", "printf") and not piped_on):
+                kept.append(clause.sep + " :")
+            else:
+                kept.append(clause.sep + clause.text)
+        return "".join(kept)
+    except Exception:
+        return cmd
+
+
 def evaluate_command(cmd: str, cwd: str = "") -> dict:
     if not cmd:
         return {"decision": "allow"}
+    runnable = _runnable_text(cmd)
     for pat, reason in HARD_DENY_PATTERNS:
-        if re.search(pat, cmd, re.IGNORECASE):
+        if re.search(pat, runnable, re.IGNORECASE):
             return {"decision": "deny", "reason": reason}
     # Wrapped or relocated wipes: bash -c '...', cd ~ && rm -rf *, find ~ -delete, encoded PowerShell.
-    for inner in wipe_guard.nested_commands(cmd):
+    for inner in map(_runnable_text, wipe_guard.nested_commands(cmd)):
         for pat, reason in HARD_DENY_PATTERNS:
             if re.search(pat, inner, re.IGNORECASE):
                 return {"decision": "deny", "reason": reason}

@@ -70,7 +70,7 @@ def parse_transcript_entries(transcript_path: Path) -> List[Dict[str, Any]]:
         return []
 
     entries: List[Dict[str, Any]] = []
-    for line_no, raw_line in enumerate(raw_bytes.decode("utf-8", errors="replace").splitlines()):
+    for line_no, raw_line in enumerate(raw_bytes.decode("utf-8", errors="replace").split("\n")):
         line = raw_line.strip()
         if not line:
             continue
@@ -191,11 +191,19 @@ def process_job(job_path: Path, settle_ms: int = SETTLE_MS) -> Dict[str, Any]:
     if not job_path.is_file():
         return {"ok": False, "error": "job_missing"}
 
+    if os.environ.get("CORTEX_SKIP_TRANSCRIPT_INDEX", "").strip().lower() in ("1", "true", "yes"):
+        job_path.unlink(missing_ok=True)
+        return {"ok": True, "skipped": "env_skip_transcript_index"}
+
     try:
         job = json.loads(job_path.read_text(encoding="utf-8", errors="replace"))
     except Exception as exc:
         job_path.unlink(missing_ok=True)
         return {"ok": False, "error": f"bad_job: {exc}"}
+
+    if job.get("skip_transcript_index"):
+        job_path.unlink(missing_ok=True)
+        return {"ok": True, "skipped": "job_skip_transcript_index"}
 
     cortex_dir = Path(str(job.get("cortex_dir") or cortex_runtime.get_cortex_dir()))
     conv_id = str(job.get("conversation_id") or "").strip()
@@ -337,7 +345,7 @@ def process_job(job_path: Path, settle_ms: int = SETTLE_MS) -> Dict[str, Any]:
                     },
                 )
 
-            cortex_runtime.clear_worker_notice(cortex_dir)
+            cortex_runtime.clear_worker_notice(cortex_dir, source="capture")
             cortex_runtime.debug_log(
                 settings,
                 cortex_dir,
@@ -368,6 +376,11 @@ def process_job(job_path: Path, settle_ms: int = SETTLE_MS) -> Dict[str, Any]:
     finally:
         try:
             job_path.unlink(missing_ok=True)
+            # Jobs whose worker was killed (sleep, shutdown) are superseded by the next Stop event.
+            cutoff = time.time() - 86400
+            for old in job_path.parent.glob("*.json"):
+                if old.stat().st_mtime < cutoff:
+                    old.unlink(missing_ok=True)
         except Exception:
             pass
 

@@ -14,9 +14,16 @@ import os from "node:os"
 import path from "node:path"
 import vm from "node:vm"
 
-const configPath = process.argv[2] || path.join(os.homedir(), ".config", "hex", "hex.config.ts")
+const cliArgs = process.argv.slice(2)
+const jsonMode = cliArgs.includes("--json")
+const posArgs = cliArgs.filter((a) => a !== "--json")
+const configPath = posArgs[0] || path.join(os.homedir(), ".config", "hex", "hex.config.ts")
 if (!fs.existsSync(configPath)) {
-  console.log(`SKIP: Hex transform config not found at ${configPath}`)
+  if (jsonMode) {
+    console.log(JSON.stringify({ ok: true, skipped: true, passed: 0, failed: 0, total: 0, durationMs: 0, cases: [] }))
+  } else {
+    console.log(`SKIP: Hex transform config not found at ${configPath}`)
+  }
   process.exit(0)
 }
 
@@ -214,19 +221,35 @@ const cases = [
   ["What is taking so long? What can we do about it", "What is taking so long? What can we do about it?"],
   ["Can we use a remote", "Can we use a remote?"],
   ["Let me know. What I need is more speed", "Let me know. What I need is more speed"],
+
+  // --- Cloud Code -> Claude Code (positive & negative English guard) ---
+  ["Let's run Cloud Code with Antigravity mcp.", "Let's run Claude Code with Antigravity mcp."],
+  ["Deploy our cloud code to the staging bucket.", "Deploy our cloud code to the staging bucket."],
 ]
 
+const t0 = Date.now()
 let passed = 0
 let failed = 0
+const results = []
 for (const [inp, exp] of cases) {
   const got = runAI(inp)
+  let ok = false
   try {
     assert.equal(got, exp)
     passed++
+    ok = true
   } catch {
     failed++
-    console.error(`FAIL:\n  IN : ${inp}\n  EXP: ${exp}\n  GOT: ${got}`)
+    if (!jsonMode) {
+      console.error(`FAIL:\n  IN : ${inp}\n  EXP: ${exp}\n  GOT: ${got}`)
+    }
   }
+  results.push({ input: inp, expected: exp, got, passed: ok })
 }
-console.log(`Passed ${passed}/${cases.length} Hex transform tests (${failed} failed).`)
+const durationMs = Date.now() - t0
+if (jsonMode) {
+  console.log(JSON.stringify({ ok: failed === 0, passed, failed, total: cases.length, durationMs, cases: results }))
+} else {
+  console.log(`Passed ${passed}/${cases.length} Hex transform tests (${failed} failed).`)
+}
 if (failed > 0) process.exit(1)

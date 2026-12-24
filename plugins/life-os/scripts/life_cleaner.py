@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """
-Life OS Inbox Zero & Auto-Clean Engine (v2.1.0) — Cross-Platform (Windows + macOS, stdlib-only).
+Life OS Inbox Zero & Auto-Clean Engine (v3.5.0) — Cross-Platform (Linux + macOS + Windows, stdlib-only).
 
 Lossless, 100%-undoable Inbox Auto-Cleaner across:
-  1. Fastmail (`you@example.com` via JMAP Inbox -> Archive)
-  2. Text Messages / Beeper (Google Messages SMS/RCS & Matrix via Beeper API archive/unarchive;
-     runs locally on mac-host or transparently over Tailscale Peer Mesh from win-host)
-  3. Gmail (authenticated via `gmail` OAuth CLI when inside an Antigravity agent shell,
-     or seamlessly dispatched to a fast autonomous cleaner agent from the UI)
+  1. Fastmail (pure-Python JMAP Inbox -> Archive)
+  2. Text Messages (`messages-mesh` local `messagesd` HTTP daemon on 127.0.0.1:18793)
+  3. Gmail (authenticated via `gmail` OAuth CLI shim when available,
+     or dispatched via an explicit user-triggered bounded micro-playbook)
 
 Safety Invariants:
   - ARCHIVE ONLY — never deletes or trashes any email or text message.
+  - 0-token background cron: `run_auto_clean_tick` never spawns `agy -p` LLM sessions.
   - 10-minute grace window (`min_age_minutes`) so fresh 2FA/OTP codes never vanish before use.
   - Protects real human text conversations, pinned chats, Note to self, starred/flagged emails,
     drafts, active action-required messages, and user-defined VIP whitelist rules.
@@ -45,28 +45,38 @@ if str(SCRIPT_DIR) not in sys.path:
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
-BEEPER_SELF_CHAT = os.environ.get("BEEPER_SELF_CHAT", "")
 
 # Older versions shipped Auto-Clean switched on and stored that default in every database, so a stored
 # auto_clean_enabled=true is no evidence of a choice. Only this key, written when the user flips the
 # switch, turns scheduled cleaning on.
 AUTO_CLEAN_OPT_IN_KEY = "auto_clean_opt_in"
 
+# Kept in a row of their own: the settings row syncs as a whole, so saving a sweep time there could bring
+# back a switch that was turned off on another machine in the meantime.
+LAST_RUN_KEYS = ("last_auto_clean_at", "last_gmail_clean_at")
+
 DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_clean_enabled": False,  # opt-in: see AUTO_CLEAN_OPT_IN_KEY
     "mode": "action_only",  # conservative | action_only | aggressive
-    "channels": {"gmail": True, "fastmail": True, "beeper": True},
+    "channels": {"gmail": True, "fastmail": True, "messages": True},
     "mark_read_on_archive": True,
-    "interval_minutes": 720,  # Twice daily (every 12h) for Fastmail, Beeper & Gmail
-    "gmail_ai_interval_minutes": 720,  # Twice daily (every 12h) for background Gmail AI sweeps
+    "interval_minutes": 720,  # Twice daily (every 12h) for Fastmail, Messages & Gmail
+    "gmail_ai_interval_minutes": 720,
     "min_age_minutes": 10,
     "last_auto_clean_at": "",
     "last_gmail_clean_at": "",
 }
 
 DEFAULT_WHITELIST: List[Tuple[str, str, str]] = [
-    ("beeper", "Note to self", "Personal scratch chat"),
+    ("messages", "Note to self", "Personal scratch chat"),
 ]
+
+
+def _norm_channel(ch: str) -> str:
+    c = (ch or "").strip().lower()
+    if c in ("messages", "sms", "texts") or c.startswith("beep"):
+        return "messages"
+    return c
 
 # ---------- Actionability Classification Patterns ----------
 
@@ -144,6 +154,7 @@ AUTOMATED_SENDER_RE = re.compile(
 )
 
 TOLL_FREE_RE = re.compile(r"^\+?1?\s*\(?(800|833|844|855|866|877|888)\)?[-.\s]?\d{3}[-.\s]?\d{4}$")
+GMAIL_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 SHORTCODE_RE = re.compile(r"^\d{3,6}$")
 RAW_PHONE_RE = re.compile(r"^\+?1?\s*\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}$")
 
@@ -261,11 +272,24 @@ def get_cleaner_config(conn: sqlite3.Connection) -> Dict[str, Any]:
                 cfg.update(loaded)
                 if isinstance(loaded.get("channels"), dict):
                     merged_ch = dict(DEFAULT_CONFIG["channels"])
-                    merged_ch.update(loaded["channels"])
+                    for raw_k, raw_v in loaded["channels"].items():
+                        nk = _norm_channel(raw_k)
+                        if nk in merged_ch:
+                            merged_ch[nk] = bool(raw_v)
                     cfg["channels"] = merged_ch
         except Exception:
             pass
-    cfg["auto_clean_enabled"] = cfg[AUTO_CLEAN_OPT_IN_KEY] = cfg.get(AUTO_CLEAN_OPT_IN_KEY) is True
+    # Both must be true: an older version on another machine can only switch the first one off.
+    opted_in = cfg.get(AUTO_CLEAN_OPT_IN_KEY) is True and cfg.get("auto_clean_enabled") is True
+    cfg["auto_clean_enabled"] = cfg[AUTO_CLEAN_OPT_IN_KEY] = opted_in
+    runs = conn.execute("SELECT value_json FROM cleaner_config WHERE key = 'last_runs'").fetchone()
+    if runs:
+        try:
+            for k, v in json.loads(runs["value_json"]).items():
+                if k in LAST_RUN_KEYS:
+                    cfg[k] = max(str(v or ""), str(cfg.get(k) or ""))
+        except Exception:
+            pass
     return cfg
 
 
@@ -273,14 +297,26 @@ def save_cleaner_config(conn: sqlite3.Connection, patch: Dict[str, Any]) -> Dict
     cfg = get_cleaner_config(conn)
     if patch.get("auto_clean_enabled") is not None:
         cfg["auto_clean_enabled"] = cfg[AUTO_CLEAN_OPT_IN_KEY] = patch["auto_clean_enabled"] is True
-    for k in ("mode", "mark_read_on_archive", "interval_minutes", "gmail_ai_interval_minutes", "min_age_minutes", "last_auto_clean_at", "last_gmail_clean_at"):
+    runs = {k: patch[k] for k in LAST_RUN_KEYS if patch.get(k) is not None}
+    if runs:
+        cfg.update(runs)
+        conn.execute(
+            "INSERT INTO cleaner_config(key, value_json, updated_at) VALUES('last_runs', ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+            (json.dumps({k: cfg.get(k) or "" for k in LAST_RUN_KEYS}), utc_now_iso()),
+        )
+        if not set(patch) - set(LAST_RUN_KEYS):
+            conn.commit()
+            return cfg
+    for k in ("mode", "mark_read_on_archive", "interval_minutes", "gmail_ai_interval_minutes", "min_age_minutes"):
         if k in patch and patch[k] is not None:
             cfg[k] = patch[k]
     if isinstance(patch.get("channels"), dict):
         ch = dict(cfg.get("channels") or DEFAULT_CONFIG["channels"])
-        for ck in ("gmail", "fastmail", "beeper"):
-            if ck in patch["channels"]:
-                ch[ck] = bool(patch["channels"][ck])
+        for raw_k, raw_v in patch["channels"].items():
+            nk = _norm_channel(raw_k)
+            if nk in ("gmail", "fastmail", "messages"):
+                ch[nk] = bool(raw_v)
         cfg["channels"] = ch
     if cfg.get("mode") not in ("conservative", "action_only", "aggressive"):
         cfg["mode"] = "action_only"
@@ -309,7 +345,8 @@ def list_cleaner_rules(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
 def add_cleaner_rule(conn: sqlite3.Connection, rule_type: str, pattern: str, channel: str = "all", note: str = "") -> Dict[str, Any]:
     ensure_cleaner_schema(conn)
     rt = "always_archive" if rule_type == "always_archive" else "never_archive"
-    ch = channel if channel in ("all", "gmail", "fastmail", "beeper") else "all"
+    nk = _norm_channel(channel)
+    ch = nk if nk in ("all", "gmail", "fastmail", "messages") else "all"
     pat = (pattern or "").strip()
     if not pat:
         raise ValueError("pattern is required")
@@ -593,84 +630,7 @@ def restore_fastmail_ids(ids: List[str]) -> Dict[str, Any]:
     return {"ok": True, "restored": list((resp_obj.get("updated") or {}).keys()), "failed": resp_obj.get("notUpdated") or {}}
 
 
-# ---------- Beeper Texts Helpers (Mac local + Win Peer Mesh to mac-host) ----------
-
-def _mesh_exec_mac(cmd: str, timeout: int = 28) -> Dict[str, Any]:
-    if not PEERS_FILE.exists() or not TOKEN_FILE.exists():
-        raise RuntimeError("Peer Mesh config missing for mac-host Beeper bridge")
-    peers = json.loads(PEERS_FILE.read_text(encoding="utf-8"))
-    token = (os.environ.get("PEER_MESH_TOKEN") or "").strip() or TOKEN_FILE.read_text(encoding="utf-8").strip()
-    peer_url = ((peers.get("peers") or {}).get("mac-host") or {}).get("url") or "https://mac-host.your-tailnet.ts.net:8443"
-    req = urllib.request.Request(
-        f"{peer_url.rstrip('/')}/v1/exec",
-        data=json.dumps({"command": cmd, "shell": "bash", "timeout": timeout}).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "X-Mesh-From": hostname_id(),
-            "X-Mesh-Client": "life-os-cleaner",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout + 5, context=ssl.create_default_context()) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
-
-
-def _run_beeper_cli(args: List[str], timeout: int = 25) -> Dict[str, Any]:
-    if IS_MAC and Path("/opt/homebrew/bin/beeper").exists():
-        proc = subprocess.run(
-            ["/opt/homebrew/bin/beeper"] + args,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-        out = (proc.stdout or "").strip()
-        if proc.returncode != 0:
-            raise RuntimeError((proc.stderr or out or f"beeper rc={proc.returncode}")[:300])
-        return json.loads(out) if out.startswith("{") else {"ok": True, "raw": out}
-    # On Windows, execute via Peer Mesh on mac-host cleanly (base64-safe args)
-    b64 = base64.b64encode(json.dumps(args).encode("utf-8")).decode("ascii")
-    py_one = (
-        "import base64,json,subprocess;"
-        f"a=json.loads(base64.b64decode('{b64}'));"
-        "p=subprocess.run(['/opt/homebrew/bin/beeper']+a,capture_output=True,text=True);"
-        "print(p.stdout if p.returncode==0 else json.dumps({'success':False,'error':(p.stderr or p.stdout)[:300]}))"
-    )
-    res = _mesh_exec_mac(f'/opt/homebrew/bin/python3 -c "{py_one}"', timeout=timeout)
-    if not res.get("ok"):
-        raise RuntimeError(str(res.get("error") or res.get("stderr") or "mac-host peer_exec failed")[:300])
-    out = (res.get("stdout") or "").strip()
-    return json.loads(out) if out.startswith("{") else {"success": False, "error": out[:300]}
-
-
-def _run_mac_py(script_src: str, timeout: int = 30) -> Dict[str, Any]:
-    """Execute a small Python helper natively on mac-host (or over Peer Mesh via base64-safe exec)."""
-    if IS_MAC and Path("/opt/homebrew/bin/beeper").exists():
-        proc = subprocess.run(
-            ["/opt/homebrew/bin/python3", "-c", script_src],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-        raw = (proc.stdout or "").strip()
-        if proc.returncode != 0 and not raw.startswith("{"):
-            raise RuntimeError((proc.stderr or raw or f"python rc={proc.returncode}")[:300])
-        return json.loads(raw) if raw.startswith("{") else {"ok": False, "error": raw[:300]}
-    b64 = base64.b64encode(script_src.encode("utf-8")).decode("ascii")
-    cmd = f"/opt/homebrew/bin/python3 -c \"import base64; exec(base64.b64decode('{b64}').decode('utf-8'))\""
-    res = _mesh_exec_mac(cmd, timeout=timeout)
-    if not res.get("ok"):
-        raise RuntimeError(str(res.get("error") or res.get("stderr") or "mac-host peer_exec failed")[:300])
-    raw = (res.get("stdout") or "").strip()
-    return json.loads(raw) if raw.startswith("{") else {"ok": False, "error": raw[:300]}
-
+# ---------- Messages Mesh Helpers (self-hosted messagesd on 127.0.0.1:18793) ----------
 
 def _messagesd_req(method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 8.0) -> Optional[Dict[str, Any]]:
     url = "http://127.0.0.1:18793" + path
@@ -690,164 +650,89 @@ def _messagesd_req(method: str, path: str, body: Optional[Dict[str, Any]] = None
         return None
 
 
-def fetch_beeper_unarchived(limit: int = 60) -> List[Dict[str, Any]]:
+def fetch_messages_unarchived(limit: int = 60) -> List[Dict[str, Any]]:
     lim = min(max(int(limit), 1), 100)
-    # Prefer local self-hosted messagesd (4-device messages-mesh, zero mac-host dependency)
     md = _messagesd_req("GET", f"/v1/threads?bucket=all&limit={lim}")
-    if md and md.get("ok"):
-        out_m: List[Dict[str, Any]] = []
-        for t in md.get("threads") or []:
-            if t.get("bucket") == "archived":
-                continue
-            tk = t.get("thread_key") or ""
-            if not tk:
-                continue
-            title = (t.get("display_name") or tk).strip()
-            parts = t.get("participants") or []
-            phone = parts[0] if parts else ""
-            proto = (t.get("protocol_hint") or "sms").upper()
-            out_m.append({
-                "channel": "beeper",
-                "external_id": tk,
-                "thread_id": tk,
-                "sender": title or phone or tk,
-                "phone": phone,
-                "network": f"Messages ({proto})",
-                "subject": f"[{proto}] {title or phone}",
-                "preview": t.get("last_preview") or "",
-                "timestamp": str(t.get("last_msg_ts_ms") or ""),
-                "url": "",
-                "is_pinned": bool(t.get("pinned")),
-                "is_unread": int(t.get("unread_count") or 0) > 0,
-                "unread_count": int(t.get("unread_count") or 0),
-                "is_group": bool(t.get("is_group")),
-                "is_bot": t.get("bucket") == "codes_bots",
-                "is_self_chat": False,
-                "live": True,
-            })
-        return out_m
-
-    # Legacy fallback: Beeper Desktop via mac-host
-    proj_script = f"""import json, subprocess
-p = subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'list', '--no-archived', '--limit', '{lim}', '--json'], capture_output=True, text=True)
-d = json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip().startswith('{{') else {{'success': False, 'error': (p.stderr or p.stdout)[:300]}}
-out = []
-for c in (d.get('data') or []):
-    if c.get('isArchived'):
-        continue
-    parts = (c.get('participants') or {{}}).get('items') or []
-    oth = next((x for x in parts if not x.get('isSelf')), {{}})
-    pr = c.get('preview') or {{}}
-    out.append({{
-        'id': c.get('id', ''),
-        'localChatID': str(c.get('localChatID') or ''),
-        'network': c.get('network') or 'Beeper',
-        'title': (c.get('title') or '').strip(),
-        'type': c.get('type', 'single'),
-        'isPinned': bool(c.get('isPinned')),
-        'unreadCount': int(c.get('unreadCount') or 0),
-        'isMarkedUnread': bool(c.get('isMarkedUnread')),
-        'lastActivity': c.get('lastActivity') or pr.get('timestamp') or '',
-        'text': (pr.get('text') or '')[:320],
-        'phone': (oth.get('phoneNumber') or '').strip(),
-        'isBot': bool(oth.get('isNetworkBot')),
-    }})
-print(json.dumps({{'success': d.get('success', True), 'error': d.get('error', ''), 'chats': out}}))
-"""
-    data = _run_mac_py(proj_script, timeout=28)
-    if data.get("success") is False:
-        raise RuntimeError(str(data.get("error") or "Beeper chats list failed"))
-
-    out: List[Dict[str, Any]] = []
-    for c in data.get("chats") or []:
-        cid = c.get("id") or ""
-        if not cid:
+    if not md or not md.get("ok"):
+        return []
+    out_m: List[Dict[str, Any]] = []
+    for t in md.get("threads") or []:
+        if t.get("bucket") == "archived":
             continue
-        title = c.get("title") or ""
-        phone = c.get("phone") or ""
-        network = c.get("network") or "Beeper"
-        out.append({
-            "channel": "beeper",
-            "external_id": cid,
-            "thread_id": c.get("localChatID") or "",
-            "sender": title or phone or cid,
+        tk = t.get("thread_key") or ""
+        if not tk:
+            continue
+        title = (t.get("display_name") or tk).strip()
+        parts = t.get("participants") or []
+        phone = parts[0] if parts else ""
+        proto = (t.get("protocol_hint") or "sms").upper()
+        out_m.append({
+            "channel": "messages",
+            "external_id": tk,
+            "thread_id": tk,
+            "sender": title or phone or tk,
             "phone": phone,
-            "network": network,
-            "subject": f"[{network}] {title or phone}",
-            "preview": c.get("text") or "",
-            "timestamp": c.get("lastActivity") or "",
+            "network": f"Messages ({proto})",
+            "subject": f"[{proto}] {title or phone}",
+            "preview": t.get("last_preview") or "",
+            "timestamp": str(t.get("last_msg_ts_ms") or ""),
             "url": "",
-            "is_pinned": bool(c.get("isPinned")),
-            "is_unread": int(c.get("unreadCount") or 0) > 0 or bool(c.get("isMarkedUnread")),
-            "unread_count": int(c.get("unreadCount") or 0),
-            "is_group": c.get("type") == "group",
-            "is_bot": bool(c.get("isBot")),
-            "is_self_chat": cid == BEEPER_SELF_CHAT or title.lower() == "note to self",
+            "is_pinned": bool(t.get("pinned")),
+            "is_unread": int(t.get("unread_count") or 0) > 0,
+            "unread_count": int(t.get("unread_count") or 0),
+            "is_group": bool(t.get("is_group")),
+            "is_bot": t.get("bucket") == "codes_bots",
+            "is_self_chat": title.lower() == "note to self",
             "live": True,
         })
-    return out
+    return out_m
 
 
-def archive_beeper_ids(ids: List[str], mark_read: bool = True) -> Dict[str, Any]:
+def archive_messages_ids(ids: List[str], mark_read: bool = True) -> Dict[str, Any]:
     if not ids:
         return {"ok": True, "archived": [], "failed": {}}
-    if _messagesd_req("GET", "/healthz"):
-        ok, fail = [], {}
-        for tid in ids:
-            res = _messagesd_req("PATCH", f"/v1/threads/{urllib.parse.quote(tid, safe='')}", {"archived": True, "mark_read": bool(mark_read)})
-            if res and res.get("ok"):
-                ok.append(tid)
-            else:
-                fail[tid] = str((res or {}).get("error") or "messagesd_archive_failed")
-        return {"ok": True, "archived": ok, "failed": fail}
-    b64 = base64.b64encode(json.dumps({"ids": ids, "mark_read": bool(mark_read)}).encode("utf-8")).decode("ascii")
-    runner = f"""import base64, json, subprocess
-cfg = json.loads(base64.b64decode('{b64}'))
-ok, fail = [], {{}}
-for cid in cfg['ids']:
-    if cfg.get('mark_read'):
-        subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'mark-read', '--chat', cid, '-q'], capture_output=True)
-    p = subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'archive', '--chat', cid, '--json'], capture_output=True, text=True)
-    if p.returncode == 0:
-        ok.append(cid)
-    else:
-        fail[cid] = (p.stderr or p.stdout)[:200]
-print(json.dumps({{'ok': True, 'archived': ok, 'failed': fail}}))
-"""
-    return _run_mac_py(runner, timeout=55)
+    if not _messagesd_req("GET", "/healthz"):
+        return {"ok": False, "archived": [], "failed": {tid: "messagesd_unavailable" for tid in ids}}
+    ok, fail = [], {}
+    for tid in ids:
+        res = _messagesd_req("PATCH", f"/v1/threads/{urllib.parse.quote(tid, safe='')}", {"archived": True, "mark_read": bool(mark_read)})
+        if res and res.get("ok"):
+            ok.append(tid)
+        else:
+            fail[tid] = str((res or {}).get("error") or "messagesd_archive_failed")
+    return {"ok": len(fail) == 0, "archived": ok, "failed": fail}
 
 
-def restore_beeper_ids(ids: List[str]) -> Dict[str, Any]:
+def restore_messages_ids(ids: List[str]) -> Dict[str, Any]:
     if not ids:
         return {"ok": True, "restored": [], "failed": {}}
-    if _messagesd_req("GET", "/healthz"):
-        ok, fail = [], {}
-        for tid in ids:
-            res = _messagesd_req("PATCH", f"/v1/threads/{urllib.parse.quote(tid, safe='')}", {"archived": False})
-            if res and res.get("ok"):
-                ok.append(tid)
-            else:
-                fail[tid] = str((res or {}).get("error") or "messagesd_restore_failed")
-        return {"ok": True, "restored": ok, "failed": fail}
-    b64 = base64.b64encode(json.dumps({"ids": ids}).encode("utf-8")).decode("ascii")
-    runner = f"""import base64, json, subprocess
-cfg = json.loads(base64.b64decode('{b64}'))
-ok, fail = [], {{}}
-for cid in cfg['ids']:
-    p = subprocess.run(['/opt/homebrew/bin/beeper', 'chats', 'unarchive', '--chat', cid, '--json'], capture_output=True, text=True)
-    if p.returncode == 0:
-        ok.append(cid)
-    else:
-        fail[cid] = (p.stderr or p.stdout)[:200]
-print(json.dumps({{'ok': True, 'restored': ok, 'failed': fail}}))
-"""
-    return _run_mac_py(runner, timeout=45)
+    if not _messagesd_req("GET", "/healthz"):
+        return {"ok": False, "restored": [], "failed": {tid: "messagesd_unavailable" for tid in ids}}
+    ok, fail = [], {}
+    for tid in ids:
+        res = _messagesd_req("PATCH", f"/v1/threads/{urllib.parse.quote(tid, safe='')}", {"archived": False})
+        if res and res.get("ok"):
+            ok.append(tid)
+        else:
+            fail[tid] = str((res or {}).get("error") or "messagesd_restore_failed")
+    return {"ok": len(fail) == 0, "restored": ok, "failed": fail}
 
 
-# ---------- Gmail Helpers (Direct CLI when in agent shell, Cached Index fallback otherwise) ----------
+# ---------- Gmail Helpers (Direct CLI shim when available, Cached Index fallback otherwise) ----------
 
 def _gmail_cli_path() -> Optional[str]:
-    return shutil.which("gmail")
+    found = shutil.which("gmail")
+    if found:
+        return found
+    ext = ".cmd" if IS_WINDOWS else ""
+    home = Path.home()
+    for cand in (
+        home / ".gemini" / "antigravity" / "bin" / f"gmail{ext}",
+        home / ".gemini" / "config" / "plugins" / "gmail" / "skills" / "gmail" / "scripts" / f"gmail{ext}",
+    ):
+        if cand.is_file():
+            return str(cand)
+    return None
 
 
 def fetch_gmail_inbox(conn: sqlite3.Connection, limit: int = 50) -> Tuple[List[Dict[str, Any]], bool]:
@@ -965,7 +850,8 @@ def archive_gmail_direct(ids: List[str], mark_read: bool = True) -> Optional[Dic
     remove_lbls = "INBOX,UNREAD" if mark_read else "INBOX"
     # Batch in chunks of 40
     archived: List[str] = []
-    failed: Dict[str, str] = {}
+    failed: Dict[str, str] = {i: "not a Gmail message id" for i in ids if not GMAIL_ID_RE.fullmatch(str(i))}
+    ids = [i for i in ids if i not in failed]
     for i in range(0, len(ids), 40):
         chunk = ids[i : i + 40]
         proc = subprocess.run(
@@ -990,6 +876,8 @@ def restore_gmail_direct(ids: List[str]) -> Optional[Dict[str, Any]]:
     gbin = _gmail_cli_path()
     if not gbin or not ids:
         return None
+    if not all(GMAIL_ID_RE.fullmatch(str(i)) for i in ids):
+        return {"ok": False, "restored": [], "failed": {"gmail": "not a Gmail message id"}}
     proc = subprocess.run(
         [gbin, "mutate", "batch-modify", ",".join(ids), "--add-labels", "INBOX"],
         stdin=subprocess.DEVNULL,
@@ -1012,7 +900,9 @@ def _age_minutes(ts: str) -> Optional[float]:
         return None
     try:
         s = ts.strip()
-        if s.endswith("Z"):
+        if re.fullmatch(r"\d{13}", s):  # messagesd reports milliseconds
+            dt = datetime.fromtimestamp(int(s) / 1000.0, tz=timezone.utc)
+        elif s.endswith("Z"):
             dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
         elif re.match(r"^\d{4}-\d{2}-\d{2}T", s):
             dt = datetime.fromisoformat(s)
@@ -1061,8 +951,9 @@ def classify_inbox_item(
         return result("keep", "protected_rule", 100, "Pinned or Note to self — protected")
 
     # 2. User-defined VIP Whitelist / Always-Archive rules
-    for r in rules:
-        if r["channel"] not in ("all", ch):
+    norm_ch = _norm_channel(ch)
+    for r in sorted(rules, key=lambda x: x["rule_type"] != "never_archive"):  # protection wins when both match
+        if _norm_channel(r["channel"]) not in ("all", norm_ch):
             continue
         pat = (r["pattern"] or "").strip().lower()
         if pat and pat in hay_low:
@@ -1082,8 +973,8 @@ def classify_inbox_item(
         if not re.search(r"(we have deleted your|no separate .* account to delete|antigravity for google drive was granted)", hay, re.I):
             return result("keep", "action_needed", 95, "Contains active action/reply/verification/security requirement")
 
-    # 5. Beeper Text Messages — strict human-conversation protection!
-    if ch == "beeper":
+    # 5. Text Messages (messages-mesh) — strict human-conversation protection!
+    if norm_ch == "messages":
         # Check if sender is a short code (3-6 digits)
         is_short = bool(SHORTCODE_RE.fullmatch(sender) or (phone and SHORTCODE_RE.fullmatch(phone)))
         is_toll_free = bool(TOLL_FREE_RE.fullmatch(sender) or (phone and TOLL_FREE_RE.fullmatch(phone)))
@@ -1159,20 +1050,26 @@ def scan_inboxes(
     eff_mode = mode or cfg["mode"]
     min_age = int(cfg.get("min_age_minutes") or 10)
     ch_cfg = cfg.get("channels") or DEFAULT_CONFIG["channels"]
-    req_channels = channels or [c for c in ("gmail", "fastmail", "beeper") if ch_cfg.get(c, True)]
+    raw_req = channels or [c for c in ("gmail", "fastmail", "messages") if ch_cfg.get(c, True)]
+    req_channels = list(dict.fromkeys(_norm_channel(c) for c in raw_req if _norm_channel(c) in ("gmail", "fastmail", "messages")))
 
     archive_candidates: List[Dict[str, Any]] = []
     keep_items: List[Dict[str, Any]] = []
     channel_status: Dict[str, Dict[str, Any]] = {}
     errors: List[str] = []
+    # The user put these back in the Inbox; a text thread stays protected until its next message.
+    restored = {
+        (_norm_channel(r[0]), r[1]): r[2]
+        for r in conn.execute("SELECT channel, external_id, timestamp FROM cleanup_items WHERE status IN ('restored', 'restoring') ORDER BY id")
+    }
 
     for ch in req_channels:
         try:
             if ch == "fastmail":
                 raw_items = fetch_fastmail_inbox(limit=limit_per_channel)
                 is_live = True
-            elif ch == "beeper":
-                raw_items = fetch_beeper_unarchived(limit=limit_per_channel)
+            elif ch == "messages":
+                raw_items = fetch_messages_unarchived(limit=limit_per_channel)
                 is_live = True
             elif ch == "gmail":
                 raw_items, is_live = fetch_gmail_inbox(conn, limit=limit_per_channel)
@@ -1183,6 +1080,9 @@ def scan_inboxes(
             ch_keep = 0
             for item in raw_items:
                 c = classify_inbox_item(item, mode=eff_mode, min_age_minutes=min_age, rules=rules)
+                back_ts = restored.get((ch, item["external_id"]))
+                if c["verdict"] == "archive" and back_ts is not None and (ch != "messages" or back_ts == item.get("timestamp")):
+                    c.update(verdict="keep", bucket="protected_rule", confidence=100, reason="You restored this to the Inbox")
                 if c["verdict"] == "archive":
                     archive_candidates.append(c)
                     ch_arch += 1
@@ -1279,7 +1179,7 @@ def _record_cleanup_run(
             SET triage_status = 'archived', updated_at = ?
             WHERE source = ? AND (external_id = ? OR thread_id = ?) AND triage_status = 'new'
             """,
-            (now_iso, it.get("channel", ""), it.get("external_id", ""), it.get("thread_id", "")),
+            (now_iso, it.get("channel", ""), it.get("external_id", ""), it.get("thread_id") or it.get("external_id", "")),
         )
     conn.commit()
     return clean_id
@@ -1297,8 +1197,8 @@ def execute_clean(
 ) -> Dict[str, Any]:
     """
     Archive either an explicit list of `{channel, external_id, ...}` items OR all current scan
-    candidates above `min_confidence`. Fastmail & Beeper execute immediately; Gmail executes
-    directly when `gmail` CLI is in PATH or automatically spawns a fast background agent runner!
+    candidates above `min_confidence`. Fastmail & Messages-mesh execute immediately; Gmail executes
+    directly when `gmail` CLI is in PATH or stages safely when unavailable.
     """
     ensure_cleaner_schema(conn)
     cfg = get_cleaner_config(conn)
@@ -1316,11 +1216,13 @@ def execute_clean(
         targets = list(items)
         scanned_count = len(targets)
 
-    by_ch: Dict[str, List[Dict[str, Any]]] = {"fastmail": [], "beeper": [], "gmail": []}
+    by_ch: Dict[str, List[Dict[str, Any]]] = {"fastmail": [], "messages": [], "gmail": []}
     for it in targets:
-        ch = (it.get("channel") or "").lower()
+        ch = _norm_channel(it.get("channel") or "")
         if ch in by_ch and it.get("external_id"):
-            by_ch[ch].append(it)
+            it_copy = dict(it)
+            it_copy["channel"] = ch
+            by_ch[ch].append(it_copy)
 
     archived_records: List[Dict[str, Any]] = []
     errors: List[str] = []
@@ -1340,19 +1242,19 @@ def execute_clean(
         except Exception as exc:
             errors.append(f"fastmail: {exc}")
 
-    # 2. Beeper direct / Peer Mesh archive
-    if by_ch["beeper"]:
+    # 2. Messages-mesh direct archive via local messagesd
+    if by_ch["messages"]:
         try:
-            bp_ids = [x["external_id"] for x in by_ch["beeper"]]
-            bp_res = archive_beeper_ids(bp_ids, mark_read=mark_read)
-            done_set = set(bp_res.get("archived") or [])
-            for x in by_ch["beeper"]:
+            msg_ids = [x["external_id"] for x in by_ch["messages"]]
+            msg_res = archive_messages_ids(msg_ids, mark_read=mark_read)
+            done_set = set(msg_res.get("archived") or [])
+            for x in by_ch["messages"]:
                 if x["external_id"] in done_set:
                     archived_records.append(x)
-            if bp_res.get("failed"):
-                errors.append(f"beeper partial errors: {str(bp_res['failed'])[:200]}")
+            if msg_res.get("failed") and "messagesd_unavailable" not in str(msg_res.get("failed")):
+                errors.append(f"messages partial errors: {str(msg_res['failed'])[:200]}")
         except Exception as exc:
-            errors.append(f"beeper: {exc}")
+            errors.append(f"messages: {exc}")
 
     # 3. Gmail: direct CLI if available, else dispatch fast background agy archive job!
     if by_ch["gmail"]:
@@ -1405,7 +1307,7 @@ def execute_clean(
         "archived_count": len(archived_records),
         "archived_by_channel": {
             "fastmail": sum(1 for x in archived_records if x["channel"] == "fastmail"),
-            "beeper": sum(1 for x in archived_records if x["channel"] == "beeper"),
+            "messages": sum(1 for x in archived_records if x["channel"] == "messages"),
             "gmail": sum(1 for x in archived_records if x["channel"] == "gmail"),
         },
         "gmail_agent_run": gmail_agent_run,
@@ -1485,11 +1387,13 @@ def undo_cleanup_item(
     agent_run = None
 
     next_status = "restored"
-    if ch == "fastmail":
-        restore_fastmail_ids([eid])
-    elif ch == "beeper":
-        restore_beeper_ids([eid])
-    elif ch == "gmail":
+    norm_ch = _norm_channel(ch)
+    direct: Optional[Dict[str, Any]] = None
+    if norm_ch == "fastmail":
+        direct = restore_fastmail_ids([eid])
+    elif norm_ch == "messages":
+        direct = restore_messages_ids([eid])
+    elif norm_ch == "gmail":
         direct = restore_gmail_direct([eid])
         if direct is None:
             import life_agent_runner as lar
@@ -1503,6 +1407,8 @@ def undo_cleanup_item(
                 timeout_sec=120,
             )
             next_status = "restoring"
+    if direct and direct.get("failed"):
+        raise RuntimeError(f"Could not restore this {norm_ch} item: {str(direct['failed'])[:200]}")
 
     conn.execute(
         "UPDATE cleanup_items SET status = ?, actioned_at = ? WHERE id = ?",
@@ -1560,10 +1466,10 @@ def get_cleaner_dashboard_state(conn: sqlite3.Connection) -> Dict[str, Any]:
 
 def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
     """
-    Called periodically by `auto_sync_tick.py` (every 15 min).
+    0-Token deterministic auto-clean tick called periodically by `auto_sync_tick.py`.
     Respects `auto_clean_enabled` and `interval_minutes`.
-    - Archives high-confidence (>=88) non-actionable Fastmail & Beeper items directly (lossless + undoable).
-    - Optionally triggers a lightweight background AI Gmail cleaner pass when Gmail is enabled and due.
+    - Archives high-confidence (>=88) non-actionable Fastmail, Messages-mesh, and Gmail (via direct CLI shim) items.
+    - NEVER spawns background `agy -p` LLM runs (`llm_runs_spawned = 0`).
     """
     import life_mcp as lm
     conn = lm.init_db(data_dir)
@@ -1571,35 +1477,30 @@ def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
         ensure_cleaner_schema(conn)
         cfg = get_cleaner_config(conn)
         if not force and not cfg.get("auto_clean_enabled"):
-            return {"ok": True, "skipped": True, "reason": "auto_clean_enabled is false"}
+            return {"ok": True, "skipped": True, "llm_runs_spawned": 0, "reason": "auto_clean_enabled is false"}
 
         interval = int(cfg.get("interval_minutes") or 720)
         last_ts = cfg.get("last_auto_clean_at") or ""
         if not force and last_ts:
             age = _age_minutes(last_ts)
             if age is not None and age < interval:
-                return {"ok": True, "skipped": True, "reason": f"Next auto-clean in {int(interval - age)}m"}
+                return {"ok": True, "skipped": True, "llm_runs_spawned": 0, "reason": f"Next auto-clean in {int(interval - age)}m"}
 
         ch_cfg = cfg.get("channels") or {}
         local_channels: List[str] = []
         if ch_cfg.get("fastmail", True):
             local_channels.append("fastmail")
-        # Run Beeper cleaning directly from mac-host (or via mesh if on Windows)
-        if ch_cfg.get("beeper", True):
-            local_channels.append("beeper")
-
-        res: Dict[str, Any] = {"ok": True, "local_clean": None, "gmail_agent": None}
-        gmail_handled_directly = False
+        if ch_cfg.get("messages", True) and _messagesd_req("GET", "/healthz"):
+            local_channels.append("messages")
         if ch_cfg.get("gmail", True) and _gmail_cli_path():
-            # Zero-token path: if `gmail` CLI has live OAuth in this shell, clean Gmail deterministically without spawning an LLM!
             try:
                 _, gm_live = fetch_gmail_inbox(conn, limit=1)
                 if gm_live:
                     local_channels.append("gmail")
-                    gmail_handled_directly = True
             except Exception:
                 pass
 
+        res: Dict[str, Any] = {"ok": True, "llm_runs_spawned": 0, "local_clean": None}
         if local_channels:
             res["local_clean"] = execute_clean(
                 conn,
@@ -1609,54 +1510,6 @@ def run_auto_clean_tick(data_dir: Path, force: bool = False) -> Dict[str, Any]:
                 min_confidence=88,
                 trigger="auto_clean",
             )
-
-        # Fallback: trigger background AI Gmail sweep only on wider cooldown (default 4h, 6h quiet backoff)
-        # and never back-to-back after manual or peer-synced sweeps!
-        if ch_cfg.get("gmail", True) and not gmail_handled_directly:
-            import life_agent_runner as lar
-            lar.reconcile_runs(conn)
-            recent_sweeps = conn.execute(
-                """
-                SELECT status, started_at, result_md
-                FROM agent_runs
-                WHERE action_slug = '__inbox_clean__'
-                ORDER BY started_at DESC
-                LIMIT 3
-                """
-            ).fetchall()
-            busy = any((r["status"] or "") in ("queued", "running") for r in recent_sweeps)
-            if busy:
-                res["gmail_ai_skipped"] = "Inbox Zero agent already active"
-            else:
-                ai_interval = max(interval, int(cfg.get("gmail_ai_interval_minutes") or 720))
-                # Quiet-inbox backoff: if last 2 completed sweeps archived 0 Gmail items, stretch to 6h
-                completed_recent = [r for r in recent_sweeps if (r["status"] or "") == "completed"][:2]
-                if len(completed_recent) >= 2 and all(
-                    re.search(r"gmail[^0-9\n]{0,20}\b0\s+archived", (r["result_md"] or ""), re.I)
-                    for r in completed_recent
-                ):
-                    ai_interval = max(ai_interval, 360)
-
-                latest_run_ts = (recent_sweeps[0]["started_at"] if recent_sweeps else "") or ""
-                g_last = max(cfg.get("last_gmail_clean_at") or "", latest_run_ts)
-                g_age = _age_minutes(g_last) if g_last else 9999
-                if not force and g_age is not None and g_age < ai_interval:
-                    res["gmail_ai_skipped"] = f"Next Gmail AI sweep in {int(ai_interval - g_age)}m (cooldown={ai_interval}m)"
-                else:
-                    try:
-                        # Stamp last_gmail_clean_at upfront so concurrent ticks/0-archive runs don't re-spawn back-to-back
-                        save_cleaner_config(conn, {"last_gmail_clean_at": utc_now_iso()})
-                        res["gmail_agent"] = lar.spawn_run(
-                            conn,
-                            data_dir,
-                            slug="__inbox_clean__",
-                            playbook="inbox_clean",
-                            instruction="Scheduled Auto-Clean pass: focus primarily on Gmail Inbox (and double-check any ambiguous Fastmail/Beeper items). Archive ONLY clearly non-actionable emails/texts; never delete.",
-                            effort="low",
-                            timeout_sec=240,
-                        )
-                    except Exception as exc:
-                        res["gmail_agent_error"] = str(exc)
 
         save_cleaner_config(conn, {"last_auto_clean_at": utc_now_iso()})
         return res

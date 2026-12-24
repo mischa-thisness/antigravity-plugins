@@ -305,7 +305,11 @@ def _find_ssh() -> str:
 
 
 def ssh_exec(host: str, script: str, timeout: float = 10.0, shell: str = "sh", fallbacks: Optional[List[str]] = None) -> Dict[str, Any]:
-    """Run an LF-normalized script over batch key-only SSH using raw UTF-8 binary stdin (prevents Windows CRLF injection into BusyBox ash)."""
+    """Run an LF-normalized script over batch key-only SSH using raw UTF-8 binary stdin (prevents Windows CRLF injection into BusyBox ash).
+
+    `fallbacks` are other routes to the same machine. They are tried only while no connection was made: a script that ran
+    and failed, or that was still running at the timeout, must not run there a second time (snapshots, backups, reboots).
+    """
     candidates = [host] + [h for h in (fallbacks or []) if h and h != host]
     payload_bytes = (script.replace("\r\n", "\n").rstrip("\n") + "\n").encode("utf-8")
     infra_key = hcfg.get_ssh_identity_file()
@@ -338,8 +342,11 @@ def ssh_exec(host: str, script: str, timeout: float = 10.0, shell: str = "sh", f
             if proc.returncode == 0:
                 return {"ok": True, "host": h, "rtt_ms": dt_ms, "stdout": out_s, "stderr": err_s}
             last_err = err_s or f"rc={proc.returncode}"
+            if proc.returncode != 255 or out_s:  # 255 is ssh's own failure
+                break
         except subprocess.TimeoutExpired:
             last_err = f"SSH timeout ({timeout}s) to {h}"
+            break  # connecting gives up after 4s by itself, so the script had started
         except Exception as exc:
             last_err = str(exc)
     return {"ok": False, "host": host, "rtt_ms": None, "stdout": "", "stderr": redact(last_err)}

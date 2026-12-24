@@ -16,6 +16,7 @@ Optional platform CLI enhancers (used seamlessly when installed, never required)
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -173,6 +174,41 @@ def _split_host_port(target: str) -> Tuple[str, int]:
     return t, SONOS_UPNP_PORT
 
 
+def sonos_target_error(target: str) -> str:
+    """Why `target` may not receive Sonos requests, or "" when it may.
+
+    Allowed: the configured speaker (beam_ip), hosts in SONOS_ALLOWED_HOSTS, and private, link-local,
+    loopback or Tailscale addresses on the Sonos port. Without this, `ip` could aim POSTs at any server.
+    """
+    host, port = _split_host_port(target)
+    if port in (SONOS_UPNP_PORT, 1400):
+        allowed = [str(load_beam_cfg().get("beam_ip") or ""), *os.environ.get("SONOS_ALLOWED_HOSTS", "").split(",")]
+        if host.lower() in {_split_host_port(a)[0].lower() for a in allowed if a.strip()}:
+            return ""
+        try:
+            ip = ipaddress.ip_address(host.strip("[]"))
+        except ValueError:
+            return f"{host} is not a configured speaker. Set beam_ip or add it to SONOS_ALLOWED_HOSTS."
+        if ip.is_private or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")):
+            return ""
+        return f"{host} is not a local address. Add it to SONOS_ALLOWED_HOSTS if it really is your speaker."
+    return f"port {port} is not the Sonos port ({SONOS_UPNP_PORT})"
+
+
+def is_sonos_device(ip: str, timeout: float = 1.5) -> bool:
+    """True when the UPnP device description says Sonos; any LAN device can answer an SSDP search."""
+    if sonos_target_error(ip):
+        return False
+    host, port = _split_host_port(ip)
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/xml/device_description.xml", timeout=timeout) as resp:
+            root = ET.fromstring(resp.read(256 * 1024))
+    except Exception:
+        return False
+    udn = _find_child_text(root, "UDN")
+    return "sonos" in _find_child_text(root, "manufacturer").lower() and udn.startswith("uuid:RINCON_")
+
+
 def _tcp_reachable(target: str, timeout: float = 0.45) -> bool:
     host, port = _split_host_port(target)
     try:
@@ -213,7 +249,7 @@ def ssdp_discover_sonos(timeout: float = 1.8) -> List[str]:
         pass
     finally:
         sock.close()
-    return found
+    return [ip for ip in found if is_sonos_device(ip)]
 
 
 def _local_name(tag: str) -> str:
@@ -266,6 +302,9 @@ class SonosUPnPClient:
     CD_SVC = "urn:schemas-upnp-org:service:ContentDirectory:1"
 
     def __init__(self, target: str, timeout: float = 5.0) -> None:
+        err = sonos_target_error(target)
+        if err:
+            raise ValueError(f"Refusing Sonos target {target!r}: {err}")
         self.host, self.port = _split_host_port(target)
         self.target = f"{self.host}:{self.port}" if self.port != 1400 else self.host
         self.base_url = f"http://{self.host}:{self.port}"
@@ -674,6 +713,10 @@ class SonosUPnPClient:
 # Smart Cross-Platform IP & Room Discovery
 # ---------------------------------------------------------------------------
 
+def _default_room(cfg: Dict[str, Any]) -> str:
+    return str(cfg.get("beam_room") or "beam").strip().lower()
+
+
 def resolve_speaker_ip(cfg: Dict[str, Any], ip: Optional[str] = None, room: Optional[str] = None) -> str:
     if ip:
         return ip.strip()
@@ -711,6 +754,8 @@ def resolve_speaker_ip(cfg: Dict[str, Any], ip: Optional[str] = None, room: Opti
     # If caller targeted a specific room (other than default), look it up via ZoneGroupTopology
     if room:
         target_room = room.strip().lower()
+        rooms: List[str] = []
+        why = ""
         try:
             groups = SonosUPnPClient(seed_ip, timeout=3.0).get_zone_groups()
             for g in groups:
@@ -722,8 +767,12 @@ def resolve_speaker_ip(cfg: Dict[str, Any], ip: Optional[str] = None, room: Opti
                 for m in g.get("members", []):
                     if target_room in m.get("room", "").strip().lower() and m.get("ip"):
                         return m["ip"]
-        except Exception:
-            pass
+            rooms = sorted({m.get("room", "") for g in groups for m in g.get("members", [])})
+        except Exception as e:
+            why = f" ({e})"
+        # Only the configured default name may fall back; otherwise "Bedroom" would play on the Beam.
+        if target_room != _default_room(cfg):
+            raise ValueError(f"Sonos room '{room}' not found{why}. Rooms: {', '.join(rooms) or 'none reported'}.")
 
     return seed_ip
 
@@ -744,6 +793,8 @@ def find_speaker_in_groups(groups: List[Dict[str, Any]], room: Optional[str] = N
             mh, _ = _split_host_port(m.get("ip", ""))
             if mh == host:
                 return m
+    if room or (ip and len(all_members) != 1):
+        return None
     return all_members[0] if all_members else None
 
 
@@ -944,6 +995,11 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     room = args.get("room")
     target_ip = resolve_speaker_ip(cfg, ip=ip_arg, room=room)
     client = SonosUPnPClient(target_ip)
+    # Without an address the helper apps act on the default Beam, so say so when it is another speaker.
+    other_room = bool(room) and room.strip().lower() != _default_room(cfg)
+    beam_ip_args = ["--ip", target_ip] if ip_arg or other_room else []
+    default_ip = not ip_arg or _split_host_port(str(ip_arg))[0] == _split_host_port(str(cfg.get("beam_ip") or ""))[0]
+    beam_win = BEAM_WIN if default_ip and not other_room else None  # BeamWin.exe cannot be given an address.
 
     if name == "sonos_status":
         result: Dict[str, Any] = {"platform": sys.platform, "resolved_ip": target_ip}
@@ -958,8 +1014,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if SONOS_BEAM:
             try:
                 beam_cmd = [SONOS_BEAM, "--json"]
-                if ip_arg:
-                    beam_cmd.extend(["--ip", ip_arg])
+                beam_cmd.extend(beam_ip_args)
                 beam_cmd.append("status")
                 result["beam_and_coreaudio"] = json.loads(run_cmd(beam_cmd, timeout=10.0))
                 succeeded += 1
@@ -1060,11 +1115,11 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         if act in ("tv", "speakers", "headphones", "toggle"):
             # Use OS-native audio switcher enhancer when installed
             if SONOS_BEAM:
-                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + [act]
+                cmd = [SONOS_BEAM] + beam_ip_args + [act]
                 out = run_cmd(cmd)
                 return {"content": [{"type": "text", "text": out or f"Executed {act} via sonos-beam"}]}
-            if BEAM_WIN:
-                out = run_cmd([BEAM_WIN, act])
+            if beam_win:
+                out = run_cmd([beam_win, act])
                 return {"content": [{"type": "text", "text": out or f"Executed {act} via BeamWin"}]}
             if act == "tv":
                 rincon = str(cfg.get("beam_rincon") or DEFAULT_RINCON)
@@ -1159,25 +1214,25 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             if not has_val:
                 return {"content": [{"type": "text", "text": json.dumps({"available_presets": sorted(BUILTIN_DSP_PRESETS)}, indent=2)}]}
             if SONOS_BEAM:
-                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["preset", str(val)]
+                cmd = [SONOS_BEAM] + beam_ip_args + ["preset", str(val)]
                 try:
                     return {"content": [{"type": "text", "text": run_cmd(cmd)}]}
                 except Exception:
                     pass
-            if BEAM_WIN:
+            if beam_win:
                 try:
-                    return {"content": [{"type": "text", "text": run_cmd([BEAM_WIN, "preset", str(val)])}]}
+                    return {"content": [{"type": "text", "text": run_cmd([beam_win, "preset", str(val)])}]}
                 except Exception:
                     pass
             return {"content": [{"type": "text", "text": json.dumps(_apply_builtin_preset(client, str(val)), indent=2)}]}
         if setting in ("autoplay", "ir"):
             if SONOS_BEAM:
-                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + [setting]
+                cmd = [SONOS_BEAM] + beam_ip_args + [setting]
                 if has_val:
                     cmd.append(str(val))
                 return {"content": [{"type": "text", "text": run_cmd(cmd)}]}
-            if BEAM_WIN:
-                cmd = [BEAM_WIN, setting] + ([str(val)] if has_val else [])
+            if beam_win:
+                cmd = [beam_win, setting] + ([str(val)] if has_val else [])
                 return {"content": [{"type": "text", "text": run_cmd(cmd)}]}
             if setting == "autoplay" and not has_val:
                 root = client.soap_call(client.DEVPROP_PATH, client.DEVPROP_SVC, "GetAutoplayRoomUUID", {"Source": "TV"})
@@ -1188,6 +1243,8 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     if name == "sonos_favorites_and_media":
         act = args.get("action")
         target = args.get("target")
+        if act in ("favorites_open", "play_url", "scene_apply") and str(target or "").startswith("-"):
+            raise ValueError("target must not start with '-'")
         if act == "favorites_list":
             favs = client.browse("FV:2", start=0, count=100)
             slim = [{"index": i + 1, "title": f.get("title", ""), "uri": f.get("uri", ""), "description": f.get("description", "")} for i, f in enumerate(favs)]
@@ -1271,7 +1328,9 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             return {"content": [{"type": "text", "text": f"Set {target_ip} as standalone coordinator ({act})"}]}
         if act == "party":
             groups = client.get_zone_groups()
-            coord = find_speaker_in_groups(groups, room=room, ip=target_ip)
+            coord = find_speaker_in_groups(groups, room=None if ip_arg or not other_room else room, ip=target_ip)
+            if not coord:  # A directly wired Beam is reached on an address the topology does not list.
+                coord = next((m for g in groups for m in g.get("members", []) if m.get("uuid") == cfg.get("beam_rincon")), None)
             if not coord or not coord.get("uuid"):
                 raise ValueError("Unable to identify coordinator speaker for party mode.")
             joined: List[str] = []
@@ -1295,15 +1354,15 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             preset_name = args.get("preset") or args.get("text")
             if not preset_name:
                 raise ValueError("preset name is required for action='preset'")
-            if BEAM_WIN:
+            if beam_win:
                 try:
-                    out = run_cmd([BEAM_WIN, "preset", str(preset_name)])
+                    out = run_cmd([beam_win, "preset", str(preset_name)])
                     return {"content": [{"type": "text", "text": out or f"Applied preset '{preset_name}' via BeamWin"}]}
                 except Exception:
                     pass
             if SONOS_BEAM:
                 try:
-                    cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["preset", str(preset_name)]
+                    cmd = [SONOS_BEAM] + beam_ip_args + ["preset", str(preset_name)]
                     out = run_cmd(cmd)
                     return {"content": [{"type": "text", "text": out or f"Applied preset '{preset_name}' via sonos-beam"}]}
                 except Exception:
@@ -1321,13 +1380,13 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             return {"content": [{"type": "text", "text": json.dumps({"target": target_ip, "announced_uri": uri, "volume": vol, "backend": "upnp_soap"}, indent=2)}]}
 
         if act == "chime":
-            if BEAM_WIN:
-                cmd = [BEAM_WIN, "chime"]
+            if beam_win:
+                cmd = [beam_win, "chime"]
                 if vol is not None:
                     cmd.extend(["--volume", str(int(vol))])
                 return {"content": [{"type": "text", "text": run_cmd(cmd) or "Played chime via BeamWin"}]}
             if SONOS_BEAM:
-                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["chime"]
+                cmd = [SONOS_BEAM] + beam_ip_args + ["chime"]
                 return {"content": [{"type": "text", "text": run_cmd(cmd) or "Played chime via sonos-beam"}]}
             if args.get("uri"):
                 if vol is not None:
@@ -1341,13 +1400,15 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             text = (args.get("text") or "").strip()
             if not text:
                 raise ValueError("text is required for action='tts'")
-            if BEAM_WIN:
-                cmd = [BEAM_WIN, "tts", text]
+            if text.startswith("-"):
+                text = f" {text}"  # The helper apps would read "-5 degrees" as an option.
+            if beam_win:
+                cmd = [beam_win, "tts", text]
                 if vol is not None:
                     cmd.extend(["--volume", str(int(vol))])
                 return {"content": [{"type": "text", "text": run_cmd(cmd, timeout=25.0) or f"Spoke TTS via BeamWin"}]}
             if SONOS_BEAM:
-                cmd = [SONOS_BEAM] + (["--ip", target_ip] if ip_arg else []) + ["tts", text]
+                cmd = [SONOS_BEAM] + beam_ip_args + ["tts", text]
                 return {"content": [{"type": "text", "text": run_cmd(cmd, timeout=25.0) or f"Spoke TTS via sonos-beam"}]}
             if args.get("uri"):
                 if vol is not None:

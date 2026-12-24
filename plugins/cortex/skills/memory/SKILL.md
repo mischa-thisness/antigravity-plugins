@@ -11,8 +11,9 @@ description: >-
 
 Use the `cortex_vault` MCP tools for permanent, self-maintaining memory across sessions and hosts (`win-host` ↔ `mac-host`):
 
-1. **Unified Hybrid Recall (`cortex_recall`) & Search (`memory_search`)**:
-   - Call `cortex_recall` (Eager) to search **Memories + Knowledge Graph (2-hop HippoRAG PPR) + Reports + FTS5 Transcripts + Routines** in a single hybrid call.
+1. **Unified Hybrid Recall (`cortex_recall`) & Search (`memory_search`, `cortex_comms_search`)**:
+   - Call `cortex_recall` (Eager) to search **Memories + Knowledge Graph (2-hop HippoRAG PPR) + Reports + FTS5 Transcripts + Routines + Comms (SMS/MMS/RCS, Fastmail & Gmail)** in a single hybrid call.
+   - Use `cortex_comms_search` for targeted cross-channel lookups across texts, Fastmail, and Gmail (or `messages_*` / `fastmail_*` for direct read/triage/draft operations).
    - `SessionStart` automatically injects `SOUL.md`, full `USER.md`, Tier-0 Core Guardrails, active Dots, and workspace-matched project context; `PreInvocation` (`active_recall_hook.py`) automatically injects relevant memories/reports/graph links per user prompt.
 2. **Store Bi-Temporal Tiered Memories (`memory_store`)**:
    - Classify `memory_tier` as `core` (permanent hard directives/mandates — always in Tier-0 boot), `project` (architecture/system facts), `working` (short-lived tasks with `valid_until`), or `episodic` (dated session logs).

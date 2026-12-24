@@ -31,6 +31,27 @@ assert.equal((await call("/mcp", "POST", "Bearer wrong")).status, 401);
 assert.equal((await call("/mcp?x=1")).status, 200);
 assert.deepEqual(sent, ["https://primary.example.ts.net/mcp?x=1"]);
 assert.equal((await call("/health", "GET", "")).status, 200);
+
+// A tool call whose answer was lost must not be sent to the backup too; anything harmless still fails over.
+const pair = { ...env, FALLBACK_UPSTREAM_URL: "https://backup.example.ts.net" };
+const hosts = async (body, primaryReply) => {
+  sent = [];
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/health")) return new Response("{}");
+    sent.push(new URL(String(url)).host.split(".")[0]);
+    return sent.length === 1 ? primaryReply() : new Response("{}");
+  };
+  const fresh = (await import(`./worker.mjs?${Math.random()}`)).default;  // no remembered health result
+  await fresh.fetch(new Request(HOST + "/mcp", { method: "POST", headers: { authorization: "Bearer t" }, body }), pair);
+  return sent.join();
+};
+const toolCall = JSON.stringify({ method: "tools/call" });
+const list = JSON.stringify({ method: "tools/list" });
+const lost = () => { throw new Error("connection lost"); };
+assert.equal(await hosts(toolCall, () => new Response("", { status: 524 })), "primary");
+assert.equal(await hosts(toolCall, lost), "primary");
+assert.equal(await hosts(toolCall, () => new Response("", { status: 502 })), "primary,backup");
+assert.equal(await hosts(list, () => new Response("", { status: 524 })), "primary,backup");
 assert.equal(buildUpstreamUrl(env.UPSTREAM_URL, { pathname: "//evil.example/x", search: "" }).origin, env.UPSTREAM_URL);
 """
 

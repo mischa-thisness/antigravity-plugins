@@ -30,7 +30,7 @@ Operate in a rigorous, formal statutory register with verified citations (never 
 ## 2. Malicious Credit Debt Collector Enforcement Statutes
 - **FDCPA (`15 U.S.C. § 1692 et seq.`) & CFPB Regulation F (`12 CFR Part 1006`)**:
   - `§ 1692d` (harassment/abuse), `§ 1692e` (false, deceptive, or misleading representations — including `§ 1692e(2)` misrepresenting legal status/time-barred enforceability, `§ 1692e(5)` threatening suit on time-barred debt, `§ 1692e(10)` deceptive email subjects disguised as merchant account alerts, `§ 1692e(11)` missing Mini-Miranda disclosure).
-  - `§ 1692f` (unfair/unconscionable collection), `§ 1692g` (mandatory 5-day written validation notice + 30-day cease-collection-until-verified window), `§ 1692c(c)` (written cease-communication right).
+  - `§ 1692f` (unfair/unconscionable collection), `§ 1692g` (written validation notice within 5 days of first contact; the consumer then has 30 days to dispute in writing, and a timely dispute stops collection until the debt is verified), `§ 1692c(c)` (written cease-communication right).
   - **Reg F Email Rules (`12 CFR §§ 1006.6(d)(4), 1006.6(e), 1006.26`)**: Mandatory clear and conspicuous electronic opt-out instructions in every collection email (`§ 1006.6(e)`), strict ban on suing or threatening suit on time-barred debt (`§ 1006.26(b)`), and 7-in-7 telephone call cap (`§ 1006.14(b)`).
   - **Damages & Strict 1-Year SOL (`15 U.S.C. § 1692k`)**: Actual damages + up to \$1,000 statutory damages per lawsuit + **mandatory attorney's fees & costs** (`§ 1692k(a)(3)`). Strict **1-year statute of limitations** from date of violation (*Rotkiske v. Klemm*, 589 U.S. 8 (2019) — no general discovery rule!).
 - **FCRA (`15 U.S.C. § 1681 et seq.`) — THE CERTIFIED-MAIL CRA DISPUTE TRAP**:

@@ -45,6 +45,9 @@ _IFACE_PREV: Dict[str, Tuple[float, int, int, int, int]] = {}
 
 _AUTH_LOCK = threading.RLock()
 _CLIENT_STATE: Dict[str, Any] = {"base_url": "", "cj": None, "logged_in_ts": 0.0}
+# The dashboard sends three requests at once. After a failed login the others get the same answer for this long,
+# instead of each waiting for a controller that is offline or trying a wrong password again.
+_LOGIN_RETRY_S = 10.0
 
 _SSL_UNVERIFIED = ssl.create_default_context()
 _SSL_UNVERIFIED.check_hostname = False
@@ -164,6 +167,14 @@ def _unifi_request(
         except Exception as exc:
             return 0, {"error": str(exc)}
 
+    def _login(opener: urllib.request.OpenerDirector, cj: http.cookiejar.CookieJar, u: str, pw: str) -> Tuple[int, Any]:
+        code, res = _raw_call(opener, cj, "/api/stat/sysinfo", None, "GET")
+        if code:  # 0: nothing answered, so do not wait for the login as well
+            code, res = _raw_call(opener, cj, "/api/login", {"username": u, "password": pw, "remember": True}, "POST")
+        if code != 200:
+            _CLIENT_STATE["login_failed"] = (base, time.monotonic(), code, res)
+        return code, res
+
     with _AUTH_LOCK:
         need_login = (
             _CLIENT_STATE["cj"] is None
@@ -171,13 +182,15 @@ def _unifi_request(
             or (time.monotonic() - float(_CLIENT_STATE["logged_in_ts"] or 0.0)) > 900.0
         )
         if need_login:
+            failed = _CLIENT_STATE.get("login_failed")
+            if failed and failed[0] == base and time.monotonic() - failed[1] < _LOGIN_RETRY_S:
+                return failed[2], {"error": f"UniFi login failed ({failed[2]})", "detail": failed[3]}
             cj = http.cookiejar.CookieJar()
             opener = _build_opener(cj, verify_tls)
             u, pw = _resolve_creds(c)
             if not pw:
                 return 0, {"error": "Missing UniFi credentials (set UNIFI_PASSWORD, creds_file, or op_item_id)"}
-            _raw_call(opener, cj, "/api/stat/sysinfo", None, "GET")
-            lc, lr = _raw_call(opener, cj, "/api/login", {"username": u, "password": pw, "remember": True}, "POST")
+            lc, lr = _login(opener, cj, u, pw)
             if lc != 200:
                 return lc, {"error": f"UniFi login failed ({lc})", "detail": lr}
             _CLIENT_STATE["base_url"] = base
@@ -194,8 +207,7 @@ def _unifi_request(
             u, pw = _resolve_creds(c)
             if not pw:
                 return code, res
-            _raw_call(opener, cj, "/api/stat/sysinfo", None, "GET")
-            lc, lr = _raw_call(opener, cj, "/api/login", {"username": u, "password": pw, "remember": True}, "POST")
+            lc, lr = _login(opener, cj, u, pw)
             if lc != 200:
                 _CLIENT_STATE["cj"] = None
                 return lc, {"error": f"UniFi re-login failed ({lc})", "detail": lr}

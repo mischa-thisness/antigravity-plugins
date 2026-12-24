@@ -826,7 +826,7 @@ class TestMcpStdioRootsAndAlwaysLoad(unittest.TestCase):
                 })
                 init_resp = recv()
                 self.assertEqual(init_resp["id"], 1)
-                self.assertEqual(init_resp["result"]["serverInfo"]["version"], "2.6.0")
+                self.assertEqual(init_resp["result"]["serverInfo"]["version"], "2.7.0")
 
                 # 2. notifications/initialized -> server immediately requests roots/list
                 send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -2000,6 +2000,30 @@ class TestV23RangedArtifactReadAndFtsFix(unittest.TestCase):
                 self.assertEqual(g_core["hidden_leaf_count"], 2)
             finally:
                 conn.close()
+
+    def test_council_decision_doc_type_and_transport_zlib_envelope(self) -> None:
+        self.assertEqual(
+            cortex_artifacts.classify_doc_type(
+                "2026-12-23_council_v2_architecture.md",
+                "Council Decision Record",
+            ),
+            "decision",
+        )
+        sample = {
+            "schema_version": 4,
+            "memories": [{"title": f"Memory {i}", "content": "x" * 200} for i in range(25)],
+            "council_ledger": {"sessions": [{"id": "CNL-20261223-TEST", "verdict": "APPROVE"}]},
+        }
+        plain = cortex_sync._encode_transport_json(sample, compress_threshold=100_000)
+        self.assertNotIn("_cortex_zlib_b64", plain)
+        self.assertEqual(cortex_sync._decode_transport_json(plain), sample)
+
+        wrapped = cortex_sync._encode_transport_json(sample, compress_threshold=100)
+        self.assertIn("_cortex_zlib_b64", wrapped)
+        self.assertLess(len(wrapped), len(plain))
+        self.assertEqual(cortex_sync._decode_transport_json(wrapped), sample)
+        with self.assertRaises(ValueError):
+            cortex_sync._decode_transport_json(wrapped, max_decompressed_bytes=64)
 
 
 if __name__ == "__main__":

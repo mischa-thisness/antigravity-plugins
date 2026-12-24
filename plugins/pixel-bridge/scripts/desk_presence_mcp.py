@@ -274,6 +274,15 @@ def load_config() -> Dict[str, Any]:
     return load_config_with_style()[0]
 
 
+def _as_bool(value: Any, default: bool = False) -> bool:
+    """Agents and hand-edited files send "false" as text; plain bool() would read that as True."""
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def save_config(cfg: Dict[str, Any], preserve_style: Optional[str] = None) -> None:
     _, existing_style, existing_raw = load_config_with_style()
     style = preserve_style or (existing_style if existing_raw else "snake")
@@ -320,8 +329,17 @@ def save_config(cfg: Dict[str, Any], preserve_style: Optional[str] = None) -> No
 
     p = config_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+    if p.exists() and not existing_raw:
+        try:
+            json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            # It was ignored on load, so saving over it would lose the user's settings.
+            os.replace(p, p.with_suffix(".json.corrupt"))
     tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(out, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+    # The file can hold agent_remote_token, so it is private from the first byte.
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(out, indent=2, sort_keys=True) + "\n")
     os.replace(tmp, p)
 
 
@@ -591,6 +609,32 @@ def desktop_mcp_base_url() -> str:
     return f"http://127.0.0.1:{effective_port()}"
 
 
+def _reply_after_lost_answer(raw_line: str, reason: str) -> Optional[Tuple[int, str]]:
+    """The desktop app received the call but no usable answer came back.
+
+    It may have acted already, so only a harmless read may run again here (None). Anything
+    else gets an error reply: repeating a tap, a toggle or a push would do it twice.
+    """
+    try:
+        req = json.loads(raw_line)
+        params = req.get("params") or {}
+        if req.get("method") != "tools/call":
+            return None
+        args = params.get("arguments") or {}
+        if params.get("name") in ("presence_status", "presence_events", "presence_diagnostics", "presence_verify_packet") or str(args.get("action") or "status").lower() in ("status", "list", "get"):
+            return None
+        if "id" not in req:
+            return 202, ""
+        payload = {"ok": False, "error": "desktop_app_no_answer", "detail": reason, "hint": "It may still have been carried out. Check the state before trying again."}
+        return 504, json.dumps({
+            "jsonrpc": "2.0",
+            "id": req["id"],
+            "result": {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}], "structuredContent": payload, "isError": True},
+        })
+    except Exception:
+        return None
+
+
 def proxy_to_desktop_mcp(raw_line: str) -> Optional[Tuple[int, str]]:
     if os.environ.get("DESK_PRESENCE_STANDALONE", "").strip() == "1":
         return None
@@ -612,9 +656,11 @@ def proxy_to_desktop_mcp(raw_line: str) -> Optional[Tuple[int, str]]:
         body = e.read().decode("utf-8", errors="replace")
         if e.code in (400, 401, 403, 503):
             return e.code, body
-        return None
-    except Exception:
-        return None
+        return _reply_after_lost_answer(raw_line, f"HTTP {e.code}") if e.code >= 500 else None
+    except urllib.error.URLError:
+        return None  # Never connected: the app is closed, so the standalone tools take over.
+    except Exception as e:
+        return _reply_after_lost_answer(raw_line, str(e) or type(e).__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -629,7 +675,7 @@ def standalone_status(include_peers: bool = True) -> Dict[str, Any]:
     cfg = load_config()
     now_ms = int(time.time() * 1000)
     paused_until = int(cfg.get("paused_until_ms", 0) or 0)
-    if not cfg.get("enabled", True) and paused_until > 0 and now_ms >= paused_until:
+    if not _as_bool(cfg.get("enabled"), True) and paused_until > 0 and now_ms >= paused_until:
         cfg["enabled"] = True
         cfg["paused_until_ms"] = 0
         paused_until = 0
@@ -639,7 +685,7 @@ def standalone_status(include_peers: bool = True) -> Dict[str, Any]:
     sleep_st = _read_sleep_state()
     daemon_live = bool(live) and 0.0 <= status_age <= 15.0
     sleep_mode = bool(live.get("sleep_mode", sleep_st.get("sleep_mode_active", False)))
-    paused = (not bool(cfg.get("enabled", True))) or (paused_until > now_ms)
+    paused = (not _as_bool(cfg.get("enabled"), True)) or (paused_until > now_ms)
     was_present = bool(live.get("was_present_at_desk", False))
     proximity_state = (
         "sleep_mode" if sleep_mode
@@ -658,7 +704,7 @@ def standalone_status(include_peers: bool = True) -> Dict[str, Any]:
         "daemon_running": daemon_live,
         "status_file_age_sec": status_age,
         "proximity_state": proximity_state,
-        "enabled": bool(cfg.get("enabled", True)),
+        "enabled": _as_bool(cfg.get("enabled"), True),
         "paused": paused,
         "paused_until_ms": paused_until,
         "secret_loaded": _load_secret_bytes() is not None,
@@ -682,10 +728,10 @@ def standalone_status(include_peers: bool = True) -> Dict[str, Any]:
         }),
         "thresholds": _thresholds_view(cfg),
         "agent_guardrails": {
-            "agent_mcp_enabled": bool(cfg.get("agent_mcp_enabled", True)),
+            "agent_mcp_enabled": _as_bool(cfg.get("agent_mcp_enabled"), True),
             "agent_mcp_port": effective_port(cfg),
-            "agent_allow_lock": bool(cfg.get("agent_allow_lock", True)),
-            "agent_allow_unlock": bool(cfg.get("agent_allow_unlock", False)),
+            "agent_allow_lock": _as_bool(cfg.get("agent_allow_lock"), True),
+            "agent_allow_unlock": _as_bool(cfg.get("agent_allow_unlock"), False),
             "remote_token_configured": bool(resolved_remote_token(cfg)),
         },
     }
@@ -763,25 +809,25 @@ def _execute_os_power_action(action: str, dry_run: bool = False) -> Tuple[bool, 
                 return False, "start_deskpresence_service_for_cp_unlock"
         elif plat == "macos":
             if action == "lock":
-                subprocess.Popen(["/usr/bin/pmset", "displaysleepnow"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["/usr/bin/pmset", "displaysleepnow"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return True, "macos_displaysleepnow"
             if action == "display_off":
-                subprocess.Popen(["/usr/bin/pmset", "displaysleepnow"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["/usr/bin/pmset", "displaysleepnow"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return True, "macos_displaysleepnow"
             if action == "wake":
-                subprocess.Popen(["/usr/bin/caffeinate", "-u", "-t", "5"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["/usr/bin/caffeinate", "-u", "-t", "5"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return True, "macos_caffeinate_wake"
             if action == "unlock":
                 return False, "start_deskpresence_app_for_unlock"
         else:
             if action == "lock" and shutil.which("loginctl"):
-                subprocess.Popen(["loginctl", "lock-session"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["loginctl", "lock-session"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return True, "loginctl_lock_session"
             if action == "display_off" and shutil.which("hyprctl"):
-                subprocess.Popen(["hyprctl", "dispatch", "dpms", "off"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["hyprctl", "dispatch", "dpms", "off"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return True, "hyprctl_dpms_off"
             if action == "wake" and shutil.which("hyprctl"):
-                subprocess.Popen(["hyprctl", "dispatch", "dpms", "on"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(["hyprctl", "dispatch", "dpms", "on"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return True, "hyprctl_dpms_on"
             return False, f"unsupported_on_{plat}"
     except Exception as e:
@@ -790,11 +836,21 @@ def _execute_os_power_action(action: str, dry_run: bool = False) -> Tuple[bool, 
 
 
 def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
+    """Runs a tool; a bad argument or a failed write becomes an error reply, not a dead server."""
+    try:
+        return _execute_standalone_tool(name, args)
+    except (ValueError, TypeError, OverflowError) as e:
+        return False, {"ok": False, "error": "invalid_argument", "detail": str(e)[:300]}
+    except Exception as e:
+        return False, {"ok": False, "error": "tool_failed", "detail": f"{type(e).__name__}: {e}"[:300]}
+
+
+def _execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     cfg = load_config()
     dry_run = os.environ.get("DESK_PRESENCE_DRY_RUN", "") == "1"
 
     if name == "presence_status":
-        return True, standalone_status(bool(args.get("include_peers", True)))
+        return True, standalone_status(_as_bool(args.get("include_peers"), True))
 
     if name == "presence_events":
         lim = int(args.get("limit", 50) or 50)
@@ -817,7 +873,7 @@ def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict
             cli = _find_native_cli()
             if cli:
                 try:
-                    subprocess.run([cli, f"--sleep-{cmd}"], timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.run([cli, f"--sleep-{cmd}"], timeout=5, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 except Exception:
                     pass
         return True, {"ok": True, "action": act, "sleep_mode": nxt, "queued_command": cmd}
@@ -827,7 +883,7 @@ def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict
         now_ms = int(time.time() * 1000)
         if act == "status":
             pu = int(cfg.get("paused_until_ms", 0) or 0)
-            return True, {"ok": True, "action": "status", "enabled": bool(cfg.get("enabled", True)), "paused": not bool(cfg.get("enabled", True)), "paused_until_ms": pu}
+            return True, {"ok": True, "action": "status", "enabled": _as_bool(cfg.get("enabled"), True), "paused": not _as_bool(cfg.get("enabled"), True), "paused_until_ms": pu}
         if act == "pause":
             cfg["enabled"] = False
             dur = args.get("duration_minutes")
@@ -883,16 +939,16 @@ def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict
             if k in args and args[k] is not None:
                 cfg[k] = max(lo, min(hi, float(args[k])))
         if "skip_walk_away_when_displays_off" in args and args["skip_walk_away_when_displays_off"] is not None:
-            cfg["skip_walk_away_when_displays_off"] = bool(args["skip_walk_away_when_displays_off"])
+            cfg["skip_walk_away_when_displays_off"] = _as_bool(args["skip_walk_away_when_displays_off"])
         save_config(cfg)
         _append_event("agent_thresholds_updated")
         return True, {"ok": True, "updated": True, "thresholds": _thresholds_view(cfg)}
 
     if name == "presence_power_action":
         act = str(args.get("action", "") or "").strip().lower()
-        confirm = bool(args.get("confirm", False))
+        confirm = _as_bool(args.get("confirm"), False)
         if act == "lock":
-            if not bool(cfg.get("agent_allow_lock", True)):
+            if not _as_bool(cfg.get("agent_allow_lock"), True):
                 return False, {"ok": False, "error": "lock_disabled_by_guardrail", "hint": "Set agent_allow_lock=true in config.json."}
             ok, detail = _execute_os_power_action("lock", dry_run=dry_run)
             _append_event(f"agent_power_lock:{detail}")
@@ -902,7 +958,7 @@ def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict
             _append_event(f"agent_power_{act}:{detail}")
             return ok, {"ok": ok, "action": act, "triggered": ok, "detail": detail}
         if act == "unlock":
-            if not bool(cfg.get("agent_allow_unlock", False)):
+            if not _as_bool(cfg.get("agent_allow_unlock"), False):
                 return False, {
                     "ok": False,
                     "error": "unlock_disabled_by_guardrail",
@@ -994,7 +1050,7 @@ def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict
             elif sk == "node_name":
                 cfg[sk] = str(v)
             else:
-                cfg[sk] = bool(v)
+                cfg[sk] = _as_bool(v)
             applied.append(k)
         save_config(cfg)
         _append_event("agent_config_updated")
@@ -1043,7 +1099,7 @@ def execute_standalone_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict
             "issues": issues,
             "checks": checks,
         }
-        if bool(args.get("include_logs", True)):
+        if _as_bool(args.get("include_logs"), True):
             res["recent_events"] = standalone_events(8).get("events", [])
         return True, res
 
@@ -1238,7 +1294,7 @@ def build_agent_manifest(port: int) -> Dict[str, Any]:
             "transport": "streamable-http",
             "endpoint": f"http://127.0.0.1:{port}/mcp",
             "protocol_versions": sorted(SUPPORTED_PROTOCOLS),
-            "enabled": bool(cfg.get("agent_mcp_enabled", True)),
+            "enabled": _as_bool(cfg.get("agent_mcp_enabled"), True),
         },
         "rest": {
             "openapi": f"http://127.0.0.1:{port}/openapi.json",
@@ -1298,7 +1354,7 @@ def handle_standalone_rpc(req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if "id" not in req or method.startswith("notifications/"):
         return None
     rid = req["id"]
-    params = req.get("params") or {}
+    params = req.get("params") if isinstance(req.get("params"), dict) else {}
 
     if method == "initialize":
         ver = str(params.get("protocolVersion", "2025-11-25"))
@@ -1467,7 +1523,7 @@ def _make_http_handler(session_id: str):
                 self._send_json(200, build_openapi_schema(port))
                 return
 
-            if not bool(load_config().get("agent_mcp_enabled", True)):
+            if not _as_bool(load_config().get("agent_mcp_enabled"), True):
                 self._send_json(503, {"ok": False, "error": "agent_mcp_disabled", "hint": "Set agent_mcp_enabled=true in ~/.config/desk-presence/config.json."})
                 return
 
@@ -1536,7 +1592,7 @@ def _make_http_handler(session_id: str):
         def do_POST(self) -> None:
             if not self._authorize():
                 return
-            if not bool(load_config().get("agent_mcp_enabled", True)):
+            if not _as_bool(load_config().get("agent_mcp_enabled"), True):
                 self._send_json(503, {"ok": False, "error": "agent_mcp_disabled", "hint": "Set agent_mcp_enabled=true in ~/.config/desk-presence/config.json."})
                 return
             raw = self._read_body()

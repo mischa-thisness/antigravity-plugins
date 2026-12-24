@@ -120,7 +120,8 @@
       const frame = document.createElement("iframe");
       frame.title = app.word + " dashboard";
       // No allow-same-origin: the dashboard gets an opaque origin and cannot touch this page.
-      frame.setAttribute("sandbox", "allow-scripts");
+      // Forms may fire their submit handler; the page policy (form-action 'none') still stops a real submission.
+      frame.setAttribute("sandbox", "allow-scripts allow-forms");
       frame.src = "apps/" + app.id + ".html#" + fixture.epoch;
       current = { app, frame, tools };
       $("stage").append(frame);

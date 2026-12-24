@@ -170,7 +170,7 @@ def scan_gmail_replies(days: int = 7, max_results: int = 25, gmail_bin: Optional
     return {"status": "ok", "count": len(cleaned), "messages": cleaned}
 
 
-def scan_fastmail_replies(days: int = 7, limit: int = 30) -> Dict[str, Any]:
+def scan_fastmail_replies(days: int = 7, limit: int = 500) -> Dict[str, Any]:
     token = pi._get_fastmail_token()
     if not token:
         return {"status": "skipped", "reason": "No Fastmail JMAP token available."}
@@ -180,7 +180,7 @@ def scan_fastmail_replies(days: int = 7, limit: int = 30) -> Dict[str, Any]:
             "https://api.fastmail.com/jmap/session",
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         )
-        with urllib.request.urlopen(sess_req, timeout=15) as resp:
+        with pi._TOKEN_OPENER.open(sess_req, timeout=15) as resp:
             sess = json.loads(resp.read().decode("utf-8", errors="replace"))
         api_url = sess["apiUrl"]
         acct_id = sess["primaryAccounts"]["urn:ietf:params:jmap:mail"]
@@ -213,7 +213,8 @@ def scan_fastmail_replies(days: int = 7, limit: int = 30) -> Dict[str, Any]:
                 "subject": subj,
                 "preview": prev[:280],
             })
-    return {"status": "ok", "scanned": len(emails), "matched": len(hits), "messages": hits}
+    # The keyword filter runs after the fetch, so say so when older mail in the window was not looked at
+    return {"status": "ok", "scanned": len(emails), "truncated": len(emails) >= limit, "matched": len(hits), "messages": hits}
 
 
 def check_profiles(conn: sqlite3.Connection, urls: List[str]) -> Dict[str, Any]:
@@ -437,6 +438,18 @@ def check_whois_domains(conn: sqlite3.Connection, domains: List[str]) -> Dict[st
                 conn,
             )
         else:
+            # Close the leak this check reported earlier, otherwise it stays a critical alert after the fix
+            conn.execute(
+                "UPDATE osint_snapshots SET status = 'resolved', last_seen = ? WHERE source_tool = 'whois_rdap' "
+                "AND finding_key = ? AND status IN ('active','new','reappeared')",
+                (pm.local_today().strftime("%Y-%m-%d"), f"whois_leak:{d}"),
+            )
+            conn.execute(
+                "UPDATE data_sharing_edges SET status = 'mitigated', updated_at = ? "
+                "WHERE source_service = ? AND edge_type = 'whois_leak' AND status = 'active'",
+                (pm.utc_stamp(), d),
+            )
+            conn.commit()
             pm.handle_tool(
                 "osint_record_finding",
                 {
@@ -466,14 +479,14 @@ def check_deadlines(conn: sqlite3.Connection) -> Dict[str, Any]:
     can_spam_due = [
         dict(r)
         for r in conn.execute(
-            "SELECT sender_domain, action_date, can_spam_deadline_10bd, post_unsub_violations FROM spam_senders WHERE action_taken = 'rfc8058_unsubscribed' AND can_spam_deadline_10bd != '' AND can_spam_deadline_10bd <= ? ORDER BY can_spam_deadline_10bd ASC",
+            "SELECT sender_domain, action_date, can_spam_deadline_10bd, post_unsub_violations FROM spam_senders WHERE action_taken = 'rfc8058_unsubscribed' AND can_spam_deadline_10bd != '' AND can_spam_deadline_10bd < ? ORDER BY can_spam_deadline_10bd ASC",
             (today,),
         ).fetchall()
     ]
     debt_sol = [
-        dict(r)
+        pm.debt_clocks(dict(r), today)
         for r in conn.execute(
-            "SELECT collector_name, latest_contact_date, fdcpa_sol_1yr_cutoff, cra_dispute_deadline_30d, is_time_barred, status FROM debt_collector_cases WHERE status != 'resolved' ORDER BY fdcpa_sol_1yr_cutoff ASC"
+            "SELECT collector_name, first_contact_date, latest_contact_date, validation_notice_sent, fdcpa_sol_1yr_cutoff, cra_dispute_deadline_30d, is_time_barred, status FROM debt_collector_cases WHERE status != 'resolved' ORDER BY fdcpa_sol_1yr_cutoff ASC"
         ).fetchall()
     ]
     return {

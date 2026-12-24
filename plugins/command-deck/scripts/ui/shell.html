@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Command v3.1</title>
+<style>
+/*__COMMAND_DECK_CSS__*/
+</style>
+</head>
+<body>
+  <div id="cmdTooltip" role="tooltip"></div>
+  <div id="sheetBackdrop" class="sheet-backdrop" onclick="closeSheets()"></div>
+
+  <aside id="inspectSheet" class="inspect-sheet" aria-label="Inspector Drawer">
+    <div class="sheet-head">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <strong id="sheetTitle" style="font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Details</strong>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button id="sheetCopyBtn" class="btn-sec" style="display:none;" onclick="copyText(document.getElementById('sheetPre').textContent, this)">Copy</button>
+        <button class="btn-sec" onclick="closeSheets()">Close (Esc)</button>
+      </div>
+    </div>
+    <div id="sheetMeta" style="padding:9px 14px;border-bottom:1px solid var(--border);display:none;"></div>
+    <div class="sheet-body">
+      <div id="sheetRich"></div>
+      <pre id="sheetPre" style="display:none;"></pre>
+    </div>
+  </aside>
+
+  <aside id="playbookSheet" class="inspect-sheet" aria-label="Dynamic Sovereign Playbook">
+    <div class="sheet-head">
+      <strong style="font-size:13.5px;">📖 Live Sovereign Playbook</strong>
+      <div style="display:flex;gap:6px;">
+        <input id="pbFilter" class="field" style="width:170px;padding:4px 8px;font-size:11.5px;" placeholder="Filter recipes..." oninput="renderPlaybookSheet()" />
+        <button class="btn-sec" onclick="closeSheets()">Close</button>
+      </div>
+    </div>
+    <div id="playbookBody" class="sheet-body"></div>
+  </aside>
+
+  <div class="top">
+    <div class="brand-wrap">
+      <div class="brand" id="brandHeader">Command</div>
+      <span class="ver-pill">v3.1</span>
+    </div>
+    <div class="search-inline">
+      <div class="search-box">
+        <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+        <input id="q" class="search-input" placeholder="Search skills, tools, shortcuts, binaries... (/)" oninput="onSearch()" />
+        <button id="qClear" class="search-clear" title="Clear search" onclick="clearSearch()">×</button>
+      </div>
+      <button class="btn-sec" data-tip="Open the live dynamically validated Sovereign Playbook (? key) with spoken cues for every installed skill and valid mode." onclick="openPlaybookSheet()">📖 Playbook</button>
+      <button class="btn-sec" data-tip="Rescan all installed plugins, skills, MCP servers, live transcripts, and shortcuts." onclick="reloadAtlas()">↻</button>
+    </div>
+  </div>
+
+  <div id="toastBar" class="toast"></div>
+
+  <nav class="tabs" id="tabBar" aria-label="Command Pillars">
+    <button class="tab active" data-tab="pulse" data-tip="Command Pulse cockpit: live operational gauges, active triage, Practicing Now, 7d daily drivers, and async Gemini Command Advisor." onclick="setTab('pulse', this)">Pulse <span class="tab-badge" id="pulseBadge">OK</span></button>
+    <button class="tab" data-tab="omni" data-tip="Sole unified Omni Studio (M#11663): live voice/vision stream, 25-session Quality & Friction, cross-host display control, OmniNotes, Glossary, Neon XHigh Auditor, and omni-bench drills." onclick="setTab('omni', this)">Omni Studio <span class="tab-badge" id="omniBadge">0</span></button>
+    <button class="tab" data-tab="input" data-tip="Input & Mouse Studio: Per-App Mouse Matrix (<2ms Lua hot-reload), interactive Keychron M7 8K & Q12 HE SVGs, Shortcut Counter, opt-in Mouse-Miss Trainer, 60s SM-2 Quiz, and Gemini Input Coach." onclick="setTab('input', this)">Input &amp; Mouse <span class="tab-badge" id="scBadge">0</span></button>
+    <button class="tab" data-tab="hex" data-tip="Hex Studio: Post-Dictation Human-Edit Diff Miner, Spoken-Slash Flashcard Drill, 4-Stage QuickJS Sandbox (57+ tests), and Hex Annotate capture gallery & route debugger." onclick="setTab('hex', this)">Hex Studio <span class="tab-badge" id="hexBadge">100%</span></button>
+    <button class="tab" data-tab="capabilities" data-tip="Capabilities: 3-tier Skills + inline Auto-Routing & mined proposals, unified MCP & Plugins + Turn-1 Context Budget + 1-click JIT standby, and 4-primitive Execution & Guardrails." onclick="setTab('capabilities', this)">Capabilities <span class="tab-badge" id="capBadge">0</span></button>
+    <button class="tab" data-tab="system" data-tip="4-Tier System & Runtime Atlas: live failed-unit alert banner, Desktop/Bar surface, de-aliased Sovereign CLIs with icons, systemd user daemons/timers, Agent Runtime, and Gemini Script Optimizer." onclick="setTab('system', this)">System <span class="tab-badge" id="sysBadge">0</span></button>
+    <button class="tab" data-tab="analytics" data-tip="Unified Analytics: 76px Tufte Sparkline + 14d Dual Micro-Heatmap Overview, Sessions & Context Curves, Tri-Modal Voice/Input ROI, and Gemini Telemetry Synthesis." onclick="setTab('analytics', this)">Analytics <span class="tab-badge" id="anaBadge">0</span></button>
+  </nav>
+
+  <main id="content"></main>
+
+<script>
+/*__COMMAND_DECK_JS__*/
+</script>
+</body>
+</html>

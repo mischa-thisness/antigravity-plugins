@@ -94,7 +94,8 @@ JIT_CATALOG: List[Dict[str, Any]] = [
             r"\bgoogle\s+keep\b",
             r"\bkeep-bridge\b",
             r"\bkeep\s+(?:note|notes|checklist|list|label)\b",
-            r"\b(?:my|in|to|from|save\s+to)\s+keep\b",
+            r"\b(?:my|in|from)\s+keep\b(?!\s*[-'])",
+            r"\b(?:save|add|send|copy|move|export|put|write|sync)\b[^.?!\n]{0,60}\s(?:in)?to\s+keep\b(?!\s+(?:it|this|that|the|them|my|our|a|an|up|on|track|\w+ing)\b)",
         ],
         "skill_hints": {},
         "default_skill": "keep",
@@ -130,19 +131,37 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+class ConfigUnreadable(RuntimeError):
+    """config.json exists but cannot be parsed, so rewriting it would destroy the owner's settings."""
+
+
 def _load_config() -> dict:
     try:
-        if CONFIG_JSON.is_file():
-            return json.loads(CONFIG_JSON.read_text(encoding="utf-8"))
-    except Exception:
-        pass
-    return {}
+        return _load_config_for_write()
+    except ConfigUnreadable:
+        return {}
+
+
+def _load_config_for_write() -> dict:
+    if not CONFIG_JSON.is_file():
+        return {}
+    try:
+        cfg = json.loads(CONFIG_JSON.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise ConfigUnreadable(f"Refused: {CONFIG_JSON} is not plain JSON ({exc}); nothing was changed.") from exc
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("plugins", {}), dict):
+        raise ConfigUnreadable(f"Refused: {CONFIG_JSON} does not hold the expected object; nothing was changed.")
+    return cfg
 
 
 def _save_config(cfg: dict) -> None:
     CONFIG_JSON.parent.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG_JSON.with_suffix(".json.jit.tmp")
     tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    try:
+        shutil.copymode(CONFIG_JSON, tmp)
+    except OSError:
+        pass
     os.replace(tmp, CONFIG_JSON)
 
 
@@ -310,13 +329,22 @@ def acquire_lease(plugin_name: str, conv_id: str = "", ttl_sec: int = DEFAULT_TT
     pdir = PLUGINS_ROOT / plugin_name
     if not pdir.is_dir():
         return {"ok": False, "error": f"Plugin directory not found: {pdir}"}
-    cfg = _load_config()
+    try:
+        cfg = _load_config_for_write()
+    except ConfigUnreadable as exc:
+        return {"ok": False, "error": str(exc)}
     plugins_map = cfg.setdefault("plugins", {})
     entry = plugins_map.get(plugin_name)
-    if not (isinstance(entry, dict) and entry.get("enabled") is False):
+    leases_data = _load_leases()
+    now = time.time()
+    was_disabled = isinstance(entry, dict) and entry.get("enabled") is False
+    # A plugin enabled by another live lease needs its own lease, or the first run to finish disables it for both.
+    leased = any(
+        l.get("plugin") == plugin_name and now <= float(l.get("expires_epoch") or 0) for l in leases_data["leases"]
+    )
+    if not was_disabled and not leased:
         return {"ok": True, "plugin": plugin_name, "already_enabled": True, "lease_id": ""}
 
-    now = time.time()
     lease_id = f"jit-{uuid.uuid4().hex[:10]}"
     lease = {
         "lease_id": lease_id,
@@ -326,13 +354,13 @@ def acquire_lease(plugin_name: str, conv_id: str = "", ttl_sec: int = DEFAULT_TT
         "created_at": _utc_now_iso(),
         "expires_epoch": now + max(60, int(ttl_sec)),
     }
-    leases_data = _load_leases()
     leases_data["leases"].append(lease)
     _save_leases(leases_data)
 
-    plugins_map[plugin_name]["enabled"] = True
-    _save_config(cfg)
-    return {"ok": True, "plugin": plugin_name, "already_enabled": False, "lease_id": lease_id}
+    if was_disabled:
+        entry["enabled"] = True
+        _save_config(cfg)
+    return {"ok": True, "plugin": plugin_name, "already_enabled": not was_disabled, "lease_id": lease_id}
 
 
 def release_lease(
@@ -381,6 +409,14 @@ def release_lease(
             return {"ok": False, "error": f"Refusing to disable protected security plugin: {plugin_name}"}
         touched_plugins.add(plugin_name)
 
+    cfg: dict = {}
+    if touched_plugins:
+        try:
+            cfg = _load_config_for_write()
+        except ConfigUnreadable as exc:
+            # Keep the leases: a later Stop hook retries once config.json is readable again.
+            return {"ok": False, "error": str(exc), "released": [], "disabled": [], "remaining_leases": len(leases)}
+
     if released or (LEASES_FILE.is_file() and len(kept) != len(leases)):
         leases_data["leases"] = kept
         _save_leases(leases_data)
@@ -388,14 +424,13 @@ def release_lease(
     still_leased = {str(l.get("plugin") or "") for l in kept}
     disabled: List[str] = []
     if touched_plugins:
-        cfg = _load_config()
         plugins_map = cfg.get("plugins") or {}
         changed = False
         for pname in sorted(touched_plugins):
             if pname.strip().lower() in _PROTECTED_SECURITY_PLUGINS:
                 continue
             if (pname not in still_leased or force) and pname in plugins_map:
-                if plugins_map[pname].get("enabled") is not False:
+                if isinstance(plugins_map[pname], dict) and plugins_map[pname].get("enabled") is not False:
                     plugins_map[pname]["enabled"] = False
                     disabled.append(pname)
                     changed = True

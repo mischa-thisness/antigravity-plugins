@@ -18,13 +18,14 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import cortex_artifacts
+import cortex_comms
 import cortex_dream
 import cortex_engine
 import cortex_runtime
@@ -32,6 +33,8 @@ import agency_mcp
 import cortex_x_research_ext
 
 APP_URI = "ui://cortex/hub.html"
+MESSAGES_APP_URI = cortex_comms.MESSAGES_APP_URI
+LEGACY_MESSAGES_APP_URI = cortex_comms.LEGACY_MESSAGES_APP_URI
 UI_HTML_PATH = Path(os.environ.get("CORTEX_HUB_UI_HTML", str(SCRIPT_DIR / "cortex_hub_ui.html")))
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
@@ -150,7 +153,7 @@ def build_bootstrap_snapshot(cortex_dir: Path, conn: sqlite3.Connection) -> Dict
 TOOLS = [
     {
         "name": "cortex_recall",
-        "description": "Unified hybrid recall across ALL Cortex layers in one call: Semantic Vault memories (FTS5 BM25 + Local Semantic Sketch + HippoRAG 2-Hop KG Personalized PageRank), Knowledge Graph entities/edges, indexed Markdown reports, FTS5 conversation transcripts, and Routines.",
+        "description": "Unified hybrid recall across ALL Cortex layers in one call: Semantic Vault memories (FTS5 BM25 + Local Semantic Sketch + HippoRAG 2-Hop KG Personalized PageRank), Knowledge Graph entities/edges, indexed Markdown reports, FTS5 conversation transcripts, Routines, and cross-channel Comms (SMS/MMS/RCS texts, Fastmail, and Gmail).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -159,6 +162,8 @@ TOOLS = [
                 "limit_artifacts": {"type": "integer", "default": 5},
                 "limit_edges": {"type": "integer", "default": 8},
                 "limit_transcripts": {"type": "integer", "default": 4},
+                "include_comms": {"type": "boolean", "default": True, "description": "Include timeout-bounded SMS/MMS/RCS, Fastmail, and Gmail comms recall."},
+                "limit_comms": {"type": "integer", "default": 5, "description": "Maximum comms hits per channel when include_comms is true."},
                 "workspace": {"type": "string", "description": "Optional workspace/project name for affinity boost."},
             },
             "required": ["query"],
@@ -543,10 +548,11 @@ TOOLS = [
         },
         "_meta": {"ui": {"visibility": ["app"]}},
     },
-] + agency_mcp.TOOLS + cortex_x_research_ext.TOOLS
+] + agency_mcp.TOOLS + cortex_x_research_ext.TOOLS + cortex_comms.TOOLS
 
 AGENCY_TOOL_NAMES = {t["name"] for t in agency_mcp.TOOLS}
 X_RESEARCH_TOOL_NAMES = cortex_x_research_ext.TOOL_NAMES
+COMMS_TOOL_NAMES = cortex_comms.TOOL_NAMES
 
 
 def _json_result(payload: Any, structured: bool = False) -> Dict[str, Any]:
@@ -558,6 +564,16 @@ def _json_result(payload: Any, structured: bool = False) -> Dict[str, Any]:
     return out
 
 
+def _checked_date(conn: sqlite3.Connection, field: str, raw: Any) -> Optional[str]:
+    """Refuse a date SQLite cannot read: such a memory would be treated as expired and never recalled."""
+    val = str(raw or "").strip()
+    if not val:
+        return None
+    if conn.execute("SELECT date(?)", (val,)).fetchone()[0] is None:
+        raise ValueError(f"{field} must be a date like 2026-12-31, got {val!r}")
+    return val
+
+
 def handle_tool(
     name: str,
     args: Dict[str, Any],
@@ -567,9 +583,10 @@ def handle_tool(
 ) -> Dict[str, Any]:
     if name == "cortex_recall":
         ws = str(args.get("workspace") or "").strip() or default_workspace
+        q_str = str(args.get("query") or "")
         res = cortex_engine.unified_recall(
             conn,
-            str(args.get("query") or ""),
+            q_str,
             limit_memories=int(args.get("limit_memories", 8)),
             limit_artifacts=int(args.get("limit_artifacts", 5)),
             limit_edges=int(args.get("limit_edges", 8)),
@@ -577,6 +594,22 @@ def handle_tool(
             workspace_hint=ws,
             record_recall=True,
         )
+        if bool(args.get("include_comms", True)) and q_str.strip():
+            try:
+                res["comms"] = cortex_comms.recall_comms(
+                    cortex_dir,
+                    q_str,
+                    limit_per_channel=int(args.get("limit_comms", 5)),
+                )
+            except Exception as exc:
+                res["comms"] = {
+                    "query": q_str.strip(),
+                    "messages": [],
+                    "fastmail": [],
+                    "gmail": [],
+                    "total_hits": 0,
+                    "error": cortex_engine.redact_secrets(str(exc)),
+                }
         return _json_result(res, structured=True)
 
     if name == "memory_store":
@@ -612,7 +645,8 @@ def handle_tool(
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 u, cat, tier, title, content, tags, imp, pinned,
-                args.get("valid_from"), args.get("valid_until"), ws, now_s, now_s,
+                _checked_date(conn, "valid_from", args.get("valid_from")),
+                _checked_date(conn, "valid_until", args.get("valid_until")), ws, now_s, now_s,
             ),
         )
         new_id = int(cur.lastrowid)
@@ -715,6 +749,7 @@ def handle_tool(
             for k in ("title", "doc_type", "summary", "tags"):
                 if args.get(k):
                     meta[k] = args[k]
+            meta["mirror_path"] = cortex_artifacts.unique_mirror_path(conn, host, meta["file_path"], meta["mirror_path"])
             if meta.get("mirror_path"):
                 dest = cortex_artifacts.safe_mirror_target(cortex_artifacts.DEFAULT_MIRROR_DIR, meta["mirror_path"])
                 try:
@@ -813,7 +848,11 @@ def handle_tool(
                VALUES(?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(subject, predicate, object) DO UPDATE SET
                    notes=CASE WHEN excluded.notes != '' THEN excluded.notes ELSE relations.notes END,
-                   valid_from=COALESCE(excluded.valid_from, relations.valid_from),
+                   valid_from=CASE
+                       WHEN excluded.valid_from IS NOT NULL THEN excluded.valid_from
+                       -- Re-opening a retired link: date it now, so sync can tell it from a stale open copy.
+                       WHEN COALESCE(relations.valid_until, '') != '' AND excluded.valid_until IS NULL THEN datetime('now')
+                       ELSE relations.valid_from END,
                    valid_until=excluded.valid_until,
                    weight=excluded.weight""",
             (
@@ -821,8 +860,8 @@ def handle_tool(
                 p,
                 o,
                 cortex_engine.redact_secrets(str(args.get("notes", ""))),
-                args.get("valid_from"),
-                args.get("valid_until"),
+                _checked_date(conn, "valid_from", args.get("valid_from")),
+                _checked_date(conn, "valid_until", args.get("valid_until")),
                 weight,
             ),
         )
@@ -1225,7 +1264,7 @@ def handle_tool(
             ntags = cortex_engine.redact_secrets(str(args.get("tags") if args.get("tags") is not None else row["tags"]).strip())
             nimp = max(1, min(5, int(args.get("importance") or row["importance"] or 3)))
             npin = int(bool(args["pinned"])) if "pinned" in args else int(row["pinned"] or 0)
-            nvu = args.get("valid_until") if "valid_until" in args else row["valid_until"]
+            nvu = _checked_date(conn, "valid_until", args.get("valid_until")) if "valid_until" in args else row["valid_until"]
             nws = str(args.get("workspace_hint") if args.get("workspace_hint") is not None else (row["workspace_hint"] or "")).strip()
             conn.execute(
                 """UPDATE memories
@@ -1235,6 +1274,16 @@ def handle_tool(
                 (ntitle, ncont, ncat, ntier, ntags, nimp, npin, nvu or None, nws, now_s, mid),
             )
             cortex_engine.upsert_memory_sketch(conn, mid, ntitle, ncont, ntags)
+            if cortex_engine.norm_key(ntitle) != cortex_engine.norm_key(row["title"]):
+                # Peers know this memory by its old title: retire that title, or the next sync brings the old copy back.
+                conn.execute(
+                    """INSERT INTO memories(uuid, category, title, content, importance, superseded_by, created_at, updated_at)
+                       VALUES(?, ?, ?, ?, 1, ?, ?, ?)""",
+                    (
+                        cortex_engine.stable_memory_uuid(row["title"], now_s), row["category"], row["title"],
+                        row["content"], mid, row["created_at"], now_s,
+                    ),
+                )
         elif act == "supersede":
             ntitle = cortex_engine.redact_secrets(str(args.get("title") or row["title"]).strip())
             ncont = cortex_engine.redact_secrets(str(args.get("content") or "").strip())
@@ -1252,7 +1301,7 @@ def handle_tool(
             nws = cortex_engine.redact_secrets(
                 str(args.get("workspace_hint") if args.get("workspace_hint") is not None else (row["workspace_hint"] or "")).strip()
             )
-            nvu = (str(args.get("valid_until") or "").strip() or None) if "valid_until" in args else row["valid_until"]
+            nvu = _checked_date(conn, "valid_until", args.get("valid_until")) if "valid_until" in args else row["valid_until"]
             u = cortex_engine.stable_memory_uuid(ntitle, now_s)
             cur = conn.execute(
                 """INSERT INTO memories(uuid, category, memory_tier, title, content, tags, importance, pinned, valid_until, workspace_hint, created_at, updated_at)
@@ -1304,7 +1353,7 @@ def handle_tool(
         elif act in ("invalidate_edge", "delete_edge") and args.get("edge_id"):
             # Always bi-temporally invalidate instead of hard-deleting so CRDT sync never resurrects it
             conn.execute(
-                "UPDATE relations SET valid_until = date('now') WHERE id = ?",
+                "UPDATE relations SET valid_until = datetime('now') WHERE id = ?",
                 (int(args["edge_id"]),),
             )
             conn.commit()
@@ -1454,6 +1503,17 @@ def handle_tool(
         res = cortex_x_research_ext.handle_tool(name, args, cortex_dir, conn, trigger_background_sync)
         return _json_result(res, structured=True)
 
+    if name in COMMS_TOOL_NAMES:
+        payload, is_err = cortex_comms.handle_tool(name, args, cortex_dir=cortex_dir)
+        out: Dict[str, Any] = {
+            "content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False, default=str)}]
+        }
+        if isinstance(payload, dict):
+            out["structuredContent"] = payload
+        if is_err:
+            out["isError"] = True
+        return out
+
     if name in AGENCY_TOOL_NAMES:
         res = agency_mcp.handle_tool(name, args, conn)
         if name == "routine_save":
@@ -1569,10 +1629,11 @@ def serve_stdio(cortex_dir: Path) -> None:
                         "tools": {"listChanged": False},
                         "resources": {"listChanged": False, "subscribe": False},
                     },
-                    "serverInfo": {"name": "cortex-vault", "version": "2.6.0"},
+                    "serverInfo": {"name": "cortex-vault", "version": "2.7.0"},
                     "instructions": (
                         "Cortex: Persistent bi-temporal memory, Hybrid RRF + HippoRAG PPR Knowledge Graph, "
-                        "Reports Registry, FTS5 Transcripts, Standing Intents ('Dots'), Routines, and Obsidian Git Vault."
+                        "Reports Registry, FTS5 Transcripts, Standing Intents ('Dots'), Routines, Obsidian Git Vault, "
+                        "and unified SMS/MMS/RCS Messages Mesh + Fastmail JMAP + Gmail Comms recall."
                     ),
                 }
             elif method == "ping":
@@ -1605,7 +1666,14 @@ def serve_stdio(cortex_dir: Path) -> None:
                             "description": "Interactive Cortex Studio UI: Overview, 60fps Knowledge Graph Network, Unlimited Semantic Vault, Reports Reader, Transcripts FTS5, Watchlist & Playbooks, Charter & Health",
                             "mimeType": "text/html;profile=mcp-app",
                             "_meta": {"ui": {"prefersBorder": False}},
-                        }
+                        },
+                        {
+                            "uri": MESSAGES_APP_URI,
+                            "name": "Messages",
+                            "description": "True #000000 OLED 3-pane SMS/MMS/RCS hub with Smart-Split inbox, AI Draft banners, inline composer, and 4-node failover HUD.",
+                            "mimeType": "text/html;profile=mcp-app",
+                            "_meta": {"ui": {"prefersBorder": False}},
+                        },
                     ]
                 }
             elif method == "resources/read":
@@ -1617,6 +1685,17 @@ def serve_stdio(cortex_dir: Path) -> None:
                                 "uri": APP_URI,
                                 "mimeType": "text/html;profile=mcp-app",
                                 "text": load_hub_html(),
+                                "_meta": {"ui": {"prefersBorder": False}},
+                            }
+                        ]
+                    }
+                elif uri in (MESSAGES_APP_URI, LEGACY_MESSAGES_APP_URI):
+                    result = {
+                        "contents": [
+                            {
+                                "uri": uri,
+                                "mimeType": "text/html;profile=mcp-app",
+                                "text": cortex_comms.load_messages_hub_html(),
                                 "_meta": {"ui": {"prefersBorder": False}},
                             }
                         ]

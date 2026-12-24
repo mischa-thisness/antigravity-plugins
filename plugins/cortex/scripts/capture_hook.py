@@ -30,6 +30,9 @@ ALLOW_STOP = {"decision": ""}
 def main() -> int:
     cortex_runtime.configure_utf8_stdio()
     try:
+        if os.environ.get("CORTEX_SKIP_TRANSCRIPT_INDEX", "").strip().lower() in ("1", "true", "yes"):
+            cortex_runtime.write_hook_json(ALLOW_STOP)
+            return 0
         payload = cortex_runtime.read_hook_stdin(timeout_sec=2.5)
         if not payload or cortex_runtime.is_subagent(payload):
             cortex_runtime.write_hook_json(ALLOW_STOP)

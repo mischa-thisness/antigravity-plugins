@@ -1741,13 +1741,20 @@ def control_plugs(action: str, **kwargs: Any) -> Dict[str, Any]:
             def _resume() -> None:
                 time.sleep(delay_s)
                 try:
-                    _ha_rest("POST", "/api/services/switch/turn_on", {"entity_id": t_ids}, timeout=8.0)
+                    for attempt in range(5):
+                        try:
+                            _ha_rest("POST", "/api/services/switch/turn_on", {"entity_id": t_ids}, timeout=8.0)
+                            break
+                        except Exception:
+                            if attempt < 4:
+                                time.sleep(2 ** attempt)
                 finally:
                     with _LOCK:
                         for eid in t_ids:
                             _REBOOTING.pop(eid.lower(), None)
 
-            threading.Thread(target=_resume, daemon=True).start()
+            # Not a daemon thread: if the hub is closed meanwhile, it still turns the plug back on before it exits.
+            threading.Thread(target=_resume, daemon=False).start()
             return {"ok": True, "action": "power_cycle", "entity_ids": t_ids, "delay_s": delay_s}
 
         if action in ("all_on", "all_off", "turn_on", "turn_off", "toggle"):

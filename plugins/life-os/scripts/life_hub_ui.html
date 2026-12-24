@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="oled">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -34,6 +34,17 @@
     --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif);
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
+  :root[data-theme="oled"] {
+    --bg: #000000;
+    --surface: #080b11;
+    --surface2: #101521;
+    --fg: #f8fafc;
+    --muted: #94a3b8;
+    --border: rgba(148,163,184,0.20);
+    --drawer-bg: #04060a;
+    --modal-backdrop: rgba(0,0,0,0.84);
+    --shadow: 0 16px 40px rgba(0,0,0,0.85);
+  }
   :root[data-theme="light"] {
     --bg: var(--color-background-primary, #f8fafc);
     --surface: var(--color-background-secondary, #ffffff);
@@ -58,12 +69,18 @@
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    padding: 12px 14px 20px;
+    padding: 0;
     background: var(--bg);
     color: var(--fg);
     font-family: var(--font);
     font-size: 13px;
     line-height: 1.48;
+  }
+  .app-shell {
+    container-type: inline-size;
+    container-name: life_shell;
+    padding: 11px 13px 20px;
+    min-height: 100vh;
   }
 
   /* Compact Single-Row Top Header */
@@ -213,18 +230,94 @@
   .kpi.active-agent .kpi-val { color: var(--accent-fg); }
   .kpi-sub { font-size: 11px; color: var(--muted); }
 
-  /* Clean 7-Tab Navigation */
-  .tabs { display: flex; gap: 5px; margin-bottom: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+  /* 5 + More Compact @container aux_pane Navigation */
+  .tabs { display: flex; gap: 5px; margin-bottom: 10px; flex-wrap: nowrap; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
   .tab {
-    padding: 6px 11px;
+    padding: 5px 10px;
     border-radius: 7px;
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--muted);
     font-size: 12px;
     font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tab-more-wrap { position: relative; display: none; flex-shrink: 0; margin-left: auto; }
+  @container life_shell (max-width: 720px) {
+    .tab.tab-secondary { display: none; }
+    .tab-more-wrap { display: inline-flex; }
+    .tab { padding: 5px 8px; font-size: 11.5px; }
+  }
+  /* Below this width the six buttons do not fit on one line, and "More" would sit outside the pane. */
+  @container life_shell (max-width: 580px) {
+    .tabs { flex-wrap: wrap; }
+  }
+  .nl-quick-bar {
+    display: flex; align-items: center; gap: 6px; margin-bottom: 9px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px;
+  }
+  .nl-quick-bar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(99,102,241,0.35); }
+  .nl-quick-bar input {
+    flex: 1; border: none; background: transparent; padding: 3px 4px; font-size: 12.2px; color: var(--fg); min-width: 120px;
+  }
+  .clamp-1 {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+  }
+  .task-card.kbd-focus {
+    border-color: var(--sky) !important;
+    box-shadow: 0 0 0 1.5px rgba(56,189,248,0.55);
+  }
+  .verb-pill {
+    font-size: 10.2px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em;
+    padding: 2px 7px; border-radius: 5px; background: var(--accent-soft); color: var(--accent-fg);
+    border: 1px solid rgba(99,102,241,0.42); flex-shrink: 0;
+  }
+  .verb-pill.human { background: var(--warn-soft); color: var(--warn-fg); border-color: rgba(245,158,11,0.45); }
+  .verb-pill.wait { background: var(--surface); color: var(--muted); border-color: var(--border); }
+  .atomic-step-row {
+    display: flex; align-items: center; gap: 7px; margin-top: 6px;
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px;
+  }
+  .atomic-step-txt { flex: 1; min-width: 0; font-size: 12px; color: var(--fg); }
+  .atomic-step-txt a { color: var(--sky-fg); text-decoration: underline; }
+  .substeps-list { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; padding-left: 2px; }
+  .substep-item {
+    display: flex; align-items: flex-start; gap: 6px; font-size: 11.7px; color: var(--fg);
+    cursor: pointer; padding: 2px 4px; border-radius: 5px;
+  }
+  .substep-item:hover { background: var(--surface2); }
+  .substep-item.done span { text-decoration: line-through; color: var(--muted); }
+  .card-footer-line {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+    margin-top: 6px; padding-top: 5px; border-top: 1px solid rgba(148,163,184,0.12); font-size: 11px; color: var(--muted);
+  }
+  .reconcile-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    margin-top: 7px; padding: 7px 9px; border-radius: 7px;
+    background: linear-gradient(135deg, var(--ok-soft), var(--accent-soft));
+    border: 1px solid rgba(16,185,129,0.5); font-size: 11.8px; color: var(--fg);
+  }
+  .lane-drawer {
+    margin-top: 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); overflow: hidden;
+  }
+  .lane-drawer > summary {
+    list-style: none; cursor: pointer; padding: 8px 11px; display: flex; align-items: center;
+    justify-content: space-between; gap: 8px; font-weight: 750; font-size: 12.6px; user-select: none;
+  }
+  .lane-drawer > summary::-webkit-details-marker { display: none; }
+  .lane-drawer.agent > summary { border-left: 3.5px solid var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--surface)); }
+  .lane-drawer.waiting > summary { border-left: 3.5px solid #64748b; }
+  .lane-drawer-body { padding: 8px 10px 4px; border-top: 1px solid var(--border); background: var(--bg); }
+  .hitl-stepper {
+    background: linear-gradient(135deg, rgba(16,185,129,0.12), rgba(99,102,241,0.16));
+    border: 1px solid rgba(99,102,241,0.48); border-radius: 9px; padding: 10px 12px; margin-bottom: 10px;
+  }
   .tab-count { margin-left: 3px; font-size: 10.5px; opacity: 0.92; padding: 1px 5px; border-radius: 999px; background: rgba(0,0,0,0.22); }
   .tab-count.live-cnt { background: rgba(16,185,129,0.32); color: #6ee7b7; }
   :root[data-theme="light"] .tab:not(.active) .tab-count { background: rgba(15,23,42,0.08); color: var(--fg); }
@@ -362,6 +455,7 @@
     border-radius: 7px; padding: 5px 9px; font-family: inherit; font-size: 12.2px;
   }
   input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--sky); outline-offset: 1px; }
   .grow { flex: 1; min-width: 170px; }
 
   /* Modals */
@@ -370,6 +464,7 @@
     display: none; align-items: center; justify-content: center; z-index: 70; padding: 14px;
   }
   .modal-bg.open { display: flex; }
+  .modal:focus { outline: none; }
   .modal {
     background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
     padding: 15px; width: 100%; max-width: 540px; max-height: 90vh; overflow-y: auto;
@@ -537,7 +632,7 @@
   .delta-pill .pos { color: var(--ok-fg); font-weight: 700; }
   .delta-pill .neg { color: var(--danger-fg); font-weight: 700; }
 
-  /* Grouped Beeper Thread Drawer */
+  /* Grouped Mesh Thread Drawer */
   .thread-drawer {
     margin-top: 7px; padding-top: 7px; border-top: 1px dashed var(--border);
     display: flex; flex-direction: column; gap: 4px;
@@ -746,14 +841,18 @@
   }
   .load-more-wrap { text-align: center; margin: 10px 0; }
 
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
   @media (max-width: 580px) {
-    body { padding: 10px; }
+    .app-shell { padding: 9px; }
     .form-grid { grid-template-columns: 1fr; }
     .sync-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
+<div class="app-shell">
 
 <div class="hdr">
   <div class="brand">
@@ -762,6 +861,7 @@
     <span class="chip live" id="liveRunsChip" style="display:none;" onclick="switchTab('agents')"></span>
   </div>
   <div class="hdr-actions">
+    <button class="btn-ghost btn-xs" id="btnThemeToggle" onclick="cycleTheme()" title="Switch True-OLED #000000 / Slate / Light theme">OLED</button>
     <button class="btn-ghost btn-search" id="btnHdrSearch" onclick="switchTab('search'); setTimeout(() => document.getElementById('ftsQ')?.focus(), 40);" title="Universal Full-Text Search (Ctrl+K / ⌘K or /)">
       <svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
       Search <span class="kbd" id="searchKbd">Ctrl+K</span>
@@ -799,15 +899,11 @@
   </button>
   <button class="tab" data-tab="actions" onclick="switchTab('actions')">
     <svg class="ico" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-    Tasks <span class="tab-count" id="tcActions">0</span>
-  </button>
-  <button class="tab" data-tab="calendar" onclick="switchTab('calendar')">
-    <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-    Calendar <span class="tab-count" id="tcCalendar">0</span>
+    To-Dos <span class="tab-count" id="tcActions">0</span>
   </button>
   <button class="tab" data-tab="inbox" onclick="switchTab('inbox')">
     <svg class="ico" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
-    Inbox &amp; Zero <span class="tab-count" id="tcInbox">0</span>
+    Inbox <span class="tab-count" id="tcInbox">0</span>
   </button>
   <button class="tab" data-tab="money" onclick="switchTab('money')">
     <svg class="ico" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
@@ -817,51 +913,96 @@
     <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
     Privacy <span class="tab-count" id="tcPrivacy">0</span>
   </button>
-  <button class="tab" data-tab="agents" onclick="switchTab('agents')">
-    <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>
-    Agents <span class="tab-count" id="tcAgents">0</span>
+  <button class="tab tab-secondary" data-tab="calendar" onclick="switchTab('calendar')">
+    <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+    Calendar <span class="tab-count" id="tcCalendar">0</span>
   </button>
-  <button class="tab" data-tab="drive" onclick="switchTab('drive')">
-    <svg class="ico" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
-    Drive <span class="tab-count" id="tcDrive">0</span>
-  </button>
-  <button class="tab" data-tab="vault" onclick="switchTab('vault')">
+  <button class="tab tab-secondary" data-tab="vault" onclick="switchTab('vault')">
     <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M15 8h2"/><path d="M15 12h2"/><path d="M7 16h10"/></svg>
     Records &amp; IDs <span class="tab-count" id="tcVault">0</span>
   </button>
+  <button class="tab tab-secondary" data-tab="drive" onclick="switchTab('drive')">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+    Drive <span class="tab-count" id="tcDrive">0</span>
+  </button>
+  <button class="tab tab-secondary" data-tab="agents" onclick="switchTab('agents')">
+    <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>
+    Agents <span class="tab-count" id="tcAgents">0</span>
+  </button>
+  <div class="tab-more-wrap pop-wrap" id="tabMoreWrap">
+    <button class="tab" id="tabMoreBtn" onclick="togglePbMenu(event, 'tabMoreMenu')">More ▾</button>
+    <div class="pb-menu" id="tabMoreMenu" style="min-width:210px;">
+      <button class="pb-item" onclick="closeAllMenus(); switchTab('calendar')"><span class="pb-item-title">📅 Calendar</span><span class="pb-item-desc">GCal, hard cutoffs &amp; recurring</span></button>
+      <button class="pb-item" onclick="closeAllMenus(); switchTab('vault')"><span class="pb-item-title">🪪 Records &amp; IDs</span><span class="pb-item-desc">Life Vault policy/case numbers</span></button>
+      <button class="pb-item" onclick="closeAllMenus(); switchTab('drive')"><span class="pb-item-title">📁 Drive Docs</span><span class="pb-item-desc">Indexed Google Drive &amp; Cortex</span></button>
+      <button class="pb-item" onclick="closeAllMenus(); switchTab('agents')"><span class="pb-item-title">🤖 Micro-Agents</span><span class="pb-item-desc">&lt;=180s runs &amp; :9223 handoffs</span></button>
+      <div class="pb-sep"></div>
+      <button class="pb-item" onclick="closeAllMenus(); switchTab('search'); setTimeout(() => document.getElementById('ftsQ')?.focus(), 40);"><span class="pb-item-title">🔍 Universal Search</span><span class="pb-item-desc">Ctrl+K / ⌘K across all tables</span></button>
+    </div>
+  </div>
 </div>
 
 <!-- TAB 1: TODAY -->
 <div class="panel active" id="panel-briefing">
+  <div class="nl-quick-bar">
+    <span style="color:var(--accent-fg);font-weight:800;font-size:13px;">+</span>
+    <input type="text" id="nlQuickAddToday" placeholder="Quick add (c): Upload proof p0 !due:2026-12-28 ~plan:tomorrow @only-me #benefits !today" onkeydown="if(event.key==='Enter') submitNlQuickAdd('nlQuickAddToday')" />
+    <span class="kbd" title="Shortcuts: j/k navigate · x done · p pin Today 3 · s snooze 1d · e edit · c quick-add">j/k/x/p/s/e/c</span>
+    <button class="btn-primary btn-xs" onclick="submitNlQuickAdd('nlQuickAddToday')">Add</button>
+  </div>
   <div id="briefingTopStrip"></div>
+  <div id="briefingReconcileStrip"></div>
 
-  <div class="bucket-hdr human" style="margin-top:2px;">
+  <div class="bucket-hdr" id="todayFocusHdr" style="margin-top:2px;border-left:3.5px solid var(--ok);background:linear-gradient(135deg,var(--ok-soft),var(--surface));">
+    <div>
+      <div class="sec-title">
+        🎯 Today 3 Focus <span class="chip" id="todayFocusChip">0 / 3</span>
+      </div>
+      <div class="bucket-sub">Your max-3 execution shelf (press <span class="kbd">p</span> or 📌 on any card to pin/unpin).</div>
+    </div>
+    <button class="btn-ghost btn-xs" onclick="openActionModal('', 'auto')">+ Detailed Task</button>
+  </div>
+  <div id="briefingTodayFocus"></div>
+
+  <div class="bucket-hdr human">
     <div>
       <div class="sec-title">
         <svg class="ico" style="color:var(--warn-fg);" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        Only You Can Do <span class="chip" id="humanCountChip">0</span>
+        Only You <span class="chip" id="humanCountChip">0</span>
       </div>
-      <div class="bucket-sub">Real-life errands, calls, appointments, and login/CAPTCHA steps no bot can do for you.</div>
+      <div class="bucket-sub">Login.gov/OTP, hearings, phone calls, physical errands &amp; statutory signatures.</div>
     </div>
-    <button class="btn-warn btn-xs" onclick="openActionModal('', 'human')">+ Add Real-Life Task</button>
+    <button class="btn-warn btn-xs" onclick="openActionModal('', 'human')">+ Only You</button>
   </div>
   <div id="briefingHuman"></div>
 
-  <div class="bucket-hdr agent">
-    <div>
-      <div class="sec-title">
+  <details class="lane-drawer agent" id="drawerAgentPrep" open>
+    <summary>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         <svg class="ico" style="color:var(--accent-fg);" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/></svg>
-        Agent Queue <span class="chip" id="agentQueueChip">0</span>
+        <span>Agent Prep</span>
+        <span class="chip" id="agentQueueChip">0</span>
       </div>
-      <div class="bucket-sub">Research, drafts, portal monitoring &amp; status sweeps Antigravity can execute automatically.</div>
-    </div>
-    <div style="display:flex;gap:5px;flex-wrap:wrap;">
-      <button class="btn-agent btn-xs" onclick="launchBatch('all_queue')" title="Parallelize and run up to 8 Agent Queue tasks concurrently">Run All Queue</button>
-      <button class="btn-ghost btn-xs" onclick="launchBatch('p0')">Sweep P0</button>
-      <button class="btn-ghost btn-xs" onclick="launchBatch('waiting_check')">Check Waiting</button>
-    </div>
-  </div>
-  <div id="briefingAgent"></div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap;" onclick="event.stopPropagation()">
+        <button class="btn-agent btn-xs" onclick="launchBatch('all_queue')" title="Run bounded <=180s micro-playbooks across Agent Prep">Run Prep</button>
+        <button class="btn-ghost btn-xs" onclick="launchBatch('p0')">Sweep P0</button>
+      </div>
+    </summary>
+    <div class="lane-drawer-body" id="briefingAgent"></div>
+  </details>
+
+  <details class="lane-drawer waiting" id="drawerWaitingExt">
+    <summary>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <span>⏳ Waiting External</span>
+        <span class="chip" id="waitingExtChip">0</span>
+      </div>
+      <div style="display:flex;gap:5px;" onclick="event.stopPropagation()">
+        <button class="btn-ghost btn-xs" onclick="launchBatch('waiting_check')">Verify Receipts</button>
+      </div>
+    </summary>
+    <div class="lane-drawer-body" id="briefingWaiting"></div>
+  </details>
 
   <div class="sec-hdr" style="margin-top:14px;">
     <h3 class="sec-title">
@@ -876,18 +1017,24 @@
   <div id="briefingSignals"></div>
 </div>
 
-<!-- TAB 2: TASKS -->
+<!-- TAB 2: TO-DOS -->
 <div class="panel" id="panel-actions">
+  <div class="nl-quick-bar">
+    <span style="color:var(--accent-fg);font-weight:800;font-size:13px;">+</span>
+    <input type="text" id="nlQuickAddActions" placeholder="Quick add (c): Call clerk p1 ~plan:2026-12-26 @only-me #legal" onkeydown="if(event.key==='Enter') submitNlQuickAdd('nlQuickAddActions')" />
+    <button class="btn-primary btn-xs" onclick="submitNlQuickAdd('nlQuickAddActions')">Add</button>
+  </div>
   <div class="subtabs" id="taskBucketTabs">
     <button class="msub active" data-tb="active" onclick="setTaskBucket('active')">All Open <span class="chip" id="tbAllCnt" style="margin-left:3px;">0</span></button>
-    <button class="msub" data-tb="human_only" onclick="setTaskBucket('human_only')">Only You Can Do <span class="chip" id="tbHumanCnt" style="margin-left:3px;">0</span></button>
-    <button class="msub" data-tb="agent_queue" onclick="setTaskBucket('agent_queue')">Agent Queue <span class="chip" id="tbAgentCnt" style="margin-left:3px;">0</span></button>
+    <button class="msub" data-tb="human_only" onclick="setTaskBucket('human_only')">Only You <span class="chip" id="tbHumanCnt" style="margin-left:3px;">0</span></button>
+    <button class="msub" data-tb="agent_queue" onclick="setTaskBucket('agent_queue')">Agent Prep <span class="chip" id="tbAgentCnt" style="margin-left:3px;">0</span></button>
+    <button class="msub" data-tb="waiting_external" onclick="setTaskBucket('waiting_external')">Waiting External <span class="chip" id="tbWaitCnt" style="margin-left:3px;">0</span></button>
     <button class="msub" data-tb="needs_input" onclick="setTaskBucket('needs_input')">Handoff Ready</button>
     <button class="msub" data-tb="snoozed" onclick="setTaskBucket('snoozed')">Snoozed</button>
     <button class="msub" data-tb="done" onclick="setTaskBucket('done')">Completed</button>
   </div>
   <div class="filters">
-    <input type="text" id="actQ" class="grow" placeholder="Filter by title, slug, case, ID, notes..." oninput="renderActions()" />
+    <input type="text" id="actQ" class="grow" placeholder="Filter by title, slug, case, ID, notes..." oninput="renderActionsSoon()" />
     <select id="actDom" onchange="renderActions()">
       <option value="">All Categories</option>
       <option value="unemployment">Unemployment</option>
@@ -1022,7 +1169,7 @@
         <button class="cln-toggle" id="btnAutoCleanToggle" onclick="toggleAutoClean()">Auto-Clean: ...</button>
         <label class="ch-chk"><input type="checkbox" id="clnChGmail" onchange="saveCleanerSettings()" /> Gmail</label>
         <label class="ch-chk"><input type="checkbox" id="clnChFastmail" onchange="saveCleanerSettings()" /> Fastmail</label>
-        <label class="ch-chk"><input type="checkbox" id="clnChBeeper" onchange="saveCleanerSettings()" /> Texts</label>
+        <label class="ch-chk"><input type="checkbox" id="clnChMessages" onchange="saveCleanerSettings()" /> Texts</label>
         <select id="clnMode" onchange="saveCleanerSettings()">
           <option value="action_only">Action-Only (Rec.)</option>
           <option value="conservative">Conservative (Junk/OTP)</option>
@@ -1068,7 +1215,7 @@
               <option value="all">All</option>
               <option value="gmail">Gmail</option>
               <option value="fastmail">Fastmail</option>
-              <option value="beeper">Texts</option>
+              <option value="messages">Texts (SMS/RCS)</option>
             </select>
             <input type="text" id="rulePattern" class="grow" placeholder="Sender, domain, or phone..." onkeydown="if(event.key==='Enter') addCleanerRuleUi()" />
             <button class="btn-primary btn-sm" onclick="addCleanerRuleUi()">+ Add</button>
@@ -1388,6 +1535,7 @@
 
   <!-- PRIVACY SUBTAB 1: OVERVIEW -->
   <div class="subpanel active" id="psub-overview">
+    <div id="privHitlStepper"></div>
     <div class="kpis" id="privKpiGrid"></div>
     <div class="sec-hdr" style="margin-top:4px;"><h3 class="sec-title">⚡ Actionable Right Now</h3></div>
     <div class="priv-todo-grid" id="privActionableGrid"></div>
@@ -1667,7 +1815,7 @@
       <option value="gmail">Gmail</option>
       <option value="fastmail">Fastmail</option>
       <option value="gdrive">Google Drive</option>
-      <option value="beeper">Beeper Texts</option>
+      <option value="messages">Mesh Texts (SMS/RCS)</option>
       <option value="keep">Google Keep</option>
       <option value="money">Transactions (Money)</option>
       <option value="privacy">Privacy (Accounts · Brokers · Cases)</option>
@@ -1716,8 +1864,20 @@
         </select>
       </div>
       <div>
-        <label class="field-lbl">Due Date</label>
+        <label class="field-lbl">Due / Cutoff Date</label>
         <input type="date" id="qaDue" />
+      </div>
+      <div>
+        <label class="field-lbl">Deadline Kind</label>
+        <select id="qaDeadlineKind">
+          <option value="none">None / Target</option>
+          <option value="soft">Soft Target</option>
+          <option value="hard">Hard Statutory / Cutoff</option>
+        </select>
+      </div>
+      <div>
+        <label class="field-lbl">Planned Check-In (~Soft)</label>
+        <input type="date" id="qaPlanned" />
       </div>
       <div>
         <label class="field-lbl">Amount ($ Optional)</label>
@@ -1735,13 +1895,20 @@
         </select>
       </div>
       <div>
-        <label class="field-lbl">Who Handles This?</label>
+        <label class="field-lbl">Execution Lane</label>
         <select id="qaOwner">
-          <option value="human">Only You Can Do (Human-Only)</option>
-          <option value="agent">Agent Queue (Automate)</option>
-          <option value="mischa">Auto-detect Bucket</option>
+          <option value="auto">Auto-detect Lane</option>
+          <option value="human">Only You (Human-Only)</option>
+          <option value="agent">Agent Prep (Micro-Playbook)</option>
           <option value="external">Waiting External</option>
         </select>
+      </div>
+      <div>
+        <label class="field-lbl">Linked Vault Slug (Opt)</label>
+        <input type="text" id="qaVaultSlug" placeholder="e.g. state-ui-claim" />
+      </div>
+      <div style="display:flex;align-items:flex-end;padding-bottom:4px;">
+        <label class="ch-chk"><input type="checkbox" id="qaPinnedToday" /> 📌 Pin to Today 3</label>
       </div>
       <div class="form-full">
         <label class="field-lbl">Next Concrete Step (URLs auto-linkify)</label>
@@ -1812,13 +1979,11 @@
       <div>
         <label class="field-lbl">Playbook</label>
         <select id="amPlaybook">
-          <option value="autopilot">Max Autopilot</option>
+          <option value="verify_receipt">Verify Receipt (&lt;=90s)</option>
+          <option value="stage_draft">Stage Draft (&lt;=120s)</option>
+          <option value="prefill_portal_9223">Prefill Portal :9223 (&lt;=180s)</option>
           <option value="grok_call">Dispatch Call to Grok</option>
-          <option value="research_check">Live Status Sweep</option>
-          <option value="draft_comms">Draft / Review Comms</option>
-          <option value="browser_copilot">Browser Co-Pilot</option>
-          <option value="verify_links">Click &amp; Verify Links</option>
-          <option value="call_prep">Call &amp; Action Sheet</option>
+          <option value="call_prep">Call &amp; Action Sheet (&lt;=120s)</option>
           <option value="custom">Custom Directive</option>
         </select>
       </div>
@@ -1904,7 +2069,7 @@
     <div class="chat-messages" id="chatMessages"></div>
     <div class="chat-starters" id="chatStarters"></div>
     <div class="chat-input-bar">
-      <textarea id="chatInput" rows="2" placeholder="Ask anything, request a draft, check latest updates, or tell Antigravity what to do next... (Enter to send, Shift+Enter for newline)" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); sendChatMessage();}"></textarea>
+      <textarea id="chatInput" rows="2" placeholder="Ask anything, request a draft, check latest updates, or tell Antigravity what to do next... (Enter to send, Shift+Enter for newline)" onkeydown="if(event.key==='Enter' && !event.shiftKey && !event.isComposing){event.preventDefault(); sendChatMessage();}"></textarea>
       <button class="btn-agent btn-sm" id="btnChatSend" onclick="sendChatMessage()">Send ▶</button>
     </div>
   </div>
@@ -1962,7 +2127,7 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const SVG_ICONS = {
@@ -2032,21 +2197,23 @@ const SOURCE_LABELS = {
   gmail: "Gmail",
   fastmail: "Fastmail",
   gdrive: "Drive",
-  beeper: "Texts",
+  messages: "Texts",
   keep: "Keep",
   gcalendar: "Calendar",
   plaid: "Plaid",
-  peer_sync: "Mac↔Win",
+  peer_sync: "Mesh Sync",
 };
 
 const PLAYBOOK_LABELS = {
-  autopilot: "Max Autopilot",
+  verify_receipt: "Verify Receipt",
+  stage_draft: "Stage Draft",
+  prefill_portal_9223: "Prefill :9223",
+  autopilot: "Verify Receipt",
   grok_call: "Grok Call",
   grok: "Grok Bot",
-  verify_links: "Verify Links",
-  research_check: "Status Sweep",
-  draft_comms: "Draft Comms",
-  browser_copilot: "Browser Co-Pilot",
+  verify_links: "Verify Receipt",
+  research_check: "Verify Receipt",
+  draft_comms: "Stage Draft",
   call_prep: "Call Sheet",
   full_sync: "Full AI Sync",
   inbox_clean: "AI Inbox Zero",
@@ -2116,6 +2283,9 @@ let calViewMonth = null; // 0-indexed (0..11)
 let selectedCalDay = "";
 let chatState = { open: false, slug: "", title: "", sub: "", ctxHtml: "", starters: [], turns: [], activeRunId: "", lastRunId: "", copyText: "" };
 let currentDrivePreview = null;
+let drivePreviewTicket = 0;
+let searchTicket = 0;
+let searchActions = [];
 let drivePreviewRaw = false;
 let currentVaultDetailSlug = "";
 let privBrokerPage = 50;
@@ -2127,6 +2297,11 @@ let privAccChipMode = "all";
 let privPwdChipMode = "all";
 let moneyBlurred = false;
 try { moneyBlurred = localStorage.getItem("life_os_money_blur") === "1"; } catch (e) {}
+let uiThemePref = "oled";
+try { uiThemePref = localStorage.getItem("life_os_theme") || "oled"; } catch (e) {}
+let kbdFocusedSlug = "";
+let kbdFocusedCard = null;
+let privHitlIdx = 0;
 const loadedTabs = new Set();
 const expandedRuns = new Set();
 const fullRunsCache = new Map();
@@ -2163,11 +2338,24 @@ function rpcSend(method, params) {
   });
 }
 
+/* For buttons that save something: a refusal is reported and gives null, so nothing is shown as saved. */
+async function saveTool(name, args) {
+  try {
+    const res = await rpcSend("tools/call", { name, arguments: args });
+    if (!res || !res.isError) return res || {};
+    toast("❌ That did not work: " + (res.content?.[0]?.text || name + " failed").slice(0, 140));
+  } catch (e) {
+    toast("❌ That did not work: " + e.message);
+  }
+  return null;
+}
+
 function rpcNotify(method, params) {
   window.parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
 }
 
 window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent) return; // only the host that opened this page may speak to it
   const m = ev.data;
   if (!m || typeof m !== "object") return;
   if (m.id && pendingRpc.has(m.id)) {
@@ -2203,10 +2391,12 @@ document.addEventListener("click", (ev) => {
 });
 
 document.addEventListener("keydown", (ev) => {
+  if (ev.isComposing) return;
   if (ev.key === "Escape") {
     closeAllMenus();
     document.querySelectorAll(".modal-bg.open").forEach(m => {
       if (m.id === "confirmModal") resolveConfirm(false);
+      else if (m.id === "chatModal") closeChatModal();
       else m.classList.remove("open");
     });
     return;
@@ -2217,12 +2407,64 @@ document.addEventListener("keydown", (ev) => {
     setTimeout(() => document.getElementById("ftsQ")?.focus(), 40);
     return;
   }
-  if (ev.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes((document.activeElement || {}).tagName)) {
+  const tag = ((document.activeElement || {}).tagName || "").toUpperCase();
+  const inField = ["INPUT", "TEXTAREA", "SELECT"].includes(tag) || (document.activeElement && document.activeElement.isContentEditable);
+  const modalOpen = !!document.querySelector(".modal-bg.open");
+  if (ev.key === "/" && !inField && !modalOpen) {
     ev.preventDefault();
     switchTab("search");
     setTimeout(() => document.getElementById("ftsQ")?.focus(), 40);
+    return;
+  }
+  if (!inField && !modalOpen && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    const k = ev.key.toLowerCase();
+    if (k === "c") {
+      ev.preventDefault();
+      if (activeTab !== "briefing" && activeTab !== "actions") switchTab("briefing");
+      setTimeout(() => {
+        const inp = document.getElementById(activeTab === "actions" ? "nlQuickAddActions" : "nlQuickAddToday");
+        inp?.focus();
+      }, 25);
+      return;
+    }
+    if (["j", "k", "x", "p", "s", "e"].includes(k)) {
+      const panel = document.querySelector(".panel.active");
+      const cards = panel ? Array.from(panel.querySelectorAll(".task-card[data-slug]")) : [];
+      if (!cards.length) return;
+      ev.preventDefault();
+      // One task can be on the page twice (focus shelf and its lane), so go by the marked card before the slug.
+      let idx = cards.findIndex(el => el.classList.contains("kbd-focus") && el.dataset.slug === kbdFocusedSlug && el === kbdFocusedCard);
+      if (idx < 0) idx = cards.findIndex(el => el.dataset.slug === kbdFocusedSlug);
+      if (k === "j") {
+        idx = idx < 0 ? 0 : Math.min(cards.length - 1, idx + 1);
+        setKbdFocusCard(cards[idx]);
+      } else if (k === "k") {
+        idx = idx <= 0 ? 0 : idx - 1;
+        setKbdFocusCard(cards[idx]);
+      } else {
+        if (ev.repeat) return;
+        // With no card marked, only mark the first one. Acting on it would finish or snooze a task nobody chose.
+        const targetCard = idx >= 0 ? cards[idx] : cards[0];
+        setKbdFocusCard(targetCard);
+        if (idx < 0) return;
+        const slug = targetCard.dataset.slug;
+        if (k === "x") setActionStatus(slug, "done");
+        else if (k === "p") togglePinToday(slug);
+        else if (k === "s") snoozeAction(slug, 1);
+        else if (k === "e") openActionModal(slug);
+      }
+    }
   }
 });
+
+function setKbdFocusCard(cardEl) {
+  document.querySelectorAll(".task-card.kbd-focus").forEach(el => el.classList.remove("kbd-focus"));
+  if (!cardEl) return;
+  kbdFocusedSlug = cardEl.dataset.slug || "";
+  kbdFocusedCard = cardEl;
+  cardEl.classList.add("kbd-focus");
+  cardEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
 
 function closeAllMenus() {
   document.querySelectorAll(".pb-menu.open, .popover.open").forEach(el => el.classList.remove("open"));
@@ -2249,8 +2491,50 @@ function closeModal(id) {
   document.getElementById(id)?.classList.remove("open");
 }
 
+/* Every dialog: name it for screen readers, keep Tab inside while it is open, give focus back afterwards. */
+let lastFocusOutside = null;
+document.addEventListener("focusin", (ev) => {
+  if (!ev.target.closest(".modal-bg")) lastFocusOutside = ev.target;
+});
+document.querySelectorAll(".modal-bg").forEach(bg => {
+  const box = bg.querySelector(".modal");
+  const title = bg.querySelector("strong");
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.tabIndex = -1;
+  if (title) {
+    title.id ||= bg.id + "Title";
+    box.setAttribute("aria-labelledby", title.id);
+  }
+  let before = null;
+  let wasOpen = false;
+  new MutationObserver(() => {
+    const isOpen = bg.classList.contains("open");
+    if (isOpen === wasOpen) return;
+    wasOpen = isOpen;
+    if (isOpen) {
+      before = lastFocusOutside; // the opener may already have moved focus into the dialog
+      if (!box.contains(document.activeElement)) {
+        (bg.id === "confirmModal" ? document.getElementById("confirmOkBtn") : box).focus({ preventScroll: true });
+      }
+    } else if (before && before.isConnected && !document.querySelector(".modal-bg.open")) {
+      before.focus({ preventScroll: true });
+    }
+  }).observe(bg, { attributes: true, attributeFilter: ["class"] });
+  bg.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Tab") return;
+    const stops = Array.from(box.querySelectorAll("button, input, select, textarea, a[href]")).filter(el => !el.disabled && el.getClientRects().length);
+    const edge = ev.shiftKey ? stops[0] : stops[stops.length - 1];
+    if (!stops.length || (document.activeElement !== edge && document.activeElement !== box)) return;
+    if (document.activeElement === box && !ev.shiftKey) return;
+    ev.preventDefault();
+    (ev.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
+  });
+});
+
 function askConfirm(title, body, okLabel) {
   return new Promise((resolve) => {
+    if (_confirmResolver) _confirmResolver(false);
     _confirmResolver = resolve;
     document.getElementById("confirmTitle").textContent = title || "Confirm";
     document.getElementById("confirmBody").textContent = body || "";
@@ -2268,11 +2552,28 @@ function resolveConfirm(ok) {
   }
 }
 
+function applyThemeAttr(theme) {
+  const t = theme || uiThemePref || "oled";
+  document.documentElement.dataset.theme = t;
+  const btn = document.getElementById("btnThemeToggle");
+  if (btn) btn.textContent = t === "oled" ? "OLED" : (t === "light" ? "Light" : "Slate");
+}
+
+function cycleTheme() {
+  const cur = document.documentElement.dataset.theme || "oled";
+  uiThemePref = cur === "oled" ? "dark" : (cur === "dark" ? "light" : "oled");
+  try { localStorage.setItem("life_os_theme", uiThemePref); } catch (e) {}
+  applyThemeAttr(uiThemePref);
+}
+
 function applyHostStyles(ctx) {
   if (!ctx) return;
-  if (ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+  if (ctx.theme) {
+    if (ctx.theme === "light") applyThemeAttr("light");
+    else applyThemeAttr(uiThemePref === "dark" ? "dark" : "oled");
+  }
   const vars = ctx.styles && ctx.styles.variables;
-  if (vars) {
+  if (vars && document.documentElement.dataset.theme !== "oled") {
     for (const [k, v] of Object.entries(vars)) {
       if (typeof v === "string") document.documentElement.style.setProperty(k, v);
     }
@@ -2338,7 +2639,7 @@ async function pinToChat(label, text) {
 
 function relTime(iso) {
   if (!iso) return "never";
-  const t = Date.parse(iso.endsWith("Z") || iso.includes("+") ? iso : iso.replace(" ", "T") + "Z");
+  const t = Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : iso.replace(" ", "T") + "Z");
   if (isNaN(t)) return iso.slice(5, 16);
   const diff = Math.max(0, Math.round((Date.now() - t) / 1000));
   if (diff < 60) return "just now";
@@ -2353,17 +2654,22 @@ function renderMiniMd(md) {
   let html = "";
   let inUl = false;
   function inlineFmt(s) {
+    // Finished code and links are set aside, so the bare-URL rule below cannot put a link inside them.
+    const tokens = [];
+    const stash = (html) => `\u0000L${tokens.push(html) - 1}\u0000`;
     return esc(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/`([^`]+)`/g, (_, c) => stash(`<code>${c}</code>`))
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (_, lbl, u) => stash(`<a href="#" class="ext-link" data-url="${u}">${lbl} ↗</a>`))
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, `<a href="#" class="ext-link" data-url="$2">$1 ↗</a>`)
       .replace(/(^|[\s(>])(https?:\/\/[^\s)<,;"']+)/g, (m, pre, u) => {
         const clean = u.replace(/[.)]+$/, "");
         const trail = u.slice(clean.length);
         let host = clean;
         try { host = new URL(clean).hostname.replace(/^www\./, ""); } catch (e) {}
         return `${pre}<a href="#" class="ext-link" data-url="${clean}" title="${clean}">${host} ↗</a>${trail}`;
-      });
+      })
+      .replace(/\u0000L(\d+)\u0000/g, (_, i) => tokens[Number(i)] || "")
+      .replace(/\u0000L(\d+)\u0000/g, (_, i) => tokens[Number(i)] || ""); // code inside a link label
   }
   for (const raw of lines) {
     const t = raw.trim();
@@ -2514,22 +2820,34 @@ function daysDiff(isoDate) {
 }
 
 function addDaysIso(n) {
-  const d = new Date((state.today || new Date().toISOString().slice(0, 10)) + "T00:00:00");
+  const d = state.today ? new Date(state.today + "T00:00:00") : new Date();
   d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  // Not toISOString(): that is the UTC date, a day early anywhere east of Greenwich.
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function dueBadge(isoDate, status) {
-  if (!isoDate) return "";
-  if (status === "done" || status === "dismissed") return `<span class="pill ok">Due ${esc(isoDate)}</span>`;
-  const d = daysDiff(isoDate);
-  if (d === null) return `<span class="pill">${esc(isoDate)}</span>`;
-  if (d < 0) return `<span class="pill crit">OVERDUE ${Math.abs(d)}d (${esc(isoDate)})</span>`;
-  if (d === 0) return `<span class="pill crit">DUE TODAY</span>`;
-  if (d === 1) return `<span class="pill crit">DUE TOMORROW</span>`;
-  if (d <= 3) return `<span class="pill crit">Due in ${d}d (${esc(isoDate)})</span>`;
-  if (d <= 14) return `<span class="pill high">Due in ${d}d (${esc(isoDate)})</span>`;
-  return `<span class="pill info">Due ${esc(isoDate)}</span>`;
+function dueBadge(isoDate, status, deadlineKind, plannedDate) {
+  const badges = [];
+  if (isoDate) {
+    if (status === "done" || status === "dismissed") {
+      badges.push(`<span class="pill ok">Due ${esc(isoDate)}</span>`);
+    } else {
+      const d = daysDiff(isoDate);
+      const isHard = deadlineKind === "hard";
+      if (d === null) badges.push(`<span class="pill">${esc(isoDate)}</span>`);
+      else if (d < 0 && isHard) badges.push(`<span class="pill crit">OVERDUE ${Math.abs(d)}d (${esc(isoDate)})</span>`);
+      else if (d < 0) badges.push(`<span class="pill high">Target ${esc(isoDate)} (${Math.abs(d)}d)</span>`);
+      else if (d === 0) badges.push(`<span class="pill ${isHard ? 'crit' : 'high'}">${isHard ? 'HARD CUTOFF TODAY' : 'Target Today'}</span>`);
+      else if (d === 1) badges.push(`<span class="pill ${isHard ? 'crit' : 'high'}">${isHard ? 'CUTOFF TOMORROW' : 'Target Tomorrow'}</span>`);
+      else if (d <= 3) badges.push(`<span class="pill ${isHard ? 'crit' : 'high'}">${isHard ? 'Cutoff' : 'Target'} in ${d}d (${esc(isoDate)})</span>`);
+      else if (d <= 14) badges.push(`<span class="pill high">${isHard ? 'Cutoff' : 'Due'} in ${d}d (${esc(isoDate)})</span>`);
+      else badges.push(`<span class="pill info">Due ${esc(isoDate)}</span>`);
+    }
+  }
+  if (plannedDate && plannedDate !== isoDate && status !== "done" && status !== "dismissed") {
+    badges.push(`<span class="pill info" title="Soft planned check-in date (never triggers red overdue)">~Plan ${esc(plannedDate)}</span>`);
+  }
+  return badges.join("");
 }
 
 function fmtMoneyPill(v) {
@@ -2583,7 +2901,14 @@ async function switchTab(t) {
   } else {
     activeTab = t;
   }
-  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === activeTab));
+  document.querySelectorAll(".tab").forEach(b => {
+    if (b.id === "tabMoreBtn") {
+      b.classList.toggle("active", ["calendar", "vault", "drive", "agents", "search"].includes(activeTab));
+    } else {
+      b.classList.toggle("active", b.dataset.tab === activeTab);
+    }
+  });
+  document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-current", b.classList.contains("active") ? "page" : "false"));
   document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "panel-" + activeTab));
   if (activeTab === "inbox") {
     document.querySelectorAll("#inboxSubTabs .msub").forEach(b => b.classList.toggle("active", b.dataset.isub === activeInboxSub));
@@ -2634,7 +2959,8 @@ async function jumpPrivacySub(sub, opts) {
     if (rotEl) rotEl.value = opts.rot || "";
     syncPrivPwdChips();
     privPwdPage = 50;
-    renderPrivPasswords();
+    renderPrivHitlStepper();
+  renderPrivPasswords();
   }
   reportSize();
 }
@@ -2800,14 +3126,18 @@ async function pollLiveRunsDelta() {
 }
 
 function snapshotFollowupInputs() {
+  // The same run can be drawn on several tabs; only the box the user typed in differs from its drawn value.
   document.querySelectorAll("[data-followup-run]").forEach(inp => {
-    followupDrafts.set(inp.dataset.followupRun, inp.value);
+    if (inp.value !== inp.defaultValue) followupDrafts.set(inp.dataset.followupRun, inp.value);
   });
 }
 
 function mergeHydrate(data) {
   if (!data) return;
   snapshotFollowupInputs();
+  const typing = document.activeElement;
+  const typingRun = typing?.dataset?.followupRun;
+  const caret = typingRun ? [typing.closest(".panel")?.id, typing.selectionStart, typing.selectionEnd] : null;
   const lt = data.loaded_tab || "all";
   if (lt === "all") {
     ["briefing", "actions", "calendar", "money", "privacy", "agents", "cleaner", "inbox", "drive", "vault"].forEach(t => loadedTabs.add(t));
@@ -2873,6 +3203,10 @@ function mergeHydrate(data) {
   if (data.drive_docs || lt === "drive" || lt === "all") renderDrive();
   if (data.vault || data.siblings || lt === "vault" || lt === "all") renderVault();
 
+  if (caret && !typing.isConnected) {
+    const again = Array.from(document.querySelectorAll(`#${caret[0]} [data-followup-run]`)).find(el => el.dataset.followupRun === typingRun);
+    if (again) { again.focus({ preventScroll: true }); again.setSelectionRange(caret[1], caret[2]); }
+  }
   updateBatchBar();
   managePolling();
   reportSize();
@@ -2921,9 +3255,11 @@ function updateHeaderLiveStatus() {
   const tbAll = document.getElementById("tbAllCnt");
   const tbHum = document.getElementById("tbHumanCnt");
   const tbAgt = document.getElementById("tbAgentCnt");
+  const tbWait = document.getElementById("tbWaitCnt");
   if (tbAll) tbAll.textContent = k.open_actions || 0;
   if (tbHum) tbHum.textContent = k.human_only_actions || 0;
   if (tbAgt) tbAgt.textContent = k.agent_queue_actions || 0;
+  if (tbWait) tbWait.textContent = k.waiting_external_actions || 0;
   const slots = document.getElementById("agentSlotsChip");
   const maxConc = k.max_concurrent_agents || 8;
   if (slots) slots.textContent = `${running} / ${maxConc} active · ${k.needs_input_agents || 0} handoff · ${k.completed_agents || 0} done`;
@@ -2933,11 +3269,11 @@ function renderSyncPopover() {
   const bySrc = {};
   (state.sync_state || []).forEach(s => { bySrc[s.source] = s; });
   const sc = (state.kpis && state.kpis.source_counts) || {};
-  const order = ["fastmail", "gmail", "beeper", "keep", "gdrive", "gcalendar", "plaid", "peer_sync"];
+  const order = ["fastmail", "gmail", "messages", "keep", "gdrive", "gcalendar", "plaid", "peer_sync"];
 
   let hasErr = false;
   let newestLocal = "";
-  ["fastmail", "beeper", "keep"].forEach(k => {
+  ["fastmail", "messages", "keep"].forEach(k => {
     const ts = bySrc[k]?.last_sync_at || "";
     if (ts > newestLocal) newestLocal = ts;
   });
@@ -3072,16 +3408,30 @@ function runDrawerHtml(run) {
   `;
 }
 
+function summarizeProvenanceRefs(refs) {
+  if (!refs || !refs.length) return "";
+  const counts = {};
+  for (const r of refs) {
+    const raw = String(r.source || r.kind || "ref").toLowerCase();
+    const lbl = SOURCE_LABELS[raw] || (raw === "file" ? "File" : raw.charAt(0).toUpperCase() + raw.slice(1));
+    counts[lbl] = (counts[lbl] || 0) + 1;
+  }
+  return Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(" · ");
+}
+
 function actionCardHtml(a, ctxKey) {
   let refs = [];
   try { refs = JSON.parse(a.source_refs || "[]"); } catch (e) {}
   const isDone = a.status === "done" || a.status === "dismissed";
   const isSnoozed = a.status === "snoozed";
-  const auto = a.automation || { level: "medium", bucket: "agent_queue", score: 75, human_required: false, human_reason: "", primary_playbook: "autopilot", primary_cta: "Automate", hint: "", playbooks: [] };
-  const isHumanOnly = auto.bucket === "human_only";
+  const auto = a.automation || { level: "medium", lane: "agent_prep", bucket: "agent_queue", verb: "Verify", atomic_next_step: "", score: 75, human_required: false, human_reason: "", primary_playbook: "verify_receipt", primary_cta: "Verify Receipt", hint: "", playbooks: [] };
+  const lane = auto.lane || (auto.bucket === "human_only" ? "human_only" : "agent_prep");
+  const isHumanOnly = lane === "human_only";
+  const isWaiting = lane === "waiting_external";
   const run = a.latest_run || null;
   const isRunning = run && (run.status === "queued" || run.status === "running");
-  const cls = (isDone ? "done" : (isSnoozed ? "snoozed" : (a.priority || "P2").toLowerCase())) + (isRunning ? " agent-running" : "");
+  const isFocused = kbdFocusedSlug && kbdFocusedSlug === a.slug;
+  const cls = (isDone ? "done" : (isSnoozed ? "snoozed" : (a.priority || "P2").toLowerCase())) + (isRunning ? " agent-running" : "") + (isFocused ? " kbd-focus" : "");
   const canMsg = !!(hostCaps && hostCaps.message);
   const canPin = !!(hostCaps && hostCaps.updateModelContext);
   const menuId = `pbm-${ctxKey || 'x'}-${a.slug}`;
@@ -3089,42 +3439,36 @@ function actionCardHtml(a, ctxKey) {
   const isChecked = selectedSlugs.has(a.slug);
   const btnCls = isHumanOnly ? "btn-ghost" : (auto.level === "high" ? "btn-agent-high" : "btn-agent");
   const isExp = expandedCards.has(a.slug);
-  const longText = (a.next_step || "").length > 180 || (a.summary || "").length > 140 || refs.length > 0;
+  const substeps = Array.isArray(a.substeps) ? a.substeps : [];
+  const atomicLine = (auto.atomic_next_step || a.next_step || a.summary || "").trim();
+  const verbLabel = auto.verb || (isHumanOnly ? "Act" : (isWaiting ? "Wait" : "Verify"));
+  const verbCls = isHumanOnly ? "human" : (isWaiting ? "wait" : "");
+  const provSummary = summarizeProvenanceRefs(refs);
+  const recCand = !isDone ? a.reconcile_candidate : null;
+  const pinned = Number(a.pinned_today || 0) === 1;
   const evs = actionEventsCache.get(a.slug);
 
   return `
-    <div class="card ${cls}">
+    <div class="card task-card ${cls}" data-slug="${esc(a.slug)}" data-ctx="${esc(ctxKey || 'x')}" onclick="kbdFocusedSlug='${jsArg(a.slug)}';kbdFocusedCard=this">
+      <!-- Layer 1: 1-Line Headline + Pin + Tri-Temporal / Priority Badges + Actions -->
       <div class="row">
         <div class="row-main">
           <div class="title-line">
-            ${!isDone && ctxKey === 'act' ? `<input type="checkbox" class="sel-chk" ${isChecked ? 'checked' : ''} onchange="toggleSelectSlug('${jsArg(a.slug)}', this.checked)" title="Select for batch actions" />` : ""}
-            <div class="item-title">${esc(a.title)}</div>
+            ${!isDone && ctxKey === 'act' ? `<input type="checkbox" class="sel-chk" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleSelectSlug('${jsArg(a.slug)}', this.checked)" title="Select for batch actions" />` : ""}
+            ${!isDone ? `<button class="btn-ghost btn-xs" style="padding:1px 5px;border-color:${pinned ? 'var(--ok)' : 'transparent'};color:${pinned ? 'var(--ok-fg)' : 'var(--muted)'};" onclick="event.stopPropagation(); togglePinToday('${jsArg(a.slug)}')" title="${pinned ? 'Unpin from Today 3 (p)' : 'Pin to Today 3 focus shelf (p)'}">📌</button>` : ""}
+            <div class="item-title ${isExp ? '' : 'clamp-1'}" title="${esc(a.title)}">${esc(a.title)}</div>
           </div>
           <div class="pills">
             <span class="pill ${a.priority === 'P0' ? 'crit' : a.priority === 'P1' ? 'high' : 'info'}">${esc(a.priority)}</span>
-            ${domainPillHtml(a.domain)}
-            ${a.status !== 'open' ? `<span class="pill ${isDone ? 'ok' : isSnoozed ? 'accent' : ''}">${esc(a.status.replace("_", " "))}${isSnoozed && a.snooze_until ? ' → ' + esc(a.snooze_until) : ''}</span>` : ""}
-            ${dueBadge(a.due_date, a.status)}
+            ${dueBadge(a.due_date, a.status, a.deadline_kind || 'none', a.planned_date || '')}
             ${fmtMoneyPill(a.amount_usd)}
-            ${!isDone ? (isHumanOnly
-              ? `<span class="pill high" title="${esc(auto.human_reason || 'Human action required')}">${ico("user")} ${esc(auto.human_reason || "Only You")}</span>`
-              : `<span class="pill accent" title="${esc(auto.hint)}">${ico("bot")} Agent Queue</span>`) : ""}
+            ${a.status !== 'open' ? `<span class="pill ${isDone ? 'ok' : isSnoozed ? 'accent' : ''}">${esc(a.status.replace("_", " "))}${isSnoozed && a.snooze_until ? ' → ' + esc(a.snooze_until) : ''}</span>` : ""}
           </div>
-          ${a.next_step ? renderTaskBody(a.next_step, refs, isExp) : ""}
-          ${!isExp && a.summary && !a.next_step ? renderTaskBody(a.summary, refs, false) : ""}
-          ${longText ? `<button class="expand-btn" onclick="toggleCardDetails('${jsArg(a.slug)}')">${isExp ? "▲ Hide details &amp; history" : "▼ Full details, links &amp; history"}</button>` : ""}
-          ${isExp ? `
-            <div class="card-details">
-              ${a.summary ? `<div class="item-sub" style="margin-bottom:6px;color:var(--fg);"><strong>Context:</strong> ${renderTaskBody(a.summary, refs, true)}</div>` : ""}
-              ${refs.length ? `<div class="meta" style="margin-bottom:6px;"><strong>Sources:</strong> ${refs.map(r => r.url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(r.url)}')">${esc(r.label || r.source || 'Source')} ↗</button>` : `<span class="pill">${esc(r.label || r.id || '')}</span>`).join(" ")}</div>` : ""}
-              <div class="meta"><strong>Audit Trail:</strong> ${evs ? (evs.length ? `<div class="audit-list">${evs.slice(0, 6).map(e => `<div class="audit-row"><span class="step-ts">${esc((e.created_at || '').slice(0, 16).replace('T', ' '))}</span><span class="pill">${esc(e.event_type)}</span><span>${esc(e.detail)}</span></div>`).join("")}</div>` : "No events logged yet.") : "Loading history..."}</div>
-            </div>
-          ` : ""}
         </div>
-        <div class="row-actions">
-          <button class="btn-ghost btn-xs" onclick="openTaskChat('${jsArg(a.slug)}')" title="Chat with Antigravity about this task &amp; its entire thread/history">${ico("msg", "ico-sm")} Chat</button>
+        <div class="row-actions" onclick="event.stopPropagation()">
+          <button class="btn-ghost btn-xs" onclick="openTaskChat('${jsArg(a.slug)}')" title="Chat about this task">${ico("msg", "ico-sm")}</button>
           ${!isDone ? `
-            ${auto.can_grok_call && auto.primary_playbook !== 'grok_call' ? `<button class="btn-ok btn-xs" onclick="dispatchGrokCall('${jsArg(a.slug)}')" title="Dispatch outbound phone call (${esc((auto.phone_numbers || []).join(', ') || 'phone')}) to Grok Bot">${ico("phone", "ico-sm")} Grok Call</button>` : ""}
+            ${auto.can_grok_call && auto.primary_playbook !== 'grok_call' ? `<button class="btn-ok btn-xs" onclick="dispatchGrokCall('${jsArg(a.slug)}')" title="Dispatch outbound phone call (${esc((auto.phone_numbers || []).join(', ') || 'phone')}) to Grok Bot">${ico("phone", "ico-sm")} Call</button>` : ""}
             <div class="split-wrap">
               ${isRunning
                 ? `<button class="btn-agent btn-xs split-main" onclick="toggleRunDrawer('${jsArg(run.run_id)}', true)"><span class="spin">⚙️</span> Running</button>`
@@ -3132,7 +3476,7 @@ function actionCardHtml(a, ctxKey) {
                     ? `<button class="btn-agent-high btn-xs split-main" title="${esc(auto.hint)}" onclick="dispatchGrokCall('${jsArg(a.slug)}')">${ico("phone", "ico-sm")} ${esc(auto.primary_cta)}</button>`
                     : `<button class="${btnCls} btn-xs split-main" title="${esc(auto.hint)}" onclick="launchAgentRun('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}')">${ico("bot", "ico-sm")} ${esc(auto.primary_cta)}</button>`)
               }
-              <button class="${auto.primary_playbook === 'grok_call' ? 'btn-agent-high' : btnCls} btn-xs split-caret" onclick="togglePbMenu(event, '${jsArg(menuId)}')" title="Choose agent playbook">▾</button>
+              <button class="${auto.primary_playbook === 'grok_call' ? 'btn-agent-high' : btnCls} btn-xs split-caret" onclick="togglePbMenu(event, '${jsArg(menuId)}')" title="Choose <=180s micro-playbook">▾</button>
               <div class="pb-menu" id="${esc(menuId)}">
                 ${(auto.playbooks || []).map(pb => `
                   <button class="pb-item" onclick="closeAllMenus(); ${pb.id === 'custom' ? `openAgentModal('${jsArg(a.slug)}', '${jsArg(auto.primary_playbook)}')` : (pb.id === 'grok_call' ? `dispatchGrokCall('${jsArg(a.slug)}')` : `launchAgentRun('${jsArg(a.slug)}', '${jsArg(pb.id)}')`)}">
@@ -3153,18 +3497,19 @@ function actionCardHtml(a, ctxKey) {
                 ` : ""}
               </div>
             </div>
-            <button class="btn-ok btn-xs" onclick="setActionStatus('${jsArg(a.slug)}', 'done')" title="Mark completed">✓</button>
+            <button class="btn-ok btn-xs" onclick="setActionStatus('${jsArg(a.slug)}', 'done')" title="Mark completed (x)">✓</button>
           ` : `<button class="btn-ghost btn-xs" onclick="setActionStatus('${jsArg(a.slug)}', 'open')">↩ Reopen</button>`}
           <div class="pop-wrap">
-            <button class="btn-ghost btn-xs" onclick="togglePbMenu(event, '${jsArg(moreId)}')" title="Edit, Reassign Bucket, Snooze, Pin, Delete">⋯</button>
-            <div class="pb-menu" id="${esc(moreId)}" style="min-width:205px;">
-              <button class="pb-item" onclick="closeAllMenus(); openActionModal('${jsArg(a.slug)}')"><span class="pb-item-title">Edit Task</span></button>
+            <button class="btn-ghost btn-xs" onclick="togglePbMenu(event, '${jsArg(moreId)}')" title="Edit, Reassign Lane, Snooze, Pin, Delete">⋯</button>
+            <div class="pb-menu" id="${esc(moreId)}" style="min-width:210px;">
+              <button class="pb-item" onclick="closeAllMenus(); openActionModal('${jsArg(a.slug)}')"><span class="pb-item-title">Edit Task (e)</span></button>
               ${!isDone ? `
+                <button class="pb-item" onclick="closeAllMenus(); togglePinToday('${jsArg(a.slug)}')"><span class="pb-item-title">📌 ${pinned ? 'Unpin from Today 3' : 'Pin to Today 3'} (p)</span></button>
                 <button class="pb-item" onclick="closeAllMenus(); toggleTaskBucket('${jsArg(a.slug)}', '${isHumanOnly ? 'agent' : 'human'}')">
-                  <span class="pb-item-title">${isHumanOnly ? `${ico('bot')} Move to Agent Queue` : `${ico('user')} Move to Only You`}</span>
+                  <span class="pb-item-title">${isHumanOnly ? `${ico('bot')} Move to Agent Prep` : `${ico('user')} Move to Only You`}</span>
                 </button>
-                <button class="pb-item" onclick="closeAllMenus(); setActionStatus('${jsArg(a.slug)}', 'waiting')"><span class="pb-item-title">Mark Waiting</span></button>
-                <button class="pb-item" onclick="closeAllMenus(); snoozeAction('${jsArg(a.slug)}', 1)"><span class="pb-item-title">Snooze → Tomorrow</span></button>
+                <button class="pb-item" onclick="closeAllMenus(); setActionStatus('${jsArg(a.slug)}', 'waiting')"><span class="pb-item-title">⏳ Move to Waiting External</span></button>
+                <button class="pb-item" onclick="closeAllMenus(); snoozeAction('${jsArg(a.slug)}', 1)"><span class="pb-item-title">Snooze → Tomorrow (s)</span></button>
                 <button class="pb-item" onclick="closeAllMenus(); snoozeAction('${jsArg(a.slug)}', 7)"><span class="pb-item-title">Snooze → Next Week</span></button>
               ` : ""}
               ${canPin ? `<button class="pb-item" onclick="closeAllMenus(); pinActionToChat('${jsArg(a.slug)}')"><span class="pb-item-title">Pin to Chat Context</span></button>` : ""}
@@ -3174,6 +3519,64 @@ function actionCardHtml(a, ctxKey) {
           </div>
         </div>
       </div>
+
+      <!-- Layer 2: Single Physical Verb + 1-Line Atomic Next Action -->
+      ${atomicLine ? `
+        <div class="atomic-step-row">
+          <span class="verb-pill ${verbCls}">${esc(verbLabel)}</span>
+          <div class="atomic-step-txt ${isExp ? '' : 'clamp-1'}">${inlineLinkify(atomicLine, refs)}</div>
+        </div>
+      ` : ""}
+
+      <!-- Layer 3: Inline Interactive Substeps Checkboxes -->
+      ${substeps.length ? `
+        <div class="substeps-list" onclick="event.stopPropagation()">
+          ${(isExp ? substeps : substeps.slice(0, 4)).map(sub => `
+            <label class="substep-item ${sub.done ? 'done' : ''}">
+              <input type="checkbox" class="sel-chk" ${sub.done ? 'checked' : ''} onchange="toggleSubstepUi('${jsArg(a.slug)}', '${jsArg(sub.id)}')" />
+              <span>${inlineLinkify(sub.text || '', refs)}</span>
+            </label>
+          `).join("")}
+          ${!isExp && substeps.length > 4 ? `<span class="meta" style="margin:0 0 0 22px;">+${substeps.length - 4} more substeps</span>` : ""}
+        </div>
+      ` : ""}
+
+      <!-- Staged P0/P1 Two-Tier Reconciler Banner -->
+      ${recCand ? `
+        <div class="reconcile-banner" onclick="event.stopPropagation()">
+          <div>
+            <strong>🧾 Verified Receipt Detected:</strong> ${esc(recCand.summary || 'Matching completion receipt found')}
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn-ok btn-xs" onclick="reconcileActionUi('${jsArg(a.slug)}', 'confirm_reconcile')">✓ Confirm Complete${a.vault_slug ? ' &amp; Update Vault' : ''}</button>
+            <button class="btn-ghost btn-xs" onclick="reconcileActionUi('${jsArg(a.slug)}', 'dismiss_reconcile')">Dismiss</button>
+          </div>
+        </div>
+      ` : ""}
+
+      <!-- Layer 4: 1-Line Grouped Provenance + Linked Vault + Details Footer -->
+      <div class="card-footer-line" onclick="event.stopPropagation()">
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+          ${domainPillHtml(a.domain)}
+          ${!isDone ? (isHumanOnly
+            ? `<span class="pill high" title="${esc(auto.human_reason || 'Human action required')}">${ico("user")} ${esc(auto.human_reason || "Only You")}</span>`
+            : isWaiting
+              ? `<span class="pill" title="Waiting on external party or delivery">⏳ Waiting External</span>`
+              : `<span class="pill accent" title="${esc(auto.hint)}">${ico("bot")} Agent Prep</span>`) : ""}
+          ${provSummary ? `<span class="pill" title="Grouped source provenance">📎 ${esc(provSummary)}</span>` : ""}
+          ${a.vault_slug ? `<button class="ref-link" style="margin:0;" onclick="jumpToVaultSlug('${jsArg(a.vault_slug)}')" title="Open linked Life Vault record">🪪 Vault: ${esc(a.vault_slug)} ↗</button>` : ""}
+        </div>
+        <button class="expand-btn" style="margin:0;" onclick="toggleCardDetails('${jsArg(a.slug)}')">${isExp ? "▲ Less" : "Details ▾"}</button>
+      </div>
+
+      ${isExp ? `
+        <div class="card-details" onclick="event.stopPropagation()">
+          ${a.next_step ? `<div class="item-sub" style="margin-bottom:6px;color:var(--fg);"><strong>Full Next Step:</strong> ${renderTaskBody(a.next_step, refs, true)}</div>` : ""}
+          ${a.summary ? `<div class="item-sub" style="margin-bottom:6px;color:var(--fg);"><strong>Context:</strong> ${renderTaskBody(a.summary, refs, true)}</div>` : ""}
+          ${refs.length ? `<div class="meta" style="margin-bottom:6px;"><strong>Sources:</strong> ${refs.map(r => r.url ? `<button class="ref-link" onclick="openExtUrl('${jsArg(r.url)}')">${esc(r.label || r.source || 'Source')} ↗</button>` : `<span class="pill">${esc(r.label || r.id || '')}</span>`).join(" ")}</div>` : ""}
+          <div class="meta"><strong>Audit Trail:</strong> ${evs ? (evs.length ? `<div class="audit-list">${evs.slice(0, 6).map(e => `<div class="audit-row"><span class="step-ts">${esc((e.created_at || '').slice(0, 16).replace('T', ' '))}</span><span class="pill">${esc(e.event_type)}</span><span>${esc(e.detail)}</span></div>`).join("")}</div>` : "No events logged yet.") : "Loading history..."}</div>
+        </div>
+      ` : ""}
       ${run ? runDrawerHtml(run) : ""}
     </div>
   `;
@@ -3182,10 +3585,7 @@ function actionCardHtml(a, ctxKey) {
 async function toggleTaskBucket(slug, newOwner) {
   const existing = (state.actions || []).find(a => a.slug === slug);
   if (!existing) return;
-  await rpcSend("tools/call", {
-    name: "life_action_upsert",
-    arguments: { slug, title: existing.title, owner: newOwner, event_note: `Moved to ${newOwner === 'human' ? 'Only You Can Do' : 'Agent Queue'}` },
-  });
+  if (!await saveTool("life_action_upsert", { slug, title: existing.title, owner: newOwner, event_note: `Moved to ${newOwner === 'human' ? 'Only You Can Do' : 'Agent Queue'}` })) return;
   toast(newOwner === "human" ? "Moved to Only You Can Do" : "Moved to Agent Queue");
   await loadTab("briefing", true);
 }
@@ -3199,19 +3599,20 @@ function toggleThreadMessages(threadKey) {
 }
 
 function signalCardHtml(s, ctx) {
-  const isThread = s.source === "beeper" && (s.thread_count || 1) > 1;
+  const isThread = s.source === "messages" && (s.thread_count || 1) > 1;
   const tKey = `${ctx || 'x'}:${s.thread_id || s.id}`;
   const isExp = expandedThreads.has(tKey);
   const idsArr = (s.thread_ids && s.thread_ids.length) ? s.thread_ids : [s.id];
   const idsJson = JSON.stringify(idsArr);
   const canPin = !!(hostCaps && hostCaps.updateModelContext);
-  const srcIcon = s.source === "beeper" ? ico("msg") : (s.source === "keep" ? ico("file") : ico("mail"));
+  const srcIcon = s.source === "messages" ? ico("msg") : (s.source === "keep" ? ico("file") : ico("mail"));
+  const isKeepChecklist = s.source === "keep" && ((s.checklist_items && s.checklist_items.length) || /\[[ xX]\]|☐|☑/.test(s.snippet_or_body || ""));
 
   return `
     <div class="card">
       <div class="row">
         <div class="row-main">
-          <div class="item-title">${esc(s.title_or_subject)}</div>
+          <div class="item-title clamp-1" title="${esc(s.title_or_subject)}">${esc(s.title_or_subject)}</div>
           <div class="pills">
             <span class="pill accent">${srcIcon} ${esc(SOURCE_LABELS[s.source] || s.source)}</span>
             ${isThread ? `<span class="pill info">${s.thread_count} msgs</span>` : ""}
@@ -3240,9 +3641,10 @@ function signalCardHtml(s, ctx) {
         </div>
         <div class="row-actions">
           ${s.url ? `<button class="btn-ghost btn-xs" onclick="openExtUrl('${jsArg(s.url)}')">↗</button>` : ""}
+          ${s.source === "keep" ? `<button class="btn-ok btn-xs" onclick="importKeepChecklistToTask('${jsArg(s.external_id || String(s.id))}', '${jsArg(s.title_or_subject || 'Keep Checklist')}')" title="Import Keep checklist items into a task with interactive substeps">☑ ${isKeepChecklist ? 'Import Substeps' : '+ Checklist Task'}</button>` : ""}
           <button class="btn-ghost btn-xs" onclick="openThreadChat(${s.id}, '${jsArg(s.thread_id || '')}', '${jsArg(s.title_or_subject)}')" title="Chat with Antigravity about this message/thread">${ico("msg", "ico-sm")} Chat</button>
           ${canPin && ctx === 'inb' ? `<button class="btn-ghost btn-xs" onclick="pinToChat('${jsArg(s.title_or_subject)}', '${jsArg(s.sender_or_owner + ': ' + (s.snippet_or_body || ''))}')" title="Pin to Chat">Pin</button>` : ""}
-          <button class="btn-agent btn-xs" onclick="promoteSignal(${s.id}, true)" title="Promote to Task &amp; run agent">${ico("bot", "ico-sm")} Act</button>
+          <button class="btn-agent btn-xs" onclick="promoteSignal(${s.id}, true)" title="Promote to Task &amp; run micro-playbook">${ico("bot", "ico-sm")} Act</button>
           <button class="btn-warn btn-xs" onclick="promoteSignal(${s.id}, false)">+ Task</button>
           ${s.triage_status === 'new' || ctx === 'brf' ? `<button class="btn-ghost btn-xs" onclick="triageSignalGroup('${jsArg(idsJson)}', 'triaged')" title="${isThread ? 'Mark entire thread triaged' : 'Mark triaged'}">✓</button>` : ""}
           ${ctx === 'inb' ? `<button class="btn-ghost btn-xs" onclick="triageSignalGroup('${jsArg(idsJson)}', 'ignored')">Hide</button>` : ""}
@@ -3250,6 +3652,28 @@ function signalCardHtml(s, ctx) {
       </div>
     </div>
   `;
+}
+
+/* Redraw only the cards of one task. Drawing whole tabs again takes a quarter of a second with 300 tasks. */
+function redrawTaskCards(slug) {
+  snapshotFollowupInputs();
+  const same = (a) => a.slug === slug;
+  document.querySelectorAll(".task-card[data-slug]").forEach(el => {
+    if (el.dataset.slug !== slug) return;
+    const a = (el.dataset.ctx === "brt" && (state.today_focus || []).find(same)) || (state.actions || []).find(same) || searchActions.find(same);
+    if (!a) return;
+    const box = document.createElement("template");
+    box.innerHTML = actionCardHtml(a, el.dataset.ctx).trim();
+    const fresh = box.content.firstElementChild;
+    if (el === kbdFocusedCard) kbdFocusedCard = fresh;
+    el.replaceWith(fresh);
+  });
+}
+
+let _actionsTimer = 0;
+function renderActionsSoon() {
+  clearTimeout(_actionsTimer);
+  _actionsTimer = setTimeout(renderActions, 120);
 }
 
 async function toggleCardDetails(slug) {
@@ -3262,14 +3686,12 @@ async function toggleCardDetails(slug) {
         .then(res => {
           const evs = res?.structuredContent?.events || [];
           actionEventsCache.set(slug, evs);
-          renderBriefing();
-          renderActions();
+          redrawTaskCards(slug);
         })
         .catch(() => {});
     }
   }
-  renderBriefing();
-  renderActions();
+  redrawTaskCards(slug);
   reportSize();
 }
 
@@ -3317,25 +3739,95 @@ function renderBriefing() {
     }
   }
 
-  // Split Today cleanly: Section 1 = Only You Can Do, Section 2 = Agent Queue
+  // Two-Tier Reconciler Strip: P0/P1 staged confirmation candidates + recent undoable P2/P3 auto-closed receipts
+  const recStripEl = document.getElementById("briefingReconcileStrip");
+  if (recStripEl) {
+    const cands = state.reconcile_candidates || [];
+    const autos = (state.recent_auto_reconciled || []).slice(0, 3);
+    const councilSummary = (state.siblings && state.siblings.council && state.siblings.council.revisit_summary) || null;
+    const parts = [];
+    cands.forEach(c => {
+      parts.push(`
+        <div class="reconcile-banner" style="margin-top:0;margin-bottom:7px;">
+          <div>
+            <span class="pill ${c.priority === 'P0' ? 'crit' : 'high'}">${esc(c.priority || 'P1')}</span>
+            <strong>Confirm Completion:</strong> ${esc(c.action_title || c.action_slug)} — <span style="color:var(--muted);">${esc(c.summary || '')}</span>
+          </div>
+          <div style="display:flex;gap:5px;">
+            <button class="btn-ok btn-xs" onclick="reconcileActionUi('${jsArg(c.action_slug)}', 'confirm_reconcile')">✓ Confirm Complete${c.vault_slug ? ' &amp; Update Vault' : ''}</button>
+            <button class="btn-ghost btn-xs" onclick="reconcileActionUi('${jsArg(c.action_slug)}', 'dismiss_reconcile')">Dismiss</button>
+          </div>
+        </div>
+      `);
+    });
+    if (autos.length) {
+      parts.push(`
+        <div class="info-banner" style="margin-bottom:7px;background:var(--ok-soft);border-color:rgba(16,185,129,0.38);">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong>✓ Auto-Closed Routine Receipts (${autos.length}):</strong>
+            ${autos.map(ar => `
+              <span class="chip" style="color:var(--fg);">
+                ${esc(ar.action_slug)}
+                <button class="ref-link" style="margin:0 0 0 4px;" onclick="reconcileActionUi('${jsArg(ar.action_slug)}', 'undo_auto_reconcile')">↩ Undo</button>
+              </span>
+            `).join("")}
+          </div>
+        </div>
+      `);
+    }
+    if (councilSummary && councilSummary.count > 0) {
+      parts.push(`
+        <div class="delta-bar" style="margin-bottom:7px;">
+          <span>🏛️ <strong>Executive Council Revisit Digest:</strong> ${councilSummary.count} scheduled decision check-ins (${councilSummary.overdue_count || 0} ready for review · next ${esc(councilSummary.next_date || '—')})</span>
+        </div>
+      `);
+    }
+    recStripEl.innerHTML = parts.join("");
+  }
+
+  // 4-Section Today View: Today 3 Focus -> Only You -> Collapsible Agent Prep -> Collapsible Waiting External
   const openActs = (state.actions || []).filter(a => !["done", "dismissed", "snoozed"].includes(a.status));
   const isUrgent14 = (a) => a.priority === "P0" || (a.due_date && daysDiff(a.due_date) !== null && daysDiff(a.due_date) <= 14);
-  const humanActs = openActs.filter(a => (a.automation || {}).bucket === "human_only");
-  const agentActs = openActs.filter(a => (a.automation || {}).bucket !== "human_only");
+  const laneOf = (a) => (a.automation || {}).lane || ((a.automation || {}).bucket === "human_only" ? "human_only" : "agent_prep");
+
+  const focusList = (state.today_focus && state.today_focus.length)
+    ? state.today_focus.slice(0, 3)
+    : openActs.filter(a => laneOf(a) !== "waiting_external").slice(0, 3);
+  const focusChip = document.getElementById("todayFocusChip");
+  if (focusChip) focusChip.textContent = `${focusList.length} / 3`;
+  const focusEl = document.getElementById("briefingTodayFocus");
+  if (focusEl) {
+    focusEl.innerHTML = focusList.length
+      ? focusList.map(a => actionCardHtml(a, "brt")).join("")
+      : `<div class="empty">No active focus tasks — enjoy a clear slate!</div>`;
+  }
+
+  const humanActs = openActs.filter(a => laneOf(a) === "human_only");
+  const agentActs = openActs.filter(a => laneOf(a) === "agent_prep");
+  const waitActs = openActs.filter(a => laneOf(a) === "waiting_external");
 
   const humanShown = humanActs.filter(isUrgent14);
-  const humanFinal = humanShown.length ? humanShown : humanActs.slice(0, 6);
+  const humanFinal = humanShown.length ? humanShown : humanActs.slice(0, 8);
   document.getElementById("humanCountChip").textContent = `${humanFinal.length} of ${humanActs.length}`;
   document.getElementById("briefingHuman").innerHTML = humanFinal.length
     ? humanFinal.map(a => actionCardHtml(a, "brh")).join("")
-    : `<div class="empty">Zero human-only actions due soon — bots have the rest covered!</div>`;
+    : `<div class="empty">Zero human-only actions due soon.</div>`;
 
   const agentShown = agentActs.filter(isUrgent14);
-  const agentFinal = agentShown.length ? agentShown : agentActs.slice(0, 6);
-  document.getElementById("agentQueueChip").textContent = `${agentFinal.length} of ${agentActs.length}`;
+  const agentFinal = agentShown.length ? agentShown : agentActs.slice(0, 8);
+  document.getElementById("agentQueueChip").textContent = `${agentActs.length}`;
   document.getElementById("briefingAgent").innerHTML = agentFinal.length
     ? agentFinal.map(a => actionCardHtml(a, "bra")).join("")
-    : `<div class="empty">Agent queue is clear.</div>`;
+    : `<div class="empty">Agent prep queue is clear.</div>`;
+
+  const waitChip = document.getElementById("waitingExtChip");
+  if (waitChip) waitChip.textContent = `${waitActs.length}`;
+  const waitEl = document.getElementById("briefingWaiting");
+  if (waitEl) {
+    waitEl.innerHTML = waitActs.length
+      ? waitActs.map(a => actionCardHtml(a, "brw")).join("")
+      : `<div class="empty">Nothing waiting on external parties.</div>`;
+  }
 
   const sigs = (state.new_signals || []).slice(0, 10);
   document.getElementById("newSigChip").textContent = (state.kpis?.new_signals || sigs.length) + " new";
@@ -3832,12 +4324,13 @@ function renderActions() {
   }
 
   const rows = (state.actions || []).filter(a => {
-    const bucket = (a.automation || {}).bucket || "agent_queue";
+    const lane = (a.automation || {}).lane || ((a.automation || {}).bucket === "human_only" ? "human_only" : "agent_prep");
     if (st === "active" && ["done", "dismissed", "snoozed"].includes(a.status)) return false;
-    else if (st === "human_only" && (["done", "dismissed", "snoozed"].includes(a.status) || bucket !== "human_only")) return false;
-    else if (st === "agent_queue" && (["done", "dismissed", "snoozed"].includes(a.status) || bucket !== "agent_queue")) return false;
+    else if (st === "human_only" && (["done", "dismissed", "snoozed"].includes(a.status) || lane !== "human_only")) return false;
+    else if (st === "agent_queue" && (["done", "dismissed", "snoozed"].includes(a.status) || lane !== "agent_prep")) return false;
+    else if (st === "waiting_external" && (["done", "dismissed", "snoozed"].includes(a.status) || lane !== "waiting_external")) return false;
     else if (st === "needs_input" && !(a.latest_run && a.latest_run.status === "needs_input")) return false;
-    else if (!["active", "human_only", "agent_queue", "needs_input", "all"].includes(st) && a.status !== st) return false;
+    else if (!["active", "human_only", "agent_queue", "waiting_external", "needs_input", "all"].includes(st) && a.status !== st) return false;
     if (dom && a.domain !== dom) return false;
     if (prio && a.priority !== prio) return false;
     if (q && !(a.slug + " " + a.title + " " + a.summary + " " + a.next_step + " " + a.tags).toLowerCase().includes(q)) return false;
@@ -3850,16 +4343,22 @@ function renderActions() {
   }
 
   if (st === "active" && !q) {
-    const hum = rows.filter(a => (a.automation || {}).bucket === "human_only");
-    const agt = rows.filter(a => (a.automation || {}).bucket !== "human_only");
+    const laneOf = (a) => (a.automation || {}).lane || ((a.automation || {}).bucket === "human_only" ? "human_only" : "agent_prep");
+    const hum = rows.filter(a => laneOf(a) === "human_only");
+    const agt = rows.filter(a => laneOf(a) === "agent_prep");
+    const wait = rows.filter(a => laneOf(a) === "waiting_external");
     let html = "";
     if (hum.length) {
-      html += `<div class="bucket-hdr human" style="margin-top:2px;"><div><div class="sec-title">${ico("user")} Only You Can Do <span class="chip">${hum.length}</span></div></div></div>` +
+      html += `<div class="bucket-hdr human" style="margin-top:2px;"><div><div class="sec-title">${ico("user")} Only You <span class="chip">${hum.length}</span></div></div></div>` +
         hum.map(a => actionCardHtml(a, "act")).join("");
     }
     if (agt.length) {
-      html += `<div class="bucket-hdr agent"><div><div class="sec-title">${ico("bot")} Agent Queue <span class="chip">${agt.length}</span></div></div></div>` +
+      html += `<div class="bucket-hdr agent"><div><div class="sec-title">${ico("bot")} Agent Prep <span class="chip">${agt.length}</span></div></div></div>` +
         agt.map(a => actionCardHtml(a, "act")).join("");
+    }
+    if (wait.length) {
+      html += `<div class="bucket-hdr"><div><div class="sec-title">⏳ Waiting External <span class="chip">${wait.length}</span></div></div></div>` +
+        wait.map(a => actionCardHtml(a, "act")).join("");
     }
     document.getElementById("actionsList").innerHTML = html;
     return;
@@ -3930,25 +4429,56 @@ function renderAgentRuns() {
     : `<div class="empty">${activeAgentFilter === "tasks" ? 'No active task agent runs — click <strong>Run All Queue</strong> or check <strong>History</strong> to see older runs.' : 'No background sync/clean runs recorded.'}</div>`;
 }
 
+function groupInboxThreadsClient(rows) {
+  const out = [];
+  const msgThreads = new Map();
+  for (const r of rows) {
+    if (r.source === "messages" && r.thread_id) {
+      const k = `messages:${r.thread_id}`;
+      if (!msgThreads.has(k)) {
+        const clone = {
+          ...r,
+          thread_count: 1,
+          thread_ids: [r.id],
+          thread_messages: [{ id: r.id, timestamp: r.timestamp, sender: r.sender_or_owner, body: r.snippet_or_body }],
+        };
+        msgThreads.set(k, clone);
+        out.push(clone);
+      } else {
+        const g = msgThreads.get(k);
+        g.thread_count += 1;
+        g.thread_ids.push(r.id);
+        g.thread_messages.push({ id: r.id, timestamp: r.timestamp, sender: r.sender_or_owner, body: r.snippet_or_body });
+        if ((r.importance_score || 0) > (g.importance_score || 0)) g.importance_score = r.importance_score;
+        if (r.triage_status === "new") g.triage_status = "new";
+      }
+    } else {
+      out.push(r);
+    }
+  }
+  return out;
+}
+
 function renderInbox() {
   const q = (document.getElementById("inbQ").value || "").toLowerCase();
   const src = document.getElementById("inbSrc").value;
   const cat = document.getElementById("inbCat").value;
   const tr = document.getElementById("inbTriage").value;
   const feed = state.inbox_feed || [];
-  const rows = feed.filter(r => {
-    if (src && (src === "messages" ? (r.source !== "messages" && r.source !== "beeper") : r.source !== src)) return false;
+  const rawFiltered = feed.filter(r => {
+    if (src && r.source !== src) return false;
     if (cat && r.category !== cat) return false;
     if (tr && r.triage_status !== tr) return false;
     if (q && !(r.title_or_subject + " " + r.sender_or_owner + " " + r.snippet_or_body + " " + r.labels_or_path).toLowerCase().includes(q)) return false;
     return true;
   });
+  const rows = groupInboxThreadsClient(rawFiltered);
 
   const tot = (state.kpis?.total_indexed || 0) - (state.kpis?.source_counts?.gdrive || 0);
   const hint = document.getElementById("inboxTruncHint");
   if (hint) {
     hint.innerHTML = feed.length && tot > feed.length
-      ? `<div class="meta" style="margin-bottom:7px;">Showing ${Math.min(rows.length, 80)} of ${feed.length} recent messages (${tot.toLocaleString()} total in archive — <button class="ref-link" onclick="jumpSearchFrom('inbQ', document.getElementById('inbSrc').value || 'all')">Search full archive ↗</button>).</div>`
+      ? `<div class="meta" style="margin-bottom:7px;">Showing ${Math.min(rows.length, 80)} threads from ${rawFiltered.length} recent messages (${tot.toLocaleString()} total in archive — <button class="ref-link" onclick="jumpSearchFrom('inbQ', document.getElementById('inbSrc').value || 'all')">Search full archive ↗</button>).</div>`
       : "";
   }
 
@@ -4022,6 +4552,8 @@ function renderDrive() {
 
 async function openDrivePreview(docId, extId, fetchLive) {
   drivePreviewRaw = false;
+  currentDrivePreview = null; // so Copy, Chat and Open cannot act on the document shown before
+  const ticket = ++drivePreviewTicket;
   document.getElementById("dpTitle").textContent = "📄 Loading preview...";
   document.getElementById("dpMeta").textContent = "";
   document.getElementById("dpFrontmatter").innerHTML = "";
@@ -4032,6 +4564,7 @@ async function openDrivePreview(docId, extId, fetchLive) {
       name: "life_drive_preview",
       arguments: { id: docId || 0, external_id: extId || "", fetch_live: !!fetchLive },
     });
+    if (ticket !== drivePreviewTicket) return;
     const dp = res?.structuredContent;
     if (!dp || !dp.ok) {
       document.getElementById("dpBody").innerHTML = `<div class="meta neg">Preview unavailable.</div>`;
@@ -4040,6 +4573,7 @@ async function openDrivePreview(docId, extId, fetchLive) {
     currentDrivePreview = dp;
     renderDrivePreviewModal();
   } catch (e) {
+    if (ticket !== drivePreviewTicket) return;
     document.getElementById("dpBody").innerHTML = `<div class="meta neg">Preview error: ${esc(e.message)}</div>`;
   }
 }
@@ -4226,9 +4760,12 @@ async function runUniversalSearch() {
   const q = (document.getElementById("ftsQ").value || "").trim();
   const src = document.getElementById("ftsSrc").value;
   if (!q) return;
+  const ticket = ++searchTicket;
   document.getElementById("searchResults").innerHTML = `<div class="empty">Searching full Life OS archive...</div>`;
   try {
     const res = await rpcSend("tools/call", { name: "life_search", arguments: { query: q, source: src, limit: 50 } });
+    if (ticket !== searchTicket) return; // a newer search is running
+    if (res && res.isError) throw new Error(res.content?.[0]?.text || "the search did not run");
     const data = res && res.structuredContent;
     if (!data) {
       document.getElementById("searchResults").innerHTML = `<div class="empty">No results.</div>`;
@@ -4238,6 +4775,7 @@ async function runUniversalSearch() {
     if (data.actions && data.actions.length) {
       const bySlug = {};
       (state.actions || []).forEach(a => { bySlug[a.slug] = a; });
+      searchActions = data.actions;
       html += `<div class="sec-hdr"><h3 class="sec-title">✅ Matching Tasks (${data.actions.length})</h3></div>` +
         data.actions.map(a => actionCardHtml(bySlug[a.slug] || a, "src")).join("");
     }
@@ -4318,6 +4856,7 @@ async function runUniversalSearch() {
     document.getElementById("searchResults").innerHTML = html || `<div class="empty">No matches for "${esc(q)}".</div>`;
     reportSize();
   } catch (e) {
+    if (ticket !== searchTicket) return;
     document.getElementById("searchResults").innerHTML = `<div class="empty">Search failed: ${esc(e.message)}</div>`;
   }
 }
@@ -4385,7 +4924,6 @@ async function continueAgentRun(runId, slug, inputEl) {
     inputEl?.focus();
     return;
   }
-  followupDrafts.delete(runId);
   try {
     toast("▶ Continuing agent conversation...");
     const res = await rpcSend("tools/call", {
@@ -4398,6 +4936,8 @@ async function continueAgentRun(runId, slug, inputEl) {
     }
     const sc = res && res.structuredContent;
     if (sc && sc.run_id) expandedRuns.add(sc.run_id);
+    followupDrafts.delete(runId);
+    if (inputEl) inputEl.value = inputEl.defaultValue;
     toast("🤖 Agent resumed!");
     await refreshActiveTab();
   } catch (e) {
@@ -4407,7 +4947,7 @@ async function continueAgentRun(runId, slug, inputEl) {
 
 async function cancelAgentRun(runId) {
   try {
-    await rpcSend("tools/call", { name: "life_agent_cancel", arguments: { run_id: runId } });
+    if (!await saveTool("life_agent_cancel", { run_id: runId })) return;
     toast("⏹ Agent run stopped.");
     await refreshActiveTab();
   } catch (e) {
@@ -4438,7 +4978,7 @@ async function dispatchGrokCall(slug, instruction) {
 
 async function dismissAgentRun(runId) {
   try {
-    await rpcSend("tools/call", { name: "life_agent_dismiss", arguments: { run_id: runId } });
+    if (!await saveTool("life_agent_dismiss", { run_id: runId })) return;
     toast("✓ Dismissed run badge.");
     await refreshActiveTab();
   } catch (e) {
@@ -4525,14 +5065,22 @@ async function launchSelectedBatch() {
   }
 }
 
+/* Stops at the first refusal. Tasks not reached stay selected, so the user can try them again. */
+async function saveSelected(slugs, change) {
+  let done = 0;
+  for (const slug of slugs) {
+    if (!await saveTool("life_action_complete", { slug, ...change })) break;
+    selectedSlugs.delete(slug);
+    done += 1;
+  }
+  return done;
+}
+
 async function batchMarkStatus(status) {
   const slugs = Array.from(selectedSlugs);
   if (!slugs.length) return;
-  for (const s of slugs) {
-    await rpcSend("tools/call", { name: "life_action_complete", arguments: { slug: s, status } });
-  }
-  selectedSlugs.clear();
-  toast(`Updated ${slugs.length} tasks → ${status}`);
+  const done = await saveSelected(slugs, { status });
+  if (done === slugs.length) toast(`Updated ${done} tasks → ${status}`);
   await refreshActiveTab();
 }
 
@@ -4540,11 +5088,8 @@ async function batchSnooze(days) {
   const slugs = Array.from(selectedSlugs);
   if (!slugs.length) return;
   const until = addDaysIso(days);
-  for (const s of slugs) {
-    await rpcSend("tools/call", { name: "life_action_complete", arguments: { slug: s, status: "snoozed", snooze_until: until, note: `Snoozed until ${until}` } });
-  }
-  selectedSlugs.clear();
-  toast(`⏰ Snoozed ${slugs.length} tasks until ${until}`);
+  const done = await saveSelected(slugs, { status: "snoozed", snooze_until: until, note: `Snoozed until ${until}` });
+  if (done === slugs.length) toast(`⏰ Snoozed ${done} tasks until ${until}`);
   await refreshActiveTab();
 }
 
@@ -4723,7 +5268,10 @@ async function sendChatMessage(presetText) {
   const msg = (presetText || inp?.value || "").trim();
   if (!msg || !chatState.slug) return;
   if (inp && !presetText) inp.value = "";
+  // A message that was not sent goes back into the box, unless the user has already typed something else.
+  const giveBack = () => { if (inp && !presetText && !inp.value) inp.value = msg; };
   const btn = document.getElementById("btnChatSend");
+  if (btn?.disabled) { giveBack(); return; }
   if (btn) btn.disabled = true;
   try {
     const args = {
@@ -4736,6 +5284,7 @@ async function sendChatMessage(presetText) {
     const res = await rpcSend("tools/call", { name: "life_agent_run", arguments: args });
     if (res && res.isError) {
       toast("❌ " + (res.content?.[0]?.text || "Could not start chat turn"));
+      giveBack();
       return;
     }
     const sc = res?.structuredContent;
@@ -4748,6 +5297,7 @@ async function sendChatMessage(presetText) {
     await loadChatHistory(chatState.slug, true);
   } catch (e) {
     toast("❌ Chat error: " + e.message);
+    giveBack();
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -4807,7 +5357,7 @@ async function sendEnrichedToChat(slug, playbook, newConv, instruction) {
   try {
     const pRes = await rpcSend("tools/call", {
       name: "life_agent_prompt",
-      arguments: { slug, playbook: playbook || "autopilot", instruction: instruction || "" },
+      arguments: { slug, playbook: playbook || "verify_receipt", instruction: instruction || "" },
     });
     const prompt = pRes?.structuredContent?.prompt || `Automate Life OS task ${slug} safely.`;
     const params = { role: "user", content: [{ type: "text", text: prompt }] };
@@ -4823,7 +5373,7 @@ function openAgentModal(slug, defaultPlaybook) {
   customModalSlug = slug;
   const item = (state.actions || []).find(a => a.slug === slug);
   document.getElementById("amItemTitle").textContent = item ? `[${item.priority}] ${item.title}` : slug;
-  document.getElementById("amPlaybook").value = defaultPlaybook || "autopilot";
+  document.getElementById("amPlaybook").value = defaultPlaybook || "verify_receipt";
   document.getElementById("amEffort").value = "medium";
   document.getElementById("amInstruction").value = "";
   const canMsg = !!(hostCaps && hostCaps.message);
@@ -4852,7 +5402,7 @@ function cleanItemKey(it) { return `${it.channel}::${it.external_id}`; }
 function renderCleaner() {
   const cln = state.cleaner || {};
   const cfg = cln.config || {};
-  const ch = cfg.channels || { gmail: true, fastmail: true, beeper: true };
+  const ch = cfg.channels || { gmail: true, fastmail: true, messages: true };
 
   const tog = document.getElementById("btnAutoCleanToggle");
   if (tog) {
@@ -4864,7 +5414,7 @@ function renderCleaner() {
   const setVal = (id, val) => { const el = document.getElementById(id); if (el && val != null) el.value = String(val); };
   setChk("clnChGmail", ch.gmail !== false);
   setChk("clnChFastmail", ch.fastmail !== false);
-  setChk("clnChBeeper", ch.beeper !== false);
+  setChk("clnChMessages", ch.messages !== false);
   setChk("clnMarkRead", cfg.mark_read_on_archive !== false);
   setVal("clnMode", cfg.mode || "action_only");
   setVal("clnInterval", cfg.interval_minutes || 720);
@@ -4921,43 +5471,37 @@ function renderCleaner() {
 
 async function toggleAutoClean() {
   const cur = !!(state.cleaner?.config?.auto_clean_enabled);
-  await rpcSend("tools/call", { name: "life_cleaner_config", arguments: { action: "update", auto_clean_enabled: !cur } });
+  if (!await saveTool("life_cleaner_config", { action: "update", auto_clean_enabled: !cur })) return;
   toast(!cur ? "✅ Background Auto-Clean ENABLED!" : "⏸ Background Auto-Clean PAUSED.");
   await loadTab("cleaner", true);
 }
 
 async function saveCleanerSettings() {
-  await rpcSend("tools/call", {
-    name: "life_cleaner_config",
-    arguments: {
-      action: "update",
-      mode: document.getElementById("clnMode").value,
-      interval_minutes: Number(document.getElementById("clnInterval").value || 720),
-      mark_read_on_archive: document.getElementById("clnMarkRead").checked,
-      channels: {
-        gmail: document.getElementById("clnChGmail").checked,
-        fastmail: document.getElementById("clnChFastmail").checked,
-        beeper: document.getElementById("clnChBeeper").checked,
-      },
+  if (!await saveTool("life_cleaner_config", {
+    action: "update",
+    mode: document.getElementById("clnMode").value,
+    interval_minutes: Number(document.getElementById("clnInterval").value || 720),
+    mark_read_on_archive: document.getElementById("clnMarkRead").checked,
+    channels: {
+      gmail: document.getElementById("clnChGmail").checked,
+      fastmail: document.getElementById("clnChFastmail").checked,
+      messages: document.getElementById("clnChMessages").checked,
     },
-  });
+  })) return;
   toast("Saved Auto-Clean preferences!");
 }
 
 async function addCleanerRuleUi() {
   const pat = (document.getElementById("rulePattern").value || "").trim();
   if (!pat) return;
-  await rpcSend("tools/call", {
-    name: "life_cleaner_config",
-    arguments: { action: "add_rule", rule_type: document.getElementById("ruleType").value, channel: document.getElementById("ruleChannel").value, pattern: pat },
-  });
+  if (!await saveTool("life_cleaner_config", { action: "add_rule", rule_type: document.getElementById("ruleType").value, channel: document.getElementById("ruleChannel").value, pattern: pat })) return;
   document.getElementById("rulePattern").value = "";
   toast("Added cleaner rule: " + pat);
   await loadTab("cleaner", true);
 }
 
 async function deleteCleanerRuleUi(ruleId) {
-  await rpcSend("tools/call", { name: "life_cleaner_config", arguments: { action: "delete_rule", rule_id: ruleId } });
+  if (!await saveTool("life_cleaner_config", { action: "delete_rule", rule_id: ruleId })) return;
   toast("Removed rule.");
   await loadTab("cleaner", true);
 }
@@ -4970,7 +5514,7 @@ async function runCleanerScan() {
     const ch = [];
     if (document.getElementById("clnChGmail").checked) ch.push("gmail");
     if (document.getElementById("clnChFastmail").checked) ch.push("fastmail");
-    if (document.getElementById("clnChBeeper").checked) ch.push("beeper");
+    if (document.getElementById("clnChMessages").checked) ch.push("messages");
     const res = await rpcSend("tools/call", {
       name: "life_cleaner_scan",
       arguments: { channels: ch, mode: document.getElementById("clnMode").value, limit_per_channel: 60 },
@@ -5016,7 +5560,7 @@ function renderCleanerScanResults() {
   const keep = cleanerScanData.keep_items || [];
   const statusBar = Object.entries(cs).map(([ch, st]) => {
     const lbl = SOURCE_LABELS[ch] || ch;
-    if (!st.ok) return `<span class="chip"><span class="sdot err"></span><strong>${esc(lbl)}</strong> ${(st.error || '').slice(0, 50)}</span>`;
+    if (!st.ok) return `<span class="chip"><span class="sdot err"></span><strong>${esc(lbl)}</strong> ${esc((st.error || '').slice(0, 50))}</span>`;
     return `<span class="chip"><span class="sdot ${st.live ? 'ok' : 'warn'}"></span><strong>${esc(lbl)}</strong> ${st.archive_candidates} archive · ${st.keep} keep</span>`;
   }).join(" ");
 
@@ -5084,10 +5628,7 @@ async function whitelistPreviewItem(channel, sender, key) {
   const m = (sender || "").match(/<([^>]+)>/);
   const pat = m ? m[1].trim() : (sender || "").trim();
   if (pat) {
-    await rpcSend("tools/call", {
-      name: "life_cleaner_config",
-      arguments: { action: "add_rule", rule_type: "never_archive", channel, pattern: pat, note: "Kept from cleaner preview" },
-    });
+    if (!await saveTool("life_cleaner_config", { action: "add_rule", rule_type: "never_archive", channel, pattern: pat, note: "Kept from cleaner preview" })) return;
   }
   toast("🛡️ Protected & added to VIP Whitelist: " + pat);
   await loadTab("cleaner", true);
@@ -5102,10 +5643,8 @@ async function archiveCheckedItems() {
   const btn = document.getElementById("btnArchiveChecked");
   btn.disabled = true; btn.textContent = "⏳ Archiving...";
   try {
-    const res = await rpcSend("tools/call", {
-      name: "life_cleaner_execute",
-      arguments: { items: chosen, mode: document.getElementById("clnMode").value, trigger: "manual_sweep" },
-    });
+    const res = await saveTool("life_cleaner_execute", { items: chosen, mode: document.getElementById("clnMode").value, trigger: "manual_sweep" });
+    if (!res) return;
     const sc = res && res.structuredContent;
     toast(`🧹 Archived ${sc?.archived_count || 0} items${sc?.gmail_agent_run ? ' + Gmail job started' : ''}!`);
     cleanerScanData = null;
@@ -5127,7 +5666,8 @@ async function launchAiInboxZero() {
 
 async function undoCleanItem(itemId, whitelistSender) {
   try {
-    const res = await rpcSend("tools/call", { name: "life_cleaner_undo", arguments: { item_id: itemId, whitelist_sender: !!whitelistSender } });
+    const res = await saveTool("life_cleaner_undo", { item_id: itemId, whitelist_sender: !!whitelistSender });
+    if (!res) return;
     const sc = res && res.structuredContent;
     toast(sc?.gmail_agent_run ? "↩ Restoring Gmail message via background job..." : (whitelistSender ? "↩ Restored & added to VIP!" : "↩ Restored to Inbox!"));
     await loadTab("cleaner", true);
@@ -5228,7 +5768,9 @@ function renderMoney() {
   const ugCls = (fk.unrealized_gain || 0) >= 0 ? "pos" : "neg";
   const cfCls = (fk.net_cashflow_30d || 0) >= 0 ? "pos" : "neg";
   const dgCls = (fk.day_gain || 0) >= 0 ? "pos" : "neg";
-  const cashNote = fk.brokerage_cash > 0 ? ` (+${fmtUsdCompact(fk.brokerage_cash)} sweep)` : "";
+  const cashNote = fk.brokerage_cash > 0 ? ` (incl. ${fmtUsdCompact(fk.brokerage_cash)} sweep)` : "";
+  const liqVal = fk.liquid_cash != null ? fk.liquid_cash : (fk.total_cash || 0);
+  const saveSub = fk.savings_rate_30d != null ? ` · Save ${fk.savings_rate_30d}%` : "";
   document.getElementById("finKpiGrid").innerHTML = `
     <div class="fin-kpi" style="border-color:rgba(16,185,129,0.45);">
       <div class="fin-kpi-lbl">Total Net Worth</div>
@@ -5237,7 +5779,7 @@ function renderMoney() {
     </div>
     <div class="fin-kpi">
       <div class="fin-kpi-lbl">Liquid Cash</div>
-      <div class="fin-kpi-val pos">${esc(fmtUsd(fk.total_cash || 0))}</div>
+      <div class="fin-kpi-val pos">${esc(fmtUsd(liqVal))}</div>
       <div class="fin-kpi-sub">${fk.cash_runway_months != null ? `~${fk.cash_runway_months} mo runway` : 'Checking & Savings'}${esc(cashNote)}</div>
     </div>
     <div class="fin-kpi" style="cursor:pointer;" onclick="switchFinSub('portfolio')">
@@ -5253,7 +5795,7 @@ function renderMoney() {
     <div class="fin-kpi" style="cursor:pointer;" onclick="switchFinSub('transactions')">
       <div class="fin-kpi-lbl">30d Cashflow</div>
       <div class="fin-kpi-val ${cfCls}">${esc(fmtSignedUsd(fk.net_cashflow_30d || 0))}</div>
-      <div class="fin-kpi-sub">In ${esc(fmtUsdCompact(fk.income_30d || 0))} · Out ${esc(fmtUsdCompact(fk.spend_30d || 0))}</div>
+      <div class="fin-kpi-sub">In ${esc(fmtUsdCompact(fk.income_30d || 0))} · Out ${esc(fmtUsdCompact(fk.spend_30d || 0))}${esc(saveSub)}</div>
     </div>
     <div class="fin-kpi" style="cursor:pointer;" onclick="switchFinSub('recurring')">
       <div class="fin-kpi-lbl">Recurring / Mo</div>
@@ -5623,7 +6165,8 @@ async function jumpMoneyCategory(cat) {
 async function recategorizeTransactionsUi() {
   try {
     toast("✨ Applying smart merchant categories...");
-    const res = await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "recategorize" } });
+    const res = await saveTool("life_finance_manage", { action: "recategorize" });
+    if (!res) return;
     const sc = res?.structuredContent || {};
     toast(`✅ Categorized ${sc.transactions_updated || 0} transactions & ${sc.recurring_updated || 0} recurring streams!`);
     await loadTab("money", true);
@@ -5666,17 +6209,15 @@ async function savePlaidConfigUi(backupOp) {
   const btn = document.getElementById("btnSavePlaidKeys");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Verifying..."; }
   try {
-    const res = await rpcSend("tools/call", {
-      name: "life_finance_configure",
-      arguments: {
-        env: document.getElementById("plaidEnv").value,
-        client_id: document.getElementById("plaidClientId").value.trim(),
-        production_secret: document.getElementById("plaidProdSec").value.trim(),
-        sandbox_secret: document.getElementById("plaidSbSec").value.trim(),
-        validate: true,
-        backup_1password: !!backupOp,
-      },
+    const res = await saveTool("life_finance_configure", {
+      env: document.getElementById("plaidEnv").value,
+      client_id: document.getElementById("plaidClientId").value.trim(),
+      production_secret: document.getElementById("plaidProdSec").value.trim(),
+      sandbox_secret: document.getElementById("plaidSbSec").value.trim(),
+      validate: true,
+      backup_1password: !!backupOp,
     });
+    if (!res) return;
     document.getElementById("plaidProdSec").value = "";
     document.getElementById("plaidSbSec").value = "";
     const sc = res && res.structuredContent;
@@ -5792,12 +6333,9 @@ async function submitTxModal() {
   const cat = document.getElementById("txEditCat").value.trim().toUpperCase();
   const notes = document.getElementById("txEditNotes").value.trim();
   const xfer = document.getElementById("txEditTransfer").checked;
-  closeModal("txModal");
   try {
-    await rpcSend("tools/call", {
-      name: "life_finance_transactions",
-      arguments: { action: "update", transaction_id: txId, user_category: cat, notes, is_transfer: xfer },
-    });
+    if (!await saveTool("life_finance_transactions", { action: "update", transaction_id: txId, user_category: cat, notes, is_transfer: xfer })) return;
+    closeModal("txModal");
     serverTxOverride = null;
     toast("Updated transaction!");
     await loadTab("money", true);
@@ -5816,14 +6354,14 @@ function openRenameAcct(aid, currentName) {
 async function submitRenameAcct() {
   const aid = document.getElementById("raId").value;
   const cname = document.getElementById("raName").value.trim();
+  if (!await saveTool("life_finance_manage", { action: "rename_account", account_id: aid, custom_name: cname })) return;
   closeModal("renameAcctModal");
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "rename_account", account_id: aid, custom_name: cname } });
   toast("Updated account display name!");
   await loadTab("money", true);
 }
 
 async function toggleHideAccountUi(aid, hidden) {
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "toggle_hide_account", account_id: aid, is_hidden: !!hidden } });
+  if (!await saveTool("life_finance_manage", { action: "toggle_hide_account", account_id: aid, is_hidden: !!hidden })) return;
   toast(hidden ? "Account hidden." : "Account restored.");
   await loadTab("money", true);
 }
@@ -5833,7 +6371,7 @@ async function muteRecurringUi(streamIdsJson, label) {
   if (!ok) return;
   let sids = [];
   try { sids = JSON.parse(streamIdsJson); } catch (e) {}
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "mute_recurring", stream_ids: sids, is_muted: true } });
+  if (!await saveTool("life_finance_manage", { action: "mute_recurring", stream_ids: sids, is_muted: true })) return;
   toast(`Muted "${label}"`);
   await loadTab("money", true);
 }
@@ -5861,14 +6399,14 @@ async function saveBudgetUi() {
   const cat = document.getElementById("budCat").value;
   const lim = Number(document.getElementById("budLim").value || 0);
   if (!cat || lim <= 0) { toast("Enter a positive monthly $ limit."); return; }
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "upsert_budget", category: cat, monthly_limit_usd: lim } });
+  if (!await saveTool("life_finance_manage", { action: "upsert_budget", category: cat, monthly_limit_usd: lim })) return;
   document.getElementById("budLim").value = "";
   toast(`Saved ${prettyCat(cat)} cap (${fmtUsd(lim)}/mo)!`);
   await loadTab("money", true);
 }
 
 async function deleteBudgetUi(cat) {
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "delete_budget", category: cat } });
+  if (!await saveTool("life_finance_manage", { action: "delete_budget", category: cat })) return;
   toast("Removed budget.");
   await loadTab("money", true);
 }
@@ -5903,7 +6441,7 @@ async function saveManualAccountUi() {
   const args = { action: "upsert_account", institution_name: inst, name, type: document.getElementById("manType").value, current_balance: bal, mask: (document.getElementById("manMask").value || "").trim() };
   const lim = Number(document.getElementById("manLim").value || 0);
   if (lim > 0) args.credit_limit = lim;
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: args });
+  if (!await saveTool("life_finance_manage", args)) return;
   document.getElementById("manName").value = ""; document.getElementById("manBal").value = "";
   toast(`Saved ${inst} — ${name}!`);
   await loadTab("money", true);
@@ -5912,7 +6450,7 @@ async function saveManualAccountUi() {
 async function deleteManualAccountUi(accountId, label) {
   const ok = await askConfirm("Remove Manual Account", `Delete "${label}" from Life OS?`, "Delete");
   if (!ok) return;
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "delete_account", account_id: accountId } });
+  if (!await saveTool("life_finance_manage", { action: "delete_account", account_id: accountId })) return;
   toast("Removed manual account.");
   await loadTab("money", true);
 }
@@ -5922,7 +6460,8 @@ async function importCsvUi() {
   const txt = (document.getElementById("csvRawText").value || "").trim();
   if (!aid || !txt) { toast("Select an account and paste CSV text."); return; }
   try {
-    const res = await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "import_csv", account_id: aid, csv_text: txt } });
+    const res = await saveTool("life_finance_manage", { action: "import_csv", account_id: aid, csv_text: txt });
+    if (!res) return;
     const sc = res && res.structuredContent;
     document.getElementById("csvRawText").value = "";
     toast(`📥 Imported ${sc?.imported || 0} CSV transactions!`);
@@ -5935,7 +6474,7 @@ async function importCsvUi() {
 async function forceRefreshItemUi(itemId) {
   toast("⚡ Triggering Plaid refresh...");
   try {
-    await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "force_refresh_item", item_id: itemId } });
+    if (!await saveTool("life_finance_manage", { action: "force_refresh_item", item_id: itemId })) return;
     toast("✅ Refreshed & synced!");
     await loadTab("money", true);
   } catch (e) {
@@ -5950,7 +6489,7 @@ async function disconnectItemUi(itemId, name) {
     "Disconnect Locally"
   );
   if (!ok) return;
-  await rpcSend("tools/call", { name: "life_finance_manage", arguments: { action: "disconnect_item", item_id: itemId, confirm_remove_at_plaid: false } });
+  if (!await saveTool("life_finance_manage", { action: "disconnect_item", item_id: itemId, confirm_remove_at_plaid: false })) return;
   toast("Disconnected from local Life OS.");
   await loadTab("money", true);
 }
@@ -5959,15 +6498,20 @@ async function disconnectItemUi(itemId, name) {
 
 function openActionModal(slug, defaultOwner, defaultDue) {
   const existing = slug ? (state.actions || []).find(a => a.slug === slug) : null;
-  document.getElementById("amHead").textContent = existing ? "Edit Task" : (defaultOwner === "human" ? "+ Add Real-Life Action" : "+ Add Task");
+  document.getElementById("amHead").textContent = existing ? "Edit Task" : (defaultOwner === "human" ? "+ Add Only-You Action" : "+ Add Task");
   document.getElementById("qaSlug").value = existing ? existing.slug : "";
   document.getElementById("qaTitle").value = existing ? existing.title : "";
   document.getElementById("qaDomain").value = existing ? existing.domain : "benefits_id";
   document.getElementById("qaPrio").value = existing ? existing.priority : "P1";
   document.getElementById("qaDue").value = existing ? (existing.due_date || "") : (defaultDue || "");
+  document.getElementById("qaDeadlineKind").value = existing ? (existing.deadline_kind || (existing.due_date ? "hard" : "none")) : (defaultDue ? "hard" : "none");
+  document.getElementById("qaPlanned").value = existing ? (existing.planned_date || "") : "";
   document.getElementById("qaAmount").value = existing && existing.amount_usd != null ? String(existing.amount_usd) : "";
   document.getElementById("qaStatus").value = existing ? existing.status : "open";
-  document.getElementById("qaOwner").value = existing ? existing.owner : (defaultOwner || "mischa");
+  const rawOwn = existing ? (existing.owner || "auto") : (defaultOwner || "auto");
+  document.getElementById("qaOwner").value = rawOwn === "mischa" ? "auto" : rawOwn;
+  document.getElementById("qaVaultSlug").value = existing ? (existing.vault_slug || "") : "";
+  document.getElementById("qaPinnedToday").checked = existing ? Number(existing.pinned_today || 0) === 1 : false;
   document.getElementById("qaNext").value = existing ? (existing.next_step || "") : "";
   document.getElementById("qaSummary").value = existing ? (existing.summary || "") : "";
   document.getElementById("qaSaveAutoBtn").style.display = existing ? "none" : "inline-flex";
@@ -5985,36 +6529,104 @@ async function submitActionModal(autoRun) {
     domain: document.getElementById("qaDomain").value,
     priority: document.getElementById("qaPrio").value,
     due_date: document.getElementById("qaDue").value,
+    deadline_kind: document.getElementById("qaDeadlineKind").value,
+    planned_date: document.getElementById("qaPlanned").value,
     status: document.getElementById("qaStatus").value,
     owner: document.getElementById("qaOwner").value,
+    vault_slug: document.getElementById("qaVaultSlug").value.trim(),
+    pinned_today: document.getElementById("qaPinnedToday").checked,
     next_step: document.getElementById("qaNext").value.trim(),
     summary: document.getElementById("qaSummary").value.trim(),
   };
   if (slug) args.slug = slug;
   if (amtRaw !== "") args.amount_usd = Number(amtRaw);
-  const res = await rpcSend("tools/call", { name: "life_action_upsert", arguments: args });
+  const res = await saveTool("life_action_upsert", args);
+  if (!res) return; // the form stays open with what was typed
   closeModal("actionModal");
   const created = res?.structuredContent;
   if (autoRun && created?.slug) {
-    await launchAgentRun(created.slug, "autopilot");
+    await launchAgentRun(created.slug, "verify_receipt");
     return;
   }
   toast(slug ? "Task updated!" : "Task added!");
   await loadTab("briefing", true);
 }
 
+async function submitNlQuickAdd(inputId) {
+  const inp = document.getElementById(inputId);
+  const raw = (inp?.value || "").trim();
+  if (!raw) return;
+  inp.disabled = true;
+  try {
+    const res = await saveTool("life_action_upsert", { quick_add: raw });
+    if (!res) return;
+    inp.value = "";
+    const sc = res?.structuredContent || {};
+    toast(`+ Added [${sc.priority || 'P2'}] ${(sc.title || raw).slice(0, 46)}`);
+    await loadTab("briefing", true);
+  } catch (e) {
+    toast("❌ Quick add error: " + e.message);
+  } finally {
+    inp.disabled = false;
+  }
+}
+
+async function togglePinToday(slug) {
+  const a = (state.actions || []).find(x => x.slug === slug);
+  if (!a) return;
+  const nextPin = !(Number(a.pinned_today || 0) === 1);
+  if (!await saveTool("life_action_upsert", { slug, title: a.title, pinned_today: nextPin, event_note: nextPin ? "Pinned to Today 3" : "Unpinned from Today 3" })) return;
+  toast(nextPin ? "📌 Pinned to Today 3!" : "Unpinned from Today 3");
+  await loadTab("briefing", true);
+}
+
+async function toggleSubstepUi(slug, substepId) {
+  const a = (state.actions || []).find(x => x.slug === slug);
+  if (!await saveTool("life_action_upsert", { slug, title: a ? a.title : slug, toggle_substep_id: substepId })) {
+    redrawTaskCards(slug); // the box was already ticked on screen
+    return;
+  }
+  await loadTab("briefing", true);
+}
+
+async function reconcileActionUi(slug, reconcileAction) {
+  const res = await saveTool("life_action_complete", { slug, reconcile_action: reconcileAction, update_vault: true });
+  if (!res) return;
+  const msg = reconcileAction === "confirm_reconcile"
+    ? "✓ Confirmed complete & synced Vault!"
+    : (reconcileAction === "undo_auto_reconcile" ? "↩ Undid auto-close & reopened task!" : "Dismissed receipt candidate.");
+  toast(msg);
+  await loadTab("briefing", true);
+}
+
+async function importKeepChecklistToTask(keepExtId, title) {
+  const res = await saveTool("life_action_upsert", { title: title || "Keep Checklist", import_keep_id: keepExtId, domain: "work_projects", priority: "P2" });
+  if (!res) return;
+  const sc = res?.structuredContent || {};
+  const cnt = (sc.substeps || []).length;
+  toast(`☑ Imported "${(sc.title || title).slice(0, 36)}" (${cnt} substeps)!`);
+  await loadTab("briefing", true);
+}
+
+async function jumpToVaultSlug(vSlug) {
+  await switchTab("vault");
+  const v = (state.vault || []).find(x => x.slug === vSlug);
+  if (v) openVaultDetail(vSlug);
+  else {
+    const inp = document.getElementById("vltQ");
+    if (inp) { inp.value = vSlug; renderVault(); }
+  }
+}
+
 async function setActionStatus(slug, status) {
-  await rpcSend("tools/call", { name: "life_action_complete", arguments: { slug, status } });
+  if (!await saveTool("life_action_complete", { slug, status })) return;
   toast("Updated → " + status);
   await loadTab("briefing", true);
 }
 
 async function snoozeAction(slug, days) {
   const until = addDaysIso(days);
-  await rpcSend("tools/call", {
-    name: "life_action_complete",
-    arguments: { slug, status: "snoozed", snooze_until: until, note: `Snoozed until ${until}` },
-  });
+  if (!await saveTool("life_action_complete", { slug, status: "snoozed", snooze_until: until, note: `Snoozed until ${until}` })) return;
   toast(`⏰ Snoozed until ${until}`);
   await loadTab("briefing", true);
 }
@@ -6022,7 +6634,7 @@ async function snoozeAction(slug, days) {
 async function deleteActionUi(slug, title) {
   const ok = await askConfirm("Delete Task", `Permanently delete "${title}"?`, "Delete");
   if (!ok) return;
-  await rpcSend("tools/call", { name: "life_action_delete", arguments: { slug } });
+  if (!await saveTool("life_action_delete", { slug })) return;
   selectedSlugs.delete(slug);
   toast("Deleted task.");
   await loadTab("briefing", true);
@@ -6059,7 +6671,7 @@ async function submitVaultModal() {
   };
   const slug = document.getElementById("vmSlug").value.trim();
   if (slug) args.slug = slug;
-  await rpcSend("tools/call", { name: "life_obligation_upsert", arguments: args });
+  if (!await saveTool("life_obligation_upsert", args)) return;
   closeModal("vaultModal");
   toast(slug ? "Vault card updated!" : "Vault card added!");
   await loadTab("vault", true);
@@ -6068,20 +6680,20 @@ async function submitVaultModal() {
 async function deleteVaultUi(slug, name) {
   const ok = await askConfirm("Delete Vault Card", `Permanently delete "${name}" from Life Vault?`, "Delete");
   if (!ok) return;
-  await rpcSend("tools/call", { name: "life_obligation_delete", arguments: { slug } });
+  if (!await saveTool("life_obligation_delete", { slug })) return;
   toast("Deleted vault card.");
   await loadTab("vault", true);
 }
 
 async function promoteSignal(id, runAgent) {
-  await rpcSend("tools/call", { name: "life_correspondence_triage", arguments: { action: "promote", id, run_agent: !!runAgent } });
+  if (!await saveTool("life_correspondence_triage", { action: "promote", id, run_agent: !!runAgent })) return;
   toast(runAgent ? "🤖 Promoted & launched agent!" : "Promoted to Tasks!");
   if (runAgent) await switchTab("agents");
   await refreshActiveTab();
 }
 
 async function triageSignal(id, triage_status) {
-  await rpcSend("tools/call", { name: "life_correspondence_triage", arguments: { action: "set_status", id, triage_status } });
+  if (!await saveTool("life_correspondence_triage", { action: "set_status", id, triage_status })) return;
   toast("Marked " + triage_status);
   await refreshActiveTab();
 }
@@ -6093,13 +6705,14 @@ async function triageSignalGroup(idsJson, triage_status) {
   if (ids.length === 1) {
     return triageSignal(ids[0], triage_status);
   }
-  await rpcSend("tools/call", { name: "life_correspondence_triage", arguments: { action: "bulk_set_status", ids, triage_status } });
+  if (!await saveTool("life_correspondence_triage", { action: "bulk_set_status", ids, triage_status })) return;
   toast(`Marked ${ids.length} thread messages → ${triage_status}`);
   await refreshActiveTab();
 }
 
 async function bulkTriageLowScore(maxScore) {
-  const res = await rpcSend("tools/call", { name: "life_correspondence_triage", arguments: { action: "bulk_set_status", max_score: maxScore, triage_status: "triaged" } });
+  const res = await saveTool("life_correspondence_triage", { action: "bulk_set_status", max_score: maxScore, triage_status: "triaged" });
+  if (!res) return;
   toast(`✓ Cleared ${res?.structuredContent?.updated_count || 0} low-priority signals!`);
   await refreshActiveTab();
 }
@@ -6110,14 +6723,15 @@ async function bulkTriageVisibleInbox() {
   const cat = document.getElementById("inbCat").value;
   const ids = [];
   (state.inbox_feed || [])
-    .filter(r => r.triage_status === "new" && (!src || (src === "messages" ? (r.source === "messages" || r.source === "beeper") : r.source === src)) && (!cat || r.category === cat) && (!q || `${r.title_or_subject} ${r.sender_or_owner} ${r.snippet_or_body}`.toLowerCase().includes(q)))
+    .filter(r => r.triage_status === "new" && (!src || r.source === src) && (!cat || r.category === cat) && (!q || `${r.title_or_subject} ${r.sender_or_owner} ${r.snippet_or_body}`.toLowerCase().includes(q)))
     .slice(0, 80)
     .forEach(r => {
       if (r.thread_ids && r.thread_ids.length) r.thread_ids.forEach(id => ids.push(id));
       else ids.push(r.id);
     });
   if (!ids.length) { toast("No visible 'new' signals to clear."); return; }
-  const res = await rpcSend("tools/call", { name: "life_correspondence_triage", arguments: { action: "bulk_set_status", ids, triage_status: "triaged" } });
+  const res = await saveTool("life_correspondence_triage", { action: "bulk_set_status", ids, triage_status: "triaged" });
+  if (!res) return;
   toast(`✓ Cleared ${res?.structuredContent?.updated_count || ids.length} signals!`);
   await loadTab("inbox", true);
 }
@@ -6136,7 +6750,7 @@ async function syncLocalNow() {
     } else {
       const r = sc.results || {};
       const errs = Object.entries(r).filter(([, v]) => v && v.status === "error").map(([k]) => k);
-      toast(errs.length ? `⚠️ Synced with errors on: ${errs.join(", ")}` : "✅ Synced Fastmail, Beeper Texts & Keep!");
+      toast(errs.length ? `⚠️ Synced with errors on: ${errs.join(", ")}` : "✅ Synced Fastmail, Mesh Texts & Keep!");
     }
     closeAllMenus();
     await refreshActiveTab();
@@ -6322,6 +6936,7 @@ function onPrivPwdFilterChange() {
   else privPwdChipMode = "";
   syncPrivPwdChips();
   privPwdPage = 50;
+  renderPrivHitlStepper();
   renderPrivPasswords();
 }
 
@@ -6338,6 +6953,7 @@ function setPrivPwdChip(mode, btn) {
   else if (mode === "needs_rotation") rotEl.value = "needs_rotation";
   else if (mode === "rotate_p0") rotEl.value = "rotate_p0";
   else if (mode === "rotate_p1") rotEl.value = "rotate_p1";
+  renderPrivHitlStepper();
   renderPrivPasswords();
 }
 
@@ -6522,6 +7138,7 @@ function renderPrivacy() {
     umbSel.value = curUmb;
   }
 
+  renderPrivHitlStepper();
   renderPrivPasswords();
   renderPrivBrokers();
   renderPrivAccounts();
@@ -6530,6 +7147,64 @@ function renderPrivacy() {
   renderPrivOsint();
   renderPrivDebt();
   reportSize();
+}
+
+function renderPrivHitlStepper() {
+  const el = document.getElementById("privHitlStepper");
+  if (!el) return;
+  const pv = privData();
+  const queue = [];
+  (pv.brokers || []).forEach(b => {
+    if (b.status === "portal_required" || b.status === "blocked_captcha") {
+      queue.push({
+        kind: "broker",
+        title: `Broker Portal: ${b.name}`,
+        sub: `${b.parent_umbrella || "Independent"} · ${privLabelOf(b.status)}${b.requires_captcha ? " · CAPTCHA" : ""}`,
+        url: b.optout_url || (b.domain ? "https://" + b.domain : ""),
+        key: b.name,
+        prompt: `Open ${b.optout_url || b.domain} via external Chrome :9223 + op-bot, prefill my opt-out fields for ${b.name}, and pause at any CAPTCHA/OTP gate.`,
+      });
+    }
+  });
+  (pv.accounts || []).forEach(a => {
+    if (a.deletion_status === "requested_portal" || (a.user_decision === "delete_selected" && a.deletion_status === "not_started" && a.jdm_delete_url)) {
+      queue.push({
+        kind: "account",
+        title: `Account Deletion Portal: ${a.service_name}`,
+        sub: `${a.domain || a.account_email || ""} · ${privLabelOf(a.deletion_status)}`,
+        url: a.jdm_delete_url || (a.domain ? "https://" + a.domain : ""),
+        key: a.service_name,
+        prompt: `Open ${a.jdm_delete_url || a.domain} via external Chrome :9223 + op-bot, navigate to account deletion for ${a.service_name}, and pause before final confirmation.`,
+      });
+    }
+  });
+  if (!queue.length) {
+    el.innerHTML = "";
+    return;
+  }
+  if (privHitlIdx >= queue.length) privHitlIdx = 0;
+  if (privHitlIdx < 0) privHitlIdx = queue.length - 1;
+  const cur = queue[privHitlIdx];
+  el.innerHTML = `
+    <div class="hitl-stepper">
+      <div class="row" style="align-items:center;">
+        <div class="row-main">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="pill accent">🌐 :9223 HITL Portal Stepper · ${privHitlIdx + 1} of ${queue.length}</span>
+            <strong style="font-size:13px;">${esc(cur.title)}</strong>
+          </div>
+          <div class="meta">${esc(cur.sub)}</div>
+        </div>
+        <div class="row-actions">
+          <button class="btn-ghost btn-xs" data-paction="hitl-step" data-delta="-1">◀ Prev</button>
+          <button class="btn-ghost btn-xs" data-paction="hitl-step" data-delta="1">Next ▶</button>
+          ${cur.url && isSafeHttpUrl(cur.url) ? `<button class="btn-primary btn-xs" data-paction="open-url" data-url="${esc(cur.url)}">Open Portal ↗</button>` : ""}
+          <button class="btn-agent btn-xs" data-paction="trigger-chat" data-prompt="${esc(cur.prompt)}">🤖 Prefill :9223</button>
+          <button class="btn-ok btn-xs" data-paction="hitl-done" data-kind="${esc(cur.kind)}" data-key="${esc(cur.key)}">✓ Mark Submitted</button>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function isPrivEmailNoise(a) {
@@ -7030,12 +7705,25 @@ document.getElementById("panel-privacy")?.addEventListener("click", (ev) => {
     reportSize();
   } else if (act === "pwd-load-more") {
     privPwdPage += 50;
-    renderPrivPasswords();
+    renderPrivHitlStepper();
+  renderPrivPasswords();
     reportSize();
   } else if (act === "spam-load-more") {
     privSpamPage += 40;
     renderPrivSpam();
     reportSize();
+  } else if (act === "hitl-step") {
+    privHitlIdx += Number(target.dataset.delta || 1);
+    renderPrivHitlStepper();
+  } else if (act === "hitl-done") {
+    const kind = target.dataset.kind;
+    const key = target.dataset.key || "";
+    if (kind === "broker") {
+      markPrivBroker(key, "requested", false);
+    } else if (kind === "account") {
+      saveTool("account_upsert", { service_name: key, deletion_status: "awaiting_grace_period" })
+        .then(res => { if (res) { toast(`✅ ${key} → In Grace Period`); loadTab("privacy", true); } });
+    }
   }
 });
 
@@ -7044,12 +7732,13 @@ function reportSize() {
 }
 
 (async () => {
+  applyThemeAttr(uiThemePref);
   updateSearchShortcutBadge();
   applyMoneyBlurState();
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2026-01-26",
-      appInfo: { name: "Life", version: "3.0.0" },
+      appInfo: { name: "Life", version: "3.5.0" },
       appCapabilities: {}
     });
     if (init && init.hostCapabilities) hostCaps = init.hostCapabilities;
@@ -7062,5 +7751,6 @@ function reportSize() {
   } catch (e) {}
 })();
 </script>
+</div>
 </body>
 </html>

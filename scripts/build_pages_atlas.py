@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build the static OLED (#000000) Antigravity Plugins 14-Plugin / 278-Tool Schema Atlas Portal.
+"""Build the static OLED (#000000) Antigravity Plugins 13-Plugin / 278-Tool Schema Atlas Portal.
 
-Reads all 14 plugins/*/plugin.json, mcp_config.json, README.md, skills/*/SKILL.md, agents/*.md,
+Reads all 13 plugins/*/plugin.json, mcp_config.json, README.md, skills/*/SKILL.md, agents/*.md,
 hooks.json, rules/*.md, and mcp/antigravity_plugins_mcp.py (8 Manager MCP tools) to emit:
   - <out>/index.html        (OLED #000000 Interactive Schema Atlas & 1-Word App Showcase)
-  - <out>/catalog.json      (Machine-readable 14-plugin / 278-tool / 33-skill schema catalog)
+  - <out>/catalog.json      (Machine-readable 13-plugin / 278-tool / 36-skill schema catalog)
   - <out>/.nojekyll
   - <out>/assets/...        (Copied docs/assets/ visuals and per-plugin icons/screenshots)
   - <out>/demo/...          (Playable demo of the 8 MCP Apps on made-up data; see scripts/atlas_demo/)
@@ -1115,7 +1115,7 @@ def build_atlas(repo_root: Path, out_dir: Path) -> Dict[str, Any]:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Build static OLED Antigravity Plugins 14-Plugin / 278-Tool Schema Atlas."
+        description="Build static OLED Antigravity Plugins 13-Plugin / 278-Tool Schema Atlas."
     )
     parser.add_argument("--repo", type=Path, default=DEFAULT_REPO_ROOT, help="antigravity-plugins repo root")
     parser.add_argument("--out", type=Path, default=Path("_site"), help="Output directory")

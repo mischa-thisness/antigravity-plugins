@@ -4,7 +4,7 @@ Cortex 2.0 Core Engine — Schema v4, Bi-Temporal CRUD, Hybrid RRF Recall
 (SQLite FTS5 BM25 + Local Semantic Sketch/Dense Vectors + HippoRAG 2-Hop PPR),
 Transcript FTS5 Indexing, and Portable JSON API (MCP / Peer Mesh / Android-ready).
 
-100% Python 3.9+ stdlib core (automatically accelerates dense vectors with numpy if installed).
+100% Python 3.9+ stdlib core.
 """
 from __future__ import annotations
 
@@ -22,15 +22,6 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
-
-# Cap OpenBLAS/OMP thread arenas before importing numpy (prevents ~768 MB virtual commit on 24-core Windows CPUs)
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-
-try:
-    import numpy as _np  # type: ignore
-except Exception:
-    _np = None
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -151,8 +142,8 @@ URL_CREDS_RE = re.compile(
 )
 
 CREDENTIAL_ASSIGN_RE = re.compile(
-    r"\b((?:[A-Z][A-Z0-9_]*_)?(?:API_KEY|ACCESS_KEY_ID|SECRET_ACCESS_KEY|ACCESS_TOKEN|AUTH_TOKEN|"
-    r"TOKEN|PASSWORD|PASSWD|SECRET|CLIENT_SECRET|PRIVATE_KEY))\s*([:=])\s*([\"']?)([^\s\"'`,;}{)\]]{8,})\3",
+    r"\b((?:[A-Z][A-Z0-9_]*_)?(?:API_?KEY|ACCESS_?KEY_?ID|SECRET_?ACCESS_?KEY|ACCESS_?TOKEN|AUTH_?TOKEN|"
+    r"TOKEN|PASSWORD|PASSWD|SECRET|CLIENT_?SECRET|PRIVATE_?KEY)[\"']?)\s*([:=])\s*([\"']?)([^\s\"'`,;}{)\]]{8,})\3",
     re.IGNORECASE,
 )
 
@@ -174,7 +165,9 @@ SECRET_RE = re.compile(
     r"tskey-[A-Za-z0-9_\-]{10,}|tvly-[A-Za-z0-9_\-]{15,}|aas_et/[A-Za-z0-9_\-]{10,}|"
     r"access-(?:production|sandbox|development)-[0-9a-fA-F\-]{20,}|"
     r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}|"
-    r"crsr_[0-9a-fA-F]{24,}|whsec_[A-Za-z0-9+/=_\-]{16,}|agy_mcp_[A-Za-z0-9_\-]{20,})"
+    r"crsr_[0-9a-fA-F]{24,}|whsec_[A-Za-z0-9+/=_\-]{16,}|agy_mcp_[A-Za-z0-9_\-]{20,}|"
+    r"xai-[A-Za-z0-9_\-]{20,}|hf_[A-Za-z0-9]{20,}|GOCSPX-[A-Za-z0-9_\-]{20,}|glpat-[A-Za-z0-9_\-]{20,}|"
+    r"npm_[A-Za-z0-9]{30,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|(?:bot)?\d{8,10}:AA[A-Za-z0-9_\-]{32,})"
 )
 
 SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -689,17 +682,12 @@ def sparse_cosine(a: Dict[str, float], b: Dict[str, float]) -> float:
 
 
 def dense_cosine(vec_a: Sequence[float], blob_b: bytes) -> float:
-    """Standardized float32 dense cosine similarity (numpy-accelerated when installed, pure stdlib fallback)."""
+    """Standardized float32 dense cosine similarity (pure stdlib)."""
     if not blob_b or not vec_a:
         return 0.0
     n = len(vec_a)
     if len(blob_b) != 4 * n:
         return 0.0
-    if _np is not None:
-        arr_b = _np.frombuffer(blob_b, dtype=_np.float32)
-        arr_a = _np.asarray(vec_a, dtype=_np.float32)
-        denom = float(_np.linalg.norm(arr_a) * _np.linalg.norm(arr_b))
-        return float(_np.dot(arr_a, arr_b) / denom) if denom > 0 else 0.0
     b_vals = struct.unpack(f"<{n}f", blob_b)
     dot = sum(x * y for x, y in zip(vec_a, b_vals))
     na = math.sqrt(sum(x * x for x in vec_a))
@@ -809,7 +797,7 @@ def graph_ppr(
         score = 0.0
         if nl == q_joined:
             score += 5.0
-        elif len(nl) >= 5 and re.search(rf"(?<![a-z0-9]){re.escape(nl)}(?![a-z0-9])", q_joined):
+        elif len(nl) >= 5 and nl in q_joined and re.search(rf"(?<![a-z0-9]){re.escape(nl)}(?![a-z0-9])", q_joined):
             score += 3.5
         else:
             for t in q_terms:
@@ -1432,7 +1420,7 @@ def get_true_stats(cortex_dir: Path, conn: sqlite3.Connection) -> Dict[str, Any]
         "mirror_root": str(cortex_artifacts.DEFAULT_MIRROR_DIR),
         "vault_dir": str(vault_dir),
         "vault_git_ready": vault_ready,
-        "numpy_accel": _np is not None,
+        "numpy_accel": False,  # nothing on the recall path uses numpy; importing it cost every hook ~60 ms
         "counts": {
             "memories_active": active_mem,
             "memories_superseded": sup_mem,

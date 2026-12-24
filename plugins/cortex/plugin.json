@@ -1,8 +1,8 @@
 {
   "name": "cortex",
   "displayName": "Cortex",
-  "version": "2.6.0",
-  "description": "Bicameral persistent memory engine with hybrid RRF retrieval (SQLite FTS5 BM25 + semantic sketch + HippoRAG 2-hop KG Personalized PageRank), workspace-aware SessionStart + PreInvocation Active Recall, non-blocking transcript indexing, Nightly Dreaming, Standing Intents, and Obsidian Git Markdown Vault.",
+  "version": "2.7.0",
+  "description": "Bicameral persistent memory & unified comms engine: hybrid RRF retrieval (SQLite FTS5 BM25 + semantic sketch + HippoRAG 2-hop KG Personalized PageRank), workspace-aware SessionStart + PreInvocation Active Recall, non-blocking transcript indexing, Nightly Dreaming, Standing Intents, Obsidian Git Markdown Vault, and unified SMS/MMS/RCS Messages Mesh + Fastmail JMAP + Gmail recall.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open Cortex and show my Knowledge Graph Network",

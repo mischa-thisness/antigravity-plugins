@@ -7,6 +7,8 @@
 // Only the antigravity-mcp endpoints below are relayed, and only to the configured upstream origin.
 
 const GATEWAY_FAIL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
+// The primary got the request but its answer was lost, so the work may be running or already done.
+const MAYBE_DONE_STATUSES = new Set([504, 520, 524]);
 const HEALTH_CACHE_TTL_MS = 5000;
 const ALLOWED_PATHS = new Set(["/mcp", "/sse", "/messages", "/health", "/healthz"]);
 const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "DELETE", "OPTIONS"]);
@@ -166,11 +168,18 @@ export default {
       tryPrimaryFirst = primaryHealthCache.healthy;
     }
 
+    // Sending a tool call to the backup after that would launch the same agent twice.
+    const isToolCall = bodyBuf !== undefined && new TextDecoder().decode(bodyBuf).includes('"tools/call"');
+
     let primaryErr = "";
+    let connectionLost = false;
     if (tryPrimaryFirst) {
       try {
         const fwdTimeout = srcUrl.pathname === "/health" ? healthTimeoutMs : 0;
         const resp = await forwardTo(primaryBase, srcUrl, method, request.headers, bodyBuf, fwdTimeout);
+        if (isToolCall && MAYBE_DONE_STATUSES.has(resp.status)) {
+          return withBridgeHeaders(resp, "primary", false);
+        }
         if (!hasFallback || !GATEWAY_FAIL_STATUSES.has(resp.status)) {
           primaryHealthCache = { ts: Date.now(), healthy: true };
           return withBridgeHeaders(resp, "primary", false);
@@ -179,13 +188,14 @@ export default {
         primaryHealthCache = { ts: Date.now(), healthy: false };
       } catch (err) {
         primaryErr = String(err);
+        connectionLost = true;
         primaryHealthCache = { ts: Date.now(), healthy: false };
       }
     } else {
       primaryErr = "primary health probe failed";
     }
 
-    if (hasFallback) {
+    if (hasFallback && !(isToolCall && connectionLost)) {
       try {
         const fbResp = await forwardTo(fallbackBase, srcUrl, method, request.headers, bodyBuf, 0);
         return withBridgeHeaders(fbResp, "fallback", true);

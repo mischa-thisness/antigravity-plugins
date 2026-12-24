@@ -245,12 +245,12 @@ let formsPopulated = false;
 const expandedJobs = new Set();
 const expandedEvents = new Set();
 
-function rpcSend(method, params) {
+function rpcSend(method, params, timeoutMs = 25000) {
   const id = rpcId++;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
     window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
-    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, 25000);
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error("timeout")); } }, timeoutMs);
   });
 }
 
@@ -475,7 +475,7 @@ function renderHeaderAndHealth() {
     pill.textContent = `${active.length} active job${active.length > 1 ? "s" : ""} for Grok Bot`;
   } else if (funnelOk || localOk) {
     pill.className = "pill p-ok";
-    pill.textContent = "Online · 13 MCP tools ready";
+    pill.textContent = "Online · MCP tools ready";
   } else {
     pill.className = "pill p-err";
     pill.textContent = "antigravity-mcp offline";
@@ -701,7 +701,7 @@ function hydrate(data) {
 }
 
 async function refreshNow(forceProbes = false) {
-  if (inFlight) return;
+  if (inFlight || (document.hidden && !forceProbes)) return;
   inFlight = true;
   try {
     const res = await rpcSend("tools/call", {
@@ -717,9 +717,13 @@ async function refreshNow(forceProbes = false) {
 
 async function cancelJob(jobId) {
   try {
-    await rpcSend("tools/call", { name: "bridge_jobs", arguments: { action: "cancel", job_id: jobId } });
+    const res = await rpcSend("tools/call", { name: "bridge_jobs", arguments: { action: "cancel", job_id: jobId } });
+    const d = res && res.content && res.content[0] ? JSON.parse(res.content[0].text) : {};
+    if (!d.ok || d.note) showToast("botToast", !!d.ok, d.error || d.note || `Could not cancel ${jobId}`);
     await refreshNow(false);
-  } catch (e) {}
+  } catch (e) {
+    showToast("botToast", false, `Could not cancel ${jobId}: ${e.message || e}`);
+  }
 }
 
 function showToast(id, ok, text) {
@@ -783,7 +787,7 @@ async function submitBotCliForm() {
   try {
     const args = { subcommand, prompt_or_arg, timeout: subcommand === "ask" ? 120 : 30 };
     if (agent) args.agent = agent;
-    const res = await rpcSend("tools/call", { name: "grokbot_cli", arguments: args });
+    const res = await rpcSend("tools/call", { name: "grokbot_cli", arguments: args }, (args.timeout + 15) * 1000);
     const d = res && res.content && res.content[0] ? JSON.parse(res.content[0].text) : {};
     if (d.ok) {
       showToast("botToast", true, (d.stdout || "Sent cleanly").slice(0, 400));

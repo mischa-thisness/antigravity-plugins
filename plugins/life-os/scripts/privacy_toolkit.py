@@ -13,7 +13,7 @@ Subcommands:
                     for cookie-less zero-redirect HTTPS POST List-Unsubscribe=One-Click.
   audit-1password   Read-only Login metadata audit via 1Password op / op-bot (NEVER reads
                     passwords) joined against cached JustDeleteMe + JustGetMyData datasets.
-  check-deadlines   Print cross-pillar executive status from ~/.gemini/cortex/privacy_cases.db.
+  check-deadlines   Print cross-pillar executive status from ~/.gemini/cortex/life_os.db.
 """
 from __future__ import annotations
 
@@ -526,19 +526,20 @@ def cmd_audit_1password(args: argparse.Namespace) -> int:
 
 
 def cmd_check_deadlines(args: argparse.Namespace) -> int:
-    db_path = Path(args.data_dir) / "life_os.db"
-    if not db_path.exists():
-        db_path = Path(args.data_dir) / "privacy_cases.db"
+    import privacy_mcp as pm
+
+    data_dir = Path(args.data_dir)
+    db_path = data_dir / "life_os.db"
     if not db_path.exists():
         print(json.dumps({"error": f"Database not found at {db_path}"}))
         return 1
-    conn = sqlite3.connect(str(db_path))
-    conn.row_factory = sqlite3.Row
+    conn = pm.init_db(data_dir)
     today = datetime.now().astimezone().date().strftime("%Y-%m-%d")
 
     cases = [dict(r) for r in conn.execute("SELECT broker, status, category, sent_date, ack_deadline_10bd, deadline_45d, recheck_date, next_action FROM ccpa_cases ORDER BY deadline_45d ASC").fetchall()]
     spam = [dict(r) for r in conn.execute("SELECT sender_domain, classification, action_taken, can_spam_deadline_10bd, post_unsub_violations FROM spam_senders ORDER BY post_unsub_violations DESC").fetchall()] if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='spam_senders'").fetchone() else []
     accts = [dict(r) for r in conn.execute("SELECT service_name, domain, user_decision, deletion_status, jdm_difficulty, sso_dependents, has_financial_or_tax_data FROM account_inventory ORDER BY user_decision, service_name").fetchall()] if conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='account_inventory'").fetchone() else []
+    conn.close()
 
     print(json.dumps({"as_of_local": today, "broker_cases": cases, "spam_senders": spam, "account_inventory": accts}, indent=2))
     return 0
@@ -565,7 +566,7 @@ def main() -> int:
     s_op.add_argument("--vault", default="", help="Optional 1Password vault name.")
     s_op.set_defaults(func=cmd_audit_1password)
 
-    s_dl = sub.add_parser("check-deadlines", help="Print cross-pillar status from privacy_cases.db.")
+    s_dl = sub.add_parser("check-deadlines", help="Print cross-pillar status from life_os.db.")
     s_dl.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     s_dl.set_defaults(func=cmd_check_deadlines)
 

@@ -460,7 +460,6 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
         "BeamWin (win-host)": "BeamWin",
         "GL-BE3600 Slate 7": "GL.iNet Slate 7",
         "MediaHub v4": "MediaHub",
-        "C:\\Users\\<user>\\Projects\\sonos-beam": "sonos-beam",
     }
     for src_e, dst_e in explicit_merges.items():
         _merge_entity(src_e, dst_e, "canonical_alias_dedup")
@@ -476,7 +475,8 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
         nm = (er["name"] or "").strip()
         if not nm:
             continue
-        nk = re.sub(r"[^a-z0-9]+", "", nm.lower())
+        # Keep a mark between digits: "192.168.1.11" and "192.168.11.1", or "v1.1" and "v11", are different things.
+        nk = re.sub(r"(?<=\d)([^a-z0-9]+)(?=\d)|[^a-z0-9]+", lambda m: "." if m.group(1) else "", nm.lower())
         if len(nk) >= 4:
             norm_groups[nk].append(nm)
     for nk, names in norm_groups.items():
@@ -1148,17 +1148,33 @@ def run_dream(
             )
         except Exception as exc:
             summary["mirror_sync"] = {"ok": False, "error": cortex_engine.redact_secrets(str(exc))}
+        try:
+            # Optional fail-soft Deep Research Evidence Ledger CRDT sync (canonical cortex_dir only; honors CORTEX_NO_SYNC=1)
+            canonical_cortex = (Path.home() / ".gemini" / "cortex").resolve()
+            if (
+                os.environ.get("CORTEX_NO_SYNC", "").strip().lower() not in ("1", "true", "yes", "on")
+                and Path(cortex_dir).expanduser().resolve() == canonical_cortex
+            ):
+                dr_scripts = Path.home() / ".gemini" / "config" / "plugins" / "deep-research" / "scripts"
+                if (dr_scripts / "research_sync.py").is_file():
+                    if str(dr_scripts) not in sys.path:
+                        sys.path.insert(0, str(dr_scripts))
+                    import research_sync  # type: ignore
+
+                    summary["research_ledger_sync"] = research_sync.sync_with_peers(timeout=18.0)
+        except Exception as exc:
+            summary["research_ledger_sync"] = {"ok": False, "error": cortex_engine.redact_secrets(str(exc))}
 
     try:
         import cortex_runtime
-        if summary.get("peer_sync", {}).get("ok") is False:
-            cortex_runtime.write_worker_notice(
-                cortex_dir,
-                f"peer sync failed: {summary['peer_sync'].get('error', 'unknown')}",
-                source="dream",
+        psync = summary.get("peer_sync") or {}
+        if psync.get("ok") is False:
+            detail = psync.get("error") or "; ".join(
+                f"{r.get('peer')}: {r.get('error')}" for r in psync.get("results") or [] if isinstance(r, dict) and r.get("error")
             )
-        else:
-            cortex_runtime.clear_worker_notice(cortex_dir)
+            cortex_runtime.write_worker_notice(cortex_dir, f"peer sync failed: {detail or 'unknown'}", source="dream")
+        elif sync_peers:
+            cortex_runtime.clear_worker_notice(cortex_dir, source="dream")
     except Exception:
         pass
 

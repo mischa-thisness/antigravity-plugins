@@ -401,7 +401,7 @@ def _fetch_remote_primary_snapshot(primary_base: str, event_limit: int, job_limi
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=5, context=ssl.create_default_context()) as resp:
+        with agy_bridge.open_no_redirect(req, 5) as resp:
             return json.loads(resp.read().decode("utf-8", errors="replace"))
     except Exception:
         return None
@@ -720,6 +720,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         elif act == "status":
             jid = str(args.get("job_id") or "")
             row = agy_bridge.job_get(jid)
+            row = agy_bridge._reap_if_dead(row) if row else None
             res = {"ok": bool(row), "job": row} if row else {"ok": False, "error": f"Job not found: {jid}"}
         elif act == "cancel":
             jid = str(args.get("job_id") or "")
@@ -822,17 +823,19 @@ def main() -> int:
                 sep = sys.stdin.buffer.readline()
                 if sep in (b"\r\n", b"\n", b""):
                     break
-            body = sys.stdin.buffer.read(length)
-            msg = json.loads(body.decode("utf-8"))
-        else:
-            try:
-                msg = json.loads(raw.decode("utf-8"))
-            except Exception:
-                continue
+            raw = sys.stdin.buffer.read(length)
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: the message is not valid JSON"}}, use_cl)
+            continue
+        if not isinstance(msg, dict):
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected a JSON object"}}, use_cl)
+            continue
 
         req_id = msg.get("id")
         method = msg.get("method", "")
-        params = msg.get("params") or {}
+        params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
 
         if req_id is None:
             continue

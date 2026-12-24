@@ -21,12 +21,19 @@ import random
 import re
 import socket
 import sqlite3
+import sys
 import unicodedata
 import urllib.parse
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from private_files import _narrow, private_dir, private_file  # noqa: E402
 
 SCHEMA_VERSION = 3
 
@@ -374,11 +381,20 @@ def _safe_json_obj(val: Any, default: Any) -> Any:
             return default
     return default
 
+def _own_db_file(path: Path) -> str:
+    """Owner-only database file. An existing one is never reopened: closing that handle would drop SQLite's locks."""
+    if not path.exists():
+        return private_file(path)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        _narrow(f"{path}{suffix}", 0o600)
+    return str(path)
+
 
 def connect_db(db_path: Optional[Path] = None) -> sqlite3.Connection:
     path = (db_path or default_db_path()).expanduser().resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=10.0)
+    if path.parent == (Path.home() / ".config" / "deep-research").resolve():
+        private_dir(path.parent)
+    conn = sqlite3.connect(_own_db_file(path), timeout=10.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -530,9 +546,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     )
 
     # Backfill claims_fts once on upgrade if claims already exist
-    c_cnt = conn.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
-    fts_cnt = conn.execute("SELECT COUNT(*) FROM claims_fts").fetchone()[0]
-    if c_cnt > 0 and fts_cnt == 0:
+    has_claims = conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone()
+    if has_claims and not conn.execute("SELECT 1 FROM claims_fts LIMIT 1").fetchone():
         conn.execute(
             """
             INSERT INTO claims_fts(
@@ -682,10 +697,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
         """
     )
     _migrate_schema(conn)
-    conn.execute(
-        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
-        (str(SCHEMA_VERSION),),
-    )
+    row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    if row is None or row[0] != str(SCHEMA_VERSION):
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
     conn.commit()
 
 
@@ -712,7 +729,7 @@ _OA_WORK_ID_RE = re.compile(r"(W\d{5,})", re.IGNORECASE)
 
 def _norm_quote_text(text: str) -> str:
     s = unicodedata.normalize("NFKC", str(text or ""))
-    s = re.sub(r"([A-Za-z])-\s*\n\s*([A-Za-z])", r"\1\2", s)
+    s = re.sub(r"([A-Za-z])-[^\S\n]*\n\s*([A-Za-z])", r"\1\2", s)
     s = s.translate(
         str.maketrans(
             {
@@ -1716,10 +1733,12 @@ def _recompute_primary_ratio(conn: sqlite3.Connection, session_id: str) -> int:
     return ratio
 
 
-def _rebuild_fts_for_session(conn: sqlite3.Connection, session_id: str) -> None:
+def _rebuild_fts_for_session(conn: sqlite3.Connection, session_id: str, *, is_new: bool = False) -> None:
     row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
-    conn.execute("DELETE FROM sessions_fts WHERE session_id = ?", (session_id,))
-    conn.execute("DELETE FROM claims_fts WHERE session_id = ?", (session_id,))
+    if not is_new:
+        # session_id is UNINDEXED in both tables, so each DELETE scans the whole index: skip it for new dossiers.
+        conn.execute("DELETE FROM sessions_fts WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM claims_fts WHERE session_id = ?", (session_id,))
     if not row:
         return
     claims = conn.execute(
@@ -2193,10 +2212,17 @@ def upsert_session(
     replace_claims: bool = False,
     replace_conflicts: bool = False,
     replace_gaps: bool = False,
+    finalize: bool = True,
 ) -> Dict[str, Any]:
+    """Create or update a dossier. finalize=False leaves the transaction open (no index, no commit) for the caller."""
     now = utc_now()
-    sid = redact_secrets(session_id or "").strip() or generate_session_id()
-    existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
+    sid = redact_secrets(session_id or "").strip()
+    existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone() if sid else None
+    while not sid:
+        # Only 65,536 ids exist per day: never let a new dossier overwrite one that already has the id.
+        candidate = generate_session_id()
+        if not conn.execute("SELECT 1 FROM sessions WHERE id = ?", (candidate,)).fetchone():
+            sid = candidate
     host = current_host()
 
     if existing:
@@ -2298,8 +2324,10 @@ def upsert_session(
     if gaps is not None:
         _upsert_gaps(conn, sid, gaps, replace=replace_gaps)
 
+    if not finalize:
+        return {}
     _recompute_primary_ratio(conn, sid)
-    _rebuild_fts_for_session(conn, sid)
+    _rebuild_fts_for_session(conn, sid, is_new=existing is None)
     conn.commit()
     return get_session_bundle(conn, sid)
 
@@ -3127,21 +3155,26 @@ def compute_smooth_ece(
         # Silverman rule-of-thumb bounded in [0.06, 0.25] for stable reflected kernel smoothing
         sigma = max(0.06, min(0.25, 1.06 * std_p * (n ** (-0.2))))
     inv_2s2 = 1.0 / (2.0 * sigma * sigma)
+    # Forecasts share few distinct probabilities, so work on those instead of on every pair of forecasts.
+    groups: Dict[float, List[float]] = {}
+    for p, y in zip(ps, ys):
+        g = groups.setdefault(p, [0.0, 0.0])
+        g[0] += 1.0
+        g[1] += y
+    points = sorted((p, cnt, pos) for p, (cnt, pos) in groups.items())
     abs_bias_sum = 0.0
-    for i in range(n):
-        ti = ps[i]
+    for ti, ti_count, _ in points:
         w_sum = 0.0
         r_sum = 0.0
-        for j in range(n):
-            pj = ps[j]
+        for pj, cnt, pos in points:
             d0 = ti - pj
             d1 = ti + pj
             d2 = 2.0 - ti - pj
             k = math.exp(-d0 * d0 * inv_2s2) + math.exp(-d1 * d1 * inv_2s2) + math.exp(-d2 * d2 * inv_2s2)
-            w_sum += k
-            r_sum += k * (ys[j] - pj)
+            w_sum += k * cnt
+            r_sum += k * (pos - cnt * pj)
         if w_sum > 0:
-            abs_bias_sum += abs(r_sum / w_sum)
+            abs_bias_sum += ti_count * abs(r_sum / w_sum)
     return round(abs_bias_sum / n, 6)
 
 
@@ -4001,6 +4034,107 @@ def export_sync_snapshot(conn: sqlite3.Connection, *, since_utc: str = "") -> Di
     }
 
 
+def _merge_peer_bundle(
+    conn: sqlite3.Connection, sid: str, s: Dict[str, Any], item: Dict[str, Any], db_path: Optional[Path]
+) -> Optional[bool]:
+    """Write one newer peer dossier into the open transaction. None when the local copy is as new or newer."""
+    existing = conn.execute(
+        "SELECT updated_at, artifact_path, repo_doc_path FROM sessions WHERE id = ?",
+        (sid,),
+    ).fetchone()
+    if existing and str(existing["updated_at"]) >= str(s.get("updated_at") or ""):
+        return None
+
+    # Preserve valid local host paths so cross-OS sync never overwrites a working local path
+    keep_local_ap = ""
+    if existing and existing["artifact_path"]:
+        sp = safe_artifact_path(existing["artifact_path"], db_path=db_path)
+        if sp is not None and sp.is_file():
+            keep_local_ap = str(existing["artifact_path"])
+    keep_local_rdp = ""
+    if existing and existing["repo_doc_path"]:
+        sp = safe_artifact_path(existing["repo_doc_path"], db_path=db_path)
+        if sp is not None and sp.is_file():
+            keep_local_rdp = str(existing["repo_doc_path"])
+
+    upsert_session(
+        conn,
+        session_id=sid,
+        title=s.get("title"),
+        question=s.get("question"),
+        workspace=s.get("workspace"),
+        tier=s.get("tier"),
+        mode=s.get("mode"),
+        engine=s.get("engine"),
+        phase=s.get("phase"),
+        status=s.get("status"),
+        model_policy=s.get("model_policy"),
+        as_of_date=s.get("as_of_date"),
+        conversation_id=s.get("conversation_id"),
+        tags=s.get("tags"),
+        notes=s.get("notes"),
+        output_profile=s.get("output_profile"),
+        ttl_days=s.get("ttl_days"),
+        parent_session_id=s.get("parent_session_id"),
+        hypotheses=_safe_json_obj(s.get("hypotheses_json"), []),
+        kg_candidates=_safe_json_obj(s.get("kg_candidates_json"), []),
+        audit_metrics=_safe_json_obj(s.get("audit_metrics_json"), {}),
+        sources=item.get("sources"),
+        conflicts=item.get("conflicts"),
+        gaps=item.get("gaps"),
+        replace_sources=True,
+        replace_conflicts=True,
+        replace_gaps=True,
+        finalize=False,
+    )
+    # Replace tracks and replay peer claims verbatim (preserving historical grades/rows prospectively)
+    conn.execute("DELETE FROM tracks WHERE session_id = ?", (sid,))
+    if item.get("tracks"):
+        _upsert_tracks(conn, sid, item.get("tracks") or [], reconcile_terminal=False)
+    _upsert_claims(conn, sid, item.get("claims") or [], replace=True, enforce_claim_invariants=False)
+
+    eff_ap = keep_local_ap or redact_secrets(s.get("artifact_path") or "")
+    eff_rdp = keep_local_rdp or redact_secrets(s.get("repo_doc_path") or "")
+    eff_stale = str(s.get("stale_after") or "") or compute_stale_after(
+        str(s.get("as_of_date") or today_iso()), _clamp_int(s.get("ttl_days"), 1, 3650, 90)
+    )
+    # Preserve peer's exact recorded grade/summary/timestamps without mutating historical values
+    conn.execute(
+        """
+        UPDATE sessions SET
+            executive_summary = ?, evidence_grade = ?, confidence = ?, primary_source_ratio = ?,
+            artifact_path = ?, repo_doc_path = ?, artifact_mirror_rel = ?, artifact_sha256 = ?,
+            cortex_logged = ?, cortex_memory_id = ?, cortex_memory_uuid = ?,
+            council_session_id = ?, origin_host = ?, ttl_days = ?, stale_after = ?,
+            parent_session_id = ?, created_at = COALESCE(NULLIF(?, ''), created_at), updated_at = ?
+        WHERE id = ?
+        """,
+        (
+            redact_secrets(s.get("executive_summary") or ""),
+            _norm_enum(s.get("evidence_grade"), VALID_GRADES, ""),
+            _clamp_int(s.get("confidence"), 0, 100, 0),
+            _clamp_int(s.get("primary_source_ratio"), 0, 100, 0),
+            eff_ap,
+            eff_rdp,
+            redact_secrets(s.get("artifact_mirror_rel") or ""),
+            redact_secrets(s.get("artifact_sha256") or ""),
+            1 if s.get("cortex_logged") else 0,
+            s.get("cortex_memory_id"),
+            redact_secrets(s.get("cortex_memory_uuid") or ""),
+            redact_secrets(s.get("council_session_id") or ""),
+            redact_secrets(s.get("origin_host") or ""),
+            _clamp_int(s.get("ttl_days"), 1, 3650, 90),
+            eff_stale,
+            redact_secrets(s.get("parent_session_id") or ""),
+            str(s.get("created_at") or ""),
+            str(s.get("updated_at") or utc_now()),
+            sid,
+        ),
+    )
+    _rebuild_fts_for_session(conn, sid, is_new=existing is None)
+    return True
+
+
 def merge_sync_snapshot(
     conn: sqlite3.Connection,
     snapshot: Dict[str, Any],
@@ -4018,106 +4152,24 @@ def merge_sync_snapshot(
     healed = 0
     forecasts_imported = 0
     alerts_imported = 0
+    failed = 0
     for item in snapshot.get("bundles") or []:
-        s = item.get("session") or {}
+        s = item.get("session") if isinstance(item, dict) else None
+        if not isinstance(s, dict):
+            continue
         sid = str(s.get("id") or "").strip()
         if not sid:
             continue
-        existing = conn.execute(
-            "SELECT updated_at, artifact_path, repo_doc_path FROM sessions WHERE id = ?",
-            (sid,),
-        ).fetchone()
-        if existing and str(existing["updated_at"]) >= str(s.get("updated_at") or ""):
-            skipped += 1
+        # One transaction per dossier: nobody ever sees or syncs a half-written one, and a bad one cannot block the rest.
+        try:
+            if _merge_peer_bundle(conn, sid, s, item, db_path) is None:
+                skipped += 1
+                continue
+            conn.commit()
+        except (TypeError, ValueError, AttributeError, sqlite3.IntegrityError, sqlite3.ProgrammingError, sqlite3.InterfaceError):
+            conn.rollback()
+            failed += 1
             continue
-
-        # Preserve valid local host paths so cross-OS sync never overwrites a working local path
-        keep_local_ap = ""
-        if existing and existing["artifact_path"]:
-            sp = safe_artifact_path(existing["artifact_path"], db_path=db_path)
-            if sp is not None and sp.is_file():
-                keep_local_ap = str(existing["artifact_path"])
-        keep_local_rdp = ""
-        if existing and existing["repo_doc_path"]:
-            sp = safe_artifact_path(existing["repo_doc_path"], db_path=db_path)
-            if sp is not None and sp.is_file():
-                keep_local_rdp = str(existing["repo_doc_path"])
-
-        upsert_session(
-            conn,
-            session_id=sid,
-            title=s.get("title"),
-            question=s.get("question"),
-            workspace=s.get("workspace"),
-            tier=s.get("tier"),
-            mode=s.get("mode"),
-            engine=s.get("engine"),
-            phase=s.get("phase"),
-            status=s.get("status"),
-            model_policy=s.get("model_policy"),
-            as_of_date=s.get("as_of_date"),
-            conversation_id=s.get("conversation_id"),
-            tags=s.get("tags"),
-            notes=s.get("notes"),
-            output_profile=s.get("output_profile"),
-            ttl_days=s.get("ttl_days"),
-            parent_session_id=s.get("parent_session_id"),
-            hypotheses=_safe_json_obj(s.get("hypotheses_json"), []),
-            kg_candidates=_safe_json_obj(s.get("kg_candidates_json"), []),
-            audit_metrics=_safe_json_obj(s.get("audit_metrics_json"), {}),
-            sources=item.get("sources"),
-            conflicts=item.get("conflicts"),
-            gaps=item.get("gaps"),
-            replace_sources=True,
-            replace_conflicts=True,
-            replace_gaps=True,
-        )
-        # Replace tracks and replay peer claims verbatim (preserving historical grades/rows prospectively)
-        conn.execute("DELETE FROM tracks WHERE session_id = ?", (sid,))
-        if item.get("tracks"):
-            _upsert_tracks(conn, sid, item.get("tracks") or [], reconcile_terminal=False)
-        _upsert_claims(conn, sid, item.get("claims") or [], replace=True, enforce_claim_invariants=False)
-
-        eff_ap = keep_local_ap or redact_secrets(s.get("artifact_path") or "")
-        eff_rdp = keep_local_rdp or redact_secrets(s.get("repo_doc_path") or "")
-        eff_stale = str(s.get("stale_after") or "") or compute_stale_after(
-            str(s.get("as_of_date") or today_iso()), _clamp_int(s.get("ttl_days"), 1, 3650, 90)
-        )
-        # Preserve peer's exact recorded grade/summary/timestamps without mutating historical values
-        conn.execute(
-            """
-            UPDATE sessions SET
-                executive_summary = ?, evidence_grade = ?, confidence = ?, primary_source_ratio = ?,
-                artifact_path = ?, repo_doc_path = ?, artifact_mirror_rel = ?, artifact_sha256 = ?,
-                cortex_logged = ?, cortex_memory_id = ?, cortex_memory_uuid = ?,
-                council_session_id = ?, origin_host = ?, ttl_days = ?, stale_after = ?,
-                parent_session_id = ?, created_at = COALESCE(NULLIF(?, ''), created_at), updated_at = ?
-            WHERE id = ?
-            """,
-            (
-                redact_secrets(s.get("executive_summary") or ""),
-                _norm_enum(s.get("evidence_grade"), VALID_GRADES, ""),
-                _clamp_int(s.get("confidence"), 0, 100, 0),
-                _clamp_int(s.get("primary_source_ratio"), 0, 100, 0),
-                eff_ap,
-                eff_rdp,
-                redact_secrets(s.get("artifact_mirror_rel") or ""),
-                redact_secrets(s.get("artifact_sha256") or ""),
-                1 if s.get("cortex_logged") else 0,
-                s.get("cortex_memory_id"),
-                redact_secrets(s.get("cortex_memory_uuid") or ""),
-                redact_secrets(s.get("council_session_id") or ""),
-                redact_secrets(s.get("origin_host") or ""),
-                _clamp_int(s.get("ttl_days"), 1, 3650, 90),
-                eff_stale,
-                redact_secrets(s.get("parent_session_id") or ""),
-                str(s.get("created_at") or ""),
-                str(s.get("updated_at") or utc_now()),
-                sid,
-            ),
-        )
-        _rebuild_fts_for_session(conn, sid)
-        conn.commit()
         if heal_paths:
             row = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
             if row:
@@ -4251,6 +4303,7 @@ def merge_sync_snapshot(
         "imported": imported,
         "skipped": skipped,
         "healed": healed,
+        "failed": failed,
         "forecasts_imported": forecasts_imported,
         "alerts_imported": alerts_imported,
     }
@@ -4290,7 +4343,11 @@ def get_session_bundle(conn: sqlite3.Connection, session_id: str) -> Dict[str, A
         tracks.append(td)
 
     sources = [
-        {**dict(r), "retracted": bool(r["retracted"]), "referenced_works": _safe_json_list(r["referenced_works_json"])}
+        {
+            **{k: r[k] for k in r.keys() if k != "referenced_works_json"},
+            "retracted": bool(r["retracted"]),
+            "referenced_works": _safe_json_list(r["referenced_works_json"]),
+        }
         for r in conn.execute(
             "SELECT * FROM sources WHERE session_id = ? ORDER BY CASE source_tier WHEN 'primary' THEN 1 WHEN 'academic' THEN 2 WHEN 'local_code' THEN 3 WHEN 'internal_cortex' THEN 4 WHEN 'secondary' THEN 5 ELSE 6 END, id ASC",
             (session_id,),

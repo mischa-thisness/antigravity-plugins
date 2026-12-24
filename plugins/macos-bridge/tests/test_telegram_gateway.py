@@ -7,10 +7,14 @@ private chat with the bot may be routed; forwarded or group text never is.
 from __future__ import annotations
 
 import importlib.util
+import io
+import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
+from unittest import mock
 
 PLUGINS_ROOT = Path(__file__).resolve().parents[2]
 COPIES = (
@@ -91,12 +95,94 @@ class TelegramGatewayTests(unittest.TestCase):
             self.assertEqual(gw.load_bot_token({"TELEGRAM_BOT_TOKEN_FILE": str(path)}), "from-file")
             self.assertEqual(gw.load_bot_token({"TELEGRAM_BOT_TOKEN_FILE": str(Path(tmp) / "missing")}), "")
 
+    def test_token_file_saved_by_windows_notepad_or_powershell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bot_value"
+            for enc in ("utf-16", "utf-8-sig"):
+                path.write_bytes("from-file\r\n".encode(enc))
+                self.assertEqual(gw.load_bot_token({"TELEGRAM_BOT_TOKEN_FILE": str(path)}), "from-file", enc)
+
     def test_skills_do_not_collect_the_token_in_chat(self) -> None:
         for plugin in ("macos-bridge", "windows-bridge"):
             skill = (PLUGINS_ROOT / plugin / "skills" / "messaging-gateway" / "SKILL.md").read_text(encoding="utf-8")
             with self.subTest(plugin=plugin):
                 self.assertNotIn("Ask the user for their `@BotFather` token", skill)
                 self.assertIn("bot_token", skill)
+
+
+class _Stop(BaseException):
+    """Ends the gateway's endless loop from inside a fake."""
+
+
+class TelegramGatewayLoopTests(unittest.TestCase):
+    TOKEN = "123456:" + "a" * 35
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name) / "state.json"
+        self.sent: List[str] = []
+        self.offset_at_dispatch: List[int] = []
+
+    def run_once(self, result: Any, token: str = TOKEN) -> str:
+        """One getUpdates round with one message; returns stderr."""
+        polls = iter([{"result": [update("do it")]}])
+
+        def tg(tok: str, method: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+            if method == "sendMessage":
+                self.sent.append(payload["text"])
+                return {}
+            try:
+                return next(polls)
+            except StopIteration:
+                raise _Stop() from None
+
+        def agentapi(argv: List[str]) -> subprocess.CompletedProcess:
+            self.offset_at_dispatch.append(gw.load_state().get("offset"))
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        env = {"TELEGRAM_BOT_TOKEN": token, "TELEGRAM_ALLOWED_USER_IDS": str(USER)}
+        err = io.StringIO()
+        with mock.patch.dict(gw.os.environ, env), mock.patch.object(gw, "STATE_FILE", self.state), \
+                mock.patch.object(gw, "tg_call", tg), mock.patch.object(gw, "_run_agentapi", agentapi), \
+                mock.patch.object(gw.time, "sleep", side_effect=_Stop()), redirect_stderr(err):
+            with self.assertRaises((_Stop, SystemExit)):
+                gw.main()
+        return err.getvalue()
+
+    def test_a_failed_launch_is_reported_as_failed(self) -> None:
+        self.run_once(subprocess.CompletedProcess([], 1, "", "not signed in"))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("not signed in", self.sent[0])
+        self.assertNotIn("Launched", self.sent[0])
+
+    def test_a_missing_or_hanging_agentapi_gets_a_reply(self) -> None:
+        for exc in (FileNotFoundError("agentapi"), subprocess.TimeoutExpired(["agentapi", "secret prompt"], 60)):
+            self.sent.clear()
+            self.run_once(exc)
+            self.assertEqual(len(self.sent), 1, exc)
+            self.assertNotIn("secret prompt", self.sent[0])
+
+    def test_the_message_is_marked_as_read_before_it_runs(self) -> None:
+        # Otherwise a crash or restart during a long launch starts the same task twice.
+        self.run_once(subprocess.CompletedProcess([], 0, "conv-1", ""))
+        self.assertEqual(self.offset_at_dispatch, [8])
+        self.assertIn("conv-1", self.sent[0])
+
+    def test_a_damaged_state_file_does_not_stop_the_gateway(self) -> None:
+        for damaged in ("[]", "{}", '{"offset": "x", "chat_conversations": null}'):
+            self.sent.clear()
+            self.state.write_text(damaged, encoding="utf-8")
+            self.run_once(subprocess.CompletedProcess([], 0, "conv-1", ""))
+            self.assertEqual(len(self.sent), 1, damaged)
+
+    def test_a_malformed_token_is_refused_without_printing_it(self) -> None:
+        err = self.run_once(subprocess.CompletedProcess([], 0, "", ""), token="123456:abc def-private")
+        self.assertIn("bot token", err)
+        self.assertNotIn("def-private", err)
+        self.assertEqual(self.sent, [])
 
 
 if __name__ == "__main__":

@@ -200,6 +200,7 @@ def _run_local_ts(args: List[str], timeout: int = 20) -> Dict[str, Any]:
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        **({"creationflags": subprocess.CREATE_NO_WINDOW} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}),
     )
     return {
         "ok": proc.returncode == 0,
@@ -367,11 +368,16 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         q = str(args.get("query") or "").strip().lower()
         os_f = str(args.get("os") or "").strip().lower()
         online_only = bool(args.get("online_only", False))
+        expired_only = bool(args.get("expired_only", False))
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         out = []
         for d in devs:
             if os_f and (d.get("os") or "").lower() != os_f:
                 continue
             if online_only and not d.get("connectedToControl"):
+                continue
+            expires = str(d.get("expires") or "")
+            if expired_only and (d.get("keyExpiryDisabled") or not "0001-01-02" < expires < now_iso):
                 continue
             if q:
                 hay = f"{d.get('hostname','')} {d.get('name','')} {' '.join(d.get('addresses') or [])} {' '.join(d.get('tags') or [])}".lower()
@@ -457,7 +463,9 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             _, data, resp_h = _api_request("POST", "/tailnet/-/acl", raw_body=hujson, content_type="application/hujson", extra_headers=hdrs)
             return _ok({"ok": True, "applied": True, "etag": resp_h.get("etag", ""), "result": data})
         _, data, _ = _api_request("POST", "/tailnet/-/acl/validate", raw_body=hujson, content_type="application/hujson")
-        return _ok({"ok": True, "applied": False, "validation": data})
+        # The API answers 200 for a policy with errors too, and describes them in "message".
+        valid = not (isinstance(data, dict) and data.get("message"))
+        return _ok({"ok": valid, "applied": False, "validation": data}, is_err=not valid)
 
     if name == "ts_keys_manage":
         act = str(args.get("action") or "list")
@@ -530,20 +538,27 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
     if name == "ts_local_control":
         act = str(args["action"])
+
+        def _run(ts_args: List[str]) -> Dict[str, Any]:
+            r = _run_local_ts(ts_args)
+            return _ok(r, is_err=not r["ok"])
+
         if act == "set_exit_node":
             t = str(args.get("target") or "").strip()
             if not t:
                 return _ok({"error": "target required"}, is_err=True)
             lan = "true" if args.get("allow_lan_access", True) else "false"
-            return _ok(_run_local_ts(["set", f"--exit-node={t}", f"--exit-node-allow-lan-access={lan}"]))
+            return _run(["set", f"--exit-node={t}", f"--exit-node-allow-lan-access={lan}"])
         if act == "clear_exit_node":
-            return _ok(_run_local_ts(["set", "--exit-node="]))
+            return _run(["set", "--exit-node="])
         if act == "ping":
             t = str(args.get("target") or "").strip()
-            return _ok(_run_local_ts(["ping", "-c", "3", t]))
+            if not t or t.startswith("-"):
+                return _ok({"error": "target must be a device name or IP address"}, is_err=True)
+            return _run(["ping", "-c", "3", t])
         if act == "set_accept_routes":
             val = "true" if args.get("accept_routes", False) else "false"
-            return _ok(_run_local_ts(["set", f"--accept-routes={val}"]))
+            return _run(["set", f"--accept-routes={val}"])
         raise ValueError(f"Unsupported ts_local_control action: {act}")
 
     raise ValueError(f"Unknown Tailscale tool: {name}")

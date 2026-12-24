@@ -811,10 +811,10 @@ def evaluate_spdx_expression(expr: str, *, surface: str = "permissive") -> Dict[
         tokens = _tokenize_spdx(raw)
         ast = _SpdxParser(tokens).parse()
         rank, tier, notes = _eval_spdx_ast(ast)
-    except SpdxSyntaxError as exc:
+    except (SpdxSyntaxError, RecursionError) as exc:  # hostile nesting must fail closed, not crash
         return {
             "ok": False,
-            "expression": raw,
+            "expression": raw[:500],
             "tier": "UNKNOWN_FAIL_CLOSED",
             "risk_rank": 5,
             "policy_action": "BLOCK",
@@ -840,8 +840,6 @@ def _classify_raw_license_text(text: str) -> str:
     low = str(text or "")[:12_000].lower()
     if not low.strip():
         return "NOASSERTION"
-    if "noncommercial" in low or "non-commercial" in low or "cc-by-nc" in low:
-        return "CC-BY-NC-4.0"
     if "gnu affero general public license" in low:
         return "AGPL-3.0-or-later"
     # Check LGPL BEFORE GPL because LGPL texts reference "GNU General Public License"!
@@ -853,6 +851,9 @@ def _classify_raw_license_text(text: str) -> str:
         if "version 2" in low:
             return "GPL-2.0-or-later"
         return "GPL-3.0-only"
+    # After the GNU family: the GPL text itself mentions "noncommercial" distribution
+    if "noncommercial" in low or "non-commercial" in low or "cc-by-nc" in low:
+        return "CC-BY-NC-4.0"
     if "mozilla public license" in low and "2.0" in low:
         return "MPL-2.0"
     if "creative commons attribution 4.0" in low or "cc-by-4.0" in low:
@@ -1132,12 +1133,12 @@ def audit_github_repo_spdx(repo_slug: str, *, surface: str = "permissive") -> Di
     data: Dict[str, Any] = {}
     gh = shutil.which("gh")
     if gh:
-        p = subprocess.run([gh, "api", f"repos/{slug}/license"], capture_output=True, text=True, timeout=12)
-        if p.returncode == 0 and p.stdout.strip():
-            try:
+        try:
+            p = subprocess.run([gh, "api", f"repos/{slug}/license"], capture_output=True, text=True, timeout=12)
+            if p.returncode == 0 and p.stdout.strip():
                 data = json.loads(p.stdout)
-            except Exception:
-                data = {}
+        except Exception:
+            data = {}
     if not data:
         req = urllib.request.Request(
             f"https://api.github.com/repos/{slug}/license",
@@ -1278,7 +1279,16 @@ def colab_dispatch(
             "note": "Dry-run mode (pass --execute to invoke bitflux-colab).",
         }
     t0 = time.monotonic()
-    p = subprocess.run(full_cmd, capture_output=True, text=True, timeout=max(5, min(600, int(timeout))))
+    try:
+        p = subprocess.run(full_cmd, capture_output=True, text=True, timeout=max(5, min(600, int(timeout))))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {
+            "available": True,
+            "executed": True,
+            "returncode": None,
+            "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 1),
+            "error": type(exc).__name__,
+        }
     return {
         "available": True,
         "executed": True,

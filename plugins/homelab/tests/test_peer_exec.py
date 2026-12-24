@@ -91,13 +91,13 @@ class TestPeerExec(unittest.TestCase):
                 self.assertEqual((FakeDaemon.ran, self.ssh), (["append-row"], []))
 
     def test_read_timeout_is_not_repeated(self) -> None:
-        with mock.patch.object(mesh.urllib.request, "urlopen", side_effect=socket.timeout("timed out")):
+        with mock.patch.object(mesh, "_open_url", side_effect=socket.timeout("timed out")):
             self.assertTrue(self.call()["may_have_run"])
         self.assertEqual(self.ssh, [])
 
     def test_unreachable_daemon_falls_back_to_ssh_once(self) -> None:
         with mock.patch.object(
-            mesh.urllib.request, "urlopen", side_effect=mesh.urllib.error.URLError(ConnectionRefusedError(111, "refused"))
+            mesh, "_open_url", side_effect=mesh.urllib.error.URLError(ConnectionRefusedError(111, "refused"))
         ):
             res = self.call("mac-book")
         self.assertTrue(res["ok"])

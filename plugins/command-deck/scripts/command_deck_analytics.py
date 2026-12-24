@@ -32,6 +32,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import deck_files
+
 GEMINI_ROOT = Path(os.path.expanduser("~/.gemini"))
 CONFIG_ROOT = GEMINI_ROOT / "config"
 PLUGINS_ROOT = CONFIG_ROOT / "plugins"
@@ -99,6 +101,46 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "notes": "Runs the 5-step /wrap closeout (Git repo & changelog audit/commit/push + Cortex memory_store/KG/artifacts + Dream/Obsidian Vault + peer sync + sidebar archive) automatically.",
     },
     {
+        "id": "handoff-session",
+        "skill": "handoff",
+        "label": "Session Handoff, Side-Quest & Cross-Project Relay",
+        "enabled": True,
+        "max_prompt_chars": 360,
+        "patterns": [
+            r"\bhand\s*(?:this|it)?\s*off\s+to\s+(?:a\s+)?(?:new|fresh|next)\s+(?:session|chat|conversation|thread|wave)\b",
+            r"\b(?:create|write|build|launch|start)\s+(?:a\s+)?handoff\s+(?:packet|session|conversation|chat)\b",
+            r"\bpush\s+(?:this|the\s+next)\s+(?:wave|phase|step)\s+to\s+(?:a\s+)?(?:new|fresh)\s+(?:session|chat|conversation)\b",
+            r"\bspin\s*off\s+(?:a\s+)?(?:separate|new|parallel)?\s*(?:side[- ]?quest|chat|conversation|session)\b",
+            r"\brelay\s+(?:this|the\s+next\s+wave)\s+to\s+(?:another\s+project|the\s+\S+\s+project)\b",
+            r"\bdrain\s+(?:the\s+)?(?:morning\s+)?triage\s+queue\b",
+        ],
+        "examples": [
+            "hand this off to a new session",
+            "spin off a side-quest conversation for the audio bug",
+            "drain the triage queue",
+        ],
+        "notes": "Writes a structured handoff.md packet (with git ground truth & Dead Ends) and launches a new Antigravity conversation preserving the exact current session model.",
+    },
+    {
+        "id": "catch-up-thread",
+        "skill": "catch-up",
+        "label": "Idle Thread Catch-Up & Triage",
+        "enabled": True,
+        "max_prompt_chars": 260,
+        "patterns": [
+            r"\bcatch\s+(?:me\s+)?up\b(?!\s+on\s+(?:my\s+)?(?:emails?|gmail|fastmail|inbox|texts?|messages?|sms|calendar|news|x|twitter)\b)",
+            r"\bwhere\s+did\s+(?:we|i)\s+leave\s+off\b",
+            r"\bis\s+this\s+(?:thread|chat|conversation|branch|work)\s+still\s+(?:needed|relevant|valid)\b",
+            r"\bresume\s+this\s+(?:old|idle|stale)\s+(?:thread|chat|conversation)\b",
+        ],
+        "examples": [
+            "catch me up",
+            "catch up",
+            "where did we leave off",
+        ],
+        "notes": "Runs single-call multi-source preflight (git drift, newer sibling chats, Cortex, optional PRs) and classifies into DROP + archive, CONTINUE + 15-second ELI5, or CONTINUE + /handoff.",
+    },
+    {
         "id": "command-deck-atlas",
         "skill": "atlas",
         "label": "Command Deck & Skill Analytics",
@@ -148,7 +190,7 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
             r"\bpull\s+all\s+(?:my\s+)?(?:github\s+)?repos(?:itories)?\b",
         ],
         "examples": ["sync all my repos", "pull all my github repos"],
-        "notes": "Fetches and fast-forward pulls mischa-thisness repos across win-host and mac-host.",
+        "notes": "Fetches and fast-forward pulls your repos across win-host and mac-host.",
     },
     {
         "id": "life-os-briefing",
@@ -286,7 +328,7 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
             r"\b(?:2fa|otp|verification)\s+code\b",
         ],
         "examples": ["check my text messages", "grab the latest 2FA verification code"],
-        "notes": "Routes SMS/MMS/RCS and 2FA OTP text queries to the 4-device messages-mesh skill.",
+        "notes": "Routes SMS/MMS/RCS and 2FA OTP text queries to Cortex's unified messages skill (cortex_vault).",
     },
     {
         "id": "sonos-beam-control",
@@ -390,10 +432,10 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
         "max_prompt_chars": 380,
         "patterns": [
             r"\bfastmail\b",
-            r"\bthisness\.us\s+(?:email|mail|inbox)\b",
+            r"\bexample\.com\s+(?:email|mail|inbox)\b",
         ],
         "examples": ["check my Fastmail inbox"],
-        "notes": "Routes Fastmail / example.com mail tasks directly to the Fastmail JMAP skill.",
+        "notes": "Routes Fastmail / example.com mail tasks directly to Cortex's unified Fastmail JMAP skill (cortex_vault).",
     },
     {
         "id": "keep-notes-auto",
@@ -507,28 +549,41 @@ DEFAULT_AUTO_ROUTES: List[Dict[str, Any]] = [
 ]
 
 
+HOST_ALIASES: Dict[str, str] = {
+    "linux-arm-host": "linux-arm-host",
+    "linux-x86-host": "linux-x86-host",
+}
+
+
+def canonicalize_host(host: str) -> str:
+    h = (host or "").strip()
+    if not h:
+        return ""
+    return HOST_ALIASES.get(h.lower(), h)
+
+
 def get_host_name() -> str:
     try:
         if PEERS_FILE.is_file():
             data = json.loads(PEERS_FILE.read_text(encoding="utf-8", errors="replace"))
             self_name = str(data.get("self") or "").strip()
             if self_name:
-                return self_name
+                return canonicalize_host(self_name)
     except Exception:
         pass
-    return socket.gethostname().split(".")[0].lower()
+    return canonicalize_host(socket.gethostname().split(".")[0].lower())
 
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def ensure_db(db_path: Path = ANALYTICS_DB) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=10.0)
+def ensure_db(db_path: Path = ANALYTICS_DB, busy_ms: int = 10000) -> sqlite3.Connection:
+    deck_files.prepare_private_db(db_path)
+    conn = sqlite3.connect(str(db_path), timeout=busy_ms / 1000)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute(f"PRAGMA busy_timeout={int(busy_ms)}")
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS indexed_files (
@@ -572,6 +627,7 @@ def ensure_db(db_path: Path = ANALYTICS_DB) -> sqlite3.Connection:
             skill_name TEXT NOT NULL,
             host TEXT NOT NULL DEFAULT '',
             ts TEXT NOT NULL DEFAULT '',
+            followed_through INTEGER NOT NULL DEFAULT 0,
             UNIQUE(conversation_id, prompt_hash, skill_name)
         );
 
@@ -585,6 +641,13 @@ def ensure_db(db_path: Path = ANALYTICS_DB) -> sqlite3.Connection:
         );
         """
     )
+    # Safe additive migration for existing analytics.db files
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(auto_route_hits)").fetchall()}
+        if "followed_through" not in cols:
+            conn.execute("ALTER TABLE auto_route_hits ADD COLUMN followed_through INTEGER NOT NULL DEFAULT 0")
+    except Exception:
+        pass
     conn.commit()
     return conn
 
@@ -979,16 +1042,24 @@ def index_local_transcripts(atlas: Optional[dict] = None, db_path: Path = ANALYT
                                                 cur_turn_seen.add(key)
                                                 tmode = (
                                                     "auto_routed"
-                                                    if (cname in cur_turn_autorouted or cname in autoroute_by_conv.get(conv_id, ()))
+                                                    if (cname in cur_turn_autorouted)
                                                     else "auto"
                                                 )
+                                                if tmode == "auto_routed":
+                                                    try:
+                                                        conn.execute(
+                                                            "UPDATE auto_route_hits SET followed_through = 1 WHERE conversation_id = ? AND LOWER(skill_name) = ?",
+                                                            (conv_id, cname.lower()),
+                                                        )
+                                                    except Exception:
+                                                        pass
                                                 batch_events.append((conv_id, step_idx, call_seq, kind, cname, tmode, host, surface, ts))
 
                                 elif tname == "call_mcp_tool":
                                     srv = _unquote_arg(args.get("ServerName"))
                                     tn = _unquote_arg(args.get("ToolName"))
                                     if srv and tn:
-                                        batch_events.append((conv_id, step_idx, call_seq, "mcp_tool", f"{srv}/{tn}", "tool_call", host, surface, ts))
+                                        batch_events.append((conv_id, step_idx, call_seq, "mcp_tool", f"{srv}/{tn}", "lazy_mcp", host, surface, ts))
                                         # If atlas_inspect(kind="skill", target=...) was used, also credit the skill activation!
                                         if tn == "atlas_inspect":
                                             raw_args = args.get("Arguments")
@@ -1006,7 +1077,7 @@ def index_local_transcripts(atlas: Optional[dict] = None, db_path: Path = ANALYT
 
                                 elif tname.startswith("mcp_"):
                                     cmcp = _canonicalize_eager_mcp(tname, maps)
-                                    batch_events.append((conv_id, step_idx, call_seq, "mcp_tool", cmcp, "tool_call", host, surface, ts))
+                                    batch_events.append((conv_id, step_idx, call_seq, "mcp_tool", cmcp, "eager_mcp", host, surface, ts))
 
                                 elif tname == "invoke_subagent":
                                     st_name = _unquote_arg(args.get("TypeName"))
@@ -1090,6 +1161,17 @@ def _cutoff_iso(days: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _analytics_db_sig(db_path: Path) -> str:
+    parts = []
+    for p in (db_path, Path(str(db_path) + "-wal")):
+        try:
+            st = p.stat()
+            parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append("0:0")
+    return "|".join(parts)
+
+
 def query_analytics(
     atlas: Optional[dict] = None,
     days: int = 0,
@@ -1099,8 +1181,27 @@ def query_analytics(
     db_path: Path = ANALYTICS_DB,
 ) -> dict:
     """Compute complete usage analytics across skills, core modes, MCP tools, subagents, and plugins."""
+    use_disk_cache = (not refresh) and days == 0 and (not host_filter or host_filter.lower() == "all") and top_n == 25 and db_path.is_file()
+    cache_fp = db_path.parent / ".analytics_rollup_cache.json"
+    db_sig = _analytics_db_sig(db_path) if use_disk_cache else ""
+    if use_disk_cache and cache_fp.is_file():
+        try:
+            cached = json.loads(cache_fp.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and cached.get("sig") == db_sig and isinstance(cached.get("data"), dict):
+                return cached["data"]
+        except Exception:
+            pass
+
     scan_info = index_local_transcripts(atlas=atlas, db_path=db_path) if refresh else None
-    conn = ensure_db(db_path)
+    if not refresh and db_path.is_file():
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        # The token scan can create this file first, without the usage tables.
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'peer_sync_meta'").fetchone():
+            conn.close()
+            conn = ensure_db(db_path)
+    else:
+        conn = ensure_db(db_path)
     maps = build_name_maps(atlas)
     cutoff = _cutoff_iso(days)
     cutoff_7d = _cutoff_iso(7)
@@ -1112,8 +1213,14 @@ def query_analytics(
         where.append("ts >= ?")
         params.append(cutoff)
     if host_filter and host_filter.lower() != "all":
-        where.append("host = ?")
-        params.append(host_filter)
+        canon = canonicalize_host(host_filter)
+        variants = [canon] + [a for a, t in HOST_ALIASES.items() if t == canon and a != canon]
+        if len(variants) == 1:
+            where.append("host = ?")
+            params.append(variants[0])
+        else:
+            where.append(f"host IN ({','.join('?' for _ in variants)})")
+            params.extend(variants)
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
     rows = conn.execute(
@@ -1154,6 +1261,8 @@ def query_analytics(
                 "explicit": 0,
                 "auto": 0,
                 "autoRouted": 0,
+                "eagerCalls": 0,
+                "lazyCalls": 0,
                 "uses7d": 0,
                 "uses30d": 0,
                 "convs": set(),
@@ -1167,6 +1276,10 @@ def query_analytics(
             entry["autoRouted"] += 1
         elif tmode == "auto":
             entry["auto"] += 1
+        elif tmode == "eager_mcp":
+            entry["eagerCalls"] += 1
+        elif tmode == "lazy_mcp":
+            entry["lazyCalls"] += 1
         if ts:
             if ts >= cutoff_7d:
                 entry["uses7d"] += 1
@@ -1226,6 +1339,8 @@ def query_analytics(
                 "explicit": v["explicit"],
                 "auto": v["auto"],
                 "autoRouted": v["autoRouted"],
+                "eagerCalls": v.get("eagerCalls", 0),
+                "lazyCalls": v.get("lazyCalls", 0),
                 "uses7d": v["uses7d"],
                 "uses30d": v["uses30d"],
                 "sessions": len(v["convs"]),
@@ -1352,14 +1467,21 @@ def query_analytics(
     used_installed_skills = sum(1 for k in known_skills if skills_fin.get(k, {}).get("total", 0) > 0)
     auto_pct = round(((total_skill_auto + total_skill_autorouted) / total_skill_uses) * 100, 1) if total_skill_uses else 0.0
 
-    hosts_summary = [
-        {"host": r["host"], "conversations": r["convs"], "events": r["evs"]}
-        for r in all_hosts_rows
-        if r["host"]
-    ]
+    hosts_merged: Dict[str, Dict[str, Any]] = {}
+    for r in all_hosts_rows:
+        if not r["host"]:
+            continue
+        ch = canonicalize_host(r["host"])
+        cur = hosts_merged.get(ch)
+        if cur is None:
+            hosts_merged[ch] = {"host": ch, "conversations": int(r["convs"] or 0), "events": int(r["evs"] or 0)}
+        else:
+            cur["conversations"] += int(r["convs"] or 0)
+            cur["events"] += int(r["evs"] or 0)
+    hosts_summary = sorted(hosts_merged.values(), key=lambda x: -x["events"])
     peer_sync_status = [dict(r) for r in peer_sync_rows]
 
-    return {
+    result = {
         "localHost": get_host_name(),
         "filter": {"days": days, "host": host_filter or "all"},
         "scanInfo": scan_info,
@@ -1392,6 +1514,14 @@ def query_analytics(
         "byAgent": agents_fin,
         "byPlugin": plugin_rollup,
     }
+    if use_disk_cache and db_sig:
+        try:
+            tmp = cache_fp.with_name(f".analytics_rollup_cache.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"sig": db_sig, "data": result}, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, cache_fp)
+        except Exception:
+            pass
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1405,9 +1535,28 @@ def load_auto_routes() -> dict:
             data = json.loads(AUTO_ROUTES_FILE.read_text(encoding="utf-8", errors="replace"))
             if isinstance(data, dict) and isinstance(data.get("rules"), list):
                 data.setdefault("enabled", True)
+                existing_ids = {
+                    str(r.get("id") or "")
+                    for r in data["rules"]
+                    if isinstance(r, dict) and r.get("id")
+                }
+                existing_ids.update(str(x) for x in data.get("deletedDefaults") or [])
+                added = False
+                for default_rule in DEFAULT_AUTO_ROUTES:
+                    rid = str(default_rule.get("id") or "")
+                    if rid and rid not in existing_ids:
+                        data["rules"].append(dict(default_rule))
+                        existing_ids.add(rid)
+                        added = True
+                if added:
+                    try:
+                        save_auto_routes(data)
+                    except Exception:
+                        pass
                 return data
         except Exception:
             pass
+        deck_files.set_aside_unreadable(AUTO_ROUTES_FILE)
     default_doc = {
         "version": 1,
         "enabled": True,
@@ -1533,8 +1682,10 @@ def match_auto_routes(prompt_text: str, config: Optional[dict] = None) -> List[d
 
 
 def record_autoroute_hit(conversation_id: str, prompt_hash: str, rule_id: str, skill_name: str, db_path: Path = ANALYTICS_DB) -> None:
+    conn = None
     try:
-        conn = ensure_db(db_path)
+        # Runs inside the PreInvocation hook (5 s limit): drop the statistic rather than wait for the indexer.
+        conn = ensure_db(db_path, busy_ms=250)
         conn.execute(
             """
             INSERT OR IGNORE INTO auto_route_hits (conversation_id, prompt_hash, rule_id, skill_name, host, ts)
@@ -1543,9 +1694,11 @@ def record_autoroute_hit(conversation_id: str, prompt_hash: str, rule_id: str, s
             (conversation_id, prompt_hash, rule_id, skill_name, get_host_name(), _utc_now_iso()),
         )
         conn.commit()
-        conn.close()
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1615,6 +1768,13 @@ def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib would send the mesh bearer token to the new address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _mesh_http(peer_cfg: dict, token: str, path: str, payload: dict, self_name: str = "", timeout: int = 45) -> dict:
     url = str(peer_cfg.get("url") or "").rstrip("/") + path
     data = json.dumps(payload).encode("utf-8")
@@ -1628,7 +1788,8 @@ def _mesh_http(peer_cfg: dict, token: str, path: str, payload: dict, self_name: 
         headers["X-Mesh-From"] = self_name
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout + 5, context=ctx) as resp:
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ctx))
+    with opener.open(req, timeout=timeout + 5) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 

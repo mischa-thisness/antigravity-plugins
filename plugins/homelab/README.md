@@ -61,11 +61,11 @@ You do **not** need all four hardware nodes to use Homelab. Toggle any combinati
 
 | Tier / Module | Config Key | What You Get | Required Hardware |
 | :--- | :--- | :--- | :--- |
-| **Proxmox VE Hypervisor** | `nodes.pve.enabled` | Auto-discovered NICs & speeds, CPU/NIC thermals, SMART SSD wear, flash-guard checks, VM/LXC inventory, snapshot creation | Any Proxmox VE 8/9 host over SSH |
-| **OpenWrt Router + AdGuard Home** | `nodes.zima.enabled` | Firewall (`fw4`) stealth checks, CAKE SQM, live conntrack + DNS + ASN flow correlation, RAM-only `tcpdump`, full AdGuard Home control | Any OpenWrt router (VM or bare-metal) over SSH; AdGuard optional |
-| **GL.iNet / OpenWrt Wi-Fi AP** | `nodes.slate.enabled` | Wi-Fi 7 MLO / Wi-Fi 6 station telemetry, RSSI/SNR, PWM fan curves, TSENS thermals, LCD HUD controls, zero-IP IoT VLAN verification | GL.iNet (e.g. Slate 7 / Flint 2) or OpenWrt AP over SSH |
-| **Sipeed NanoKVM-Pro OOB** | `nodes.nano.enabled` | Live inline HDMI screenshots, `/data` ISO vault mount/unmount, EDID switching, USB-NCM toggle, OOB isolation audit, BIOS HID keys | Sipeed NanoKVM-Pro (App 1.2+) over HTTPS/SSH |
-| **Antigravity Peer Mesh** | `peer_mesh.enabled` | Live multi-machine job stream, `peer_exec`/`peer_ask`, SSH sessions, file I/O, plugin sync, display controls, mobile edge telemetry | 2+ workstations running `peer_daemon.py` or OpenSSH |
+| **Proxmox VE Hypervisor** | `nodes.hypervisor.enabled` | Auto-discovered NICs & speeds, CPU/NIC thermals, SMART SSD wear, flash-guard checks, VM/LXC inventory, snapshot creation | Any Proxmox VE 8/9 host over SSH |
+| **OpenWrt Router + AdGuard Home** | `nodes.router.enabled` | Firewall (`fw4`) stealth checks, CAKE SQM, live conntrack + DNS + ASN flow correlation, RAM-only `tcpdump`, full AdGuard Home control | Any OpenWrt router (VM or bare-metal) over SSH; AdGuard optional |
+| **GL.iNet / OpenWrt Wi-Fi AP** | `nodes.ap.enabled` | Wi-Fi 7 MLO / Wi-Fi 6 station telemetry, RSSI/SNR, PWM fan curves, TSENS thermals, LCD HUD controls, zero-IP IoT VLAN verification | GL.iNet (e.g. Slate 7 / Flint 2) or OpenWrt AP over SSH |
+| **Sipeed NanoKVM-Pro OOB** | `nodes.kvm.enabled` | Live inline HDMI screenshots, `/data` ISO vault mount/unmount, EDID switching, USB-NCM toggle, OOB isolation audit, BIOS HID keys | Sipeed NanoKVM-Pro (App 1.2+) over HTTPS/SSH |
+| **Antigravity Peer Mesh** | `mesh.enabled` | Live multi-machine job stream, `peer_exec`/`peer_ask`, SSH sessions, file I/O, plugin sync, display controls, mobile edge telemetry | 2+ workstations running `peer_daemon.py` or OpenSSH |
 | **Tailscale Control Plane** | `tailscale.enabled` | Tailscale API v2 devices, MagicDNS, Split DNS, ACL HuJSON validate/update, auth keys, local CLI exit-node & ping controls | Tailscale CLI and/or OAuth v2 client credentials |
 | **Smart Home (Home Assistant)** | `smart_home.enabled` | Full HA-level smart bulb & smart plug control, scene presets, 24h power sparklines, 15A headroom, Safety Locks, Auto-Off timers, per-device ESPHome config & hidden entity enable/disable, rename/area editor, logbook & Entity Explorer | Home Assistant REST + WebSocket API + Long-Lived Token |
 | **Deep Network Analytics Sensor** | `net_sensor.enabled` | Passive SPAN zero-drop monitoring, 8+1 service controls, Zeek + FoxIO JA4+/JA4SSH, ntopng/Grafana/VictoriaLogs links, 80GB rolling zstd Time-Machine PCAP extractor, RITA beaconing & Abuse.ch/Spamhaus IOC engine, 360° Device Dossiers, Mobile Fusion & LogsQL Explorer | Passive SPAN LXC/VM running Zeek, VictoriaLogs (`:9428`), Forensic API (`:9440`) & optional Grafana/ntopng/mitmproxy |
@@ -200,7 +200,7 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 
 1. **Zero Secrets or Personal Data in Git:** All hostnames, IPs, SSH aliases, known devices, and credential references live in local owner-only `~/.config/homelab/config.json` (plus `~/.config/antigravity-mesh/peers.json` and `token` if Peer Mesh is enabled). Secret fields are automatically redacted in all status/config outputs.
 2. **3-Tier Credential Resolution (Bring Your Own Secrets):**
-   - **Priority 1 — Environment Variables:** `AGH_USER`/`AGH_PASS`, `NANO_USER`/`NANO_PASS`, `TAILSCALE_OAUTH_CLIENT_ID`/`TAILSCALE_OAUTH_CLIENT_SECRET` (or `TAILSCALE_API_KEY`).
+   - **Priority 1 — Environment Variables:** `ADGUARD_USERNAME`/`ADGUARD_PASSWORD`, `NANOKVM_USERNAME`/`NANOKVM_PASSWORD`, `TAILSCALE_OAUTH_CLIENT_ID`/`TAILSCALE_OAUTH_CLIENT_SECRET`.
    - **Priority 2 — Local Owner-Only JSON (`0600`):** `~/.config/homelab/adguard_creds.json`, `~/.config/homelab/nano_creds.json`, `~/.config/homelab/tailscale_oauth.json`.
    - **Priority 3 — Optional Headless 1Password CLI (`op`):** Only invoked if `op_item_id` is explicitly set in your config and `OP_SERVICE_ACCOUNT_TOKEN` (or token file) is present.
 3. **Zero Flash Wear:** Live packet captures (`tcpdump`) stream binary stdout directly into RAM with hard caps (`max_packets <= 500`, `duration_s <= 15`) and never write continuous logs or PCAPs to router NAND or hypervisor eMMC.
@@ -211,7 +211,7 @@ See **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** for complete step-by-step
 
 ## AI Authorship & Provenance
 
-This plugin — including its config-driven telemetry collectors, RAM-only packet dissector, 8-tab SEP-1865 MCP App UI, Peer Mesh & Tailscale integrations, unit tests, and documentation — was generated and built by **Gemini 4 Neon (Extra High / XHigh reasoning effort)** in **Google Antigravity**, under the direction, live hardware testing, and architectural review of Mischa.
+This plugin — including its config-driven telemetry collectors, RAM-only packet dissector, 8-tab SEP-1865 MCP App UI, Peer Mesh & Tailscale integrations, unit tests, and documentation — was generated and built by **Gemini 4 Neon (Extra High / XHigh reasoning effort)** in **Google Antigravity**, under the direction, live hardware testing, and architectural review of the user.
 
 ---
 

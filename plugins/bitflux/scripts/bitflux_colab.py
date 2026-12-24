@@ -252,6 +252,23 @@ def build_autostream_invocation(
     }
 
 
+def _slot_of_session(snap: Dict[str, Any], colab_args: List[str]) -> str:
+    """Return the slot that already runs the session named with -s, or '' if none does."""
+    name = ""
+    for i, arg in enumerate(colab_args):
+        if arg in ("-s", "--session") and i + 1 < len(colab_args):
+            name = colab_args[i + 1]
+            break
+        if arg.startswith("--session="):
+            name = arg.split("=", 1)[1]
+            break
+    if name:
+        for sk, info in (snap.get("by_slot") or {}).items():
+            if any(name in (s.get("name"), s.get("alias")) for s in info.get("sessions") or []):
+                return str(sk)
+    return ""
+
+
 def build_colab_invocation(
     slot_key: str,
     colab_args: List[str],
@@ -264,7 +281,7 @@ def build_colab_invocation(
     sk = normalize_slot(slot_key)
     if sk == "auto":
         snap = core.collect_colab_local(core.load_credits_config(), force=False)
-        sk, _ = select_best_slot(snap)
+        sk = _slot_of_session(snap, colab_args) or select_best_slot(snap)[0]
 
     # Zero-flag auto-stream for PhysProof / Forge / Lean script or command executions
     parsed_auto = parse_autostream_exec_args(colab_args, no_stream=no_stream)
@@ -409,9 +426,7 @@ def cmd_auth(slot_raw: str) -> int:
     if not src_adc.is_file():
         print(f"[bitflux-colab] Login exited 0, but {src_adc} was not created.", file=sys.stderr)
         return 1
-    dst_adc.write_bytes(src_adc.read_bytes())
-    if os.name != "nt":
-        os.chmod(dst_adc, 0o600)
+    core.write_private_file(dst_adc, src_adc.read_bytes())
     print(f"[bitflux-colab] Saved isolated ADC credentials -> {dst_adc}")
     # Verify immediately with `colab --auth adc usage`
     v_cmd, v_env, _ = build_colab_invocation(sk, ["usage"])

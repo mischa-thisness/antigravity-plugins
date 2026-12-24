@@ -746,7 +746,7 @@ def handle_tool(
                 conn,
                 forecast_uid=str(args.get("forecast_uid") or ""),
                 forecast_id=args.get("forecast_id"),
-                resolution_state=str(args.get("resolution_state") or "resolved_true"),
+                resolution_state=str(args.get("resolution_state") or ""),
                 resolution_source=str(args.get("resolution_source") or "exogenous_primary"),
                 resolution_notes=str(args.get("resolution_notes") or ""),
             )
@@ -909,7 +909,7 @@ def handle_tool(
                 conn,
                 forecast_uid=str(args.get("forecast_uid") or ""),
                 forecast_id=args.get("forecast_id"),
-                resolution_state=str(args.get("resolution_state") or "resolved_true"),
+                resolution_state=str(args.get("resolution_state") or ""),
                 resolution_source=str(args.get("resolution_source") or "exogenous_user"),
                 resolution_notes=str(args.get("resolution_notes") or ""),
             )
