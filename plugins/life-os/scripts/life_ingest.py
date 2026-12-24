@@ -9,10 +9,10 @@ Sources:
   2. Beeper SMS / RCS / Matrix (BeeperTexts/index.db read-only SQLite + Peer Mesh fallback on Windows).
   3. Google Keep (local keep-bridge state.json cache).
   4. Gmail (via Antigravity-managed `gmail` CLI when present in PATH).
-     - Full sweep across INBOX, DRAFT, STARRED, Vallecitos, Privacy-Sweep, SENT, & non-promo years.
+     - Full sweep across INBOX, DRAFT, STARRED, Workplace, Privacy-Sweep, SENT, & non-promo years.
      - Fast incremental delta via timestamp watermark.
   5. Google Drive (via Antigravity-managed `gdrive` CLI when present in PATH).
-     - Full catalog of personal/project/Vallecitos/Inbox folders + Docs/Sheets/Slides/PDFs/Markdown
+     - Full catalog of personal/project/Workplace/Inbox folders + Docs/Sheets/Slides/PDFs/Markdown
        + text preview indexing for key personal documents; fast `--modified-after` delta.
   6. Google Calendar (via Antigravity-managed `gcalendar` CLI when present in PATH).
 """
@@ -99,9 +99,9 @@ CATEGORY_RULES: List[Tuple[str, int, re.Pattern]] = [
         "legal_gov",
         86,
         re.compile(
-            r"\b(unemployment|dws\.nm\.gov|login\.gov|idverify|consumer law|fdcpa|rosenthal|summons|"
-            r"default judgment|writ of execution|settlement communication|wahealthplanfinder|"
-            r"washingtonconnection|apple health|dshs|basic food|snap|medi-cal|benefitscal|"
+            r"\b(unemployment|login\.gov|idverify|consumer law|fdcpa|rosenthal|summons|"
+            r"default judgment|writ of execution|settlement communication|"
+            r"benefits office|snap|medi-cal|benefitscal|"
             r"dol\.wa\.gov|enhanced driver|dmv\.|irs\.gov|1099-nec|"
             r"worksourcewa|votewa|chexsystems|experian|equifax|transunion|annualcreditreport)\b",
             re.I,
@@ -1256,7 +1256,7 @@ def ingest_gmail(conn: sqlite3.Connection, full: bool = False, max_hydrate: int 
                 ("2025_real", "after:2025/01/01 before:2026/01/01 -category:promotions -category:social -in:spam -in:trash", 400),
                 ("2024_real", "after:2024/01/01 before:2025/01/01 -category:promotions -category:social -in:spam -in:trash", 300),
                 ("pre2024_imp", "before:2024/01/01 (is:important OR is:starred OR in:sent) -category:promotions -category:social -in:spam -in:trash", 300),
-                ("vallecitos", "label:Vallecitos", 250),
+                ("workplace", "label:Workplace", 250),
                 ("privacy", "label:Privacy-Sweep", 200),
             ]
         else:

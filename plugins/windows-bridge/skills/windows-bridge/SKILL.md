@@ -5,7 +5,7 @@ description: >-
   win_window_manage, win_notify (Toast + Agent HUD), win_clipboard, win_search_files (Everything/fd/rg/Python),
   win_screenshot (monitor & background PrintWindow), win_audio_guard (Bluetooth A2DP protection), and
   win_scripts_list. Use whenever inspecting Windows desktop state, managing windows across
-  PG32UCDP/Legion/android-phone, alerting Mischa, reading/setting clipboard, searching local files,
+  PG32UCDP/Legion/android-phone, alerting the user, reading/setting clipboard, searching local files,
   taking screenshots, or protecting Bluetooth audio quality.
 ---
 
@@ -19,7 +19,7 @@ Use the `windows-bridge_win` MCP server tools for fast, deterministic, zero-hija
    - `action="list"`: Inspect all visible top-level windows (`hwnd`, `process`, `title`, `rect`, `monitor_name`, `is_foreground`).
    - `action="snap"`: Snap focused or matched window (`slot`: `left`, `right`, `top`, `bottom`, `max`, `center`, `top_left`, `top_right`, `bottom_left`, `bottom_right`) with DWM invisible-border compensation.
    - `action="move"`: Move window cleanly to `display="PG32UCDP"` (`"Swift"`), `"Legion"`, `"android-phone"`, or `"primary"`.
-   - `action="focus"` / `"minimize"` / `"maximize"` / `"restore"`: Only use when Mischa explicitly asks to focus or rearrange a window.
+   - `action="focus"` / `"minimize"` / `"maximize"` / `"restore"`: Only use when the user explicitly asks to focus or rearrange a window.
 3. **Agent HUD & Windows 11 Toasts (`win_notify`)**:
    - `mode="hud"` (default): Non-activating, click-through dark floating pill banner at top-center of primary display (zero focus theft — Windows counterpart to Hammerspoon `agentHUD()`).
    - `mode="toast"` or `"both"`: Native Windows 11 Notification Center Toast.

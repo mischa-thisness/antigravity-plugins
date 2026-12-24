@@ -9,6 +9,7 @@ and bidirectionally syncs mirrored reports across Antigravity mesh peers.
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import json
 import os
@@ -192,11 +193,10 @@ DOMAIN_KEYWORDS: Dict[str, List[str]] = {
     "pg32ucdp": ["pg32ucdp", "oled", "kvm", "240hz", "hdr"],
     "gaming": ["gaming", "benchmark", "175 w", "rtx hdr", "gamedev"],
     "sonos": ["sonos", "beam", "beamlink", "spdif"],
-    "port-townsend": ["port townsend", "everything_pt", "ecology", "lidar", "unreal"],
     "dictation": ["push-to-talk", "ptt", "dictation", "whisper"],
     "debloat": ["debloat", "startup", "reinstall", "boot speedup", "bloat"],
     "antigravity": ["antigravity", "cortex", "super-agency", "mcp"],
-    "government": ["login.gov", "unemployment", "wa benefits", "driver license", "vallecitos", "foia", "ipra"],
+    "government": ["login.gov", "unemployment", "driver license", "foia", "ipra"],
 }
 
 
@@ -766,7 +766,7 @@ def _remote_mirror_root(peer_meta: Dict[str, Any]) -> str:
     os_name = (peer_meta.get("os") or "").lower()
     is_win = os_name == "windows"
     is_linux = os_name == "linux"
-    user = peer_meta.get("user") or ("Mischa" if is_win else "mischa")
+    user = peer_meta.get("user") or (getpass.getuser() if is_win else getpass.getuser().lower())
     if is_win:
         return f"C:\\Users\\{user}\\Documents\\Antigravity-Reports"
     if is_linux:

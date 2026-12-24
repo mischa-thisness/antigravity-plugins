@@ -146,7 +146,7 @@ _COMMON_WORDS = {
     "signal", "matrix", "imessage", "reddit", "netflix", "spotify", "xbox", "playstation",
     "like", "legion", "pixel", "slate", "book", "macbook", "sonos", "beam", "zima", "nano",
     "warp", "hex", "grok", "cortex", "atlas", "life", "media", "home", "room", "mesh",
-    "townsend", "source", "arch", "aaa", "readme", "rc2", "kvm", "vlan", "jit",
+    "source", "arch", "aaa", "readme", "rc2", "kvm", "vlan", "jit",
 }
 
 # Hyphenated plugin/skill slugs whose spaced forms are natural English or spoken skill triggers

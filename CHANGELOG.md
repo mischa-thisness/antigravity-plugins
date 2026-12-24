@@ -16,7 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Local databases and agent logs** are readable by their owner only; existing files are narrowed when opened.
 - **Secret scans** also match plain `PRIVATE KEY` headers and `xai-` keys.
 
+### Changed
+- **Generic defaults and sample data**: built-in lists, keyword tables, prompts and examples no longer assume one person's setup. `passkey_support.json` ships with empty `verified_*` lists for you to fill in, the Life OS cleaner has no built-in sender exceptions beyond the general ones, and Cortex merges "name surname" people into "name" only when `CORTEX_OWNER_NAME` is set.
+
 ### Fixed
+- **Calibration gate (`deep-research`)**: the verdict no longer depends on random session ids, which made a test fail now and then.
 - **`peer_exec` no longer runs a command twice (`homelab`)**: SSH is used only when no connection to the peer daemon was opened; otherwise the result says that the command may have run. Peer names must match exactly.
 - **Installer (`install.py`, `mcp/`)**: each installed plugin gets a `.agy-install.json` manifest, so a reinstall removes files the repo no longer ships. `status` lists retired plugins as `ORPHAN`, and `uninstall` accepts them. `--prune-extras` cleans installs made before manifests existed and keeps your `config.json` files.
 - **Windows CI**: the Windows home folder is recognised as a home folder on every host, which fixes the failing `omarchy-bridge` test.

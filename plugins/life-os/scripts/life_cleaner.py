@@ -66,14 +66,6 @@ DEFAULT_CONFIG: Dict[str, Any] = {
 
 DEFAULT_WHITELIST: List[Tuple[str, str, str]] = [
     ("beeper", "Note to self", "Personal scratch chat"),
-    ("all", "dws.nm.gov", "NM Unemployment (NMUI)"),
-    ("all", "wahealthplanfinder.org", "WA Apple Health"),
-    ("all", "washingtonconnection.org", "WA DSHS / SNAP"),
-    ("all", "dol.wa.gov", "WA DOL / EDL"),
-    ("all", "sjconsumerlaw.com", "Consumer Law Center counsel"),
-    ("all", "atg.wa.gov", "Washington Attorney General"),
-    ("all", "oag.ca.gov", "California Attorney General"),
-    ("all", "bbb.org", "Better Business Bureau active case"),
 ]
 
 # ---------- Actionability Classification Patterns ----------

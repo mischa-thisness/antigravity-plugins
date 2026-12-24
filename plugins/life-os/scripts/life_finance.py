@@ -721,7 +721,7 @@ class PlaidClient:
     def create_link_token(
         self,
         *,
-        client_user_id: str = "mischa-life-os",
+        client_user_id: str = "life-os-user",
         preset: str = "bank_wallet_card",
         access_token: str = "",
         redirect_uri: str = "",
@@ -1094,8 +1094,8 @@ _AUTO_TRANSIT_RE = re.compile(
 )
 _GROCERY_RE = re.compile(
     r"\b(smith's food|supermarket|sprouts|trader joe|whole foods|safeway|qfc|"
-    r"albertsons|kroger|aldi|food co-op|food market|manzanita market|aldrich market|"
-    r"cid's food|natural grocers|costco)\b",
+    r"albertsons|kroger|aldi|food co-op|food market|"
+    r"natural grocers|costco)\b",
     re.I,
 )
 _TECH_HW_RE = re.compile(

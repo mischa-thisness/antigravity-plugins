@@ -3457,7 +3457,12 @@ def _session_grouped_cv_gain(
     for r in rows:
         sid = str(r["session_id"])
         by_sess.setdefault(sid, []).append((float(r["raw_probability"]), int(r["outcome"])))
-    sids = sorted(by_sess.keys())
+    # Session ids are random, so ordering folds by id made the gate's verdict a coin toss on
+    # borderline data (it differed between runs and machines). Order by content instead:
+    # outcome-stratified folds, with ties only between sessions that hold identical data.
+    for pairs in by_sess.values():
+        pairs.sort()
+    sids = sorted(by_sess, key=lambda s: (sum(y for _, y in by_sess[s]) / len(by_sess[s]), by_sess[s]))
     if len(sids) < folds:
         return {"ok": False, "reason": "insufficient_sessions_for_5fold_cv", "mean_gain": 0.0, "ci_95": [0.0, 0.0]}
 
@@ -3469,7 +3474,8 @@ def _session_grouped_cv_gain(
         train_p: List[float] = []
         train_y: List[int] = []
         test_by_sid: Dict[str, List[Tuple[float, int]]] = {}
-        for sid, pairs in by_sess.items():
+        for sid in sids:
+            pairs = by_sess[sid]
             if sid in test_sids:
                 test_by_sid[sid] = pairs
             else:

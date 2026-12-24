@@ -971,7 +971,7 @@ def _infer_project_from_path(p: Path) -> str:
                 return cand
     stem = p.stem.lower()
     if stem.startswith("pt-") or "nb0" in stem or "nb1" in stem or "phase6" in stem:
-        return "everything-port-townsend"
+        return "example-project"
     if "physproof" in stem:
         return "PhysProof"
     if stem == "pnp":
@@ -1507,8 +1507,8 @@ def collect_colab_local(credits_cfg: Dict[str, Any], force: bool = False) -> Dic
 
 def _infer_project_from_session(session: str) -> str:
     s = (session or "").lower()
-    if s.startswith("pt-") or "port-townsend" in s or "nb0" in s or "nb1" in s:
-        return "everything-port-townsend"
+    if s.startswith("pt-") or "example-project" in s or "nb0" in s or "nb1" in s:
+        return "example-project"
     if "physproof" in s:
         return "PhysProof"
     if s == "pnp" or s.startswith("pnp-"):
@@ -2989,7 +2989,7 @@ def write_surplus_budget_file(
     target_path: Optional[Path] = None,
 ) -> Optional[Path]:
     """Emit zero-PII machine-readable surplus budget feed (~/.config/bitflux/surplus_budget.json)
-    for autonomous compute consumers (PhysProof Forge, Everything Port Townsend, etc.).
+    for autonomous compute consumers (PhysProof Forge, Example Project, etc.).
     """
     dst = target_path or SURPLUS_BUDGET_FILE
     try:

@@ -113,7 +113,7 @@ STOPWORDS: Set[str] = {
 
 # Lightweight domain synonym bridges for pure-stdlib semantic recall
 SYNONYM_GROUPS: Tuple[Tuple[str, ...], ...] = (
-    ("city", "townsend", "pra", "foia", "nextrequest", "cityhall", "municipal"),
+    ("city", "pra", "foia", "nextrequest", "cityhall", "municipal"),
     ("password", "1password", "op", "vault", "credential", "passkey", "yubikey", "secret"),
     ("mac", "macos", "mbook", "macbook", "darwin", "homebrew"),
     ("win", "windows", "legion", "rtx", "win11", "powershell"),
@@ -128,7 +128,6 @@ SYNONYM_GROUPS: Tuple[Tuple[str, ...], ...] = (
     ("media", "mediahub", "torrent", "transmission", "prowlarr", "jellyfin", "movies"),
     ("money", "finance", "plaid", "venmo", "robinhood", "chime", "bank", "card"),
     ("grok", "grokbot", "webhook", "routine", "bridge", "call", "outbound"),
-    ("vallecitos", "retreat", "facilities", "operations", "memo"),
     ("kvm", "nanokvm", "nano", "proxmox", "pve", "homelab", "roomlab", "slate"),
 )
 

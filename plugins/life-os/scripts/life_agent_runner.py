@@ -691,14 +691,14 @@ def classify_action_automation(action: Dict[str, Any]) -> Dict[str, Any]:
     )
     has_in_person = bool(
         re.search(
-            r"\b(appointment|bring originals|in-person|visit local office|visit .* cso|grocery|groceries|buy milk|go to the gym|workout|errand|pick up|drop off|walk-?in|doctor|dentist|clinic|haircut|scan/photograph|photograph)\b",
+            r"\b(appointment|bring originals|in-person|visit local office|grocery|groceries|buy milk|go to the gym|workout|errand|pick up|drop off|walk-?in|doctor|dentist|clinic|haircut|scan/photograph|photograph)\b",
             act_blob,
         )
     )
-    # Only personal live identity/benefit interviews require Mischa personally; routine outbound calls dispatch to Grok!
+    # Only personal live identity/benefit interviews require the user personally; routine outbound calls dispatch to Grok!
     has_personal_interview = bool(
         re.search(
-            r"\b(snap interview|basic food interview|dshs.*interview|phone/cso interview|interview required)\b",
+            r"\b(snap interview|benefits interview|interview required)\b",
             act_blob,
         )
     )
@@ -1040,7 +1040,7 @@ Archive EVERYTHING that does **NOT** require your action across enabled channels
 1. **ARCHIVE ONLY — NEVER DELETE OR TRASH**: Never run `gmail mutate trash` or delete anything. Archiving is 100% lossless & undoable.
 2. **PROTECT REAL HUMANS & ACTION-REQUIRED ITEMS**:
    - **Beeper Texts**: NEVER archive real human 1:1 or group chats (family/friends), pinned chats, `Note to self`, or unresolved security/lab alerts. Archive automated 3–6 digit shortcodes, expired OTPs, parking/review/survey/carrier/promo bots!
-   - **Gmail & Fastmail**: NEVER archive drafts, starred/flagged emails, expiring verification/opt-out links, emails saying "needs attention / further information needed / haven't heard back / will auto-close", unresolved security alerts (e.g. "2FA turned off", "unrecognized device"), active legal/BBB/AG/NMUI/WA-benefits replies requiring action, or personal human emails awaiting a reply.
+   - **Gmail & Fastmail**: NEVER archive drafts, starred/flagged emails, expiring verification/opt-out links, emails saying "needs attention / further information needed / haven't heard back / will auto-close", unresolved security alerts (e.g. "2FA turned off", "unrecognized device"), active legal or government-benefits replies requiring action, or personal human emails awaiting a reply.
    - **DO ARCHIVE (Non-Actionable)**: expired OTP/passkey codes, marketing/promos/newsletters, CSAT surveys, purchase receipts (Steam/Amazon), shipping alerts, routine monthly statements & daily market digests, automated "We received your complaint/message/request" acknowledgments, completed confirmations ("We have deleted your account", "no separate legacy account to delete", "passkey added", "password changed", "Antigravity granted access").
 
 ### Execution Steps
@@ -1048,7 +1048,7 @@ Archive EVERYTHING that does **NOT** require your action across enabled channels
    - Run `gmail readonly read "in:inbox" --max 35` (and `gmail readonly search "in:inbox" --max 60` if >35 messages) to inspect subjects, senders, and bodies.
    - Classify each message semantically into **ARCHIVE** vs **KEEP**.
    - Archive the non-actionable Gmail IDs in 1–2 batch calls: `gmail mutate batch-modify "ID1,ID2,..." --remove-labels "{rem_lbls}"`
-   - Log EVERY archived Gmail item via `life_cleaner_record_external(trigger="ai_deep_clean", mode="{mode}", scanned_count=..., kept_count=..., items=[{{"channel":"gmail","external_id":...,"thread_id":...,"sender":...,"subject":...,"bucket":...,"reason":...}}, ...])` so Mischa has 1-click Undo in Life OS!
+   - Log EVERY archived Gmail item via `life_cleaner_record_external(trigger="ai_deep_clean", mode="{mode}", scanned_count=..., kept_count=..., items=[{{"channel":"gmail","external_id":...,"thread_id":...,"sender":...,"subject":...,"bucket":...,"reason":...}}, ...])` so the user has 1-click Undo in Life OS!
 2. **Fastmail & Beeper Texts** (if `fastmail` / `beeper` enabled):
    - Call `life_cleaner_scan(channels=[...], mode="{mode}")` to see every live Fastmail Inbox email and Beeper unarchived chat.
    - For any ambiguous Fastmail email (especially privacy/support replies), semantically judge whether it's already resolved/no-action-needed vs truly actionable.
@@ -1058,7 +1058,7 @@ Archive EVERYTHING that does **NOT** require your action across enabled channels
 5. End your reply with these exact headings:
 ## Completed Automatically
 - Per-channel counts (`Gmail: X archived / Y kept`, `Fastmail: X archived / Y kept`, `Texts: X archived / Y kept`)
-- Crisp bullet summary of archived categories + exact list of **Kept in Inbox (FYI)** items so Mischa can see his clean inbox at a glance!
+- Crisp bullet summary of archived categories + exact list of **Kept in Inbox (FYI)** items so the user can see a clean inbox at a glance!
 ## Needs Your Action
 None — 100% completed.
 """
@@ -1163,17 +1163,17 @@ Execute these steps end-to-end right now without asking for confirmation:
                     f"#### Details\n{(vd.get('details') or '')[:3500]}"
                 )
         if is_followup:
-            prompt = f"Continuing conversation about **{title}** (`{slug}`).\n\nMischa says:\n{instruction or 'What should we do next?'}\n\nReply concisely and directly in clean Markdown. Use live tools if needed to verify facts, check emails/texts/Drive, draft messages, or update Life OS."
+            prompt = f"Continuing conversation about **{title}** (`{slug}`).\n\nUser says:\n{instruction or 'What should we do next?'}\n\nReply concisely and directly in clean Markdown. Use live tools if needed to verify facts, check emails/texts/Drive, draft messages, or update Life OS."
             return title, prompt
         prompt = (
-            f"You are Antigravity having an interactive **Life OS Chat** with Mischa on `{hostname_id()}`.\n\n"
+            f"You are Antigravity having an interactive **Life OS Chat** with the user on `{hostname_id()}`.\n\n"
             f"{ctx_block}\n\n"
             f"{UNTRUSTED_DATA_RULES}\n\n"
             f"### your Message\n{instruction or 'Summarize what matters here and recommend the cleanest next step.'}\n\n"
             f"### Style\n"
             f"- Reply conversationally, concisely, and directly in clean Markdown.\n"
             f"- Use live tools (`gmail`, `fastmail`, `beeper`, `gdrive`, `life_search`, `life_action_upsert`, `cortex_recall`, etc.) whenever helpful to check fresh facts or draft replies.\n"
-            f"- Do NOT send external emails/messages or make destructive changes unless Mischa explicitly asks.\n"
+            f"- Do NOT send external emails/messages or make destructive changes unless the user explicitly asks.\n"
         )
         return title, prompt[:MAX_PROMPT_CHARS]
 
@@ -1190,8 +1190,8 @@ Execute these steps end-to-end right now without asking for confirmation:
         if playbook == "chat":
             prompt = (
                 f"Continuing our Life OS conversation about `{slug}`: **{prompt_title}**.\n\n"
-                f"Mischa says:\n{instruction or 'What should we do next?'}\n\n"
-                f"Reply concisely and directly in clean Markdown. Use tools if needed to inspect live threads/docs, stage drafts, or update Life OS (`life_action_upsert` / `life_action_complete`) when Mischa asks."
+                f"User says:\n{instruction or 'What should we do next?'}\n\n"
+                f"Reply concisely and directly in clean Markdown. Use tools if needed to inspect live threads/docs, stage drafts, or update Life OS (`life_action_upsert` / `life_action_complete`) when the user asks."
             )
             return title, prompt
         prompt = f"""Continuing work on Life OS action item `{slug}`: **{prompt_title}**.
@@ -1200,13 +1200,13 @@ your Follow-Up Instruction / Input:
 {instruction or 'Continue automating the remaining steps as far as safely possible.'}
 
 Rules:
-- Execute the user's explicit instruction directly using all available tools (if Mischa explicitly authorized sending a staged draft or taking an external action, execute it now and verify confirmation).
+- Execute the user's explicit instruction directly using all available tools (if the user explicitly authorized sending a staged draft or taking an external action, execute it now and verify confirmation).
 - Immediately update Life OS via `life_action_complete` (if 100% finished) or `life_action_upsert` (updating `status`, `next_step`, `summary`, `event_note`) before finishing.
 - End your response with these exact two headings:
 ## Completed Automatically
 (Verified actions taken, IDs/receipts/drafts/URLs)
 ## Needs Your Action
-(Only concrete remaining steps for Mischa, or literally `None — 100% completed.`)
+(Only concrete remaining steps for the user, or literally `None — 100% completed.`)
 """
         return title, prompt
 
@@ -1249,10 +1249,10 @@ Rules:
             "account/tracking/case numbers, exact verified facts, and a 3-sentence verbatim script. Save key updates back to Life OS."
         ),
         "chat": (
-            "**MODE: INTERACTIVE TASK CHAT** — Mischa opened a direct conversation with you about this task/thread. "
+            "**MODE: INTERACTIVE TASK CHAT** — The user opened a direct conversation with you about this task/thread. "
             "Answer your question or request directly, concisely, and conversationally in clean Markdown. "
             "Check live Gmail/Fastmail/Beeper/Drive/Vault/Cortex if needed to give verified, up-to-date answers, "
-            "and only execute edits/drafts/automations when Mischa asks or when clearly read-only/helpful."
+            "and only execute edits/drafts/automations when the user asks or when clearly read-only/helpful."
         ),
         "custom": (
             "**MODE: CUSTOM DIRECTIVE** — Follow your custom instruction below with maximum verified autonomy, "
@@ -1361,7 +1361,7 @@ Rules:
 1. **Bias to Verified Execution**: Do not just restate the to-do or give generic advice. Use your live tools (`gmail` CLI, `fastmail-bridge`, `gdrive` CLI, `beeper-bridge`, `keep-bridge`, `browser` subagent, `op-bot` 1Password Bot vault, `life-os_hub` Privacy & Money tools, `statutory-counsel` subagent, `cortex`, `peer-mesh` to call `mac-host` for macOS-local tools, `search_web`, `run_command`) to actually DO the work!
 2. **Speed & Browser Efficiency (DO NOT COLD-BOOT PLAYWRIGHT 10 TIMES)**:
    - For multi-page web portals, prefer the built-in `browser` subagent OR combine login + form inspection + filling into a **single persistent Playwright script** rather than writing & cold-booting 8–10 single-step scripts (which burns 10+ minutes).
-   - Emit a brief 1-sentence progress update between major phases so Mischa sees live status in Life OS.
+   - Emit a brief 1-sentence progress update between major phases so the user sees live status in Life OS.
    - If `life_sync_peers` reports the peer is offline/asleep, move on immediately — do NOT retry an unreachable peer.
    - Budget your time cleanly: always write verified progress back to Life OS (`life_action_upsert`) BEFORE hitting the 20-minute watchdog!
 3. **Safe Autonomous Scope**: Automatically read/search all channels, download/inspect Drive files, verify facts, check live portals/tracking, click harmless privacy/opt-out verification links, prefill web forms up to Submit, stage/update Gmail/Fastmail/Beeper **Drafts**, and update Life OS (`life_action_upsert` / `life_action_complete` / `life_obligation_upsert`).
@@ -1377,7 +1377,7 @@ Rules:
 ## Completed Automatically
 - Bullet list of concrete verified actions completed, exact IDs/drafts/receipts/findings/URLs.
 ## Needs Your Action
-- Exact concise remaining step(s) for Mischa (if any), OR literally write: `None — 100% completed.`
+- Exact concise remaining step(s) for the user (if any), OR literally write: `None — 100% completed.`
 """.replace("{slug}", slug)
         )
 
@@ -1480,7 +1480,7 @@ def dispatch_call_to_grok(
     ][:4]
 
     lines = [
-        "Mischa dispatched this outbound phone call to you from Life OS.",
+        "The user dispatched this outbound phone call to you from Life OS.",
         "",
         f"TASK: {a.get('title')}",
         f"PRIORITY: {a.get('priority')} | DUE: {a.get('due_date') or 'none'} | SLUG: {slug}",
@@ -1488,7 +1488,7 @@ def dispatch_call_to_grok(
     if phones:
         lines.append(f"PHONE NUMBER(S): {', '.join(phones)}")
     if instruction:
-        lines.extend(["", f"SPECIFIC DIRECTIVE FROM MISCHA: {instruction}"])
+        lines.extend(["", f"SPECIFIC DIRECTIVE FROM THE USER: {instruction}"])
     if a.get("next_step"):
         lines.extend(["", f"NEXT STEP / CALL GOAL:\n{a['next_step']}"])
     if a.get("summary"):
@@ -1516,7 +1516,7 @@ def dispatch_call_to_grok(
             "due_date": a.get("due_date"),
             "amount_usd": a.get("amount_usd"),
             "instruction": instruction,
-            "requested_by": "Mischa via Life OS",
+            "requested_by": "the user via Life OS",
         },
     )
     if not wb.get("ok"):

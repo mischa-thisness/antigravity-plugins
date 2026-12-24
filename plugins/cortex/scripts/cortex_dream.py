@@ -43,8 +43,10 @@ import cortex_engine
 CORTEX_DIR = Path(os.environ.get("CORTEX_DIR", os.path.expanduser("~/.gemini/cortex")))
 DEFAULT_VAULT_DIR = cortex_engine.DEFAULT_VAULT_DIR
 
-GIT_AUTHOR_NAME = "Mischa"
-GIT_AUTHOR_EMAIL = "360525990+mischa-thisness@users.noreply.github.com"
+# The vault owner's first name: "<name> <surname>" person entities merge into "<name>". Empty skips it.
+OWNER_NAME = os.environ.get("CORTEX_OWNER_NAME", "").strip()
+GIT_AUTHOR_NAME = "Cortex"
+GIT_AUTHOR_EMAIL = "cortex@localhost"
 
 _UNSAFE_FS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _WIN_RESERVED_NAMES = {
@@ -383,7 +385,7 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
             conn.execute("UPDATE entities SET entity_type = ?, updated_at = datetime('now') WHERE name = ?", (canon, r["name"]))
             types_normalized += 1
 
-    # Dynamically merge split principal entity ("Mischa <Word>" -> "Mischa") with zero hardcoded surname
+    # Dynamically merge split principal entity ("<owner> <Word>" -> "<owner>") with zero hardcoded surname
     merges_performed: List[Dict[str, str]] = []
     local_merges: Dict[str, str] = {}
     mrow = conn.execute("SELECT value FROM cortex_meta WHERE key = 'entity_merges'").fetchone()
@@ -415,7 +417,7 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
         for a in (srow["aliases"] or "").split(","):
             if a.strip():
                 existing_aliases.add(a.strip())
-        if not src_name.startswith("http") and "mhg43" not in src_name.lower() and "\\" not in src_name:
+        if not src_name.startswith("http") and "\\" not in src_name:
             existing_aliases.add(src_name)
         existing_aliases.discard(dst_name)
         conn.execute(
@@ -438,17 +440,18 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
         merges_performed.append({"src": src_name, "merged_into": dst_name, "reason": reason})
         return True
 
-    if conn.execute("SELECT 1 FROM entities WHERE name = 'Mischa'").fetchone():
+    if OWNER_NAME and conn.execute("SELECT 1 FROM entities WHERE name = ?", (OWNER_NAME,)).fetchone():
         split_rows = conn.execute(
-            "SELECT name, entity_type, summary FROM entities WHERE name LIKE 'Mischa %'"
+            "SELECT name, entity_type, summary FROM entities WHERE substr(name, 1, ?) = ?",
+            (len(OWNER_NAME) + 1, OWNER_NAME + " "),
         ).fetchall()
         for sr in split_rows:
             nm = (sr["name"] or "").strip()
             parts = nm.split()
             et = cortex_engine.canonical_entity_type(sr["entity_type"])
-            # Strict guard: ONLY auto-merge 2-word entities explicitly typed as 'person' (never generic entities like "Mischa Homelab")
-            if len(parts) == 2 and parts[0] == "Mischa" and parts[1].isalpha() and et == "person":
-                _merge_entity(nm, "Mischa", "principal_dedup")
+            # Strict guard: ONLY auto-merge 2-word entities explicitly typed as 'person' (never generic entities like "<owner> Homelab")
+            if len(parts) == 2 and parts[0] == OWNER_NAME and parts[1].isalpha() and et == "person":
+                _merge_entity(nm, OWNER_NAME, "principal_dedup")
 
     # Canonicalize known alias/URL/legacy-handle/path duplicates (propagated via CRDT entity_merges)
     explicit_merges = {
@@ -456,28 +459,8 @@ def consolidate_graph_hygiene(conn: sqlite3.Connection) -> Dict[str, Any]:
         "1Password Bot Vault": "1Password",
         "BeamWin (win-host)": "BeamWin",
         "GL-BE3600 Slate 7": "GL.iNet Slate 7",
-        "GitHub:mhg43": "GitHub:mischa-thisness",
         "MediaHub v4": "MediaHub",
         "C:\\Users\\<user>\\Projects\\sonos-beam": "sonos-beam",
-        "mhg43/antigravity-sovereign-plugins": "antigravity-sovereign-plugins",
-        "mhg43/everything-port-townsend": "Everything Port Townsend",
-        "mischa-thisness/antigravity-sovereign-plugins": "antigravity-sovereign-plugins",
-        "mischa-thisness/everything-port-townsend": "Everything Port Townsend",
-        "https://github.com/mhg43/desk-presence": "DeskPresence",
-        "https://github.com/mhg43/sonos-beam": "sonos-beam",
-        "https://github.com/mischa-thisness/desk-presence": "DeskPresence",
-        "https://github.com/mischa-thisness/desklux": "DeskLux",
-        "https://github.com/mischa-thisness/game-mode-extreme": "Game Mode Extreme",
-        "https://github.com/mischa-thisness/keysight": "KeySight",
-        "https://github.com/mischa-thisness/Lean-QuantumInfo": "lean-quantum-info",
-        "https://github.com/mischa-thisness/MediaHub": "MediaHub",
-        "https://github.com/mischa-thisness/media-hub": "MediaHub",
-        "https://github.com/mischa-thisness/native-dark-selector": "native-dark-selector",
-        "https://github.com/mischa-thisness/PhysProof": "PhysProof",
-        "https://github.com/mischa-thisness/pixel": "Pixel",
-        "https://github.com/mischa-thisness/sonos-beam": "sonos-beam",
-        "https://github.com/mischa-thisness/spacewin": "SpaceWin",
-        "https://github.com/mischa-thisness/warpkm": "WarpKM",
     }
     for src_e, dst_e in explicit_merges.items():
         _merge_entity(src_e, dst_e, "canonical_alias_dedup")
