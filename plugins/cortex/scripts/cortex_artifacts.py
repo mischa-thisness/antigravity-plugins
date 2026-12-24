@@ -766,7 +766,7 @@ def _remote_mirror_root(peer_meta: Dict[str, Any]) -> str:
     os_name = (peer_meta.get("os") or "").lower()
     is_win = os_name == "windows"
     is_linux = os_name == "linux"
-    user = peer_meta.get("user") or getpass.getuser()
+    user = peer_meta.get("user") or (getpass.getuser() if is_win else getpass.getuser().lower())
     if is_win:
         return f"C:\\Users\\{user}\\Documents\\Antigravity-Reports"
     if is_linux:
