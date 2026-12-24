@@ -2138,7 +2138,7 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "life_finance_link_start",
-        "description": "Start the localhost (127.0.0.1) Plaid Link & OAuth companion session so Mischa can authenticate Robinhood, Chime, Venmo, PayPal, or any bank in their real Chrome browser (with 1Password/passkeys & Update Mode re-auth support that uses 0 new Trial slots).",
+        "description": "Start the localhost (127.0.0.1) Plaid Link & OAuth companion session so the user can authenticate Robinhood, Chime, Venmo, PayPal, or any bank in their real Chrome browser (with 1Password/passkeys & Update Mode re-auth support that uses 0 new Trial slots).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -2541,7 +2541,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection, data_
         for r in rows:
             pr = str(r.get("prompt") or "")
             user_msg = ""
-            for marker in ("### your Message\n", "### your Explicit Instruction\n", "Mischa says:\n", "your Follow-Up Instruction / Input:\n"):
+            for marker in ("### your Message\n", "### your Explicit Instruction\n", "User says:\n", "your Follow-Up Instruction / Input:\n"):
                 if marker in pr:
                     tail = pr.split(marker, 1)[1]
                     user_msg = tail.split("\n### ", 1)[0].split("\nRules:", 1)[0].split("\nReply concisely", 1)[0].strip()

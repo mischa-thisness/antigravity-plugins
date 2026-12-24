@@ -1310,7 +1310,7 @@ def _build_smart_suggestions(
             "technical_detail": (
                 f"Expiring <=30d: {exp_30:,.1f} CU | Next tranche ({rec_badge}): {next_cu:,.1f} CU on {radar.get('next_expiry_date')} "
                 f"({g4_h:.0f}h G4 96GB · {h100_h:.0f}h H100 · {float(next_hrs.get('a100_hours') or 0.0):.0f}h A100). "
-                f"Zero-PII feed written to `~/.config/bitflux/surplus_budget.json` for Forge & Port Townsend schedulers."
+                f"Zero-PII feed written to `~/.config/bitflux/surplus_budget.json` for Forge & Example Project schedulers."
             ),
             "action_label": f"Copy `bitflux-colab {rec_flag}`",
             "action_copy": f"bitflux-colab {rec_flag} new -s gpu-sweep --gpu G4",

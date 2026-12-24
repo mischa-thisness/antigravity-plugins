@@ -31,7 +31,7 @@ description: >-
   - Move/snap focused window via AX API (zero mouse movement): `hs -c 'return snapWindow("left")'` / `moveWindowToScreen("PG32UCDP")`
   - Show visual status toast: `hs -c 'return agentHUD("Task complete", 2)'`
 - **Tier 3 — Foreground HID / Hotkey Recorders (STOP & ASK)**:
-  - If an app rejects background AX / `CGEventPostToPid` (e.g., SwiftUI hotkey recorders, custom canvases), **do NOT fall back to `cliclick` or `--foreground` loops**. Report the limitation and let Mischa take the quick foreground step (or use an isolated headless VM like `lume`/`tart` for autonomous GUI sessions).
+  - If an app rejects background AX / `CGEventPostToPid` (e.g., SwiftUI hotkey recorders, custom canvases), **do NOT fall back to `cliclick` or `--foreground` loops**. Report the limitation and let the user take the quick foreground step (or use an isolated headless VM like `lume`/`tart` for autonomous GUI sessions).
   - Diagnose locked keyboard (`SecureInput`): `ioreg -l -w 0 | grep -i kCGSSessionSecureInputPID`
 
 ## 2. Audio, Voice & Apple Neural Engine Transcription

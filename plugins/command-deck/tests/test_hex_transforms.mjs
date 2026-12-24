@@ -98,8 +98,8 @@ const cases = [
     "push it physproof.example.com",
   ],
   [
-    "Everything Port Townsend Pt.distness.us.",
-    "Everything Port Townsend pt.example.com.",
+    "Example Project Pt.distness.us.",
+    "Example Project pt.example.com.",
   ],
   [
     "start a conversation in the FizzBroof Lean Source project",

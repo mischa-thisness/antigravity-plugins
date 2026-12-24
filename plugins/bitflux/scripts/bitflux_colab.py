@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bitflux-colab — Tri-Ultra (U1/U2/U3) Multi-Account Google Colab CLI Router (v2.3.0).
 
-Allows PhysProof, PhysProof Forge, Everything Port Townsend, and any local workflow
+Allows PhysProof, PhysProof Forge, Example Project, and any local workflow
 to address ALL THREE Google AI Ultra 20X Colab Compute Unit & GPU pools (`U1`, `U2`, `U3`)
 concurrently without signing out of `U1` or disrupting active sibling sessions.
 

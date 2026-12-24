@@ -530,7 +530,7 @@ TOOLS: List[Dict[str, Any]] = [
                 "note": {"type": "string", "description": "Activity summary / Markdown trace stored in result_md."},
                 "idempotency_key": {"type": "string", "description": "Required unique client key for idempotent retries (derives stable run_id)."},
                 "action_title": {"type": "string", "description": "Optional display title (auto-resolved from action_items/vault if omitted)."},
-                "handoff_md": {"type": "string", "description": "Optional remaining steps for Mischa."},
+                "handoff_md": {"type": "string", "description": "Optional remaining steps for the user."},
                 "status": {"type": "string", "enum": ["completed", "needs_input", "failed"], "description": "Run outcome (default 'completed')."},
                 "conversation_id": {"type": "string"},
                 "duration_ms": {"type": "integer"},

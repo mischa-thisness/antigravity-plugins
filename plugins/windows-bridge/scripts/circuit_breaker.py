@@ -20,7 +20,7 @@ PROTECTED_ROOT_TARGET = (
     r"""["']?"""
     r"""(?:"""
     r"""[A-Za-z]:[\\/]+(?:\*)?"""
-    r"""|[A-Za-z]:[\\/]+(?:Windows|Users|Users[\\/]+Mischa|Program Files|Program Files \(x86\)|ProgramData|Recovery|Boot|System Volume Information)(?:[\\/]+\*?|[\\/]+)?"""
+    r"""|[A-Za-z]:[\\/]+(?:Windows|Users|Users[\\/]+[^\\/\s;&|"'`]+|Program Files|Program Files \(x86\)|ProgramData|Recovery|Boot|System Volume Information)(?:[\\/]+\*?|[\\/]+)?"""
     r"""|\$env:(?:USERPROFILE|SystemRoot|WINDIR|HOMEDRIVE|ProgramFiles|ALLUSERSPROFILE)(?:[\\/]+\*?|[\\/]+)?"""
     r"""|%(?:USERPROFILE|SystemRoot|WINDIR|HOMEDRIVE|ProgramFiles|ALLUSERSPROFILE)%(?:[\\/]+\*?|[\\/]+)?"""
     r"""|/+(?:\*)?"""

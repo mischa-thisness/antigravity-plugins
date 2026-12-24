@@ -257,7 +257,7 @@ TOOLS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "project": {"type": "string", "description": "Project name (e.g. everything-port-townsend, PhysProof)."},
+                "project": {"type": "string", "description": "Project name (e.g. example-project, PhysProof)."},
                 "title": {"type": "string", "description": "Concise event headline."},
                 "status": {
                     "type": "string",

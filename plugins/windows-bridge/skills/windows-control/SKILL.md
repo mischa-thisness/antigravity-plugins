@@ -10,7 +10,7 @@ description: >-
 # Windows Maximal Control Runbook (`win-host`)
 
 ## 1. Full Autonomous Computer-Use Escalation Ladder
-> **AUTHORIZED BY MISCHA (2026-12-01)**: Use CLI/API/MCP first when available; whenever a desktop app, OS setting, or permission requires GUI interaction, proactively drive the app via Computer Use (`win_window_manage`, `UIAutomationClient` via live interactive desktop / `peer_exec`, keyboard shortcuts, or `SendInput` clicks), verify visually with `win_screenshot` or on disk, and restore your previous window cleanly afterward. Pause only for UAC Secure Desktop, hardware biometrics/YubiKey, payments, or destructive deletes.
+> **AUTHORIZED BY THE USER (2026-12-01)**: Use CLI/API/MCP first when available; whenever a desktop app, OS setting, or permission requires GUI interaction, proactively drive the app via Computer Use (`win_window_manage`, `UIAutomationClient` via live interactive desktop / `peer_exec`, keyboard shortcuts, or `SendInput` clicks), verify visually with `win_screenshot` or on disk, and restore your previous window cleanly afterward. Pause only for UAC Secure Desktop, hardware biometrics/YubiKey, payments, or destructive deletes.
 
 - **Tier 0 — Zero-GUI Control (Default)**:
   - PowerShell 7 (`pwsh`) / Windows PowerShell, `windows-bridge_win` MCP tools, `sonos-bridge_sonos`, `pixel-bridge_pixel`, `op-bot`, and Antigravity's built-in `browser` subagent.
@@ -19,7 +19,7 @@ description: >-
     - `win_desktop_state()`
   - List visible top-level windows without stealing focus:
     - `win_window_manage(action="list")`
-  - Snap or move windows (when requested by Mischa):
+  - Snap or move windows (when requested by the user):
     - `win_window_manage(action="snap", slot="left", display="PG32UCDP")`
     - `win_window_manage(action="move", title="Windows Terminal", display="Legion")`
     - `win_window_manage(action="focus", process="Code")`
