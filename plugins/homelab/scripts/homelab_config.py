@@ -26,6 +26,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -743,6 +744,10 @@ def scaffold_config(target: Optional[Path] = None, overwrite: bool = False) -> D
             "path": str(dst),
             "message": f"Config already exists at {dst}. Pass overwrite=true to replace it.",
         }
+    backup = ""
+    if dst.exists():
+        backup = str(dst) + time.strftime(".%Y%m%d-%H%M%S.bak")
+        _write_owner_only(Path(backup), dst.read_text(encoding="utf-8", errors="replace"))
     if EXAMPLE_CONFIG_PATH.is_file():
         content = EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8")
     else:
@@ -753,7 +758,9 @@ def scaffold_config(target: Optional[Path] = None, overwrite: bool = False) -> D
         "ok": True,
         "created": True,
         "path": str(dst),
-        "message": f"Scaffolded {dst} from config.example.json (owner-only permissions). Edit your SSH hosts, IPs, and enabled nodes.",
+        "backup": backup,
+        "message": f"Scaffolded {dst} from config.example.json (owner-only permissions). Edit your SSH hosts, IPs, and enabled nodes."
+        + (f" The previous config is in {backup}." if backup else ""),
     }
 
 

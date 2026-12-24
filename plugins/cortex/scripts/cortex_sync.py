@@ -8,18 +8,24 @@ Merges SQLite tables (memories, entities, relations, artifacts, standing_intents
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import http.client
 import json
 import os
 import re
 import shlex
+import socket
 import sqlite3
 import ssl
+import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -125,12 +131,120 @@ def _canonical_lf(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+PEER_FILE_SOFT_CAP_BYTES = 4_200_000
+MAX_DECOMPRESSED_SNAPSHOT_BYTES = 64 * 1024 * 1024
+
+
+def _encode_transport_json(payload: Dict[str, Any], *, compress_threshold: int = PEER_FILE_SOFT_CAP_BYTES) -> str:
+    """Keep Peer Mesh /v1/file/{read,write} payloads comfortably under the 5 MiB RPC limit."""
+    raw = json.dumps(payload, ensure_ascii=False)
+    if len(raw.encode("utf-8")) <= compress_threshold:
+        return raw
+    compressed = zlib.compress(raw.encode("utf-8"), level=6)
+    return json.dumps(
+        {
+            "_cortex_zlib_b64": base64.b64encode(compressed).decode("ascii"),
+            "schema_version": payload.get("schema_version", 4),
+        },
+        ensure_ascii=False,
+    )
+
+
+def _decode_transport_json(raw_text: str, *, max_decompressed_bytes: int = MAX_DECOMPRESSED_SNAPSHOT_BYTES) -> Dict[str, Any]:
+    parsed = json.loads(raw_text)
+    if isinstance(parsed, dict) and isinstance(parsed.get("_cortex_zlib_b64"), str):
+        decomp = zlib.decompressobj()
+        raw_bytes = decomp.decompress(
+            base64.b64decode(parsed["_cortex_zlib_b64"]),
+            max_decompressed_bytes,
+        )
+        if decomp.unconsumed_tail:
+            raise ValueError("Compressed Cortex sync snapshot exceeds maximum allowed decompressed size")
+        inner = json.loads(raw_bytes.decode("utf-8"))
+        if isinstance(inner, dict):
+            return inner
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object in Cortex sync snapshot")
+    return parsed
+
+
 def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
         (table_name,),
     ).fetchone()
     return row is not None
+
+
+def _council_sync_allowed(cortex_dir: Path) -> bool:
+    """Strictly guard against test-to-production ledger leaks during non-canonical tempdir tests."""
+    if os.environ.get("CORTEX_NO_SYNC", "").strip() == "1":
+        return False
+    if os.environ.get("COUNCIL_DB_PATH", "").strip() or os.environ.get("COUNCIL_DIR", "").strip():
+        return True
+    try:
+        return cortex_dir.expanduser().resolve() == (Path.home() / ".gemini" / "cortex").resolve()
+    except Exception:
+        return False
+
+
+def _council_db_script_path() -> Optional[Path]:
+    cand = SCRIPT_DIR.parent.parent / "council" / "scripts" / "council_db.py"
+    return cand if cand.is_file() else None
+
+
+def _export_optional_council_ledger(cortex_dir: Path) -> Optional[Dict[str, Any]]:
+    if not _council_sync_allowed(cortex_dir):
+        return None
+    script = _council_db_script_path()
+    if script is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(script), "--export-snapshot"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10.0,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            parsed = json.loads(proc.stdout)
+            if isinstance(parsed, dict) and isinstance(parsed.get("sessions"), list):
+                return parsed
+    except Exception:
+        pass
+    return None
+
+
+def _merge_optional_council_ledger(payload: Any, cortex_dir: Path) -> Optional[Dict[str, Any]]:
+    if not isinstance(payload, dict) or not _council_sync_allowed(cortex_dir):
+        return None
+    script = _council_db_script_path()
+    if script is None:
+        return None
+    tmp_path = cortex_dir / f".council_sync_{os.getpid()}_{uuid.uuid4().hex[:8]}.json"
+    try:
+        cortex_dir.mkdir(parents=True, exist_ok=True)
+        cortex_runtime.atomic_write_text(tmp_path, json.dumps(payload, ensure_ascii=False))
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(script), "--merge-snapshot", str(tmp_path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=12.0,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return json.loads(proc.stdout)
+    except Exception:
+        pass
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return None
 
 
 def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
@@ -283,7 +397,7 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
             except Exception:
                 pass
 
-    return {
+    snap_out: Dict[str, Any] = {
         "schema_version": 4,
         "exported_utc": datetime.now(timezone.utc).isoformat(),
         "memories": memories,
@@ -298,6 +412,10 @@ def export_snapshot(cortex_dir: Path = CORTEX_DIR) -> Dict[str, Any]:
         "docs": docs,
         "config_docs": config_docs,
     }
+    council_snap = _export_optional_council_ledger(cortex_dir)
+    if council_snap is not None:
+        snap_out["council_ledger"] = council_snap
+    return snap_out
 
 
 def merge_snapshot(
@@ -343,6 +461,10 @@ def merge_snapshot(
                 f"({local_active_cnt} memories); pass --allow-tiny-peer to override."
             )
             return stats
+        if incoming.get("routines"):
+            conn.executescript(ROUTINES_SCHEMA_SQL)  # commits, so it has to run before the transaction
+        # One write transaction from the first read on: no other writer slips in between, and an error undoes everything.
+        conn.execute("BEGIN IMMEDIATE")
         # 1. Merge active memories + superseded tombstones so supersessions propagate and never resurrect
         existing_mems: Dict[str, sqlite3.Row] = {}
         local_tombstones_by_key: Dict[str, str] = {}
@@ -721,6 +843,11 @@ def merge_snapshot(
                 new_notes = inc_notes if len(inc_notes) > len((cur["notes"] or "").strip()) else cur["notes"]
                 new_vf = cur["valid_from"] or inc_vf
                 new_vu = cur["valid_until"] or inc_vu
+                if bool(cur["valid_until"]) != bool(inc_vu):
+                    # Retired on one side, open on the other: open wins only if it was re-opened after the retirement.
+                    open_vf = inc_vf if cur["valid_until"] else cur["valid_from"]
+                    if open_vf and _norm_ts(open_vf) >= _norm_ts(new_vu):
+                        new_vf, new_vu = open_vf, None
                 new_w = max(float(cur["weight"] or 1.0), inc_w)
                 if new_notes != cur["notes"] or new_vf != cur["valid_from"] or new_vu != cur["valid_until"] or new_w != float(cur["weight"] or 1.0):
                     conn.execute(
@@ -778,7 +905,8 @@ def merge_snapshot(
                     and (
                         (inc_sha and inc_sha != (cur["sha256"] or ""))
                         or len(a.get("summary") or "") > len(cur["summary"] or "")
-                        or (bool(a.get("mirror_path")) and not cur["mirror_path"])
+                        # Longer also covers a report whose owner moved it to its own "--<hash>" mirror file.
+                        or len(a.get("mirror_path") or "") > len(cur["mirror_path"] or "")
                     )
                 ):
                     conn.execute(
@@ -891,7 +1019,6 @@ def merge_snapshot(
         # 6. Merge Agency Engine routines table (if present in incoming snapshot)
         incoming_routines = incoming.get("routines") or []
         if incoming_routines:
-            conn.executescript(ROUTINES_SCHEMA_SQL)
             existing_routines: Dict[str, sqlite3.Row] = {
                 row["slug"]: row for row in conn.execute("SELECT * FROM routines").fetchall()
             }
@@ -1051,6 +1178,10 @@ def merge_snapshot(
                     os.utime(fp, (inc_mtime, inc_mtime))
                     stats["config_docs_updated"].append(cfg_name)
 
+    council_merge = _merge_optional_council_ledger(incoming.get("council_ledger"), cortex_dir)
+    if council_merge is not None:
+        stats["council_ledger"] = council_merge
+
     stats["totals"] = totals
     return stats
 
@@ -1062,6 +1193,11 @@ def _load_mesh() -> Tuple[Dict[str, Any], str]:
     if not token:
         token = token_file.read_text(encoding="utf-8").strip()
     return cfg, token
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
 
 
 def _http_call(peer_meta: Dict[str, Any], token: str, method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: float = 12.0) -> Dict[str, Any]:
@@ -1083,8 +1219,9 @@ def _http_call(peer_meta: Dict[str, Any], token: str, method: str, path: str, pa
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+    # No redirects: urllib would re-send the mesh token to the new host
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    with opener.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
@@ -1134,14 +1271,15 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
     legacy_script = f"{remote_plugins}{sep}cortex-memory{sep}scripts{sep}cortex_sync.py"
 
     try:
-        # 1. Export local snapshot and stage to peer
+        # 1. Export local snapshot and stage to peer (keep plain JSON when <4.8MB for legacy-peer compat)
         local_snap = export_snapshot(cortex_dir)
+        in_content = _encode_transport_json(local_snap, compress_threshold=4_800_000)
         write_res = _http_call(
             peer_meta,
             token,
             "POST",
             "/v1/file/write",
-            {"path": in_path, "content": json.dumps(local_snap, ensure_ascii=False)},
+            {"path": in_path, "content": in_content},
             timeout=timeout,
         )
         if not write_res.get("ok"):
@@ -1177,26 +1315,53 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
                 {"command": cmd_legacy, "timeout": int(timeout) + 5},
                 timeout=timeout + 10,
             )
+        remote_stats: Dict[str, Any] = {}
+        if exec_res.get("ok") and exec_res.get("returncode", 1) == 0:
+            try:
+                remote_stats = json.loads((exec_res.get("stdout") or "").strip())
+            except Exception:
+                remote_stats = {"raw": (exec_res.get("stdout") or "").strip()[:300]}
+
+        needs_legacy_retry = (
+            not exec_res.get("ok")
+            or exec_res.get("returncode", 1) != 0
+            or (
+                isinstance(remote_stats, dict)
+                and remote_stats.get("rejected") == "tiny_peer_guard"
+                and len(local_snap.get("memories") or []) >= 10
+            )
+        )
+        if needs_legacy_retry and '"_cortex_zlib_b64"' in in_content and "council_ledger" in local_snap:
+            # Legacy peer fallback: if peer hasn't updated cortex_sync.py yet and snapshot >4.8MB triggered zlib envelope
+            # (causing old cortex_sync.py to see 0 top-level memories and trip tiny_peer_guard), retry once without
+            # optional council_ledger payload so core Cortex memories still sync cleanly.
+            slim_snap = {k: v for k, v in local_snap.items() if k != "council_ledger"}
+            slim_raw = json.dumps(slim_snap, ensure_ascii=False)
+            if len(slim_raw.encode("utf-8")) <= 5_100_000:
+                w2 = _http_call(peer_meta, token, "POST", "/v1/file/write", {"path": in_path, "content": slim_raw}, timeout=timeout)
+                if w2.get("ok"):
+                    exec_res = _http_call(peer_meta, token, "POST", "/v1/exec", {"command": cmd, "timeout": int(timeout) + 5}, timeout=timeout + 10)
+                    if exec_res.get("ok") and exec_res.get("returncode", 1) == 0:
+                        try:
+                            remote_stats = json.loads((exec_res.get("stdout") or "").strip())
+                        except Exception:
+                            remote_stats = {"raw": (exec_res.get("stdout") or "").strip()[:300]}
         if not exec_res.get("ok") or exec_res.get("returncode", 1) != 0:
             raise RuntimeError(f"Remote merge failed on {peer_name}: {exec_res.get('stderr') or exec_res.get('stdout') or exec_res}")
-
-        remote_stats = {}
-        try:
-            remote_stats = json.loads((exec_res.get("stdout") or "").strip())
-        except Exception:
-            remote_stats = {"raw": (exec_res.get("stdout") or "").strip()[:300]}
 
         # 3. Read peer's post-merge snapshot back and merge into local Cortex
         read_res = _http_call(peer_meta, token, "POST", "/v1/file/read", {"path": out_path}, timeout=timeout)
         if not read_res.get("ok"):
             raise RuntimeError(f"Failed reading post-merge snapshot from {peer_name}: {read_res}")
-        remote_snap = json.loads(read_res["content"])
+        remote_snap = _decode_transport_json(read_res["content"])
         local_stats = merge_snapshot(remote_snap, cortex_dir)
+        if local_stats.get("rejected"):
+            raise RuntimeError(f"Nothing merged from {peer_name}: {local_stats.get('reason')}")
 
         # 4. Record sync timestamp atomically
         state_path = cortex_dir / "sync_state.json"
-        tmp_state = cortex_dir / f".sync_state.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
-        tmp_state.write_text(
+        cortex_runtime.atomic_write_text(
+            state_path,
             json.dumps(
                 {
                     "last_sync_utc": datetime.now(timezone.utc).isoformat(),
@@ -1205,10 +1370,7 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
                 },
                 indent=2,
             ),
-            encoding="utf-8",
-            newline="\n",
         )
-        tmp_state.replace(state_path)
 
         return {
             "ok": True,
@@ -1232,6 +1394,78 @@ def sync_with_peer(peer_name: str, peer_meta: Dict[str, Any], token: str, cortex
             pass
 
 
+def _tailscale_peer_online_map() -> Dict[str, bool]:
+    """Read local tailscaled peer Online status with zero network packets (fail-open {})."""
+    raw = ""
+    sock_path = "/run/tailscale/tailscaled.sock"
+    if os.path.exists(sock_path):
+        try:
+            class _UnixHTTP(http.client.HTTPConnection):
+                def connect(self) -> None:
+                    self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self.sock.settimeout(1.0)
+                    self.sock.connect(sock_path)
+            conn = _UnixHTTP("local-tailscaled.sock", timeout=1.0)
+            conn.request("GET", "/localapi/v0/status")
+            resp = conn.getresponse()
+            if resp.status == 200:
+                raw = resp.read().decode("utf-8", errors="ignore")
+            conn.close()
+        except Exception:
+            raw = ""
+    if not raw:
+        try:
+            p = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2.0)
+            if p.returncode == 0:
+                raw = p.stdout
+        except Exception:
+            return {}
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return {}
+    out: Dict[str, bool] = {}
+    for peer in (data.get("Peer") or {}).values():
+        if not isinstance(peer, dict):
+            continue
+        online = bool(peer.get("Online", False))
+        dn = str(peer.get("DNSName") or "").strip().rstrip(".").lower()
+        hn = str(peer.get("HostName") or "").strip().lower()
+        if dn:
+            out[dn] = online
+        if hn:
+            out[hn] = online
+        for ip in peer.get("TailscaleIPs") or []:
+            ips = str(ip).strip().lower()
+            if ips:
+                out[ips] = online
+    return out
+
+
+def _is_peer_offline_in_tailscale(ts_map: Dict[str, bool], meta: Dict[str, Any]) -> bool:
+    if not ts_map:
+        return False
+    checks: List[str] = []
+    url_val = str(meta.get("url") or "")
+    if url_val:
+        try:
+            host = (urllib.parse.urlparse(url_val).hostname or "").strip().rstrip(".").lower()
+            if host:
+                checks.append(host)
+        except Exception:
+            pass
+    for k in ("tailscale_dns", "tailscale_ip"):
+        v = str(meta.get(k) or "").strip().rstrip(".").lower()
+        if v:
+            checks.append(v)
+    for key in checks:
+        if key in ts_map:
+            return not ts_map[key]
+    return False
+
+
 def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX_DIR, timeout: float = 12.0) -> Dict[str, Any]:
     if os.environ.get("CORTEX_NO_SYNC", "").strip().lower() in ("1", "true", "yes", "on"):
         return {"ok": True, "skipped": "CORTEX_NO_SYNC", "results": []}
@@ -1241,6 +1475,7 @@ def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX
         return {"ok": False, "error": "Antigravity peer mesh config not found"}
     cfg, token = _load_mesh()
     self_name = (cfg.get("self") or "").strip()
+    ts_online_map = {} if target_peer else _tailscale_peer_online_map()
     results = []
     for pname, meta in (cfg.get("peers") or {}).items():
         if pname == self_name:
@@ -1248,6 +1483,9 @@ def sync_with_peers(target_peer: Optional[str] = None, cortex_dir: Path = CORTEX
         if target_peer and pname.lower() != target_peer.lower():
             continue
         if not meta.get("cortex_dir") or not meta.get("plugins_dir"):
+            continue
+        if not target_peer and _is_peer_offline_in_tailscale(ts_online_map, meta):
+            results.append({"ok": False, "peer": pname, "sleeping": True, "error": "tailscale_offline"})
             continue
         try:
             results.append(sync_with_peer(pname, meta, token, cortex_dir=cortex_dir, timeout=timeout))
@@ -1295,12 +1533,12 @@ def main() -> int:
         if args.export == "-":
             print(text)
         else:
-            Path(args.export).write_text(text, encoding="utf-8", newline="\n")
+            cortex_runtime.atomic_write_text(Path(args.export), text)
         return 0
 
     if args.merge_file:
         in_p = Path(args.merge_file)
-        incoming = json.loads(in_p.read_text(encoding="utf-8"))
+        incoming = _decode_transport_json(in_p.read_text(encoding="utf-8"))
         stats = merge_snapshot(
             incoming,
             cdir,
@@ -1312,7 +1550,7 @@ def main() -> int:
         except Exception:
             pass
         if args.out:
-            Path(args.out).write_text(json.dumps(export_snapshot(cdir), ensure_ascii=False), encoding="utf-8", newline="\n")
+            cortex_runtime.atomic_write_text(Path(args.out), _encode_transport_json(export_snapshot(cdir)))
         print(json.dumps(stats, ensure_ascii=False))
         return 0
 

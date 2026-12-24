@@ -6,7 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Linux `peer_displays` Keep-Awake Parity (`scripts/peer_mesh_core.py`):** Routed Linux `peer_displays` (`off`, `wake`, `status`, `--dry-run`, `--keep-awake`) through `~/.local/bin/display-off` (with automatic `hyprctl dispatch dpms` fallback) for full 3-OS keep-awake + keyboard-backlight + ScreenSaver-inhibit parity with macOS `display-off-kbd` and Windows `display-off.exe`.
+
 ### Fixed
+- Peer daemon refuses all requests when its token file is empty, and warns at start about short tokens.
+- The mesh token is no longer sent on when a peer answers with a redirect.
+- A router, Proxmox or access point command is no longer run a second time through the fallback address after it failed or timed out.
+- The dashboard stays live, and jobs can be cancelled, while a long tool runs.
+- A sleeping peer is reported as unreachable after 10 seconds instead of 75.
+- The configuration guide and README use the setting names the plugin reads.
+- Error text and values from devices and peers are escaped in the dashboard.
+- Power-cycling a plug retries turning it back on, also when the hub is closed.
+- AI jobs no longer hang on bad output, and can be cancelled while starting.
+- Long AI playbooks keep their instructions.
+- AI suggestions for switch restart, VLAN delete, port off and controller stop now ask for confirmation instead of failing.
+- Offline UniFi controllers and sensors no longer slow every refresh.
+- Requests from a peer's LAN or IPv6 address are shown under that peer's name.
+- Secrets are removed from the output of timed-out and cancelled commands; commands that fail to start no longer show as running.
+- `mesh_watch` strips terminal control codes and skips peers without an address.
+- Tailscale: invalid ACLs are reported as invalid, `expired_only` works, failed local actions show as errors.
+- Plugin sync reports files that the peer refused.
+- Overwriting the config keeps a backup.
+- One failing data source no longer blanks the dashboard.
+- The IP lookup cache is readable only by you.
+- Faster handling of commands with a lot of output.
 - **`peer_exec` no longer runs a command twice (`scripts/peer_mesh_core.py`):** Any daemon error, including a dropped connection or a timeout, used to repeat the command over SSH. SSH is now used only when no connection was opened; otherwise the result carries `may_have_run: true`. `transport="ssh"` runs over SSH on request, and `cwd` and `shell` are now honoured there.
 - **Exact peer names (`scripts/peer_mesh_core.py`, `scripts/mesh_watch.py`):** A partial name could select the wrong machine (`min` matched `mac-mini`). Names must now match exactly, ignoring case; near misses are listed in the error.
 - **Dashboard click handlers (`scripts/dashboard_ui.html`):** Values from devices and peers are now encoded for the script context, so a name with quotes can no longer break out of a button's handler.

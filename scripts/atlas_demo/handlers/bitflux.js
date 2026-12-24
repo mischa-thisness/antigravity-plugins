@@ -68,7 +68,17 @@ window.DEMO_HANDLERS.bitflux = ({ snapshot: snap, fleet, logs }, { now, iso, not
     sync_peer: () => ({ ok: true, peers: { "studio-win": { online: true } } }),
   };
 
+  const PLANS = { evaluating: "Evaluating", free: "Free", pro: "Pro", max_5x: "Max 5x", max_20x: "Max 20x", team: "Team", api: "API" };
+
   return {
+    cloud_configure_claude: (args) => {
+      const config = snap.claude.config;
+      for (const key of ["plan_tier", "monthly_cost_usd", "billing_day", "subscription_status", "extra_usage_guard", "notes"]) {
+        if (args[key] !== undefined) config[key] = args[key];
+      }
+      config.plan_label = PLANS[config.plan_tier] || config.plan_tier;
+      return { ok: true, config, peer_synced: true };
+    },
     cloud_hub_snapshot: () => ({ ...snap, generated_at: iso() }),
     cloud_run_log: ({ host, path }) => {
       if (!logs[path]) throw new Error("This run has no log in the demo");

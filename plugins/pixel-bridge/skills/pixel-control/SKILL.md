@@ -11,19 +11,19 @@ description: Full remote control of your Google Pixel 10 Pro XL (Android 17, ser
    - **DeskBeacon v1.4.0 Native Tailscale Bridge (`100.64.0.12:1822`, Bearer auth via `secrets.json`):** Replaces retired Tasker for `/ping`, `/status` (reports `lan_ip`, `wireless_docked`, `adb_wifi_enabled`, `adb_tls_port`), `/clipboard/get` & `/clipboard/set`, `/bt/devices` + `/airpods/connect|disconnect` (native Android 17 A2DP/HFP), `/sleep/set|toggle`, `/system/{media|brightness|dnd}`, and `/adb/status|enable` (`WRITE_SECURE_SETTINGS` + local `NsdManager` `_adb-tls-connect._tcp.` discovery).
    - **Auto-Healing Wireless ADB & Desk Wi-Fi:** `PixelWin`, `Pixel.app`, and `pixel_mcp.py` automatically recover dropped Android 17 Wireless Debugging via `POST :1822/adb/enable` and bounce sticky off-desk Wi-Fi via Termux SSH when wirelessly docked at the desk.
    - Notifications (unredacted): `pixel_notifications`
-   - SMS read/send: `pixel_sms_list`, `pixel_sms_send` (Termux:API over SSH `:8022` — never raw `adb content://sms`)
+   - SMS read/send: not in this server — use the `messages-mesh` tools (never raw `adb content://sms`)
    - Clipboard: `pixel_clipboard`
-   - App deep links & radios: `pixel_launch`, `pixel_system_toggle`
-   - Files & POSIX shell: `pixel_file_transfer`, `pixel_termux_exec`, `pixel_adb_shell`
+   - App deep links & radios: `pixel_apps`, `pixel_system`
+   - Files & POSIX shell: `pixel_files`, `pixel_termux_exec`, `pixel_adb_shell`
 2. **Tier 1 — Fast Structured Accessibility Tree (50–150 ms):**
    - Call `pixel_ui_tree` (prefers **Mobilerun Portal** HTTP `:8080` / ContentProvider, falling back to **`android layout --no-idle`**).
    - **Zero-Collision Rule:** Never run `mobile_mcp`, `android layout`, `uiautomator2`, and Maestro concurrently (Android allows one `UiAutomation` client at a time; Mobilerun Portal uses an `AccessibilityService` and coexists cleanly).
-   - Pass `expected_package` to `pixel_input` when doing sensitive coordinate taps to defeat TOCTOU popup rebinding.
+   - Before a sensitive coordinate tap, check `pixel_apps(action="foreground")` so a popup does not receive it.
 3. **Tier 2 — Built-In Set-of-Mark Vision & Platform-Optimal Mirroring:**
-   - Vision: `pixel_screen_capture(annotate=true)` -> inspect PNG -> `pixel_screen_capture(resolve_string="tap #N")` -> `pixel_input` (`adb exec-out screencap -p` fallback when `annotate=false`).
-   - Mirroring on `PG32UCDP` OLED: `pixel_scrcpy_launch(mode="flex_display")` (uses **`codec="h264"` + `--hwdec=disabled --render-driver=opengl` on macOS** to prevent `AppleAVD`/Metal green flicker on 240Hz OLED, and **`codec="av1"` D3D11/NVDEC on Windows `win-host`**).
+   - Vision: `pixel_capture(mode="screenshot")` -> inspect PNG -> `pixel_input(action="tap", x=..., y=...)`; `pixel_capture(mode="ui_xml")` gives exact element bounds.
+   - Mirroring on `PG32UCDP` OLED: `pixel_sessions(action="start", session="flex_display")` (uses **`codec="h264"` + `--hwdec=disabled --render-driver=opengl` on macOS** to prevent `AppleAVD`/Metal green flicker on 240Hz OLED, and **`codec="av1"` D3D11/NVDEC on Windows `win-host`**).
    - Desk Proximity & Bedtime Sleep Mode: use `pixel-bridge_desk_presence` (`presence_status`, `presence_sleep_mode`, `presence_pause`, `presence_thresholds`) — see the `desk-presence` skill in this plugin.
 
 ## Public-Wi-Fi Safety & Audio Hygiene
-- Keep `adb tcpip 5555` OFF on untrusted public Wi-Fi (`pixel_device_control(action="lockdown_usb")`); rely on mutual-TLS Wireless Debugging (`_adb-tls-connect._tcp`), Tailscale-bound DeskBeacon (`:1822`), and Termux `sshd` (`:8022`).
+- Keep `adb tcpip 5555` OFF on untrusted public Wi-Fi (`pixel_adb_connection(action="switch_usb")`); rely on mutual-TLS Wireless Debugging (`_adb-tls-connect._tcp`), Tailscale-bound DeskBeacon (`:1822`), and Termux `sshd` (`:8022`).
 - Keep macOS audio input pinned to `MacBook Pro Microphone` (and Windows AudioGuard pinned to Realtek mic) whenever `WH-1000XM4` or `AirPods Pro` are active (`pixel_airpods_handoff` handles this automatically).

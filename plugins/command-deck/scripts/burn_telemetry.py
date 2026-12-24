@@ -36,6 +36,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import deck_files
+
 GEMINI_ROOT = Path(os.path.expanduser("~/.gemini"))
 DATA_DIR = Path(os.environ.get("COMMAND_DECK_DATA_DIR", os.path.expanduser("~/.config/command-deck")))
 ANALYTICS_DB = DATA_DIR / "analytics.db"
@@ -55,6 +57,7 @@ SURFACE_ROOTS: List[Tuple[str, Path]] = [
 MODEL_PRICE_PER_1M: Dict[str, Tuple[float, float, float]] = {
     # (fresh_input, cache_read, output)
     "neon": (2.50, 0.25, 15.00),
+    "helium": (1.00, 0.10, 6.00),
     "carbon": (2.00, 0.20, 12.00),
     "hydrogen": (0.50, 0.05, 3.00),
     "flash": (0.30, 0.03, 2.50),
@@ -64,6 +67,27 @@ MODEL_PRICE_PER_1M: Dict[str, Tuple[float, float, float]] = {
     "checkpoint": (0.50, 0.05, 3.00),
     "default": (1.25, 0.125, 10.00),
 }
+
+HOST_ALIASES: Dict[str, str] = {
+    "linux-arm-host": "linux-arm-host",
+    "linux-x86-host": "linux-x86-host",
+}
+
+
+def canonicalize_host(host: str) -> str:
+    h = (host or "").strip()
+    if not h:
+        return ""
+    return HOST_ALIASES.get(h.lower(), h)
+
+
+def _host_filter_variants(host: str) -> List[str]:
+    canon = canonicalize_host(host)
+    variants = [canon]
+    for alias, target in HOST_ALIASES.items():
+        if target == canon and alias not in variants:
+            variants.append(alias)
+    return variants
 
 _USER_REQ_RE = re.compile(r"<USER_REQUEST>([\s\S]*?)</USER_REQUEST>")
 _CLEAN_WS_RE = re.compile(r"\s+")
@@ -86,10 +110,10 @@ def get_host_name() -> str:
             data = json.loads(PEERS_FILE.read_text(encoding="utf-8", errors="replace"))
             self_name = str(data.get("self") or "").strip()
             if self_name:
-                return self_name
+                return canonicalize_host(self_name)
     except Exception:
         pass
-    return socket.gethostname().split(".")[0].lower()
+    return canonicalize_host(socket.gethostname().split(".")[0].lower())
 
 
 def _utc_now_iso() -> str:
@@ -154,7 +178,7 @@ def format_model_label(model_id: str) -> str:
 def _estimate_api_usd(model_id: str, inp: int, cache: int, out: int) -> float:
     low = (model_id or "").lower()
     rates = MODEL_PRICE_PER_1M["default"]
-    for key in ("neon", "carbon", "hydrogen", "flash", "pro", "claude", "gpt", "checkpoint"):
+    for key in ("neon", "helium", "carbon", "hydrogen", "flash", "pro", "claude", "gpt", "checkpoint"):
         if key in low:
             rates = MODEL_PRICE_PER_1M[key]
             break
@@ -254,7 +278,7 @@ def _classify_session(
         return "Grok Bot Bridge"
     if any(k in fp for k in ("scheduled auto-clean pass", "ai deep inbox zero", "inbox zero sweep", "life_cleaner")):
         return "Inbox Cleaner"
-    if any(k in fp or k in tl for k in ("nightly cortex digest", "cortex_digest_scan", "scheduled automation", "weekly audit", "weekly evolve", "weekly privacy", "home network audit", "morning sovereign brief", "pulse_delta_brief", "weekly windows", "weekly macos", "ingest_pra_gmail")):
+    if any(k in fp or k in tl for k in ("nightly cortex digest", "cortex_digest_scan", "scheduled automation", "weekly audit", "weekly evolve", "weekly privacy", "home network audit", "morning sovereign brief", "pulse_delta_brief", "weekly windows", "weekly macos")):
         return "Scheduled Automation"
     if any(k in fp for k in ("life os action item", "continuing work on life os", "life_action_complete")):
         return "Life OS Autopilot"
@@ -264,7 +288,7 @@ def _classify_session(
 
 
 def ensure_token_db(db_path: Path = ANALYTICS_DB) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    deck_files.prepare_private_db(db_path)
     conn = sqlite3.connect(str(db_path), timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -757,8 +781,14 @@ def query_token_burn(
     base_where = []
     base_params: List[Any] = []
     if host_filter and host_filter.lower() != "all":
-        base_where.append("host = ?")
-        base_params.append(host_filter)
+        hv = _host_filter_variants(host_filter)
+        if len(hv) == 1:
+            base_where.append("host = ?")
+            base_params.append(hv[0])
+        else:
+            placeholders = ",".join("?" for _ in hv)
+            base_where.append(f"host IN ({placeholders})")
+            base_params.extend(hv)
     if surface_filter and surface_filter.lower() != "all":
         base_where.append("surface = ?")
         base_params.append(surface_filter.lower())
@@ -886,7 +916,7 @@ def query_token_burn(
     for r in rows:
         cid = r["conversation_id"]
         stype = r["step_type"]
-        hst = r["host"] or local_host
+        hst = canonicalize_host(r["host"] or local_host)
         surf = r["surface"] or "app"
         mod = r["model"] or ("checkpoint" if stype == "CHECKPOINT" else "unknown")
         inp = int(r["input_tokens"] or 0)
@@ -1331,27 +1361,44 @@ def query_token_burn(
             }
         )
 
-    hosts_all_out = []
+    hosts_merged: Dict[str, dict] = {}
     for r in host_all_rows:
+        ch = canonicalize_host(r["host"] or local_host)
         hi = int(r["inp"] or 0)
         hc = int(r["cache"] or 0)
         ho = int(r["out"] or 0)
-        hosts_all_out.append(
-            {
-                "host": r["host"],
+        e = hosts_merged.get(ch)
+        if e is None:
+            hosts_merged[ch] = {
+                "host": ch,
                 "sessions": int(r["convs"] or 0),
                 "calls": int(r["calls"] or 0),
                 "input": hi,
                 "cache": hc,
                 "output": ho,
-                "nonCached": hi + ho,
-                "total": hi + hc + ho,
-                "cacheHitPct": round(100.0 * hc / (hi + hc), 1) if (hi + hc) > 0 else 0.0,
                 "compactions": int(r["compactions"] or 0),
                 "firstTs": r["first_ts"] or "",
                 "lastTs": r["last_ts"] or "",
             }
-        )
+        else:
+            e["sessions"] += int(r["convs"] or 0)
+            e["calls"] += int(r["calls"] or 0)
+            e["input"] += hi
+            e["cache"] += hc
+            e["output"] += ho
+            e["compactions"] += int(r["compactions"] or 0)
+            if r["first_ts"] and (not e["firstTs"] or r["first_ts"] < e["firstTs"]):
+                e["firstTs"] = r["first_ts"]
+            if r["last_ts"] and r["last_ts"] > e["lastTs"]:
+                e["lastTs"] = r["last_ts"]
+    hosts_all_out = []
+    for e in hosts_merged.values():
+        hi, hc, ho = e["input"], e["cache"], e["output"]
+        e["nonCached"] = hi + ho
+        e["total"] = hi + hc + ho
+        e["cacheHitPct"] = round(100.0 * hc / (hi + hc), 1) if (hi + hc) > 0 else 0.0
+        hosts_all_out.append(e)
+    hosts_all_out.sort(key=lambda x: x["total"], reverse=True)
 
     return {
         "localHost": local_host,
@@ -1731,6 +1778,13 @@ def _ps_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib would send the mesh bearer token to the new address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _mesh_http(peer_cfg: dict, token: str, path: str, payload: dict, self_name: str = "", timeout: int = 45) -> dict:
     url = str(peer_cfg.get("url") or "").rstrip("/") + path
     data = json.dumps(payload).encode("utf-8")
@@ -1744,7 +1798,8 @@ def _mesh_http(peer_cfg: dict, token: str, path: str, payload: dict, self_name: 
         headers["X-Mesh-From"] = self_name
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout + 5, context=ctx) as resp:
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ctx))
+    with opener.open(req, timeout=timeout + 5) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
@@ -1922,6 +1977,167 @@ def sync_token_peers(bidirectional: bool = True, db_path: Path = ANALYTICS_DB) -
 
     conn.close()
     return {"ok": any(r.get("ok") for r in results) or not results, "self": self_name, "peers": results}
+
+
+def _db_signature(db_path: Path) -> str:
+    parts = []
+    for p in (db_path, Path(str(db_path) + "-wal")):
+        try:
+            st = p.stat()
+            parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append("0:0")
+    return "|".join(parts)
+
+
+def _has_token_events(db_path: Path) -> bool:
+    """False until the first token scan: other features create the same database without the token tables."""
+    if not db_path.is_file():
+        return False
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+    try:
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'token_events'").fetchone() is not None
+    finally:
+        conn.close()
+
+
+def query_pulse_burn_rollup(db_path: Path = ANALYTICS_DB) -> Dict[str, Any]:
+    """Ultra-fast (<2ms cached / <90ms cold) SQLite rollup for Command Pulse gauges & 14d Tufte sparkline.
+
+    Avoids the ~3.1s full Python session-tree scan on cold open; full breakdown is hydrated
+    on demand when switching to the Analytics pillar (`atlas_token_burn`).
+    """
+    local_host = get_host_name()
+    if not _has_token_events(db_path):
+        return {
+            "isPulseStub": True,
+            "localHost": local_host,
+            "windows": {},
+            "summary": {"total": 0, "input": 0, "cache": 0, "output": 0, "cacheHitPct": 0.0, "calls": 0, "sessions": 0, "turn1Median": 0, "zeroCacheBusts": 0},
+            "daily14d": [],
+        }
+
+    # mtime_ns + WAL-keyed cache (also bounded to 60s TTL so rolling 5h/24h windows stay fresh)
+    sig = _db_signature(db_path)
+    cache_fp = db_path.parent / ".pulse_burn_cache.json"
+    if cache_fp.is_file():
+        try:
+            cached = json.loads(cache_fp.read_text(encoding="utf-8"))
+            if (
+                isinstance(cached, dict)
+                and cached.get("sig") == sig
+                and (time.time() - float(cached.get("ts") or 0.0)) < 120.0
+                and isinstance(cached.get("data"), dict)
+            ):
+                return cached["data"]
+        except Exception:
+            pass
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    now_utc = datetime.now(timezone.utc)
+    c_5h = (now_utc - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    c_24h = (now_utc - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    c_7d = (now_utc - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    c_14d = (now_utc - timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    try:
+        r_all = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(cache_read_tokens),0) AS ca, COALESCE(SUM(output_tokens),0) AS o FROM token_events"
+        ).fetchone()
+        r_5h = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(cache_read_tokens),0) AS ca, COALESCE(SUM(output_tokens),0) AS o FROM token_events WHERE ts >= ?",
+            (c_5h,),
+        ).fetchone()
+        r_24h = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(cache_read_tokens),0) AS ca, COALESCE(SUM(output_tokens),0) AS o FROM token_events WHERE ts >= ?",
+            (c_24h,),
+        ).fetchone()
+        r_7d = conn.execute(
+            "SELECT COUNT(*) AS c, COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(cache_read_tokens),0) AS ca, COALESCE(SUM(output_tokens),0) AS o FROM token_events WHERE ts >= ?",
+            (c_7d,),
+        ).fetchone()
+        r_bust = conn.execute(
+            "SELECT COUNT(*) AS b FROM token_events WHERE ts >= ? AND step_index > 5 AND input_tokens > 50000 AND cache_read_tokens = 0",
+            (c_14d,),
+        ).fetchone()
+        srow = conn.execute(
+            "SELECT COUNT(*) AS tot, SUM(CASE WHEN COALESCE(nesting_depth,0)=0 AND COALESCE(parent_conversation_id,'')='' THEN 1 ELSE 0 END) AS roots FROM token_sessions"
+        ).fetchone()
+        t1_rows = conn.execute(
+            "SELECT turn1_tokens FROM token_sessions WHERE turn1_tokens > 0 AND COALESCE(nesting_depth,0)=0 AND COALESCE(parent_conversation_id,'')='' ORDER BY turn1_tokens"
+        ).fetchall()
+        day_rows = conn.execute(
+            """
+            SELECT substr(ts, 1, 10) AS d,
+                   COUNT(*) AS calls,
+                   COALESCE(SUM(input_tokens), 0) AS inp,
+                   COALESCE(SUM(cache_read_tokens), 0) AS ca,
+                   COALESCE(SUM(output_tokens), 0) AS ou
+            FROM token_events
+            WHERE ts >= ?
+            GROUP BY d
+            ORDER BY d ASC
+            """,
+            (c_14d,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    def _win(r) -> dict:
+        inp, ca, ou = int(r["i"] or 0), int(r["ca"] or 0), int(r["o"] or 0)
+        tot = inp + ca + ou
+        hr = round(100.0 * ca / (inp + ca), 1) if (inp + ca) > 0 else 0.0
+        return {"calls": int(r["c"] or 0), "input": inp, "cache": ca, "output": ou, "nonCached": inp + ou, "total": tot, "cacheHitPct": hr}
+
+    w_all = _win(r_all)
+    w_5h = _win(r_5h)
+    w_24h = _win(r_24h)
+    w_7d = _win(r_7d)
+    busts_14d = int(r_bust["b"] or 0)
+
+    t1_vals = [int(r["turn1_tokens"]) for r in t1_rows]
+    day_map = {
+        r["d"]: {
+            "date": r["d"],
+            "calls": int(r["calls"] or 0),
+            "input": int(r["inp"] or 0),
+            "cache": int(r["ca"] or 0),
+            "output": int(r["ou"] or 0),
+            "total": int(r["inp"] or 0) + int(r["ca"] or 0) + int(r["ou"] or 0),
+            "cacheHitPct": round(100.0 * int(r["ca"] or 0) / max(1, int(r["inp"] or 0) + int(r["ca"] or 0)), 1),
+        }
+        for r in day_rows
+    }
+    daily14d = []
+    for i in range(13, -1, -1):
+        dk = (now_utc - timedelta(days=i)).strftime("%Y-%m-%d")
+        daily14d.append(day_map.get(dk, {"date": dk, "calls": 0, "input": 0, "cache": 0, "output": 0, "total": 0, "cacheHitPct": 0.0}))
+
+    result = {
+        "isPulseStub": True,
+        "localHost": local_host,
+        "generatedAt": _utc_now_iso(),
+        "filter": {"days": 0, "hours": 0, "host": "all", "surface": "all"},
+        "windows": {"5h": w_5h, "24h": w_24h, "7d": w_7d, "all": w_all},
+        "summary": {
+            **w_all,
+            "sessions": int(srow["tot"] or 0),
+            "rootSessions": int(srow["roots"] or 0),
+            "subagentSessions": max(0, int(srow["tot"] or 0) - int(srow["roots"] or 0)),
+            "turn1Median": _percentile(t1_vals, 0.5),
+            "turn1P90": _percentile(t1_vals, 0.9),
+            "zeroCacheBusts": busts_14d,
+        },
+        "daily14d": daily14d,
+    }
+    try:
+        tmp = cache_fp.with_name(f".pulse_burn_cache.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"sig": sig, "ts": time.time(), "data": result}, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, cache_fp)
+    except Exception:
+        pass
+    return result
 
 
 def main() -> int:

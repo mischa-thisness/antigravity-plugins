@@ -7,6 +7,7 @@ import io
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -70,6 +71,29 @@ class InstallManifestTests(unittest.TestCase):
         for rel in ("../x", "/etc/passwd", "a/../../x", "C:/x", "a\\..\\x", ""):
             self.assertIsNone(install._safe_child(self.dst, rel), rel)
 
+    def test_uninstall_keeps_the_users_files(self) -> None:
+        for with_manifest in (True, False):
+            self.install()
+            if not with_manifest:
+                (self.dst / install.MANIFEST_NAME).unlink()
+            (self.dst / "scripts" / "__pycache__").mkdir()
+            (self.dst / "scripts" / "__pycache__" / "x.pyc").write_bytes(b"x")
+            (self.dst / "data").mkdir()
+            for rel in ("config.json", "data/life.db"):
+                (self.dst / rel).write_text("mine", encoding="utf-8")
+            self.assertIn("KEPT 2", self.cli("uninstall", "--plugins", PLUGIN))
+            left = sorted(p.relative_to(self.dst).as_posix() for p in self.dst.rglob("*") if p.is_file())
+            self.assertEqual(left, ["config.json", "data/life.db"])
+            self.cli("uninstall", "--plugins", PLUGIN, "--purge")
+            self.assertFalse(self.dst.exists())
+
+    def test_the_repository_itself_is_never_a_target(self) -> None:
+        self.target = install.REPO_PLUGINS
+        for argv in (("install", "--plugins", PLUGIN), ("uninstall", "--plugins", PLUGIN)):
+            with self.assertRaises(SystemExit):
+                self.cli(*argv)
+        self.assertTrue((install.REPO_PLUGINS / PLUGIN / "plugin.json").is_file())
+
     def test_retired_plugin_is_reported_and_removable(self) -> None:
         self.install()
         for name in ("cortex-memory", "someone-elses-plugin"):
@@ -83,6 +107,34 @@ class InstallManifestTests(unittest.TestCase):
         for bad in ("someone-elses-plugin", "../x"):
             with self.assertRaises(SystemExit):
                 self.cli("uninstall", "--plugins", bad)
+
+    def test_hooks_are_installed_with_full_paths(self) -> None:
+        raw = b'{"g": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python3 ./scripts/safety_guard.py"}]}]}}'
+        for target_os, bins, want in (
+            ("linux", {**self.bins, "plugins_dir": "/h/plugins", "py": "/usr/bin/python3", "home": "/h"}, "/usr/bin/python3 /h/plugins/p/scripts/safety_guard.py"),
+            ("windows", {**self.bins, "plugins_dir": r"C:\A B\plugins", "py": "py.exe", "home": "C:"}, r'"py.exe" -X utf8 "C:\A B\plugins\p\scripts\safety_guard.py"'),
+        ):
+            out = install.json.loads(install.normalize_for_target("hooks.json", raw, target_os, "p", bins))
+            self.assertEqual(out["g"]["PreToolUse"][0]["hooks"][0]["command"], want)
+
+    def test_unreadable_host_config_is_never_replaced(self) -> None:
+        cfg = self.target / "config.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text('{"theme": "dark",}', encoding="utf-8")
+        with mock.patch.object(install, "DEFAULT_GEMINI_CONFIG", cfg), mock.patch.object(install, "DEFAULT_LOCAL_PLUGINS", self.target / "p"):
+            for argv in (["install", "--plugins", PLUGIN], ["uninstall", "--plugins", PLUGIN]):
+                with mock.patch.object(sys, "argv", ["install.py", *argv]), self.assertRaises(SystemExit) as stop:
+                    install.main()
+                self.assertIn("Cannot read", str(stop.exception))
+        sys.path.insert(0, str(install.REPO_ROOT / "mcp"))
+        self.addCleanup(sys.path.remove, str(install.REPO_ROOT / "mcp"))
+        import antigravity_plugins_mcp as manager
+        with mock.patch.object(manager, "gemini_config_path", lambda: cfg), mock.patch.object(manager, "default_target_dir", lambda *_a: self.target / "p"):
+            for tool in (manager.tool_plugins_install, manager.tool_plugins_uninstall):
+                ok, data = tool({"plugins": [PLUGIN]})
+                self.assertEqual((ok, data["error"]), (False, "config_unreadable"))
+        self.assertEqual(cfg.read_text(encoding="utf-8"), '{"theme": "dark",}')
+        self.assertFalse((self.target / "p" / PLUGIN).exists())
 
 
 if __name__ == "__main__":

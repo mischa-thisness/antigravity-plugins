@@ -20,6 +20,8 @@ Pure-stdlib UPnP/SOAP Sonos MCP bridge with 100% native Windows, macOS, and Linu
 - **Smart IP Resolution:** Explicit `ip` -> Room lookup via `ZoneGroupTopology` -> `~/.config/sonos-beam/config.json` -> `10.99.42.2` then `192.168.1.50` on macOS, or `192.168.1.50` + SSDP M-SEARCH on Windows & Linux.
 - **Optional Platform Enhancers:** Automatically uses `~/.local/bin/sonos-beam` (macOS), `BeamWin.exe` (Windows), and `sonos` (`sonoscli`) when present for OS audio-output switching (`tv`/`speakers`/`headphones`/`toggle`), TTS announcements, chimes, and saved scenes — seamlessly falling back to native UPnP/SOAP when absent.
 
+- **Where requests may go:** the configured `beam_ip`, hosts in the comma-separated `SONOS_ALLOWED_HOSTS` variable, and local-network or Tailscale addresses on port `1400`. Speakers found by SSDP must also identify as Sonos in their device description. An unknown `room` is an error, never the default speaker.
+
 ## Tools
 - `sonos_status` (`discover`, `room`, `ip`)
 - `sonos_volume` (`get`, `set`, `ramp`, `mute`, `unmute`, `toggle_mute`; supports `+N`/`-N`)

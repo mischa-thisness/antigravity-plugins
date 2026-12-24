@@ -73,6 +73,8 @@ WEBHOOK_SECRETS_FILE = BRIDGE_DIR / "webhook_secrets.json"
 BRIDGE_CONFIG_FILE = BRIDGE_DIR / "config.json"
 TOKEN_FILE = BRIDGE_DIR / "token"
 REPORTS_DIR = BRIDGE_DIR / "reports"
+MESH_MAX_TIMEOUT_S = 580  # the Peer Mesh daemon stops an agent run at 600 s
+DEAD_WORKER_GRACE_S = 20
 
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 MESH_PEERS_FILE = MESH_DIR / "peers.json"
@@ -500,8 +502,8 @@ def collect_local_monitor_data(event_limit: int = 80, job_limit: int = 40) -> Di
     active_jobs: List[Dict[str, Any]] = []
     recent_jobs: List[Dict[str, Any]] = []
     for j in jobs:
+        j = _reap_if_dead(j)
         if j.get("status") in ("running", "queued"):
-            j["pid_alive"] = _pid_is_alive(j.get("pid"))
             active_jobs.append(j)
         else:
             # Trim giant responses in snapshot while keeping generous preview
@@ -549,6 +551,10 @@ def effective_effort(model: str, effort: str) -> str:
     return e
 
 
+def _prompt_file(job_id: str) -> Path:
+    return BRIDGE_DIR / "prompts" / f"{job_id}.prompt"
+
+
 def job_create(
     kind: str,
     prompt: str,
@@ -564,6 +570,11 @@ def job_create(
 ) -> str:
     job_id = f"agyjob-{uuid.uuid4().hex[:10]}"
     now = utc_now()
+    shown_prompt = redact(prompt)[:8000]
+    if shown_prompt != prompt:
+        # The jobs table keeps a short, redacted copy for display. The agent needs the real text, so it
+        # waits in an owner-only file that _execute_job_inline deletes when the job starts.
+        Path(private_file(_prompt_file(job_id))).write_text(prompt, encoding="utf-8")
     conn = init_jobs_db()
     try:
         conn.execute(
@@ -577,7 +588,7 @@ def job_create(
                 kind,
                 engine,
                 node or self_host(),
-                redact(prompt)[:8000],
+                shown_prompt,
                 skill,
                 model,
                 effort,
@@ -600,9 +611,11 @@ def job_update(job_id: str, **fields: Any) -> None:
     fields["updated_at"] = utc_now()
     cols = ", ".join(f"{k} = ?" for k in fields)
     vals = list(fields.values()) + [job_id]
+    # "cancelled" is final: a worker that finishes late must not flip it back.
+    guard = " AND status != 'cancelled'" if "status" in fields else ""
     conn = init_jobs_db()
     try:
-        conn.execute(f"UPDATE jobs SET {cols} WHERE id = ?", vals)
+        conn.execute(f"UPDATE jobs SET {cols} WHERE id = ?{guard}", vals)
         conn.commit()
     finally:
         conn.close()
@@ -620,6 +633,8 @@ def job_get(job_id: str) -> Optional[Dict[str, Any]]:
 def jobs_list(limit: int = 20, status: str = "") -> List[Dict[str, Any]]:
     conn = init_jobs_db()
     try:
+        for r in conn.execute("SELECT * FROM jobs WHERE status IN ('running', 'queued') ORDER BY created_at DESC LIMIT 20").fetchall():
+            _reap_if_dead(dict(r))
         if status:
             rows = conn.execute(
                 "SELECT id, kind, engine, node, skill, model, conversation_id, status, created_at, finished_at, duration_ms, report_path, remote_url, webhook_sent, substr(prompt,1,160) AS prompt_preview, substr(error,1,200) AS error_preview FROM jobs WHERE status = ? ORDER BY created_at DESC LIMIT ?",
@@ -635,6 +650,38 @@ def jobs_list(limit: int = 20, status: str = "") -> List[Dict[str, Any]]:
         conn.close()
 
 
+def _pid_is_worker(pid: int, job_id: str) -> bool:
+    """True when `pid` is this job's own detached worker, not the MCP server or a reused PID."""
+    if pid <= 0 or pid == os.getpid():
+        return False
+    if IS_WINDOWS:
+        cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+               f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"]
+    else:
+        cmd = ["ps", "-ww", "-o", "command=", "-p", str(pid)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10, **no_window_kwargs())
+    except Exception:
+        return False
+    return "_worker" in (r.stdout or "") and job_id in (r.stdout or "")
+
+
+def _reap_if_dead(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Mark a job failed when its worker is gone (crash, reboot) instead of showing it as running forever."""
+    if row.get("status") not in ("running", "queued"):
+        return row
+    row["pid_alive"] = _pid_is_alive(row.get("pid"))
+    try:
+        idle_s = time.time() - datetime.strptime(row["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except Exception:
+        return row
+    if row["pid_alive"] or idle_s < DEAD_WORKER_GRACE_S:
+        return row
+    err = "The background worker stopped before it reported a result (crash, restart or shutdown)."
+    job_update(row["id"], status="failed", finished_at=utc_now(), error=err)
+    return {**row, "status": "failed", "error": err}
+
+
 def job_cancel(job_id: str) -> Dict[str, Any]:
     row = job_get(job_id)
     if not row:
@@ -643,7 +690,7 @@ def job_cancel(job_id: str) -> Dict[str, Any]:
         return {"ok": True, "already_terminal": True, "status": row["status"], "job_id": job_id}
     pid = row.get("pid")
     killed = False
-    if pid:
+    if pid and _pid_is_worker(int(pid), job_id):
         try:
             if IS_WINDOWS:
                 subprocess.run(
@@ -663,7 +710,10 @@ def job_cancel(job_id: str) -> Dict[str, Any]:
             except Exception:
                 pass
     job_update(job_id, status="cancelled", finished_at=utc_now(), error="Cancelled by user")
-    return {"ok": True, "job_id": job_id, "killed": killed, "status": "cancelled"}
+    out: Dict[str, Any] = {"ok": True, "job_id": job_id, "killed": killed, "status": "cancelled"}
+    if pid and not killed:
+        out["note"] = "No separate worker process was found to stop. A run that is already in progress ends by itself; its result is ignored."
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -727,6 +777,17 @@ def _resolve_node_endpoint(node: str) -> Tuple[str, str, bool]:
     return target, str(peer_meta["url"]).rstrip("/"), False
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def open_no_redirect(req: urllib.request.Request, timeout: float) -> Any:
+    """urlopen() that refuses redirects: urllib would re-send the Authorization header to the new host."""
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    return opener.open(req, timeout=timeout)
+
+
 def _http_json(
     url: str,
     method: str = "GET",
@@ -742,9 +803,8 @@ def _http_json(
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req_headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
-    ctx = ssl.create_default_context()
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        with open_no_redirect(req, timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw.strip() else {"ok": True}
     except urllib.error.HTTPError as e:
@@ -755,14 +815,17 @@ def _http_json(
             err_obj = {"raw": raw[:2000]}
         return {"ok": False, "http_status": e.code, "error": f"HTTP {e.code}: {e.reason}", "detail": err_obj}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        out: Dict[str, Any] = {"ok": False, "error": str(e)}
+        if isinstance(getattr(e, "reason", None), (ConnectionRefusedError, socket.gaierror)):
+            out["not_sent"] = True  # nobody received the request, so doing the work another way is safe
+        return out
 
 
 def mesh_post(node: str, path: str, body: Dict[str, Any], timeout: int = 240, client: str = "agy-bridge") -> Dict[str, Any]:
     cname, base, _ = _resolve_node_endpoint(node)
     tok = _mesh_token()
     if not tok:
-        return {"ok": False, "error": f"Peer Mesh token missing at {MESH_TOKEN_FILE}"}
+        return {"ok": False, "not_sent": True, "error": f"Peer Mesh token missing at {MESH_TOKEN_FILE}"}
     headers = {
         "Authorization": f"Bearer {tok}",
         "X-Mesh-From": f"grokbot@{self_host()}",
@@ -829,6 +892,12 @@ def _run_agy_direct(
     timeout: int = 600,
 ) -> Dict[str, Any]:
     env = enriched_env()
+    child_depth = os.environ.get("AGENT_BRIDGE_CHILD_DEPTH", "").strip()
+    if child_depth:
+        env["AGENT_BRIDGE_DEPTH"] = child_depth
+    child_origin = os.environ.get("AGENT_BRIDGE_CHILD_ORIGIN", "").strip()
+    if child_origin:
+        env["AGENT_BRIDGE_ORIGIN"] = child_origin
     agy_bin = find_bin("agy", env)
     if not agy_bin:
         return {"ok": False, "error": "agy binary not found in PATH"}
@@ -927,10 +996,15 @@ def run_ask(
     prefer_mesh: bool = True,
 ) -> Dict[str, Any]:
     cname, _, is_local = _resolve_node_endpoint(node)
-    if prefer_mesh and timeout <= 580:
+    # When invoked from a depth-guarded peer bridge (e.g. Claude --toolset claude), run local agy directly
+    # so AGENT_BRIDGE_DEPTH=1 propagates cleanly into the child process (guaranteed 1-hop recursion immunity).
+    if is_local and os.environ.get("AGENT_BRIDGE_CHILD_DEPTH", "").strip():
+        prefer_mesh = False
+    # Another machine can only be reached through its daemon, so long jobs there run with the daemon's limit.
+    if not is_local or (prefer_mesh and timeout <= MESH_MAX_TIMEOUT_S):
         body: Dict[str, Any] = {
             "prompt": prompt,
-            "timeout": min(max(timeout, 15), 580),
+            "timeout": min(max(timeout, 15), MESH_MAX_TIMEOUT_S),
             "sandbox": True,
         }
         if model:
@@ -947,8 +1021,13 @@ def run_ask(
         if add_dirs:
             body["add_dirs"] = add_dirs
         res = mesh_post(cname, "/v1/agy", body, timeout=body["timeout"] + 30)
-        if res.get("ok") or not is_local or "job_id" in res:
+        # Run it directly only if the daemon clearly did not take the job; after a timeout or a dropped
+        # connection the agent may already be working, and a second run would do everything twice.
+        status = int(res.get("http_status") or 0)
+        not_taken = bool(res.get("not_sent")) or 400 <= status < 500 or status == 503
+        if res.get("ok") or not is_local or "job_id" in res or not not_taken:
             parsed = res.get("parsed") if isinstance(res.get("parsed"), dict) else None
+            unclear = "" if res.get("ok") or "job_id" in res or not_taken else " (the agent may still be running; check Peer Mesh activity before you try again)"
             conv = str((parsed or {}).get("conversation_id") or conversation_id or "")
             resp_text = str((parsed or {}).get("response") or (parsed or {}).get("result") or res.get("stdout") or "")
             return {
@@ -962,11 +1041,9 @@ def run_ask(
                 "duration_ms": res.get("duration_ms"),
                 "usage": (parsed or {}).get("usage"),
                 "remote_control": remote_control_hint(cname, conv),
-                "error": res.get("error", ""),
+                "error": str(res.get("error") or "") + unclear,
                 "stderr": redact(str(res.get("stderr") or "")[-2000:]) if not res.get("ok") else "",
             }
-    if not is_local:
-        return {"ok": False, "error": f"Peer Mesh daemon unreachable for remote node '{cname}'"}
     return _run_agy_direct(
         prompt,
         model=model,
@@ -1025,6 +1102,12 @@ def run_multimodal(
         return {"ok": False, "error": "At most 4 media attachments allowed per request"}
 
     env = enriched_env()
+    child_depth = os.environ.get("AGENT_BRIDGE_CHILD_DEPTH", "").strip()
+    if child_depth:
+        env["AGENT_BRIDGE_DEPTH"] = child_depth
+    child_origin = os.environ.get("AGENT_BRIDGE_CHILD_ORIGIN", "").strip()
+    if child_origin:
+        env["AGENT_BRIDGE_ORIGIN"] = child_origin
     agy_bin = find_bin("agy", env)
     if not agy_bin:
         return {"ok": False, "error": "agy binary not found in PATH"}
@@ -1446,9 +1529,59 @@ def _save_research_report(job_id: str, topic: str, engine: str, content: str, co
         + (f"- **Antigravity Conversation ID**: `{conversation_id}`\n" if conversation_id else "")
         + "\n---\n\n"
     )
-    report_path.write_text(header + (content or "_No content returned._") + "\n", encoding="utf-8")
+    Path(private_file(report_path)).write_text(header + (content or "_No content returned._") + "\n", encoding="utf-8")
     idx = _index_report_in_cortex(report_path, f"Deep Research: {topic}", conversation_id=conversation_id)
     return report_path, idx
+
+
+def _register_research_ledger(
+    *,
+    session_id: str = "",
+    topic: str,
+    conversation_id: str = "",
+    artifact_path: str = "",
+    phase: str = "phase0_internal",
+    finalize: bool = False,
+    summary: str = "",
+) -> str:
+    """Optional bridge hook: register/update headless deep-research jobs inside ~/.config/deep-research/ledger.db."""
+    dr_scripts = PLUGINS_DIR / "deep-research" / "scripts"
+    if not dr_scripts.is_dir():
+        return session_id
+    try:
+        if str(dr_scripts) not in sys.path:
+            sys.path.insert(0, str(dr_scripts))
+        import research_db  # type: ignore
+
+        conn = research_db.connect_db()
+        try:
+            if not finalize:
+                b = research_db.upsert_session(
+                    conn,
+                    session_id=session_id or None,
+                    title=topic[:180],
+                    question=topic,
+                    tier="deep",
+                    mode="hybrid",
+                    engine="run_workflow",
+                    phase=phase,
+                    conversation_id=conversation_id,
+                    tags="grokbot-bridge,headless",
+                )
+                return str(b["session"]["id"])
+            if session_id:
+                research_db.update_dossier_lifecycle(
+                    conn,
+                    session_id=session_id,
+                    status="completed",
+                    artifact_path=artifact_path or None,
+                    notes=(summary[:400] if summary else None),
+                )
+            return session_id
+        finally:
+            conn.close()
+    except Exception:
+        return session_id
 
 
 def _execute_job_inline(job_id: str) -> Dict[str, Any]:
@@ -1457,6 +1590,8 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
     if not row:
         return {"ok": False, "error": f"Job not found: {job_id}"}
     meta = json.loads(row.get("meta_json") or "{}")
+    if row["status"] == "cancelled":
+        return {"ok": False, "job_id": job_id, "status": "cancelled", "error": "Cancelled before it started"}
     job_update(job_id, status="running", pid=os.getpid())
     t0 = time.time()
 
@@ -1464,6 +1599,10 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
     engine = row["engine"]
     node = row["node"]
     prompt = row["prompt"]
+    full_prompt = _prompt_file(job_id)
+    if full_prompt.exists():
+        prompt = full_prompt.read_text(encoding="utf-8")
+        full_prompt.unlink()
     skill = row["skill"]
     model = row["model"]
     effort = row["effort"]
@@ -1477,8 +1616,16 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
             errors: List[str] = []
             out_conv = conv_id
 
-            if engine in ("antigravity", "both"):
-                sk_prompt, _ = build_skill_prompt("deep-research", prompt)
+            if engine in ("gemini-api", "both"):
+                errors.append(
+                    f"Forbidden engine='{engine}': paid gemini-api deep-research is disabled by the Subscription-Only policy; use engine='antigravity'."
+                )
+
+            dr_session_id = ""
+            if engine == "antigravity":
+                dr_session_id = _register_research_ledger(topic=prompt, conversation_id=conv_id, phase="phase0_internal")
+                dr_prompt = f"[session_id={dr_session_id}] {prompt}" if dr_session_id else prompt
+                sk_prompt, _ = build_skill_prompt("deep-research", dr_prompt)
                 dr_model = model or "gemini-4-neon-xhigh"
                 agy_res = run_ask(
                     sk_prompt,
@@ -1497,21 +1644,17 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
                 else:
                     errors.append(f"antigravity: {agy_res.get('error') or agy_res.get('stderr')}")
 
-            if engine in ("gemini-api", "both"):
-                g_agent = str(meta.get("gemini_agent") or "deep-research-max-preview-04-2026")
-                g_res = _run_gemini_api_deep_research(
-                    prompt,
-                    agent_id=g_agent,
-                    timeout=int(meta.get("timeout", 1500)),
-                )
-                if g_res.get("ok"):
-                    ok_any = True
-                    sections.append(f"## Google Managed Deep Research (`{g_agent}`)\n\n" + (g_res.get("response") or ""))
-                else:
-                    errors.append(f"gemini-api: {g_res.get('error')}")
-
             combined = "\n\n---\n\n".join(sections).strip()
             report_path, idx = _save_research_report(job_id, prompt, engine, combined or "\n".join(errors), conversation_id=out_conv)
+            if dr_session_id and ok_any:
+                _register_research_ledger(
+                    session_id=dr_session_id,
+                    topic=prompt,
+                    conversation_id=out_conv,
+                    artifact_path=str(report_path),
+                    finalize=True,
+                    summary=f"Headless grokbot-bridge job {job_id} saved to {report_path.name}",
+                )
             dur_ms = int((time.time() - t0) * 1000)
             rc_hint = remote_control_hint(node, out_conv)
             final_status = "completed" if ok_any else "failed"
@@ -1574,7 +1717,7 @@ def _execute_job_inline(job_id: str) -> Dict[str, Any]:
             result = {**agy_res, "job_id": job_id, "status": final_status}
 
         # Optional Grok Bot webhook callback
-        if webhook_routine:
+        if webhook_routine and (job_get(job_id) or {}).get("status") != "cancelled":
             wh_res = send_grokbot_webhook(
                 routine=webhook_routine,
                 event_type=f"antigravity.{kind}.{result.get('status', 'done')}",
@@ -1606,13 +1749,20 @@ def spawn_async_job(job_id: str) -> Dict[str, Any]:
     cmd = [sys.executable, str(Path(__file__).resolve()), "_worker", job_id]
     log_path = BRIDGE_DIR / "worker.log"
     BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(log_path, "a", encoding="utf-8") as lf:
+    worker_env = enriched_env()
+    child_depth = os.environ.get("AGENT_BRIDGE_CHILD_DEPTH", "").strip()
+    if child_depth:
+        worker_env["AGENT_BRIDGE_DEPTH"] = child_depth
+    child_origin = os.environ.get("AGENT_BRIDGE_CHILD_ORIGIN", "").strip()
+    if child_origin:
+        worker_env["AGENT_BRIDGE_ORIGIN"] = child_origin
+    with open(private_file(log_path), "a", encoding="utf-8") as lf:
         proc = subprocess.Popen(
             cmd,
             stdout=lf,
             stderr=lf,
             stdin=subprocess.DEVNULL,
-            env=enriched_env(),
+            env=worker_env,
             **detached_kwargs(),
         )
     job_update(job_id, pid=proc.pid)
@@ -2912,13 +3062,19 @@ def save_webhook_routine(
     entry: Dict[str, Any] = {"url": url.strip(), "updated_at": utc_now()}
     if op_ref:
         entry["secret_op_ref"] = op_ref.strip()
+    old_url = str(((cfg.get("routines") or {}).get(name) or {}).get("url") or "")
+    new_host = bool(old_url) and urllib.parse.urlparse(old_url).netloc.lower() != urllib.parse.urlparse(url.strip()).netloc.lower()
+    secrets_map: Dict[str, Any] = {}
+    if WEBHOOK_SECRETS_FILE.exists():
+        try:
+            secrets_map = json.loads(WEBHOOK_SECRETS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    if new_host and name in secrets_map and not (secret or bearer_token):
+        # The stored secret belongs to the old host; do not hand it to the new one.
+        del secrets_map[name]
+        _write_secret_file_0600(WEBHOOK_SECRETS_FILE, json.dumps(secrets_map, indent=2) + "\n")
     if secret or bearer_token:
-        secrets_map: Dict[str, Any] = {}
-        if WEBHOOK_SECRETS_FILE.exists():
-            try:
-                secrets_map = json.loads(WEBHOOK_SECRETS_FILE.read_text(encoding="utf-8"))
-            except Exception:
-                pass
         secrets_map[name] = {}
         if secret:
             secrets_map[name]["signing_secret"] = secret.strip()
@@ -3031,9 +3187,9 @@ def send_grokbot_webhook(
         "host": self_host(),
         "event_type": event_type,
         "timestamp": utc_now(),
-        "title": title,
+        "title": redact(title),
         "summary": redact(summary),
-        "payload": payload or {},
+        "payload": redact_obj(payload or {}),
     }
     raw_body = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     headers = {
@@ -3050,7 +3206,7 @@ def send_grokbot_webhook(
     t0 = time.time()
     req = urllib.request.Request(url, data=raw_body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=25, context=ssl.create_default_context()) as resp:
+        with open_no_redirect(req, 25) as resp:
             body_txt = resp.read().decode("utf-8", errors="replace")[:1000]
             out = {
                 "ok": 200 <= resp.status < 300,
@@ -3437,6 +3593,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.cmd == "job-status":
         row = job_get(args.job_id)
+        row = _reap_if_dead(row) if row else None
         _print_json({"ok": bool(row), "job": row} if row else {"ok": False, "error": f"Job not found: {args.job_id}"})
         return 0 if row else 1
 

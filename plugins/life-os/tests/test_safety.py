@@ -130,7 +130,7 @@ class TestAutoClean(SafetyCase):
 class TestPrivateFiles(SafetyCase):
     def test_copies_are_identical(self) -> None:
         own = (SCRIPTS / "private_files.py").read_bytes()
-        for other in ("cortex", "grokbot-bridge"):
+        for other in ("cortex", "council", "deep-research", "grokbot-bridge"):
             self.assertEqual((PLUGINS / other / "scripts" / "private_files.py").read_bytes(), own, other)
 
     @unittest.skipIf(os.name == "nt", "POSIX file modes")

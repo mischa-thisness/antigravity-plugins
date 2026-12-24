@@ -10,11 +10,16 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import http.client
 import json
 import os
+import re
+import socket
 import sqlite3
 import ssl
+import subprocess
 import sys
+import urllib.parse
 import urllib.request
 import zlib
 from pathlib import Path
@@ -36,6 +41,7 @@ import privacy_mcp as pm
 MESH_DIR = Path.home() / ".config" / "antigravity-mesh"
 PEERS_FILE = MESH_DIR / "peers.json"
 TOKEN_FILE = MESH_DIR / "token"
+FIN_ITEM_TABLES = ("fin_items", "fin_accounts", "fin_transactions", "fin_holdings", "fin_investment_txns", "fin_recurring")
 
 
 def _resolve_data_dir(conn: sqlite3.Connection, data_dir: Optional[Path] = None) -> Path:
@@ -51,25 +57,25 @@ def _resolve_data_dir(conn: sqlite3.Connection, data_dir: Optional[Path] = None)
     return lm.DEFAULT_DATA_DIR
 
 
-def _priv_ts_norm(ts: Optional[str]) -> str:
-    return str(ts or "").strip().replace("T", " ").rstrip("Z")[:19]
+def _ts_gt(remote_ts: Optional[str], local_ts: Optional[str]) -> bool:
+    """Compare UTC timestamps using normalized YYYY-MM-DDTHH:MM:SSZ to avoid space-vs-T lexical bugs."""
+    r = lm.normalize_utc_iso(remote_ts) or (remote_ts or "")
+    l = lm.normalize_utc_iso(local_ts) or (local_ts or "")
+    return r > l
 
 
-def _export_privacy_bundle(data_dir: Path) -> Dict[str, List[Dict[str, Any]]]:
-    pconn = pm.init_db(data_dir)
-    try:
-        return {
-            "ccpa_cases": [dict(r) for r in pconn.execute("SELECT * FROM ccpa_cases").fetchall()],
-            "case_events": [dict(r) for r in pconn.execute("SELECT case_broker, event_type, status, detail, created_at FROM case_events ORDER BY id ASC").fetchall()],
-            "spam_senders": [dict(r) for r in pconn.execute("SELECT * FROM spam_senders").fetchall()],
-            "account_inventory": [dict(r) for r in pconn.execute("SELECT * FROM account_inventory").fetchall()],
-            "broker_registry": [dict(r) for r in pconn.execute("SELECT * FROM broker_registry").fetchall()],
-            "data_sharing_edges": [dict(r) for r in pconn.execute("SELECT * FROM data_sharing_edges").fetchall()],
-            "osint_snapshots": [dict(r) for r in pconn.execute("SELECT * FROM osint_snapshots").fetchall()],
-            "debt_collector_cases": [dict(r) for r in pconn.execute("SELECT * FROM debt_collector_cases").fetchall()],
-        }
-    finally:
-        pconn.close()
+def _export_privacy_bundle(conn: sqlite3.Connection, data_dir: Path) -> Dict[str, List[Dict[str, Any]]]:
+    pm.ensure_privacy_schema(conn, data_dir)
+    return {
+        "ccpa_cases": [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases").fetchall()],
+        "case_events": [dict(r) for r in conn.execute("SELECT case_broker, event_type, status, detail, created_at FROM case_events ORDER BY id ASC").fetchall()],
+        "spam_senders": [dict(r) for r in conn.execute("SELECT * FROM spam_senders").fetchall()],
+        "account_inventory": [dict(r) for r in conn.execute("SELECT * FROM account_inventory").fetchall()],
+        "broker_registry": [dict(r) for r in conn.execute("SELECT * FROM broker_registry").fetchall()],
+        "data_sharing_edges": [dict(r) for r in conn.execute("SELECT * FROM data_sharing_edges").fetchall()],
+        "osint_snapshots": [dict(r) for r in conn.execute("SELECT * FROM osint_snapshots").fetchall()],
+        "debt_collector_cases": [dict(r) for r in conn.execute("SELECT * FROM debt_collector_cases").fetchall()],
+    }
 
 
 def _merge_privacy_table_lww(
@@ -79,6 +85,7 @@ def _merge_privacy_table_lww(
     ts_col: str,
     rows: List[Dict[str, Any]],
     *,
+    tomb_map: Optional[Dict[Tuple[str, str], str]] = None,
     protect_broker_checked: bool = False,
 ) -> int:
     if not rows:
@@ -95,87 +102,105 @@ def _merge_privacy_table_lww(
         f"INSERT INTO {table}({', '.join(cols)}) VALUES({placeholders}) "
         f"ON CONFLICT({conflict_sql}) DO UPDATE SET {update_sql}"
     )
+    tmap = tomb_map or {}
+    tomb_type = f"privacy:{table}"
     merged = 0
     for row in rows:
         if any(not str(row.get(k) or "").strip() for k in key_cols):
             continue
-        key_vals = tuple(row[k] for k in key_cols)
-        select_cols = f"{ts_col}, status" if protect_broker_checked else ts_col
-        loc = pconn.execute(f"SELECT {select_cols} FROM {table} WHERE {where_sql}", key_vals).fetchone()
+        key_vals = tuple(str(row[k]) for k in key_cols)
+        ekey = "|".join(key_vals)
+        tomb_dt = tmap.get((tomb_type, ekey))
+        if tomb_dt and not _ts_gt(row.get(ts_col), tomb_dt):
+            continue
+        loc = pconn.execute(f"SELECT * FROM {table} WHERE {where_sql}", key_vals).fetchone()
         if loc:
             if protect_broker_checked and loc["status"] != "not_checked" and row.get("status") == "not_checked":
                 continue
-            if _priv_ts_norm(row.get(ts_col)) <= _priv_ts_norm(loc[ts_col]):
+            if not _ts_gt(row.get(ts_col), loc[ts_col]):
                 continue
-        vals = [row[c] if c in row and row[c] is not None else col_defaults[c] for c in cols]
+        vals = [
+            row[c] if (c in row and row[c] is not None) else (loc[c] if (loc and c in loc.keys()) else col_defaults[c])
+            for c in cols
+        ]
         pconn.execute(insert_sql, vals)
         merged += 1
     return merged
 
 
-def _merge_privacy_bundle(data_dir: Path, priv: Dict[str, Any]) -> int:
+def _merge_privacy_bundle(
+    conn: sqlite3.Connection,
+    data_dir: Path,
+    priv: Dict[str, Any],
+    tomb_map: Optional[Dict[Tuple[str, str], str]] = None,
+) -> int:
     if not priv or not isinstance(priv, dict):
         return 0
-    pconn = pm.init_db(data_dir)
+    pm.ensure_privacy_schema(conn, data_dir)
     total = 0
-    try:
-        total += _merge_privacy_table_lww(pconn, "ccpa_cases", ("broker",), "updated_at", priv.get("ccpa_cases") or [])
-        total += _merge_privacy_table_lww(pconn, "spam_senders", ("sender_domain",), "updated_at", priv.get("spam_senders") or [])
-        total += _merge_privacy_table_lww(pconn, "account_inventory", ("service_name",), "updated_at", priv.get("account_inventory") or [])
-        total += _merge_privacy_table_lww(
-            pconn, "broker_registry", ("name",), "updated_at", priv.get("broker_registry") or [], protect_broker_checked=True
+    total += _merge_privacy_table_lww(conn, "ccpa_cases", ("broker",), "updated_at", priv.get("ccpa_cases") or [], tomb_map=tomb_map)
+    total += _merge_privacy_table_lww(conn, "spam_senders", ("sender_domain",), "updated_at", priv.get("spam_senders") or [], tomb_map=tomb_map)
+    total += _merge_privacy_table_lww(conn, "account_inventory", ("service_name",), "updated_at", priv.get("account_inventory") or [], tomb_map=tomb_map)
+    total += _merge_privacy_table_lww(
+        conn, "broker_registry", ("name",), "updated_at", priv.get("broker_registry") or [], tomb_map=tomb_map, protect_broker_checked=True
+    )
+    total += _merge_privacy_table_lww(
+        conn, "data_sharing_edges", ("source_service", "target_entity", "edge_type"), "updated_at", priv.get("data_sharing_edges") or [], tomb_map=tomb_map
+    )
+    total += _merge_privacy_table_lww(
+        conn, "osint_snapshots", ("source_tool", "finding_key"), "last_seen", priv.get("osint_snapshots") or [], tomb_map=tomb_map
+    )
+    total += _merge_privacy_table_lww(
+        conn, "debt_collector_cases", ("collector_name",), "updated_at", priv.get("debt_collector_cases") or [], tomb_map=tomb_map
+    )
+    existing_evs = {
+        (r["case_broker"], r["event_type"], r["status"], r["detail"], r["created_at"])
+        for r in conn.execute("SELECT case_broker, event_type, status, detail, created_at FROM case_events").fetchall()
+    }
+    for ev in priv.get("case_events") or []:
+        key = (
+            ev.get("case_broker") or "",
+            ev.get("event_type") or "",
+            ev.get("status") or "",
+            ev.get("detail") or "",
+            ev.get("created_at") or "",
         )
-        total += _merge_privacy_table_lww(
-            pconn, "data_sharing_edges", ("source_service", "target_entity", "edge_type"), "updated_at", priv.get("data_sharing_edges") or []
-        )
-        total += _merge_privacy_table_lww(
-            pconn, "osint_snapshots", ("source_tool", "finding_key"), "last_seen", priv.get("osint_snapshots") or []
-        )
-        total += _merge_privacy_table_lww(
-            pconn, "debt_collector_cases", ("collector_name",), "updated_at", priv.get("debt_collector_cases") or []
-        )
-        existing_evs = {
-            (r["case_broker"], r["event_type"], r["status"], r["detail"], r["created_at"])
-            for r in pconn.execute("SELECT case_broker, event_type, status, detail, created_at FROM case_events").fetchall()
-        }
-        for ev in priv.get("case_events") or []:
-            key = (
-                ev.get("case_broker") or "",
-                ev.get("event_type") or "",
-                ev.get("status") or "",
-                ev.get("detail") or "",
-                ev.get("created_at") or "",
+        if key[0] and key[1] and key not in existing_evs:
+            conn.execute(
+                "INSERT INTO case_events(case_broker, event_type, status, detail, created_at) VALUES(?, ?, ?, ?, ?)",
+                key,
             )
-            if key[0] and key[1] and key not in existing_evs:
-                pconn.execute(
-                    "INSERT INTO case_events(case_broker, event_type, status, detail, created_at) VALUES(?, ?, ?, ?, ?)",
-                    key,
-                )
-                existing_evs.add(key)
-                total += 1
-        pconn.commit()
-        return total
-    finally:
-        pconn.close()
+            existing_evs.add(key)
+            total += 1
+    conn.commit()
+    return total
 
 
-def _ts_gt(remote_ts: Optional[str], local_ts: Optional[str]) -> bool:
-    """Compare UTC timestamps using normalized YYYY-MM-DDTHH:MM:SSZ to avoid space-vs-T lexical bugs."""
-    r = lm.normalize_utc_iso(remote_ts) or (remote_ts or "")
-    l = lm.normalize_utc_iso(local_ts) or (local_ts or "")
-    return r > l
+def _unpack_row_with_extras(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    raw_extra = d.pop("_extra_cols_json", "") or ""
+    if raw_extra and raw_extra != "{}":
+        try:
+            extra = json.loads(raw_extra)
+            if isinstance(extra, dict):
+                for ek, ev in extra.items():
+                    if ek not in d:
+                        d[ek] = ev
+        except Exception:
+            pass
+    return d
 
 
 def export_bundle(conn: sqlite3.Connection, data_dir: Optional[Path] = None) -> Dict[str, Any]:
-    lm.migrate_db(conn)
     dd = _resolve_data_dir(conn, data_dir)
+    lm.migrate_db(conn, dd)
     schema_ver = int(conn.execute("PRAGMA user_version").fetchone()[0] or 0)
     return {
         "host": lm.hostname_id(),
         "schema_version": schema_ver,
         "exported_at": lm.utc_now_iso(),
-        "action_items": [dict(r) for r in conn.execute("SELECT * FROM action_items").fetchall()],
-        "obligations_and_accounts": [dict(r) for r in conn.execute("SELECT * FROM obligations_and_accounts").fetchall()],
+        "action_items": [_unpack_row_with_extras(r) for r in conn.execute("SELECT * FROM action_items").fetchall()],
+        "obligations_and_accounts": [_unpack_row_with_extras(r) for r in conn.execute("SELECT * FROM obligations_and_accounts").fetchall()],
         "correspondence_index": [
             dict(r)
             for r in conn.execute(
@@ -205,7 +230,7 @@ def export_bundle(conn: sqlite3.Connection, data_dir: Optional[Path] = None) -> 
                        status, conversation_id, current_step, steps_json,
                        substr(result_md, 1, 16000) AS result_md,
                        substr(handoff_md, 1, 3000) AS handoff_md,
-                       error, duration_ms, tokens_total, started_at, updated_at, finished_at
+                       error, duration_ms, tokens_total, started_at, updated_at, finished_at, origin
                 FROM agent_runs
                 ORDER BY started_at DESC LIMIT 60
                 """
@@ -227,7 +252,7 @@ def export_bundle(conn: sqlite3.Connection, data_dir: Optional[Path] = None) -> 
         "fin_net_worth_snapshots": [dict(r) for r in conn.execute("SELECT * FROM fin_net_worth_snapshots ORDER BY snap_date DESC LIMIT 365").fetchall()],
         "fin_budgets": [dict(r) for r in conn.execute("SELECT * FROM fin_budgets").fetchall()],
         "sync_tombstones": [dict(r) for r in conn.execute("SELECT entity_type, entity_key, deleted_at FROM sync_tombstones ORDER BY deleted_at DESC LIMIT 2000").fetchall()],
-        "privacy": _export_privacy_bundle(dd),
+        "privacy": _export_privacy_bundle(conn, dd),
     }
 
 
@@ -244,26 +269,155 @@ def _ensure_tombstones(conn: sqlite3.Connection) -> None:
     )
 
 
+def _table_col_meta(conn: sqlite3.Connection, table: str) -> Tuple[List[str], Dict[str, Any]]:
+    info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    cols: List[str] = []
+    defaults: Dict[str, Any] = {}
+    for r in info:
+        cname = r[1]
+        if cname == "id":
+            continue
+        cols.append(cname)
+        dflt = r[4]
+        ctype = (r[2] or "").upper()
+        if dflt is not None:
+            s = str(dflt).strip()
+            if s.upper() == "NULL":
+                defaults[cname] = None
+            elif s.startswith("'") and s.endswith("'"):
+                defaults[cname] = s[1:-1]
+            elif "strftime" in s.lower() or "datetime" in s.lower():
+                defaults[cname] = lm.utc_now_iso()
+            elif "INT" in ctype:
+                try:
+                    defaults[cname] = int(s)
+                except Exception:
+                    defaults[cname] = 0
+            elif "REAL" in ctype:
+                try:
+                    defaults[cname] = float(s)
+                except Exception:
+                    defaults[cname] = 0.0
+            else:
+                defaults[cname] = s
+        else:
+            defaults[cname] = "" if "TEXT" in ctype else (0 if "INT" in ctype else None)
+    return cols, defaults
+
+
+def _merge_dynamic_entity_row(
+    conn: sqlite3.Connection,
+    table: str,
+    local_cols: List[str],
+    col_defaults: Dict[str, Any],
+    incoming: Dict[str, Any],
+    loc_row: Optional[sqlite3.Row],
+    *,
+    is_action_item: bool = False,
+) -> bool:
+    """
+    Version-tolerant LWW row merge using dynamic PRAGMA table_info intersection:
+    - Preserves local columns missing from an older (v1) peer's dict.
+    - Stores unknown future (v3+) keys in `_extra_cols_json` so round-trips never drop fields.
+    - Merges `substeps_json` element-wise via LWW-Element-Set even when top-level timestamps tie or interleave.
+    """
+    loc = dict(loc_row) if loc_row is not None else None
+    remote_wins = (loc is None) or _ts_gt(incoming.get("updated_at"), loc.get("updated_at"))
+
+    # Even if remote doesn't win top-level row LWW, merge substeps_json element-wise if remote carries newer substep toggles
+    if not remote_wins:
+        if is_action_item and incoming.get("auto_detected") and not loc.get("auto_detected"):
+            conn.execute("UPDATE action_items SET auto_detected = 1 WHERE slug = ?", (incoming["slug"],))
+        if is_action_item and loc is not None and "substeps_json" in incoming and "substeps_json" in local_cols:
+            merged_subs = lm.merge_substeps_lww(loc.get("substeps_json") or "[]", incoming.get("substeps_json") or "[]")
+            if merged_subs != (loc.get("substeps_json") or "[]"):
+                conn.execute("UPDATE action_items SET substeps_json = ? WHERE slug = ?", (merged_subs, incoming["slug"]))
+                return True
+        return False
+
+    known_set = set(local_cols) | {"id"}
+    extra_obj: Dict[str, Any] = {}
+    if loc and loc.get("_extra_cols_json"):
+        try:
+            extra_obj.update(json.loads(loc["_extra_cols_json"]))
+        except Exception:
+            pass
+    for k, v in incoming.items():
+        if k not in known_set and not k.startswith("_"):
+            extra_obj[k] = v
+
+    vals: List[Any] = []
+    for c in local_cols:
+        if c == "_extra_cols_json":
+            vals.append(json.dumps(extra_obj, sort_keys=True) if extra_obj else "{}")
+            continue
+        if is_action_item and c == "substeps_json":
+            if "substeps_json" in incoming and incoming["substeps_json"] is not None:
+                vals.append(
+                    lm.merge_substeps_lww(loc.get("substeps_json") or "[]", incoming["substeps_json"])
+                    if loc else json.dumps(lm.normalize_substeps(incoming["substeps_json"]))
+                )
+            else:
+                vals.append(loc["substeps_json"] if (loc and "substeps_json" in loc) else "[]")
+            continue
+        if is_action_item and c == "owner":
+            inc_owner = str(incoming.get("owner") or "").strip()
+            if "execution_lane" not in incoming and inc_owner.lower() == "mischa":
+                vals.append(loc["owner"] if (loc and loc.get("owner")) else "auto")
+                continue
+        if is_action_item and c == "automation_hint":
+            inc_h = str(incoming.get("automation_hint") or "").strip()
+            if not inc_h and loc and loc.get("automation_hint"):
+                vals.append(loc["automation_hint"])
+                continue
+        if is_action_item and c == "auto_detected":
+            # A row that holds a sender's words on one machine holds them everywhere.
+            vals.append(1 if incoming.get(c) or (loc and loc.get(c)) else 0)
+            continue
+        if c in incoming and (incoming[c] is not None or c == "amount_usd"):
+            vals.append(incoming[c])
+        elif loc is not None and c in loc:
+            vals.append(loc[c])
+        else:
+            vals.append(col_defaults.get(c))
+
+    placeholders = ", ".join("?" for _ in local_cols)
+    update_cols = [c for c in local_cols if c not in ("slug", "created_at")]
+    update_sql = ", ".join(f"{c}=excluded.{c}" for c in update_cols)
+    conn.execute(
+        f"INSERT INTO {table}({', '.join(local_cols)}) VALUES({placeholders}) "
+        f"ON CONFLICT(slug) DO UPDATE SET {update_sql}",
+        vals,
+    )
+    return True
+
+
 def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Optional[Path] = None) -> Dict[str, int]:
-    lm.migrate_db(conn)
-    _ensure_tombstones(conn)
     dd = _resolve_data_dir(conn, data_dir)
+    lm.migrate_db(conn, dd)
+    _ensure_tombstones(conn)
+    pm.ensure_privacy_schema(conn, dd)
     counts = {"actions_merged": 0, "vault_merged": 0, "corr_merged": 0, "events_merged": 0, "runs_merged": 0, "cleaner_merged": 0, "finance_merged": 0, "privacy_merged": 0, "tombstones_applied": 0}
     remote_host = (remote.get("host") or "remote").strip() or "remote"
 
-    # Merge incoming tombstones first so deleted rows don't resurrect
+    # Merge incoming tombstones first (with normalized ISO timestamps so space-vs-T never breaks comparison)
     for tb in remote.get("sync_tombstones") or []:
-        et, ek, dat = tb.get("entity_type"), tb.get("entity_key"), tb.get("deleted_at") or ""
+        et, ek = tb.get("entity_type"), tb.get("entity_key")
+        dat = lm.normalize_utc_iso(tb.get("deleted_at")) or (tb.get("deleted_at") or lm.utc_now_iso())
         if not et or not ek:
             continue
-        conn.execute(
-            """
-            INSERT INTO sync_tombstones(entity_type, entity_key, deleted_at) VALUES(?, ?, ?)
-            ON CONFLICT(entity_type, entity_key) DO UPDATE SET
-                deleted_at = CASE WHEN excluded.deleted_at > sync_tombstones.deleted_at THEN excluded.deleted_at ELSE sync_tombstones.deleted_at END
-            """,
-            (et, ek, dat or lm.utc_now_iso()),
-        )
+        loc_tb = conn.execute(
+            "SELECT deleted_at FROM sync_tombstones WHERE entity_type = ? AND entity_key = ?",
+            (et, ek),
+        ).fetchone()
+        if not loc_tb or _ts_gt(dat, loc_tb["deleted_at"]):
+            conn.execute(
+                """
+                INSERT INTO sync_tombstones(entity_type, entity_key, deleted_at) VALUES(?, ?, ?)
+                ON CONFLICT(entity_type, entity_key) DO UPDATE SET deleted_at = excluded.deleted_at
+                """,
+                (et, ek, dat),
+            )
 
     tomb_map: Dict[Tuple[str, str], str] = {
         (r["entity_type"], r["entity_key"]): r["deleted_at"]
@@ -276,67 +430,22 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
             return False
         return not _ts_gt(item_ts, dt)
 
+    act_cols, act_defaults = _table_col_meta(conn, "action_items")
     for a in remote.get("action_items") or []:
         slug = a.get("slug")
         if not slug or _is_tombstoned("action_item", slug, a.get("updated_at")):
             continue
-        loc = conn.execute("SELECT updated_at FROM action_items WHERE slug = ?", (slug,)).fetchone()
-        if not loc or _ts_gt(a.get("updated_at"), loc["updated_at"]):
-            conn.execute(
-                """
-                INSERT INTO action_items(
-                    slug, title, domain, priority, status, due_date, amount_usd,
-                    summary, next_step, source_refs, owner, tags, auto_detected,
-                    snooze_until, automation_hint, created_at, updated_at, completed_at
-                )
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(slug) DO UPDATE SET
-                    title=excluded.title, domain=excluded.domain, priority=excluded.priority,
-                    status=excluded.status, due_date=excluded.due_date, amount_usd=excluded.amount_usd,
-                    summary=excluded.summary, next_step=excluded.next_step, source_refs=excluded.source_refs,
-                    owner=excluded.owner, tags=excluded.tags, auto_detected=excluded.auto_detected,
-                    snooze_until=excluded.snooze_until,
-                    automation_hint=CASE WHEN excluded.automation_hint != '' THEN excluded.automation_hint ELSE action_items.automation_hint END,
-                    updated_at=excluded.updated_at,
-                    completed_at=excluded.completed_at
-                """,
-                (
-                    slug, a.get("title", ""), a.get("domain", "work_projects"), a.get("priority", "P1"),
-                    a.get("status", "open"), a.get("due_date", ""), a.get("amount_usd"),
-                    a.get("summary", ""), a.get("next_step", ""), a.get("source_refs", "[]"),
-                    a.get("owner", "mischa"), a.get("tags", ""), int(a.get("auto_detected") or 0),
-                    a.get("snooze_until", ""), a.get("automation_hint", ""), a.get("created_at") or lm.utc_now_iso(),
-                    a.get("updated_at") or lm.utc_now_iso(), a.get("completed_at", ""),
-                ),
-            )
+        loc = conn.execute("SELECT * FROM action_items WHERE slug = ?", (slug,)).fetchone()
+        if _merge_dynamic_entity_row(conn, "action_items", act_cols, act_defaults, a, loc, is_action_item=True):
             counts["actions_merged"] += 1
 
+    obl_cols, obl_defaults = _table_col_meta(conn, "obligations_and_accounts")
     for v in remote.get("obligations_and_accounts") or []:
         slug = v.get("slug")
         if not slug or _is_tombstoned("obligation", slug, v.get("updated_at")):
             continue
-        loc = conn.execute("SELECT updated_at FROM obligations_and_accounts WHERE slug = ?", (slug,)).fetchone()
-        if not loc or _ts_gt(v.get("updated_at"), loc["updated_at"]):
-            conn.execute(
-                """
-                INSERT INTO obligations_and_accounts(
-                    slug, category, name, identifier, status, key_date,
-                    portal_url, drive_file_id, contact_info, details, updated_at
-                )
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(slug) DO UPDATE SET
-                    category=excluded.category, name=excluded.name, identifier=excluded.identifier,
-                    status=excluded.status, key_date=excluded.key_date, portal_url=excluded.portal_url,
-                    drive_file_id=excluded.drive_file_id, contact_info=excluded.contact_info,
-                    details=excluded.details, updated_at=excluded.updated_at
-                """,
-                (
-                    slug, v.get("category", "account"), v.get("name", ""), v.get("identifier", ""),
-                    v.get("status", "active"), v.get("key_date", ""), v.get("portal_url", ""),
-                    v.get("drive_file_id", ""), v.get("contact_info", ""), v.get("details", ""),
-                    v.get("updated_at") or lm.utc_now_iso(),
-                ),
-            )
+        loc = conn.execute("SELECT * FROM obligations_and_accounts WHERE slug = ?", (slug,)).fetchone()
+        if _merge_dynamic_entity_row(conn, "obligations_and_accounts", obl_cols, obl_defaults, v, loc, is_action_item=False):
             counts["vault_merged"] += 1
 
     for c in remote.get("correspondence_index") or []:
@@ -347,7 +456,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
             "SELECT updated_at FROM correspondence_index WHERE source = ? AND external_id = ?",
             (src, eid),
         ).fetchone()
-        if not loc or (c.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(c.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 """
                 INSERT INTO correspondence_index(
@@ -385,7 +494,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
         if not src or src == "peer_sync":
             continue
         loc = conn.execute("SELECT last_sync_at FROM sync_state WHERE source = ?", (src,)).fetchone()
-        if not loc or (s.get("last_sync_at") or "") > (loc["last_sync_at"] or ""):
+        if not loc or _ts_gt(s.get("last_sync_at"), loc["last_sync_at"]):
             conn.execute(
                 """
                 INSERT INTO sync_state(source, cursor, total_ingested, last_delta_count, last_status, last_error, last_sync_at, host)
@@ -414,15 +523,17 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
                     run_id, action_slug, action_title, playbook, execution_mode, host,
                     status, pid, conversation_id, prompt, current_step, steps_json,
                     result_md, handoff_md, error, duration_ms, tokens_total,
-                    started_at, updated_at, finished_at
+                    started_at, updated_at, finished_at, origin
                 )
-                VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(run_id) DO UPDATE SET
                     action_title=excluded.action_title, playbook=excluded.playbook,
                     host=excluded.host, status=excluded.status,
                     conversation_id=CASE WHEN excluded.conversation_id != '' THEN excluded.conversation_id ELSE agent_runs.conversation_id END,
                     current_step=excluded.current_step, steps_json=excluded.steps_json,
-                    result_md=excluded.result_md, handoff_md=excluded.handoff_md,
+                    result_md=CASE WHEN length(excluded.result_md) = 16000 AND substr(agent_runs.result_md, 1, 16000) = excluded.result_md
+                        THEN agent_runs.result_md ELSE excluded.result_md END,
+                    handoff_md=excluded.handoff_md,
                     error=excluded.error, duration_ms=excluded.duration_ms,
                     tokens_total=excluded.tokens_total, updated_at=excluded.updated_at,
                     finished_at=excluded.finished_at
@@ -435,6 +546,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
                     r.get("duration_ms"), r.get("tokens_total"),
                     r.get("started_at") or lm.utc_now_iso(), r.get("updated_at") or lm.utc_now_iso(),
                     r.get("finished_at", ""),
+                    r.get("origin") or "peer",  # older peers do not say who started the run, so do not claim the user did
                 ),
             )
             counts["runs_merged"] += 1
@@ -468,7 +580,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
         if not k:
             continue
         loc = conn.execute("SELECT updated_at FROM cleaner_config WHERE key = ?", (k,)).fetchone()
-        if not loc or (cc.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(cc.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 "INSERT INTO cleaner_config(key, value_json, updated_at) VALUES(?, ?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
@@ -533,7 +645,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
                 ),
             )
             counts["cleaner_merged"] += 1
-        elif (it.get("actioned_at") or "") > (loc["actioned_at"] or ""):
+        elif _ts_gt(it.get("actioned_at"), loc["actioned_at"]):
             conn.execute(
                 "UPDATE cleanup_items SET status = ?, actioned_at = ? WHERE id = ?",
                 (it.get("status", "archived"), it.get("actioned_at", ""), loc["id"]),
@@ -541,12 +653,20 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
             counts["cleaner_merged"] += 1
 
     # Non-secret Life OS Money Manager tables (Plaid access_tokens NEVER leave plaid_secrets.json)
+    # Disconnecting a bank removes all its rows; a tombstoned item_id keeps a peer from sending them back.
+    gone_items = {ek for (et, ek) in tomb_map if et == "fin_item"}
+    if gone_items:
+        for table in FIN_ITEM_TABLES:
+            for iid in gone_items:
+                conn.execute(f"DELETE FROM {table} WHERE item_id = ?", (iid,))
+            remote[table] = [r for r in remote.get(table) or [] if r.get("item_id") not in gone_items]
+
     for fi in remote.get("fin_items") or []:
         iid = fi.get("item_id")
         if not iid:
             continue
         loc = conn.execute("SELECT updated_at FROM fin_items WHERE item_id = ?", (iid,)).fetchone()
-        if not loc or (fi.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(fi.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 """
                 INSERT INTO fin_items(item_id, env, institution_id, institution_name, institution_color, products_json, status, error_code, error_message, tx_cursor, last_sync_at, created_at, updated_at)
@@ -632,7 +752,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
         if not sid:
             continue
         loc = conn.execute("SELECT updated_at FROM fin_securities WHERE security_id = ?", (sid,)).fetchone()
-        if not loc or (fs.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(fs.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 """
                 INSERT INTO fin_securities(security_id, ticker, name, sec_type, subtype, sector, industry, close_price, close_price_as_of, live_price, live_change_pct, live_updated_at, iso_currency, option_json, updated_at)
@@ -683,7 +803,7 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
         if not itid:
             continue
         loc = conn.execute("SELECT updated_at FROM fin_investment_txns WHERE inv_tx_id = ?", (itid,)).fetchone()
-        if not loc or (fit.get("updated_at") or "") > (loc["updated_at"] or ""):
+        if not loc or _ts_gt(fit.get("updated_at"), loc["updated_at"]):
             conn.execute(
                 """
                 INSERT INTO fin_investment_txns(inv_tx_id, account_id, item_id, security_id, date, name, tx_type, subtype, quantity, price, fees, amount, iso_currency, updated_at)
@@ -766,34 +886,48 @@ def merge_bundle(conn: sqlite3.Connection, remote: Dict[str, Any], data_dir: Opt
             )
             counts["finance_merged"] += 1
 
-    # Apply tombstones locally to purge rows deleted on the peer
+    if remote.get("privacy"):
+        counts["privacy_merged"] = _merge_privacy_bundle(conn, dd, remote["privacy"], tomb_map=tomb_map)
+
+    # Apply tombstones locally using normalized _ts_gt checks (immune to space-vs-T lexical drift)
+    def _delete_if_not_newer(table: str, key_cols: Tuple[str, ...], key_vals: Tuple[str, ...], ts_col: str, deleted_at: str) -> int:
+        where_sql = " AND ".join(f"{k} = ?" for k in key_cols)
+        row = conn.execute(f"SELECT {ts_col} FROM {table} WHERE {where_sql}", key_vals).fetchone()
+        if not row or _ts_gt(row[ts_col], deleted_at):
+            return 0
+        cur_d = conn.execute(f"DELETE FROM {table} WHERE {where_sql}", key_vals)
+        return cur_d.rowcount if cur_d.rowcount > 0 else 0
+
     for (et, ek), dat in tomb_map.items():
-        cur_del = None
+        deleted_n = 0
         if et == "fin_account":
-            cur_del = conn.execute("DELETE FROM fin_accounts WHERE account_id = ? AND updated_at <= ?", (ek, dat))
+            deleted_n = _delete_if_not_newer("fin_accounts", ("account_id",), (ek,), "updated_at", dat)
         elif et == "fin_budget":
-            cur_del = conn.execute("DELETE FROM fin_budgets WHERE category = ? AND updated_at <= ?", (ek, dat))
+            deleted_n = _delete_if_not_newer("fin_budgets", ("category",), (ek,), "updated_at", dat)
         elif et == "fin_holding":
-            cur_del = conn.execute("DELETE FROM fin_holdings WHERE holding_key = ? AND updated_at <= ?", (ek, dat))
+            deleted_n = _delete_if_not_newer("fin_holdings", ("holding_key",), (ek,), "updated_at", dat)
         elif et == "fin_transaction":
-            cur_del = conn.execute("DELETE FROM fin_transactions WHERE transaction_id = ? AND updated_at <= ?", (ek, dat))
+            deleted_n = _delete_if_not_newer("fin_transactions", ("transaction_id",), (ek,), "updated_at", dat)
         elif et == "action_item":
-            cur_del = conn.execute("DELETE FROM action_items WHERE slug = ? AND updated_at <= ?", (ek, dat))
+            deleted_n = _delete_if_not_newer("action_items", ("slug",), (ek,), "updated_at", dat)
         elif et == "obligation":
-            cur_del = conn.execute("DELETE FROM obligations_and_accounts WHERE slug = ? AND updated_at <= ?", (ek, dat))
+            deleted_n = _delete_if_not_newer("obligations_and_accounts", ("slug",), (ek,), "updated_at", dat)
         elif et == "cleaner_rule":
             parts = ek.split("|", 2)
             if len(parts) == 3:
-                cur_del = conn.execute(
-                    "DELETE FROM cleaner_rules WHERE rule_type = ? AND channel = ? AND pattern = ? AND created_at <= ?",
-                    (parts[0], parts[1], parts[2], dat),
-                )
-        if cur_del is not None and cur_del.rowcount > 0:
-            counts["tombstones_applied"] += cur_del.rowcount
+                deleted_n = _delete_if_not_newer("cleaner_rules", ("rule_type", "channel", "pattern"), (parts[0], parts[1], parts[2]), "created_at", dat)
+        elif et.startswith("privacy:"):
+            ptable = et.split(":", 1)[1]
+            pmeta = pm.PRIVACY_TABLE_KEYS.get(ptable)
+            if pmeta:
+                p_keys, p_ts = pmeta
+                parts = ek.split("|", len(p_keys) - 1) if len(p_keys) > 1 else [ek]
+                if len(parts) == len(p_keys):
+                    deleted_n = _delete_if_not_newer(ptable, p_keys, tuple(parts), p_ts, dat)
+        if deleted_n > 0:
+            counts["tombstones_applied"] += deleted_n
 
     conn.commit()
-    if remote.get("privacy"):
-        counts["privacy_merged"] = _merge_privacy_bundle(dd, remote["privacy"])
     return counts
 
 
@@ -827,6 +961,11 @@ def _probe_peer_reachable(peer_url: str, timeout: float = 4.0) -> Tuple[bool, st
         return False, f"Peer unreachable/asleep after {timeout:.0f}s pre-check ({exc})"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any], self_peer: str = "", timeout: int = 45) -> Dict[str, Any]:
     headers = {
         "Authorization": f"Bearer {token}",
@@ -842,9 +981,81 @@ def _mesh_call(peer_url: str, token: str, endpoint: str, payload: Dict[str, Any]
         headers=headers,
         method="POST",
     )
-    ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+    # No redirects: urllib would re-send the mesh token to the new host
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    with opener.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def _tailscale_peer_online_map() -> Dict[str, bool]:
+    """Return {host_or_ip_lower: online_bool} from local tailscaled with zero network packets.
+    Fails open ({}) if tailscaled is unavailable."""
+    raw = ""
+    sock_path = "/run/tailscale/tailscaled.sock"
+    if os.path.exists(sock_path):
+        try:
+            class _UnixHTTP(http.client.HTTPConnection):
+                def connect(self) -> None:
+                    self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self.sock.settimeout(1.0)
+                    self.sock.connect(sock_path)
+            conn = _UnixHTTP("local-tailscaled.sock", timeout=1.0)
+            conn.request("GET", "/localapi/v0/status")
+            resp = conn.getresponse()
+            if resp.status == 200:
+                raw = resp.read().decode("utf-8", errors="ignore")
+            conn.close()
+        except Exception:
+            raw = ""
+    if not raw:
+        try:
+            p = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=2.0)
+            if p.returncode == 0:
+                raw = p.stdout
+        except Exception:
+            return {}
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return {}
+    out: Dict[str, bool] = {}
+    for peer in (data.get("Peer") or {}).values():
+        if not isinstance(peer, dict):
+            continue
+        online = bool(peer.get("Online", False))
+        dn = str(peer.get("DNSName") or "").strip().rstrip(".").lower()
+        hn = str(peer.get("HostName") or "").strip().lower()
+        if dn:
+            out[dn] = online
+        if hn:
+            out[hn] = online
+        for ip in peer.get("TailscaleIPs") or []:
+            ips = str(ip).strip().lower()
+            if ips:
+                out[ips] = online
+    return out
+
+
+def _is_peer_offline_in_tailscale(ts_map: Dict[str, bool], peer_url: str, peer_info: Dict[str, Any]) -> bool:
+    if not ts_map:
+        return False
+    checks: List[str] = []
+    try:
+        host = (urllib.parse.urlparse(peer_url).hostname or "").strip().rstrip(".").lower()
+        if host:
+            checks.append(host)
+    except Exception:
+        pass
+    for k in ("tailscale_dns", "tailscale_ip"):
+        v = str(peer_info.get(k) or "").strip().rstrip(".").lower()
+        if v:
+            checks.append(v)
+    for key in checks:
+        if key in ts_map:
+            return not ts_map[key]
+    return False
 
 
 def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
@@ -885,6 +1096,7 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
     per_peer_results: List[Dict[str, Any]] = []
     synced_peers: List[str] = []
     merged_totals: Dict[str, int] = {}
+    ts_online_map = _tailscale_peer_online_map()
 
     try:
         for target_name, peer_info in candidate_peers:
@@ -896,10 +1108,16 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
             default_home = r"C:\Users\<user>" if is_remote_win else ("/home/<user>" if is_remote_linux else "/Users/<user>")
             remote_cortex = (peer_info.get("cortex_dir") or f"{default_home}{sep}.gemini{sep}cortex").rstrip("/\\")
             remote_plugins = (peer_info.get("plugins_dir") or f"{default_home}{sep}.gemini{sep}config{sep}plugins").rstrip("/\\")
-            remote_py = peer_info.get("python") or ("python" if is_remote_win else ("/usr/bin/python3" if is_remote_linux else "/opt/homebrew/bin/python3"))
+            remote_py = peer_info.get("python") or ("python" if is_remote_win else "python3")
             remote_script = f"{remote_plugins}{sep}life-os{sep}scripts{sep}life_sync.py"
-            remote_tmp = f"{remote_cortex}{sep}.life_sync_in.json"
-            remote_out = f"{remote_cortex}{sep}.life_sync_out.json"
+            # Named after this machine, so two machines syncing with the same hub do not take each other's files.
+            me = re.sub(r"[^A-Za-z0-9_-]+", "-", self_peer)
+            remote_tmp = f"{remote_cortex}{sep}.life_sync_in-{me}.json"
+            remote_out = f"{remote_cortex}{sep}.life_sync_out-{me}.json"
+
+            if _is_peer_offline_in_tailscale(ts_online_map, peer_url, peer_info):
+                per_peer_results.append({"ok": False, "peer": target_name, "sleeping": True, "error": f"{target_name}: tailscale_offline"})
+                continue
 
             alive, probe_err = _probe_peer_reachable(peer_url, timeout=3.0)
             if not alive:
@@ -908,7 +1126,7 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
 
             try:
                 local_bundle = export_bundle(conn, data_dir)
-                _mesh_call(
+                write_res = _mesh_call(
                     peer_url,
                     token,
                     "/v1/file/write",
@@ -916,6 +1134,9 @@ def sync_with_peer(data_dir: Path, timeout: int = 45) -> Dict[str, Any]:
                     self_peer=self_peer,
                     timeout=req_timeout,
                 )
+                if not write_res.get("ok"):
+                    per_peer_results.append({"ok": False, "peer": target_name, "error": f"Peer refused the bundle: {write_res.get('error') or write_res}"[:400]})
+                    continue
                 if is_remote_win:
                     cmd = f'& "{remote_py}" -X utf8 "{remote_script}" --merge-from "{remote_tmp}" --export-to "{remote_out}"'
                 else:
@@ -1005,9 +1226,12 @@ def main() -> None:
 
     data_dir = Path(ns.data_dir)
     if ns.merge_from or ns.export_to:
+        if ns.merge_from and not Path(ns.merge_from).exists():
+            print(json.dumps({"ok": False, "error": f"No bundle to merge at {ns.merge_from}"}))
+            sys.exit(1)
         conn = lm.init_db(data_dir)
         res: Dict[str, Any] = {"ok": True}
-        if ns.merge_from and Path(ns.merge_from).exists():
+        if ns.merge_from:
             in_path = Path(ns.merge_from)
             try:
                 remote = _unpack_wire_bundle(in_path.read_text(encoding="utf-8"))

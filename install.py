@@ -33,7 +33,6 @@ PORTABLE_PLUGINS = [
     "cortex",
     "council",
     "deep-research",
-    "fastmail-bridge",
     "grokbot-bridge",
     "homelab",
     "life-os",
@@ -62,6 +61,7 @@ RETIRED_PLUGINS = [
     "beeper-bridge",
     "colab-cloud-hub",
     "cortex-memory",
+    "fastmail-bridge",
     "homelab-hub",
     "macos-control",
     "peer-mesh",
@@ -272,6 +272,24 @@ _WIN_PY_CMD_RE = re.compile(
 )
 
 
+_HOOK_SCRIPT_RE = re.compile(r"(?<=\s)(?:\./|\$\{PLUGIN_ROOT\}[\\/])(scripts[\\/][^\s\"']+)")
+
+
+def _pin_hook_script(cmd: str, plugin_name: str, bins: dict, is_win: bool) -> str:
+    """Point a hook command at the installed script by absolute path.
+
+    The Antigravity hook docs do not say which directory a relative command is resolved against. From a
+    workspace directory `./scripts/safety_guard.py` is missing, or is that workspace's own file.
+    """
+    sep = "\\" if is_win else "/"
+
+    def repl(m: re.Match) -> str:
+        path = sep.join([bins["plugins_dir"], plugin_name, *re.split(r"[\\/]", m.group(1))])
+        return f'"{path}"' if " " in path else path
+
+    return _HOOK_SCRIPT_RE.sub(repl, cmd)
+
+
 def normalize_for_target(
     rel_path: str, raw: bytes, target_os: str, plugin_name: str, bins: dict[str, str]
 ) -> bytes:
@@ -364,10 +382,10 @@ def normalize_for_target(
                     if not isinstance(entry, dict):
                         continue
                     if "command" in entry:
-                        entry["command"] = norm_str(str(entry["command"]))
+                        entry["command"] = _pin_hook_script(norm_str(str(entry["command"])), plugin_name, bins, is_win)
                     for h in entry.get("hooks", []):
                         if isinstance(h, dict) and "command" in h:
-                            h["command"] = norm_str(str(h["command"]))
+                            h["command"] = _pin_hook_script(norm_str(str(h["command"])), plugin_name, bins, is_win)
 
     return (json.dumps(obj, indent=2) + "\n").encode("utf-8")
 
@@ -536,6 +554,59 @@ def install_plugin(
     return {"files": len(rendered), "written": written, "pruned": to_prune, "kept_untracked": sorted(untracked)}
 
 
+_GENERATED_DIRS = {"__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
+_USER_FILE_RE = re.compile(r"(?:^|/)(?:config\.json|\.env|[^/]*\.(?:db|sqlite3?)(?:-wal|-shm)?)$", re.I)
+
+
+def uninstall_plugin(dst: Path, dry_run: bool = False, purge: bool = False) -> list[str]:
+    """Remove an installed plugin and return the files left in place because they are the user's.
+
+    With a manifest, a file the installer wrote and nobody changed is deleted; anything added or edited
+    stays. Without one there is no record of who wrote what, so only settings and databases stay.
+    `purge` deletes the whole directory.
+    """
+    if dst.is_symlink():  # a developer's link to a checkout: remove the link, never what it points to
+        if not dry_run:
+            dst.unlink()
+        return []
+    manifest = None if purge else read_manifest(dst)
+    kept: list[str] = []
+    for fp in [] if purge else sorted(dst.rglob("*")):
+        rel = fp.relative_to(dst).as_posix()
+        if fp.is_dir() and not fp.is_symlink():
+            continue
+        if rel == MANIFEST_NAME or fp.suffix == ".pyc" or _GENERATED_DIRS & set(rel.split("/")):
+            continue
+        if manifest is None:
+            mine = not _USER_FILE_RE.search(rel)
+        else:
+            mine = rel in manifest["legacy_untracked"] and not _USER_FILE_RE.search(rel)
+            mine = mine or (rel in manifest["files"] and not fp.is_symlink() and _sha256(fp.read_bytes()) == manifest["files"][rel])
+        if not mine:
+            kept.append(rel)
+    if dry_run:
+        return kept
+    if not kept:
+        shutil.rmtree(dst)
+        return []
+    keep = set(kept)
+    for fp in sorted(dst.rglob("*"), reverse=True):  # children before their directory
+        if fp.is_dir() and not fp.is_symlink():
+            try:
+                fp.rmdir()
+            except OSError:
+                pass
+        elif fp.relative_to(dst).as_posix() not in keep:
+            fp.unlink()
+    return kept
+
+
+def check_target_dir(target_dir: Path) -> None:
+    """Refuse to install into or uninstall from this repository's own source tree."""
+    if target_dir == REPO_ROOT or REPO_ROOT in target_dir.parents:
+        raise ValueError(f"{target_dir} is inside this repository, so its source files would be overwritten or deleted. Choose another target directory.")
+
+
 def plugin_drift(pname: str, dst: Path, target_os: str, bins: dict[str, str]) -> list[str]:
     """Drift of an installed plugin: '+rel' missing, '~rel' changed, '-rel' stale (no longer shipped)."""
     diffs: list[str] = []
@@ -600,6 +671,20 @@ def select_plugins(target_os: str, explicit: str | None) -> list[str]:
     return list(PORTABLE_PLUGINS)
 
 
+def load_gemini_config(path: Path) -> dict:
+    """The host config.json, or {} when there is none. A file that cannot be read stops the command:
+    saving over it would lose the user's other settings."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("it is not a JSON object")
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read {path}: {exc}. Nothing was changed; fix the file and try again.") from exc
+    return data
+
+
 def cmd_list(_args) -> int:
     print(f"Antigravity Plugins ({len(ALL_PLUGINS)} total):\n")
     for label, group in [
@@ -628,13 +713,18 @@ def cmd_list(_args) -> int:
 def cmd_install(args) -> int:
     target_os = detect_platform(args.platform)
     target_dir = Path(args.target_dir).expanduser().resolve() if args.target_dir else DEFAULT_LOCAL_PLUGINS
+    try:
+        check_target_dir(target_dir)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
     bins = resolve_bins(target_os, target_dir)
     plugins = select_plugins(target_os, args.plugins)
 
-    gcfg: dict = {}
     enable_plugins = not args.no_enable and not args.target_dir
-    if enable_plugins and DEFAULT_GEMINI_CONFIG.exists():
-        gcfg = json.loads(DEFAULT_GEMINI_CONFIG.read_text(encoding="utf-8"))
+    try:
+        gcfg = load_gemini_config(DEFAULT_GEMINI_CONFIG) if enable_plugins else {}
+    except ValueError as exc:
+        raise SystemExit(str(exc))
     gcfg.setdefault("plugins", {})
 
     installed = 0
@@ -687,6 +777,10 @@ def cmd_install(args) -> int:
 
 def cmd_uninstall(args) -> int:
     target_dir = Path(args.target_dir).expanduser().resolve() if args.target_dir else DEFAULT_LOCAL_PLUGINS
+    try:
+        check_target_dir(target_dir)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
     plugins = [p.strip() for p in args.plugins.split(",") if p.strip()]
     unknown = [p for p in plugins if not removable_plugin(p, target_dir)]
     if unknown:
@@ -694,6 +788,10 @@ def cmd_uninstall(args) -> int:
             f"Unknown plugin(s): {', '.join(unknown)}. Uninstall accepts catalog plugins, retired plugins "
             f"({', '.join(RETIRED_PLUGINS)}) and directories this installer created. Run `python3 install.py list`."
         )
+    try:
+        gcfg = {} if args.target_dir or args.dry_run else load_gemini_config(DEFAULT_GEMINI_CONFIG)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
     removed = 0
     for pname in plugins:
         dst = target_dir / pname
@@ -702,11 +800,11 @@ def cmd_uninstall(args) -> int:
             continue
         prefix = "[DRY-RUN] REMOVE" if args.dry_run else "REMOVE"
         print(f"{prefix} {pname:24s} ({dst})")
-        if not args.dry_run:
-            shutil.rmtree(dst)
+        kept = uninstall_plugin(dst, dry_run=args.dry_run, purge=args.purge)
+        if kept:
+            print(f"  KEPT {len(kept)} file(s) you added or changed: {', '.join(kept[:5])} (rerun with --purge to delete them)")
         removed += 1
-    if not args.target_dir and not args.dry_run and DEFAULT_GEMINI_CONFIG.exists():
-        gcfg = json.loads(DEFAULT_GEMINI_CONFIG.read_text(encoding="utf-8"))
+    if gcfg:
         for pname in plugins:
             gcfg.get("plugins", {}).pop(pname, None)
         tmp = DEFAULT_GEMINI_CONFIG.with_suffix(".json.tmp")
@@ -781,6 +879,7 @@ def main() -> int:
     s_un.add_argument("--plugins", required=True, help="Comma-separated plugin names to remove.")
     s_un.add_argument("--target-dir", default=None, help="Custom installation directory.")
     s_un.add_argument("--dry-run", action="store_true", help="Preview removal without deleting files.")
+    s_un.add_argument("--purge", action="store_true", help="Also delete files you added or changed, such as databases and config.json.")
     s_un.set_defaults(func=cmd_uninstall)
 
     s_st = sub.add_parser("status", help="Compare repo plugins against installed plugins.")

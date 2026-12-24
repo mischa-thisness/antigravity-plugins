@@ -64,6 +64,17 @@ def _sync_disabled() -> str:
     return ""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _open_no_redirect(req: urllib.request.Request, timeout: float) -> Any:
+    """urlopen() that refuses redirects: urllib would re-send the mesh token to the new host."""
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    return opener.open(req, timeout=timeout)
+
+
 def _http_call(
     peer_meta: Dict[str, Any],
     token: str,
@@ -90,8 +101,7 @@ def _http_call(
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+    with _open_no_redirect(req, timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
@@ -216,6 +226,7 @@ def _is_peer_offline_in_tailscale(ts_map: Dict[str, bool], meta: Dict[str, Any])
 
 
 ZLIB_WIRE_THRESHOLD_BYTES = 3_500_000
+MAX_DECOMPRESSED_SNAPSHOT_BYTES = 512 * 1024 * 1024
 
 
 def _encode_wire_snapshot(snap: Dict[str, Any], *, force_zlib: bool = False) -> str:
@@ -239,7 +250,10 @@ def _decode_wire_snapshot(text: str) -> Dict[str, Any]:
     """Decode either a plain Schema v2 JSON snapshot or a zlib+b64 wire envelope."""
     parsed = json.loads(text)
     if isinstance(parsed, dict) and parsed.get("_dr_sync_encoding") == "zlib+b64":
-        raw_bytes = zlib.decompress(base64.b64decode(str(parsed.get("payload_b64") or "")))
+        decomp = zlib.decompressobj()
+        raw_bytes = decomp.decompress(base64.b64decode(str(parsed.get("payload_b64") or "")), MAX_DECOMPRESSED_SNAPSHOT_BYTES)
+        if decomp.unconsumed_tail:
+            raise ValueError("Compressed Deep Research snapshot exceeds the maximum allowed size")
         return json.loads(raw_bytes.decode("utf-8"))
     return parsed
 

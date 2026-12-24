@@ -341,9 +341,7 @@ def _cd_target(args: Sequence[str]) -> str:
 
 def _expand(text: str, names: Dict[str, str]) -> str:
     """Fill in variables assigned earlier in the same command line (D=~; rm -rf $D)."""
-    for name, value in names.items():
-        text = re.sub(r"\$\{%s\}|\$%s\b" % (name, name), lambda _m: value, text)
-    return text
+    return re.sub(r"\$\{(\w+)\}|\$(\w+)", lambda m: names.get(m.group(1) or m.group(2), m.group(0)), text)
 
 
 def _walk(cmd: str, here: bool, depth: int) -> Iterator[Tuple[str, str]]:

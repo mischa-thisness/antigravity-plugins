@@ -24,6 +24,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from private_files import _narrow, private_dir, private_file  # noqa: E402
+
 SCHEMA_VERSION = 4
 
 VALID_TIERS = ("quick", "standard", "deep", "swarm")
@@ -438,9 +444,21 @@ def _default_deep_research_db_for_conn(conn: sqlite3.Connection) -> Optional[Pat
     return None
 
 
+def _own_db_file(path: Path) -> str:
+    """Owner-only database file. An existing one is never reopened: closing that handle would drop SQLite's locks."""
+    if not path.exists():
+        return private_file(path)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        _narrow(f"{path}{suffix}", 0o600)
+    return str(path)
+
+
 def connect_db(db_path: Optional[Path] = None) -> sqlite3.Connection:
     path = db_path or default_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent == Path.home() / ".config" / "council":
+        private_dir(path.parent)
+    _own_db_file(path)
     conn = sqlite3.connect(str(path), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -1171,6 +1189,8 @@ def upsert_session(
             clean_title = (clean_q[:78] + "...") if len(clean_q) > 80 else (clean_q or "Untitled Council Deliberation")
         if not sid:
             sid = generate_session_id(clean_title)
+            while conn.execute("SELECT 1 FROM sessions WHERE id = ?", (sid,)).fetchone():
+                sid = generate_session_id(clean_title)
         t_val = _norm_enum(tier, VALID_TIERS, "standard")
         default_engine = "swarm" if t_val == "swarm" else "run_workflow"
         e_val = _norm_enum(engine, VALID_ENGINES, default_engine)
@@ -1333,7 +1353,7 @@ def record_verdict(
     sid = str(session_id or "").strip()
     existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
     if existing is None:
-        upsert_session(
+        created = upsert_session(
             conn,
             session_id=sid or None,
             title=title or verdict_headline[:80],
@@ -1345,9 +1365,7 @@ def record_verdict(
             research_session_ids=research_session_ids,
             hydrate_research=False,
         )
-        if not sid:
-            row = conn.execute("SELECT id FROM sessions ORDER BY created_at DESC LIMIT 1").fetchone()
-            sid = str(row["id"])
+        sid = str(created["session"]["id"])
         existing = conn.execute("SELECT * FROM sessions WHERE id = ?", (sid,)).fetchone()
     _refuse_if_scored(existing)
 
@@ -2309,6 +2327,14 @@ _SEAT_STATUS_RANK = {"error": 0, "pending": 1, "deliberating": 2, "r1_done": 3, 
 _SESSION_STATUS_RANK = {"active": 1, "archived": 2, "revisit_due": 3, "decided": 4, "superseded": 4, "reversed": 4}
 
 
+def _session_rank(row: Any) -> int:
+    """Archiving or flagging a recorded ruling is a later edit of it, so it ranks with `decided` and the newest wins."""
+    status = str(row["status"])
+    if status in ("archived", "revisit_due") and str(row["verdict_stance"] or ""):
+        status = "decided"
+    return _SESSION_STATUS_RANK.get(status, 0)
+
+
 def _synced_cmd_host(gate: Dict[str, Any], payload: Dict[str, Any]) -> str:
     """Label a verify_cmd that arrived by sync. A snapshot can never vouch that a command was written on this machine."""
     host = redact_secrets(str(gate.get("verify_cmd_host") or payload.get("origin_host") or "").strip())[:64]
@@ -2389,9 +2415,9 @@ def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[st
             stats["sessions_added"] += 1
             touched_sessions.add(sid)
         else:
-            cur_rank = _SESSION_STATUS_RANK.get(str(cur["status"]), 0)
+            cur_rank = _session_rank(cur)
             inc_status = _norm_enum(s.get("status"), VALID_SESSION_STATUSES, cur["status"])
-            inc_rank = _SESSION_STATUS_RANK.get(inc_status, 0)
+            inc_rank = _session_rank({"status": inc_status, "verdict_stance": s.get("verdict_stance")})
             # Never regress a decided session back to active; prefer decided over orphaned active, else newer updated_at
             inc_wins = (inc_rank > cur_rank) or (inc_rank == cur_rank and inc_upd > str(cur["updated_at"] or ""))
             merged_cortex = 1 if (cur["cortex_logged"] or s.get("cortex_logged")) else 0
@@ -2585,7 +2611,15 @@ def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[st
                 ),
             )
             stats["gates_upserted"] += 1
-        elif inc_upd > str(cur_kc["updated_at"] or "") or (vcmd and not str(cur_kc["verify_cmd"] or "")):
+        elif inc_upd <= str(cur_kc["updated_at"] or ""):
+            # An older copy may supply a missing command, but never undo a newer status or wording.
+            if vcmd and not str(cur_kc["verify_cmd"] or ""):
+                conn.execute(
+                    "UPDATE kill_criteria SET verify_cmd = ?, verify_cmd_host = ? WHERE id = ?",
+                    (vcmd, _synced_cmd_host(kc, payload), cur_kc["id"]),
+                )
+                stats["gates_upserted"] += 1
+        else:
             cmd_changed = bool(vcmd) and vcmd != str(cur_kc["verify_cmd"] or "")
             conn.execute(
                 """
@@ -2619,9 +2653,16 @@ def merge_snapshot(conn: sqlite3.Connection, payload: Dict[str, Any]) -> Dict[st
             continue
         fc_uid = str(fc.get("uid") or "").strip() or stable_child_uid("FC", sid, str(fc.get("event_text") or ""))
         inc_upd = str(fc.get("updated_at") or fc.get("created_at") or utc_now_str())
-        cur_fc = conn.execute("SELECT updated_at, outcome FROM forecasts WHERE session_id = ? AND uid = ?", (sid, fc_uid)).fetchone()
-        if cur_fc is None or inc_upd > str(cur_fc["updated_at"] or "") or (cur_fc["outcome"] is None and fc.get("outcome") in (0, 1)):
+        cur_fc = conn.execute(
+            "SELECT updated_at, outcome, resolved_at FROM forecasts WHERE session_id = ? AND uid = ?", (sid, fc_uid)
+        ).fetchone()
+        newer = cur_fc is None or inc_upd > str(cur_fc["updated_at"] or "")
+        # A set `resolved_at` without an outcome means "voided"; an older answer must not bring the forecast back.
+        unanswered = cur_fc is not None and cur_fc["outcome"] is None and not cur_fc["resolved_at"]
+        if newer or (unanswered and fc.get("outcome") in (0, 1)):
             _upsert_forecast_row(conn, sid, dict(fc, uid=fc_uid), inc_upd)
+            if fc.get("outcome") is None and fc.get("resolved_at"):
+                conn.execute("UPDATE forecasts SET outcome = NULL WHERE session_id = ? AND uid = ?", (sid, fc_uid))
             stats["forecasts_upserted"] += 1
 
     for sid in touched_sessions:

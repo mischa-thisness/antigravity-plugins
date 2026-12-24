@@ -7,7 +7,7 @@
 
 # Pixel 10 Pro XL & DeskPresence Bridge (`v2.0.0`)
 
-Cross-platform (macOS, Windows, and Linux) remote control & proximity MCP bridge for Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN, built with pure Python 3.9+ stdlib (`28` total MCP tools across `pixel_mcp.py v2.0.0` and `desk_presence_mcp.py v1.4.2`).
+Cross-platform (macOS, Windows, and Linux) remote control & proximity MCP bridge for Google Pixel 10 Pro XL (Android 17) over USB, Home Wi-Fi, and Tailscale WAN, built with pure Python 3.9+ stdlib (`28` total MCP tools across `pixel_mcp.py v2.0.0` and `desk_presence_mcp.py v1.4.2`; canonical Android sources in [`mischa-thisness/pixel`](https://github.com/mischa-thisness/pixel) `v2.0.0`).
 
 ## 3-Tier Execution Architecture
 1. **Tier 0 — Deterministic Zero-UI (10–80 ms):** Authenticated **`Homelab` Android Tailscale HTTP bridge (`:1822`)** + Shizuku UID 2000 shell (`us.thisness.sovereigndeck`, `pixel/android/Homelab`), wireless ADB auto-discovery/self-heal (`POST :1822/adb/enable`), and optional Termux OpenSSH (`:8022`). *(SMS/MMS/RCS is handled exclusively by `messages-mesh`.)*
@@ -20,6 +20,6 @@ Cross-platform (macOS, Windows, and Linux) remote control & proximity MCP bridge
 - **Linux:** Defaults to `--video-codec=h264` with native SDL rendering; supports `pixel_airpods_handoff` natively over the `:1822` Tailscale HTTP bridge.
 
 ## Security Posture
-- All shell arguments in `pixel_apps` (`uri`, `action`, `package`, resolved launcher `component`) are `shlex.quote()`d, and `pixel_adb_shell` / `pixel_termux_exec` enforce command blocklists and timeouts.
+- Text and paths sent to the phone's shell are quoted or checked against strict patterns. `pixel_adb_shell` / `pixel_termux_exec` are off until `agent_allow_shell=true`; once on they run any command (there is no blocklist), with a timeout.
 - Audit log (`~/.local/state/pixel-bridge/audit.jsonl`, `0600` on POSIX) recursively redacts sensitive payloads (`text`, `body`, `message`, `command`, `payload`, and any `token`/`pass`/`secret`/`auth` key).
 - Emits an explicit `transport_warning` whenever `tailscale_ip` is unset and HTTP calls fall back to plaintext LAN HTTP.

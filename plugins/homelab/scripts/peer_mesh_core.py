@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import concurrent.futures
 import errno
+import http.client
 import json
 import os
 import platform
@@ -65,6 +66,60 @@ def _load_config() -> tuple[dict, str]:
 
 class PeerUnreachable(RuntimeError):
     """The daemon was never reached, so it cannot have acted on the request."""
+
+
+CONNECT_TIMEOUT = 10.0  # A sleeping peer never answers; do not wait a whole command timeout for it.
+
+
+class _ConnectTimeout(OSError):
+    """No connection was opened in time, so nothing was sent."""
+
+
+def _connect_quickly(conn: http.client.HTTPConnection, connect) -> None:
+    full = conn.timeout
+    if isinstance(full, (int, float)):
+        conn.timeout = min(full, CONNECT_TIMEOUT)
+    limit = conn.timeout
+    try:
+        connect()
+    except socket.timeout as exc:
+        raise _ConnectTimeout(f"no answer within {limit:g}s (asleep or offline?)") from exc
+    finally:
+        conn.timeout = full
+    conn.sock.settimeout(full)
+
+
+class _HTTPConnection(http.client.HTTPConnection):
+    def connect(self) -> None:
+        _connect_quickly(self, super().connect)
+
+
+class _HTTPSConnection(http.client.HTTPSConnection):
+    def connect(self) -> None:
+        _connect_quickly(self, super().connect)
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_HTTPConnection, req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_HTTPSConnection, req, context=self._context)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Peers never redirect, and following one would hand the bearer token to another host."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def _open_url(req: urllib.request.Request, timeout: float):
+    """urlopen for requests that carry a token."""
+    https = _HTTPSHandler(context=ssl.create_default_context())
+    return urllib.request.build_opener(_HTTPHandler, https, _NoRedirect).open(req, timeout=timeout)
 
 
 def _resolve_peer(cfg: dict, peer: str) -> tuple[str, dict]:
@@ -126,9 +181,8 @@ def _http_call(
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    ctx = ssl.create_default_context() if url.startswith("https://") else None
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        with _open_url(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw)
     except urllib.error.HTTPError as exc:
@@ -142,7 +196,7 @@ def _http_call(
 def _never_connected(reason: object) -> bool:
     """True only when no connection was opened. A timeout or a dropped connection stays False,
     because the daemon may already have received the request."""
-    if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
+    if isinstance(reason, (ConnectionRefusedError, socket.gaierror, _ConnectTimeout)):
         return True
     return isinstance(reason, OSError) and reason.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EHOSTDOWN)
 
@@ -577,7 +631,7 @@ def _mobile_bridge_request(
     t0 = time.time()
     try:
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method.upper())
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open_url(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             rtt = int((time.time() - t0) * 1000)
             try:
@@ -654,7 +708,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
             t0 = time.time()
             try:
                 req = urllib.request.Request(f"http://{host}:{status_port}{path}", headers=hdrs, method="GET")
-                with urllib.request.urlopen(req, timeout=2.8) as resp:
+                with _open_url(req, timeout=2.8) as resp:
                     raw = resp.read().decode("utf-8", errors="replace")
                     rtt = int((time.time() - t0) * 1000)
                     parsed = None
@@ -688,7 +742,7 @@ def _probe_mobile_endpoints(pname: str, meta: dict, mesh_token: str, force: bool
     def _check_portal_http() -> bool:
         try:
             req = urllib.request.Request(f"http://{host}:{portal_port}/ping", headers={"Accept": "application/json"}, method="GET")
-            with urllib.request.urlopen(req, timeout=0.9) as resp:
+            with _open_url(req, timeout=0.9) as resp:
                 return 200 <= resp.status < 500
         except urllib.error.HTTPError as he:
             return he.code in (401, 403, 404)
@@ -1269,7 +1323,7 @@ def _run_mobile_action(cfg: dict, mesh_token: str, self_name: str, pname: str, m
                 headers=hdrs,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=4.0) as resp:
+            with _open_url(req, timeout=4.0) as resp:
                 return {"ok": True, "action": action, "status": resp.status, "output": resp.read().decode("utf-8", errors="replace")[:300]}
         except Exception as exc:
             return {"ok": False, "action": action, "error": f"Tasker HTTP :1821 /airpods unavailable ({exc})"}
@@ -1381,13 +1435,27 @@ def _run_peer_displays(cfg: dict, token: str, self_name: str, args: dict) -> dic
             return r'& "$env:USERPROFILE\.local\bin\display-off.exe" ' + " ".join(flags)
         if low == "linux":
             if action == "wake":
-                return "hyprctl dispatch dpms on"
+                return "~/.local/bin/display-off --wake --json 2>/dev/null || hyprctl dispatch dpms on"
             if action == "status":
-                return "hyprctl monitors -j | head -c 400"
+                return "~/.local/bin/display-off --status --json 2>/dev/null || hyprctl monitors -j | head -c 400"
+            flags = ["--now"]
+            if keep_awake:
+                flags.append("--keep-awake")
+            else:
+                flags.append("--no-keep-awake")
             if dry_run:
-                return "echo dry-run:hyprctl-dpms-off"
+                flags.extend(["--dry-run", "--json"])
+                return (
+                    "if [ -x ~/.local/bin/display-off ]; then "
+                    "~/.local/bin/display-off " + " ".join(flags) + "; "
+                    "else echo dry-run:hyprctl-dpms-off; fi"
+                )
             mute_part = "wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 2>/dev/null || true; " if mute else ""
-            return f"{mute_part}hyprctl dispatch dpms off"
+            return (
+                f"{mute_part}if [ -x ~/.local/bin/display-off ]; then "
+                "~/.local/bin/display-off " + " ".join(flags) + "; "
+                "else hyprctl dispatch dpms off; fi"
+            )
         # macOS
         if action == "wake":
             return "~/.local/bin/display-off-kbd --wake 2>/dev/null || caffeinate -u -t 2"
@@ -1402,8 +1470,7 @@ def _run_peer_displays(cfg: dict, token: str, self_name: str, args: dict) -> dic
             flags.append("--dry-run")
         return "~/.local/bin/desk-off " + " ".join(flags)
 
-    results = {}
-    for pname, meta in targets:
+    def _send(pname: str, meta: dict) -> dict:
         cmd = _cmd_for_os(meta.get("os") or "")
         try:
             res = _http_call(
@@ -1418,14 +1485,24 @@ def _run_peer_displays(cfg: dict, token: str, self_name: str, args: dict) -> dic
                 client="desk-off",
                 reason=f"peer_displays:{action}",
             )
-            results[pname] = {
+            return {
                 "ok": bool(res.get("ok")),
                 "returncode": res.get("returncode"),
                 "stdout": (res.get("stdout") or "").strip()[:500],
                 "stderr": (res.get("stderr") or "").strip()[:300],
             }
         except Exception as exc:
-            results[pname] = {"ok": False, "error": str(exc)}
+            return {"ok": False, "error": str(exc)}
+
+    # Remote peers together, so one that sleeps does not delay the rest; this machine still goes last.
+    remote = [x for x in targets if x[0] != self_name]
+    results = {}
+    if remote:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(remote)) as pool:
+            results.update(zip([n for n, _ in remote], pool.map(lambda x: _send(*x), remote)))
+    for pname, meta in targets:
+        if pname == self_name:
+            results[pname] = _send(pname, meta)
     return {"ok": any(r.get("ok") for r in results.values()), "action": action, "target": target, "keep_awake": keep_awake, "results": results}
 
 
@@ -2453,10 +2530,13 @@ def handle_tool(name: str, args: dict) -> dict:
             raise ValueError(f"Invalid plugin_name (escapes plugins dir): {plugin_name}")
         if not src_dir.is_dir():
             raise ValueError(f"Local plugin not found: {src_dir}")
+        if not meta.get("plugins_dir"):
+            raise ValueError(f"Peer '{pname}' has no 'plugins_dir' in {PEERS_FILE}")
         target_base = meta["plugins_dir"].rstrip("/\\")
         sep = "\\" if (meta.get("os") or "").lower() == "windows" else "/"
         transferred = []
         skipped = []
+        failed: dict[str, str] = {}
         base = _peer_base_url(cfg, pname, meta)
         for root, dirs, files in os.walk(src_dir):
             dirs[:] = [d for d in dirs if d not in (".venv", "__pycache__", "node_modules", ".git")]
@@ -2471,7 +2551,7 @@ def handle_tool(name: str, args: dict) -> dict:
                     continue
                 norm_raw = _rewrite_plugin_for_target(rel, raw, meta.get("os", ""), meta, plugin_name=plugin_name)
                 dest_path = target_base + sep + plugin_name + sep + rel.replace("/", sep)
-                _http_call(
+                wrote = _http_call(
                     meta,
                     token,
                     "POST",
@@ -2487,10 +2567,13 @@ def handle_tool(name: str, args: dict) -> dict:
                     client="peer-sync-plugin",
                     reason=f"sync plugin {plugin_name}",
                 )
-                transferred.append(rel)
+                if wrote.get("ok"):
+                    transferred.append(rel)
+                else:
+                    failed[rel] = str(wrote.get("error") or "refused by the peer")
         enable = bool(args.get("enable", True))
         if enable:
-            _http_call(
+            enabled_res = _http_call(
                 meta,
                 token,
                 "POST",
@@ -2501,14 +2584,20 @@ def handle_tool(name: str, args: dict) -> dict:
                 self_name=self_name,
                 client="peer-sync-plugin",
             )
+            enable = bool(enabled_res.get("ok"))
+            if not enable:
+                failed["(enable)"] = str(enabled_res.get("error") or "refused by the peer")
         res = {
-            "ok": True,
+            "ok": not failed,
             "plugin": plugin_name,
             "target_peer": pname,
             "files_synced": len(transferred),
             "skipped": skipped,
             "enabled": enable,
         }
+        if failed:
+            res["failed"] = failed
+            res["error"] = f"{len(failed)} item(s) were refused by {pname}: {', '.join(sorted(failed)[:8])}"
         return _tool_resp(res)
 
     if name == "peer_handoff":

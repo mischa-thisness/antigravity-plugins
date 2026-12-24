@@ -4,7 +4,7 @@
 
 ---
 
-## 1. The 5 Golden Rules Before Contacting ANY Debt Collector
+## 1. The 6 Golden Rules Before Contacting ANY Debt Collector
 
 1. **NEVER Make a Partial Payment or Written Promise to Pay on Old Debt**:
    - In many states (including New Mexico under `NMSA § 37-1-16`), even a \$5 "good faith" payment or a written acknowledgement/promise to pay can **revive a time-barred debt** and reset the lawsuit statute of limitations!
@@ -19,7 +19,10 @@
 4. **Watch the Strict 1-Year FDCPA Clock (*Rotkiske v. Klemm*)**:
    - Under `15 U.S.C. § 1692k(d)`, an FDCPA lawsuit must be filed within **1 year from the exact date the violation occurred** (the U.S. Supreme Court eliminated the general discovery rule in *Rotkiske v. Klemm*, 589 U.S. 8 (2019)).
    - If an email or call occurred >1 year ago, pivot to **FCRA** (2-year discovery / 5-year repose), **NM UPA** (**4-year SOL** with treble damages!), or trigger a **fresh FCRA `§ 1681s-2(b)` clock** today by disputing any inaccurate/re-aged credit-report tradeline via certified mail!
-5. **Check Active CFPB Consent Orders & State Licensing**:
+5. **Send the Written Dispute Within 30 Days of the Validation Notice (`15 U.S.C. § 1692g(b)`)**:
+   - A dispute mailed inside the 30 days after you receive the notice obliges the collector to **stop collecting until it mails verification**. A later dispute is still worth sending, but it does not trigger that stop.
+   - `debt_case_list` returns `validation_dispute_deadline_30d`, counted from `first_contact_date`. The notice may arrive up to 5 days after first contact, so this is the safe (early) date. Record the real receipt date in `notes`.
+6. **Check Active CFPB Consent Orders & State Licensing**:
    - Major debt buyers (e.g., **Portfolio Recovery Associates**, 2023 CFPB Stipulated Final Judgment & Order; Encore/Midland Credit Management) operate under federal consent orders banning unsubstantiated collection, time-barred litigation, and failure to document chain of title. Violations of an active consent order supercharge CFPB complaints and willful damages.
    - Verify whether each collector holds a required state license (e.g., **New Mexico Financial Institutions Division — CARA `NMSA § 61-18A`**). Collecting without a mandatory state license is an actionable deceptive practice under `15 U.S.C. § 1692e(5)/(10)` and `NMSA § 57-12-2`.
 

@@ -57,7 +57,6 @@ ALLOWED_SERVICES = (
 )
 CORE_SERVICES = (
     "zeek",
-    "ntopng",
     "victorialogs",
     "vector",
     "grafana-server",
@@ -429,10 +428,24 @@ def collect_net_sensor(force: bool = False, hours: Optional[int] = None) -> Dict
         "pixel_anomalies": (f"_time:{win_h}h stream:pixel-telemetry kind:anomalies", 15),
     }
 
+    answered, silent = threading.Event(), threading.Event()
+
+    def _ask(fn: Any, *fn_args: Any) -> Tuple[bool, Any, str]:
+        """Skip what is still queued once a request ran into its timeout and nothing at all has answered."""
+        if silent.is_set() and not answered.is_set():
+            return False, None, "sensor offline"
+        started = time.monotonic()
+        res = fn(*fn_args)
+        if res[0]:
+            answered.set()
+        elif time.monotonic() - started > 4.0:
+            silent.set()
+        return res
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
-        f_health = ex.submit(_http_get_json, f"{api_base}/health", 5.0) if api_base else None
-        f_intel = ex.submit(_http_get_json, f"{api_base}/intel", 5.0) if api_base else None
-        f_vl = {k: ex.submit(_vlogs_query, q, lim, 7.0, vlogs_base) for k, (q, lim) in vl_specs.items()}
+        f_health = ex.submit(_ask, _http_get_json, f"{api_base}/health", 5.0) if api_base else None
+        f_intel = ex.submit(_ask, _http_get_json, f"{api_base}/intel", 5.0) if api_base else None
+        f_vl = {k: ex.submit(_ask, _vlogs_query, q, lim, 7.0, vlogs_base) for k, (q, lim) in vl_specs.items()}
 
         h_ok, h_data, h_err = f_health.result() if f_health else (False, None, "api_url not configured")
         i_ok, i_data, _i_err = f_intel.result() if f_intel else (False, None, "")
@@ -469,6 +482,8 @@ def collect_net_sensor(force: bool = False, hours: Optional[int] = None) -> Dict
             "services": {},
             "summary": {"online": False},
         }
+        with _LOCK:  # remembered like a good answer, or every poll waits for the timeouts again
+            _SNAP_CACHE.update(ts=time.time(), hours=win_h, data=snap_err)
         return snap_err
 
     hd = h_data if isinstance(h_data, dict) else {}
@@ -1408,7 +1423,7 @@ def control_sensor(action: str, **kwargs: Any) -> Dict[str, Any]:
             "while true; do "
             "CUR=$(du -sb /data/pcap 2>/dev/null | awk '{print $1}'); "
             "[ -z \"$CUR\" ] || [ \"$CUR\" -le \"$MAX\" ] && break; "
-            "OLDEST=$(ls -1t /data/pcap/*.pcap.zst 2>/dev/null | tail -n 1 || true); "
+            "OLDEST=$(ls -1t /data/pcap/*.pcap* 2>/dev/null | tail -n +2 | tail -n 1 || true); "
             "[ -z \"$OLDEST\" ] && break; "
             "rm -f \"$OLDEST\"; REMOVED=$((REMOVED+1)); "
             "done; "

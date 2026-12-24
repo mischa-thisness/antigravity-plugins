@@ -150,6 +150,80 @@ def _dictation(audit: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     return audit
 
 
+def _omni_files(home: Path, now: datetime) -> None:
+    """Three voice sessions, in the format the voice assistant writes."""
+    root = home / ".local/state/omni/transcripts"
+    root.mkdir(parents=True)
+    turns = [
+        ("YOU", "Open the sunroom notes and read me the last decision", False, {}),
+        ("TOOL_RESULT", "open_window notes: ok", False, {"ok": True, "ms": 420}),
+        ("OMNI", "The last decision was to keep reminders on the phone and sync them when it is charging.", False, {}),
+        ("YOU", "No, wait, wrong window, I meant the shared one", True, {}),
+        ("TOOL_RESULT", "click_target timed out after 4000 ms: the window moved", True, {"ok": False, "ms": 4000}),
+        ("HELIUM-DONE", "Compared both notes. The shared one adds a rule for old phones.", False, {"ms": 5200}),
+        ("OMNI", "Found it. The shared note adds one rule: skip photos on old phones.", False, {}),
+    ]
+    for n in range(3):
+        start = now - timedelta(days=2 - n, hours=3)
+        rows = []
+        for i in range(21 - n * 4):
+            tag, text, friction, meta = turns[(i + n) % len(turns)]
+            at = start + timedelta(seconds=i * 9)
+            rows.append(json.dumps({"ts": at.timestamp(), "time": at.strftime("%H:%M:%S"), "tag": tag, "text": text, "friction": friction, "meta": meta}))
+        path = root / f"session-{start:%Y%m%d-%H%M%S}.jsonl"
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        os.utime(path, (start.timestamp(), start.timestamp()))
+    queue = home / ".config/omni/review-queue.json"
+    queue.parent.mkdir(parents=True, exist_ok=True)
+    queue.write_text(json.dumps({"items": [
+        {"id": "Q001", "kind": "rule", "title": "Name the window before clicking", "good_behavior": "Say which window you are about to click when two have the same title.", "bad_behavior": "Clicked the private note instead of the shared one.", "area": "mouse", "priority": "P1"},
+        {"id": "Q002", "kind": "todo", "title": "Shorter answers while driving", "good_behavior": "Keep replies under two sentences when the phone reports driving.", "bad_behavior": "", "area": "voice", "priority": "P2"},
+    ]}), encoding="utf-8")
+
+
+def _omni(srv: Server) -> Dict[str, Any]:
+    for kind, title, good, bad, area, priority in (
+        ("rule", "Read numbers digit by digit", "Read codes and phone numbers one digit at a time.", "Read 4417 as four thousand.", "voice", "P1"),
+        ("rule", "Wait for the page before typing", "Check that the field has focus, then type.", "Typed into the search bar of the old page.", "browser", "P1"),
+        ("bug", "Greenhouse chart opens off screen", "Open new windows on the monitor in use.", "The chart opened on the closed laptop.", "screen", "P2"),
+        ("todo", "Learn the word Lamport", "Add it to the glossary with its sound-alikes.", "", "voice", "P3"),
+    ):
+        srv.call("atlas_omni_studio", action="add_note", kind=kind, title=title, good_behavior=good, bad_behavior=bad, area=area, priority=priority)
+    for term, aliases in (("Sunroom", "sun room"), ("SQLite", "sequel light"), ("Lamport", "lamb port")):
+        srv.call("atlas_omni_studio", action="add_glossary", term=term, aliases=aliases)
+    return srv.call("atlas_omni_studio", action="status")["omniStudio"]
+
+
+def _system(inventory: Dict[str, Any], now: datetime) -> Dict[str, Any]:
+    """Keep the plugin list; the rest would describe the computer that ran this script, so it is invented."""
+    def tool(name: str, category: str, description: str, hotkey: str = "", **more: Any) -> Dict[str, Any]:
+        return {"id": f"bin:user:{name}", "name": name, "scope": "user", "category": category, "description": description, "path": f"~/.local/bin/{name}", "symlinkTarget": "", "runCmd": f"{name} --help", "hotkey": hotkey, **more}
+
+    def unit(name: str, kind: str, state: str, description: str, **more: Any) -> Dict[str, Any]:
+        return {"id": f"{'tmr' if kind == 'timer' else 'svc'}:{name}", "name": name, "kind": kind, "state": state, "description": description, "runCmd": f"systemctl --user status {name}", **more}
+
+    inventory["binaries"] = [
+        tool("sunroom-sync", "Fleet & Sync", "Push and pull the shared notes between both computers.", "SUPER + S", aliases=["ssync"]),
+        tool("replay-bench", "System", "Replay a day of edits and time the merge."),
+        tool("say", "Audio & Sonos", "Speak a sentence on the kitchen speaker."),
+        tool("old-backup", "System", "Copy notes to the external disk.", deprecatedBy="sunroom-sync"),
+        tool("phone-shot", "Pixel & Mobile", "Take a screenshot of the phone.", "SUPER + P"),
+    ]
+    inventory["apps"] = [{"id": f"app:{n.lower()}", "name": n, "scope": "user", "category": "App", "description": d, "runCmd": n.lower(), "desktopId": n.lower(), "path": ""} for n, d in (("Notes", "Shared notes and reminders"), ("Browser", "Web browser"), ("Terminal", "Terminal"))]
+    inventory["services"] = [
+        unit("sunroom-sync.service", "service", "running", "Shared notes sync", memoryCurrentMb=48.2, result="success"),
+        unit("greenhouse-logger.service", "service", "failed", "Greenhouse sensor logger", memoryPeakMb=31.5, result="exit-code", execMainStatus=1),
+        unit("cortex-dream.timer", "timer", "waiting", "Nightly memory tidy-up", nextElapse=(now + timedelta(hours=11)).strftime("%Y-%m-%d %H:%M")),
+    ]
+    inventory["failedTriage"] = [{"unit": "greenhouse-logger.service", "cause": "The sensor's USB port was not there at start", "remediation": "Reset the unit once the sensor is plugged in.", "safeAction": "reset_failed"}]
+    binaries, services = inventory["binaries"], inventory["services"]
+    inventory["summary"].update(
+        os="linux", binaryCount=len(binaries), userBinaryCount=len(binaries), systemBinaryCount=0, collapsedAliasCount=1, appCount=3, serviceCount=2, timerCount=1,
+        failedServiceCount=1, failedServiceNames=["greenhouse-logger.service"], totalCount=len(binaries) + 3 + len(services), binaryCategories=sorted({b["category"] for b in binaries}),
+    )
+    return inventory
+
+
 def build(home: Path) -> Dict[str, Any]:
     now, rng = datetime.now(timezone.utc).replace(microsecond=0), random.Random(8)
     _install_catalog(home)
@@ -157,13 +231,24 @@ def build(home: Path) -> Dict[str, Any]:
     mesh.mkdir(parents=True)
     (mesh / "peers.json").write_text(json.dumps({"self": "studio-mac", "peers": {}}), encoding="utf-8")
     with Server("command", home) as srv:
+        srv.call("atlas_token_burn")  # creates the token tables
         atlas = srv.call("open_command_deck")
+    _omni_files(home, now)
     db = sqlite3.connect(next((home / ".config/command-deck").glob("analytics*.db")))
     _usage(db, atlas, rng, now)
     ids = _tokens(db, rng, now)
     db.commit()
     db.close()
     with Server("command", home) as srv:
+        dictation = srv.call("atlas_dictation_audit", action="status")
+        omni = _omni(srv)
+        shortcuts = srv.call("atlas_shortcuts", action="summary")
+        system = srv.call("atlas_system_inventory", action="summary")
+        details = {
+            "ruleDiet": srv.call("atlas_jit_manage", action="rule_diet_audit")["ruleDiet"],
+            "cacheForensics": srv.call("atlas_token_burn", action="cache_forensics")["cacheForensics"],
+            "harnessAdvisor": srv.call("atlas_token_burn", action="harness_advisor")["harnessAdvisor"],
+        }
         atlas = srv.call("open_command_deck")
         analytics = {}
         for host in ["all", *HOSTS]:
@@ -183,8 +268,27 @@ def build(home: Path) -> Dict[str, Any]:
             for row in rows:
                 target = row["name"] if kind == "skill" else row["path"]
                 texts[f"{kind}:{target}"] = srv.call("atlas_inspect", kind=kind, target=target)
-    atlas["platform"] = "darwin"
-    atlas["dictationAudit"] = _dictation(atlas["dictationAudit"], now)
+    icons = atlas["icons"]
+    for reply in (shortcuts, system):
+        for key, icon in reply["icons"].items():
+            icons.setdefault(key, icon)
+    atlas["omniStudio"], atlas["shortcutsAtlas"] = omni, shortcuts["shortcutsAtlas"]
+    atlas["systemInventory"] = _system(system["systemInventory"], now)
+    atlas["dictationAudit"] = _dictation(dictation["audit"], now)
+    atlas["hexAnnotate"], atlas["sayItOnce"] = dictation["hexAnnotate"], dictation["sayItOnce"]
+    atlas["hexAnnotate"].update(captureCount=1, captures=[{
+        "id": "cap-0001", "bundleName": "cap-0001.hexannotation", "bundlePath": "~/.local/share/hex/annotations/cap-0001.hexannotation", "createdAtMs": int((now - timedelta(hours=20)).timestamp() * 1000),
+        "durationMs": 14200, "app": "Notes", "markCount": 2, "strokeCount": 2, "wordCount": 24, "routingDecision": {}, "thumbnailDataUri": "",
+        "marks": [{"id": "m1", "kind": "circle", "time_s": 3.1, "end_s": 3.9, "description": "The reminder button", "frame": ""}, {"id": "m2", "kind": "arrow", "time_s": 8.4, "end_s": 9.0, "description": "Move it next to the title", "frame": ""}],
+        "summaryExcerpt": "Move the reminder button next to the title so a thumb can reach it on the old phone.",
+    }])
+    atlas["sayItOnce"].update(bundleCount=1, bundles=[{
+        "id": "slip-sunroom", "kind": "voice_slip", "title": '"sun room" → "Sunroom"', "signalCount": 14, "source": "post-edit", "lanes": ["hex", "quickjs_tdd"],
+        "hexAction": {"mode": "vocab", "term": "Sunroom", "soundsLike": "sun room", "matchedPhrase": "sun room", "output": "Sunroom"}, "omniAction": None, "autoRouteAction": None,
+        "quickjsSpec": {"pattern": r"\bsun\s+room\b", "replacement": "Sunroom", "positiveInput": "Check sun room right now.", "positiveExpected": "Check Sunroom right now.", "negativeInput": "Check the regular system output right now."},
+        "tddVerified": False, "rationale": "Seen 14 times in recent dictations.",
+    }])
+    atlas.update(details, platform="linux")
     atlas.pop("tokenBurn")
     atlas.pop("analytics")
     return {"atlas": atlas, "analytics": analytics, "burn": burn, "sessions": sessions, "schemas": schemas, "texts": texts}

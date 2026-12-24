@@ -14,6 +14,7 @@ import concurrent.futures
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -431,6 +432,14 @@ MESH_TOOL_NAMES = {t["name"] for t in mesh_mod.TOOLS}
 TS_TOOL_NAMES = set(ts_mod.TOOL_NAMES)
 
 
+def _result_or_offline(fut: "concurrent.futures.Future[Dict[str, Any]]") -> Dict[str, Any]:
+    """A collector that breaks on unexpected data shows as offline instead of failing the whole dashboard."""
+    try:
+        return fut.result()
+    except Exception as exc:
+        return {"enabled": True, "online": False, "error": core.redact(f"{type(exc).__name__}: {exc}"), "summary": {}}
+
+
 def _collect_unified_snapshot(
     force: bool = False,
     include_asn: bool = True,
@@ -454,16 +463,18 @@ def _collect_unified_snapshot(
         f_us = pool.submit(unifi_mod.collect_unifi_switch, force)
         snap = dict(f_hl.result())
         snap["mesh"] = f_mesh.result()
-        sh_data = f_sh.result()
+        sh_data = _result_or_offline(f_sh)
         snap["smart_home"] = sh_mod.enrich_snapshot_network(
             sh_data,
             slate=snap.get("slate"),
             zima=snap.get("zima"),
             flows=(snap.get("inspection") or {}).get("flows"),
         )
-        ns_data = f_ns.result()
+        ns_data = _result_or_offline(f_ns)
         snap["net_sensor"] = ns_data
-        us_data = f_us.result()
+        us_data = dict(_result_or_offline(f_us))  # copied: the collector's cache may be in use by another call
+        if isinstance(us_data.get("downstream_router"), dict):
+            us_data["downstream_router"] = dict(us_data["downstream_router"])
         # Cross-correlate UniFi downstream router (e.g. VLAN 30 eero) with OpenWrt interface counters & backstop WAN Mbps
         if us_data and us_data.get("enabled"):
             dr = us_data.get("downstream_router")
@@ -946,16 +957,47 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     raise ValueError(f"Unknown tool: {name}")
 
 
+_WRITE_LOCK = threading.Lock()
+
+# What the open dashboard polls. These get their own thread, so a peer_ask that runs for minutes
+# does not freeze it. All other tools share one thread and keep running one at a time, in order.
+DASHBOARD_POLLS = {"netops_snapshot", "netops_unifi_snapshot", "netops_sensor_snapshot", "smarthome_snapshot", "mesh_snapshot"}
+# Quick calls that must get through while a tool is running.
+IMMEDIATE = {"netops_ai_job_status", "netops_ai_job_cancel", "peer_cancel_job"}
+
+
 def _write_msg(payload: Dict[str, Any], use_cl: bool) -> None:
     encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    if use_cl:
-        sys.stdout.buffer.write(f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") + encoded)
-    else:
-        sys.stdout.buffer.write(encoded + b"\n")
-    sys.stdout.buffer.flush()
+    head = f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii") if use_cl else b""
+    with _WRITE_LOCK:
+        sys.stdout.buffer.write(head + encoded + (b"" if use_cl else b"\n"))
+        sys.stdout.buffer.flush()
+
+
+def _answer_tool_call(req_id: Any, name: str, args: Dict[str, Any], use_cl: bool) -> None:
+    try:
+        result = handle_tool(name, args)
+    except Exception as exc:
+        err_obj = {"ok": False, "error": core.redact(str(exc))}
+        result = {
+            "isError": True,
+            "content": [{"type": "text", "text": json.dumps(err_obj)}],
+            "structuredContent": err_obj,
+        }
+    try:
+        _write_msg({"jsonrpc": "2.0", "id": req_id, "result": result}, use_cl)
+    except Exception as exc:
+        _write_msg({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32603, "message": core.redact(str(exc))}}, use_cl)
 
 
 def main() -> int:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as polls, concurrent.futures.ThreadPoolExecutor(
+        max_workers=1
+    ) as actions:
+        return _serve(polls, actions)
+
+
+def _serve(polls: concurrent.futures.Executor, actions: concurrent.futures.Executor) -> int:
     while True:
         line = sys.stdin.buffer.readline()
         if not line:
@@ -986,6 +1028,8 @@ def main() -> int:
             except Exception:
                 continue
 
+        if not isinstance(msg, dict):
+            continue
         req_id = msg.get("id")
         method = msg.get("method", "")
         params = msg.get("params") or {}
@@ -1018,15 +1062,13 @@ def main() -> int:
             elif method == "tools/list":
                 result = {"tools": TOOLS}
             elif method == "tools/call":
-                try:
-                    result = handle_tool(str(params.get("name") or ""), params.get("arguments") or {})
-                except Exception as exc:
-                    err_obj = {"ok": False, "error": core.redact(str(exc))}
-                    result = {
-                        "isError": True,
-                        "content": [{"type": "text", "text": json.dumps(err_obj)}],
-                        "structuredContent": err_obj,
-                    }
+                name = str(params.get("name") or "")
+                call = (req_id, name, params.get("arguments") or {}, use_cl)
+                if name in IMMEDIATE:
+                    _answer_tool_call(*call)
+                else:
+                    (polls if name in DASHBOARD_POLLS else actions).submit(_answer_tool_call, *call)
+                continue
             elif method == "resources/list":
                 result = {
                     "resources": [

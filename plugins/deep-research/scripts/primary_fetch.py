@@ -29,6 +29,7 @@ import argparse
 import base64
 import hashlib
 import html as html_lib
+import ipaddress
 import json
 import os
 import re
@@ -47,11 +48,20 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from private_files import _narrow, private_file  # noqa: E402
+
 DEFAULT_CACHE_TTL_SEC = 86_400  # 24h on NVMe
 ARXIV_ID_RE = re.compile(r"(?:arxiv\.org/(?:abs|pdf|html)/|ar5iv\.labs\.arxiv\.org/html/|10\.48550/arxiv\.|arXiv:)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(v\d+)?", re.IGNORECASE)
 PMCID_RE = re.compile(r"(PMC\d+)", re.IGNORECASE)
 DOI_RE = re.compile(r"(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)")
 OPENALEX_WID_RE = re.compile(r"(W\d{5,})", re.IGNORECASE)
+_DOI_PAGE_SUFFIX_RE = re.compile(r"(?:/(?:full|fulltext|pdf|epdf|abstract|meta|html)|\.(?:full|pdf|abstract))+$", re.IGNORECASE)
+_ARXIV_ALIAS_HOSTS = ("arxiv.org", "ar5iv.org", "doi.org")
+_CACHE_BODY_KEEP_SEC = 7 * 86_400  # raw bodies are only served for 24h; quote checks use the normalized text
 _TRACKING_QS = frozenset({"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid"})
 _BOT_WALL_RE = re.compile(
     r"(?:just a moment\.{0,3}|attention required!\s*\|\s*cloudflare|cf-browser-verification|"
@@ -73,6 +83,17 @@ _TEX_TO_UNICODE: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^}]*)\}"), r"\1"),
     (re.compile(r"\\([a-zA-Z]+)"), r"\1"),
 )
+
+
+def clean_doi(raw: str) -> str:
+    """First DOI in `raw`, without trailing punctuation or publisher page suffixes (`/full`, `.pdf`, bioRxiv `v2`)."""
+    m = DOI_RE.search(str(raw or ""))
+    if not m:
+        return ""
+    doi = _DOI_PAGE_SUFFIX_RE.sub("", m.group(1).rstrip(".,);"))
+    if doi.startswith("10.1101/"):
+        doi = re.sub(r"v\d+$", "", doi)
+    return doi
 
 
 def cache_root() -> Path:
@@ -132,7 +153,7 @@ def is_bot_wall_shell(raw_body: str, clean_text: str = "") -> bool:
 def _fold_basic_text(text: str) -> str:
     s = unicodedata.normalize("NFKC", str(text or ""))
     # Dehyphenate line-break splits (e.g. "cal-\nibration" -> "calibration")
-    s = re.sub(r"([A-Za-z])-\s*\n\s*([A-Za-z])", r"\1\2", s)
+    s = re.sub(r"([A-Za-z])-[^\S\n]*\n\s*([A-Za-z])", r"\1\2", s)
     s = s.translate(
         str.maketrans(
             {
@@ -245,9 +266,23 @@ def _derive_url_aliases(url: str) -> List[str]:
     cu = _canonical_cache_url(url)
     if cu:
         aliases.append(cu)
-    low = str(url or "").lower()
-    if any(tok in low for tok in ("arxiv.org/", "ar5iv.labs.arxiv.org/", "10.48550/arxiv.")):
-        base, exact = normalize_arxiv_id(url)
+    raw = str(url or "").strip()
+    is_url = raw.lower().startswith(("http://", "https://"))
+    # A page must not claim another paper's identity by naming it in its own address,
+    # so arXiv aliases need an arXiv/DOI host and query strings are ignored.
+    ref = raw
+    host = ""
+    if is_url:
+        try:
+            parts = urllib.parse.urlsplit(raw)
+            host = (parts.hostname or "").lower()
+            ref = f"{host}{parts.path}"
+        except ValueError:
+            return aliases
+    low = ref.lower()
+    host_ok = not is_url or any(host == h or host.endswith("." + h) for h in _ARXIV_ALIAS_HOSTS)
+    if host_ok and any(tok in low for tok in ("arxiv.org/", "10.48550/arxiv.")):
+        base, exact = normalize_arxiv_id(ref)
         if base:
             for form in (
                 f"https://arxiv.org/abs/{base}",
@@ -263,9 +298,8 @@ def _derive_url_aliases(url: str) -> List[str]:
                 for form in (f"https://arxiv.org/abs/{exact}", f"https://arxiv.org/html/{exact}"):
                     if form not in aliases:
                         aliases.append(form)
-    m_doi = DOI_RE.search(str(url or ""))
-    if m_doi:
-        doi = m_doi.group(1).rstrip(".,);").lower()
+    doi = clean_doi(ref).lower()
+    if doi:
         d_alias = f"https://doi.org/{doi}"
         if d_alias not in aliases:
             aliases.append(d_alias)
@@ -279,6 +313,10 @@ def _derive_url_aliases(url: str) -> List[str]:
 
 def _connect_cache() -> sqlite3.Connection:
     dbp = cache_root() / "http_cache.sqlite"
+    if dbp.exists():  # never reopen it: closing that handle would drop SQLite's locks
+        _narrow(str(dbp), 0o600)
+    else:
+        private_file(dbp)
     conn = sqlite3.connect(str(dbp), timeout=10.0)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -324,6 +362,18 @@ def _connect_cache() -> sqlite3.Connection:
     )
     conn.commit()
     return conn
+
+
+def _prune_cache(conn: sqlite3.Connection) -> None:
+    """Once a day, drop raw bodies past their use (keeping the text quote checks need) and stale error/API rows."""
+    now = time.time()
+    row = conn.execute("SELECT last_req_ts FROM rate_state WHERE lane = 'cache_prune'").fetchone()
+    if row and now - float(row[0]) < 86_400:
+        return
+    conn.execute("INSERT OR REPLACE INTO rate_state(lane, last_req_ts) VALUES ('cache_prune', ?)", (now,))
+    cutoff = now - _CACHE_BODY_KEEP_SEC
+    conn.execute("DELETE FROM http_cache WHERE fetched_at < ? AND norm_unicode_text = ''", (cutoff,))
+    conn.execute("UPDATE http_cache SET body = '' WHERE fetched_at < ? AND body != ''", (cutoff,))
 
 
 def _upsert_alias_if_longer(conn: sqlite3.Connection, alias_key: str, new_ckey: str, new_len: int) -> None:
@@ -583,6 +633,52 @@ def _pace_lane(lane: str, min_interval_sec: float) -> None:
             conn.close()
 
 
+def is_internal_url(url: str) -> bool:
+    """True when the host is this machine or a private/LAN/tailnet name or address."""
+    try:
+        host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    if not host:
+        return False
+    try:
+        addrs = [ipaddress.ip_address(host)]
+    except ValueError:
+        if "." not in host or host.endswith((".local", ".lan", ".internal", ".home.arpa", ".ts.net", ".localhost")):
+            return True
+        try:
+            addrs = [ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in socket.getaddrinfo(host, None)]
+        except (OSError, ValueError, UnicodeError):
+            return False  # unresolvable here (for example behind a proxy)
+    return any(not (getattr(a, "ipv4_mapped", None) or a).is_global for a in addrs)
+
+
+class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but never let a public page steer the fetch to a private address or another scheme."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        if not newurl.lower().startswith(("http://", "https://")) or (
+            is_internal_url(newurl) and not is_internal_url(req.full_url)
+        ):
+            raise urllib.error.HTTPError(req.full_url, code, "redirect to a private address refused", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _read_capped(resp: Any, max_bytes: int, deadline: float) -> Tuple[bytes, bool]:
+    """Read at most `max_bytes`; returns `(data, truncated)`. The deadline stops servers that drip bytes forever."""
+    buf = bytearray()
+    while len(buf) <= max_bytes:
+        if time.monotonic() > deadline:
+            raise TimeoutError("response body took too long")
+        chunk = resp.read1(65_536)
+        if not chunk:
+            break
+        buf.extend(chunk)
+    declared = str(resp.headers.get("Content-Length") or "")
+    short = declared.isdigit() and len(buf) < int(declared)
+    return bytes(buf[:max_bytes]), short or len(buf) > max_bytes
+
+
 def http_get_cached(
     url: str,
     *,
@@ -595,6 +691,11 @@ def http_get_cached(
     use_cache: bool = True,
     max_bytes: int = 4 * 1024 * 1024,
 ) -> Dict[str, Any]:
+    if not str(url or "").lower().startswith(("http://", "https://")):
+        return {
+            "ok": False, "status": 0, "content_type": "", "headers": {}, "body": "", "bot_wall": False,
+            "error": "Only http(s) URLs can be fetched", "cached": False, "elapsed_ms": 0.0, "url": url,
+        }
     ckey = hashlib.sha256(url.encode("utf-8")).hexdigest()
     now = time.time()
     if use_cache and ttl_sec > 0:
@@ -632,18 +733,25 @@ def http_get_cached(
     resp_headers: Dict[str, str] = {}
     ctype = ""
     body_text = ""
+    truncated = False
+    opener = urllib.request.build_opener(_GuardedRedirect)
 
     for attempt in range(max_retries + 1):
         if lane and min_interval_sec > 0:
             _pace_lane(lane, min_interval_sec)
         req = urllib.request.Request(url, headers=req_headers, method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=timeout) as resp:
+                raw, truncated = _read_capped(resp, max_bytes, time.monotonic() + max(60.0, timeout * 4))
                 status = int(resp.status)
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 ctype = resp_headers.get("content-type", "")
-                raw = resp.read(max_bytes)
-                body_text = raw.decode("utf-8", errors="replace")
+                if truncated:
+                    resp_headers["x-dr-truncated"] = "1"
+                try:
+                    body_text = raw.decode(resp.headers.get_content_charset() or "utf-8", errors="replace")
+                except LookupError:
+                    body_text = raw.decode("utf-8", errors="replace")
                 last_err = ""
                 break
         except urllib.error.HTTPError as he:
@@ -674,7 +782,8 @@ def http_get_cached(
     if status == 200 and body_text:
         uni_t, tex_t = normalize_dual_text(body_text, ctype)
         bot_wall = is_bot_wall_shell(body_text, uni_t)
-        is_ft = 1 if (not bot_wall and len(uni_t) >= 80) else 0
+        # A cut-off page is not full text: a real quote from the missing part would be called fabricated.
+        is_ft = 1 if (not bot_wall and not truncated and len(uni_t) >= 80) else 0
     if use_cache and status in (200, 404) and not bot_wall:
         conn = _connect_cache()
         try:
@@ -687,6 +796,7 @@ def http_get_cached(
                 """,
                 (ckey, url, status, ctype, json.dumps(resp_headers), body_text, time.time(), uni_t, tex_t, is_ft),
             )
+            _prune_cache(conn)
             if status == 200 and is_ft:
                 new_len = len(uni_t)
                 for al in _derive_url_aliases(url):
@@ -927,7 +1037,8 @@ class LaTeXMLParser(HTMLParser):
         if self.skip_depth > 0 or (self.in_math_depth > 0 and self._math_mute_stack and self._math_mute_stack[-1]):
             return
         if self._in_title_tag:
-            self.title = (self.title + data).strip()
+            if len(self.title) < 2000:
+                self.title = (self.title + data[:2000]).strip()
             return
         self._emit_text(data)
 
@@ -995,7 +1106,7 @@ def fetch_arxiv(
                         f"https://ar5iv.labs.arxiv.org/html/{base_id}",
                         f"https://doi.org/10.48550/arXiv.{base_id}",
                     ],
-                    is_fulltext=True,
+                    is_fulltext="x-dr-truncated" not in res["headers"],
                 )
                 toc = [{"heading": s["heading"], "chars": s["chars"]} for s in parsed["sections"]]
                 out: Dict[str, Any] = {
@@ -1060,7 +1171,7 @@ def fetch_arxiv(
             "hint": "Use `primary_fetch.py work <arxiv_id>` for 0-credit OpenAlex metadata.",
         }
     try:
-        root = ET.fromstring(ares["body"])
+        root = parse_untrusted_xml(ares["body"])
         ns = {"a": "http://www.w3.org/2005/Atom"}
         entry = root.find("a:entry", ns)
         if entry is None:
@@ -1089,6 +1200,13 @@ def fetch_arxiv(
 # ---------------------------------------------------------------------------
 # 2. Zero-Credit OpenAlex Singleton + Crossref Dual-Direction Retraction Shield
 # ---------------------------------------------------------------------------
+
+
+def parse_untrusted_xml(xml_text: str) -> ET.Element:
+    """ElementTree parse that refuses inline entity definitions ("billion laughs") on any expat version."""
+    if "<!ENTITY" in str(xml_text or ""):
+        raise ValueError("XML with inline entity definitions refused")
+    return ET.fromstring(xml_text)
 
 
 def fetch_openalex_work_id(openalex_id: str) -> Dict[str, Any]:
@@ -1127,11 +1245,9 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
          (skips DataCite `10.48550/arXiv.*` DOIs that always 404 on Crossref; paces public-array at 1 req/s).
     """
     raw = str(identifier or "").strip()
-    doi = ""
     arxiv_base = ""
-    m_doi = DOI_RE.search(raw)
-    if m_doi:
-        doi = m_doi.group(1).rstrip(".,);")
+    doi = clean_doi(raw)
+    if doi:
         if doi.lower().startswith("10.48550/arxiv."):
             doi = re.sub(r"v\d+$", "", doi, flags=re.IGNORECASE)
             arxiv_base = re.sub(r"^10\.48550/arxiv\.", "", doi, flags=re.IGNORECASE)
@@ -1254,8 +1370,30 @@ def fetch_scholarly_work(identifier: str, *, allow_metered: bool = False) -> Dic
 # ---------------------------------------------------------------------------
 
 
+def _jats_sections(body: ET.Element) -> List[Dict[str, str]]:
+    """Split a JATS body into sections in one pass, giving nested `<sec>` text to the inner section only."""
+    found: List[Tuple[str, List[str]]] = [("Body", [])]
+    stack: List[Tuple[ET.Element, List[str], bool]] = [(body, found[0][1], True)]
+    while stack:
+        node, buf, entering = stack.pop()
+        if not entering:
+            buf.append(node.tail or "")
+            continue
+        if node.tag == "sec":
+            st = node.find("title")
+            heading = re.sub(r"\s+", " ", "".join(st.itertext())).strip() if st is not None else "Section"
+            buf = []
+            found.append((heading, buf))
+        buf.append(node.text or "")
+        for child in reversed(node):
+            stack.append((child, buf, False))
+            stack.append((child, buf, True))
+    sections = [{"heading": h, "text": re.sub(r"\s+", " ", "".join(b)).strip()} for h, b in found]
+    return [s for s in sections if s["text"]]
+
+
 def _parse_jats_xml(xml_text: str, max_chars: int = 15_000) -> Dict[str, Any]:
-    root = ET.fromstring(xml_text)
+    root = parse_untrusted_xml(xml_text)
     body = root.find(".//body")
     has_body = body is not None and bool("".join(body.itertext()).strip())
     title_el = root.find(".//article-title")
@@ -1263,14 +1401,7 @@ def _parse_jats_xml(xml_text: str, max_chars: int = 15_000) -> Dict[str, Any]:
     abstract_el = root.find(".//abstract")
     abstract = re.sub(r"\s+", " ", "".join(abstract_el.itertext())).strip() if abstract_el is not None else ""
 
-    sections: List[Dict[str, str]] = []
-    if body is not None:
-        for sec in body.findall(".//sec"):
-            st = sec.find("title")
-            heading = re.sub(r"\s+", " ", "".join(st.itertext())).strip() if st is not None else "Section"
-            text = re.sub(r"\s+", " ", "".join(sec.itertext())).strip()
-            if text:
-                sections.append({"heading": heading, "text": text})
+    sections = _jats_sections(body) if body is not None else []
     refs = len(root.findall(".//ref-list//ref"))
     combined = (f"## Abstract\n{abstract}\n\n" if abstract else "") + "\n\n".join(
         f"## {s['heading']}\n{s['text']}" for s in sections
@@ -1576,7 +1707,8 @@ class CleanHtmlExtractor(HTMLParser):
         if self.skip_depth > 0:
             return
         if self.in_title:
-            self.title = (self.title + data).strip()
+            if len(self.title) < 2000:
+                self.title = (self.title + data[:2000]).strip()
         else:
             self.chunks.append(data)
 
@@ -1712,6 +1844,8 @@ def fetch_page_via_ephemeral_cdp(
     ephemeral incognito `Target.createBrowserContext` (`0` shared cookies, `max_tabs=2` lock,
     guaranteed `Target.disposeBrowserContext` cleanup).
     """
+    if not str(url or "").lower().startswith(("http://", "https://")):
+        return {"ok": False, "url": url, "error": "Only http(s) URLs can be opened in the browser"}
     avail_mib = _linux_available_ram_mib()
     if avail_mib is not None and avail_mib < 2500.0:
         return {"ok": False, "error": f"RAM guard tripped: {avail_mib:.0f} MiB available (< 2500 MiB required for CDP tab)"}
@@ -1841,6 +1975,15 @@ def fetch_page(
     res = http_get_cached(url, timeout=14.0, headers={"Accept": "text/html,application/json,text/plain;q=0.9"})
     if res["ok"] and res["body"]:
         ctype = res["content_type"].lower()
+        cut_off = "x-dr-truncated" in res["headers"]
+        if "pdf" in ctype or res["body"].startswith("%PDF-"):
+            return {
+                "ok": False,
+                "url": url,
+                "status": res["status"],
+                "error": "This is a PDF, which cannot be read as text here",
+                "hint": "Look for an HTML version (arXiv: `primary_fetch.py arxiv <id>`, PMC: `primary_fetch.py pmc <id>`).",
+            }
         if "json" in ctype or "text/plain" in ctype or "markdown" in ctype:
             body = res["body"].strip()
             return {
@@ -1853,7 +1996,7 @@ def fetch_page(
                 "elapsed_ms": res["elapsed_ms"],
                 "cached": res["cached"],
                 "content": body[:max_chars],
-                "truncated": len(body) > max_chars,
+                "truncated": cut_off or len(body) > max_chars,
             }
         text, title = extract_clean_html_text(res["body"])
         looks_js_shell = (len(text) < 280 and ("__NEXT_DATA__" in res["body"] or "enable javascript" in text.lower() or "<div id=\"root\"" in res["body"].lower()))
@@ -1872,7 +2015,7 @@ def fetch_page(
             "elapsed_ms": res["elapsed_ms"],
             "cached": res["cached"],
             "content": text[:max_chars],
-            "truncated": len(text) > max_chars,
+            "truncated": cut_off or len(text) > max_chars,
         }
 
     if not force_js and res["status"] in (403, 429):
@@ -1880,7 +2023,8 @@ def fetch_page(
         if cdp["ok"]:
             return cdp
 
-    if wayback_fallback and res["status"] in (0, 404, 410, 500, 502, 503):
+    # Never tell archive.org the address of a page on this machine or LAN
+    if wayback_fallback and res["status"] in (0, 404, 410, 500, 502, 503) and not is_internal_url(url):
         wb = fetch_wayback(url, fetch_body=True, max_chars=max_chars)
         if wb.get("ok"):
             return wb

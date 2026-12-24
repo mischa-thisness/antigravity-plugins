@@ -20,6 +20,7 @@ from any surfaced snippets or cached reports.
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -429,10 +430,14 @@ def collect_local_hex_snapshot(max_history: int = 800, include_raw_texts: bool =
             version = ver_out.replace("hex ", "").strip()
 
     settings: dict = {}
+    settings_readable = False
     if settings_path.is_file():
         try:
-            settings = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
+            settings = json.loads(settings_path.read_text(encoding="utf-8-sig", errors="replace"))
+            settings_readable = isinstance(settings, dict)
         except Exception:
+            pass
+        if not settings_readable:
             settings = {}
 
     vocab: Dict[str, List[str]] = {}
@@ -546,6 +551,7 @@ def collect_local_hex_snapshot(max_history: int = 800, include_raw_texts: bool =
         "os": platform.system().lower(),
         "capturedAt": _utc_now_iso(),
         "installed": bool(hbin or settings_path.is_file()),
+        "settingsReadable": settings_readable,
         "hexBin": hbin or "",
         "version": version,
         "parity": parity_fields,
@@ -1133,6 +1139,9 @@ def run_full_audit(sync_peers: bool = False, days: int = 14) -> dict:
         })
     skill_opportunities.sort(key=lambda x: (-x["spokenHits"], x["skill"]))
 
+    # 3b. Post-Dictation Human-Edit & Retry Diff Miner (Wave 4 Hex Studio)
+    post_dictation_edits = mine_post_dictation_edits(all_hex_entries, local_prompts)
+
     # 4. Hygiene & Parity
     hygiene_score, hygiene_checks = compute_hygiene_checks(local_snap)
     parity = compute_parity(local_snap, peer_snaps)
@@ -1242,6 +1251,7 @@ def run_full_audit(sync_peers: bool = False, days: int = 14) -> dict:
         "parity": parity,
         "vocabSuggestions": vocab_suggestions,
         "replacementSuggestions": replacement_suggestions,
+        "postDictationEdits": post_dictation_edits,
         "skillOpportunities": skill_opportunities,
         "runOnExamples": run_on_examples[:6],
         "coachingTips": coaching_tips,
@@ -1250,6 +1260,7 @@ def run_full_audit(sync_peers: bool = False, days: int = 14) -> dict:
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     tmp = AUDIT_CACHE_FILE.with_suffix(".json.tmp")
+    tmp.touch(mode=0o600)  # the report quotes dictated sentences
     tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(AUDIT_CACHE_FILE)
     return report
@@ -1265,12 +1276,238 @@ def load_cached_audit(auto_run_if_missing: bool = True) -> dict:
             pass
     if auto_run_if_missing:
         return run_full_audit(sync_peers=False, days=14)
-    return {"summary": {}, "parity": {"hosts": [], "diffs": []}, "vocabSuggestions": [], "replacementSuggestions": []}
+    return {"summary": {}, "parity": {"hosts": [], "diffs": []}, "vocabSuggestions": [], "replacementSuggestions": [], "postDictationEdits": []}
+
+
+# ---------------------------------------------------------------------------
+# Wave 4: Post-Dictation Edit Diff Miner, QuickJS 4-Stage Sandbox & Drills
+# ---------------------------------------------------------------------------
+
+def _parse_iso_epoch_ms(ts_val: Any) -> Optional[float]:
+    if isinstance(ts_val, (int, float)) and ts_val > 0:
+        return float(ts_val) if ts_val > 1e11 else float(ts_val) * 1000.0
+    s = str(ts_val or "").strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp() * 1000.0
+    except Exception:
+        return None
+
+
+def _extract_word_diffs(before_text: str, after_text: str) -> List[Tuple[str, str]]:
+    """Extract clean word/short-phrase substitutions between raw dictation and edited prompt."""
+    a_toks = re.findall(r"[A-Za-z0-9_./+-]+", before_text)
+    b_toks = re.findall(r"[A-Za-z0-9_./+-]+", after_text)
+    if not a_toks or not b_toks:
+        return []
+    sm = difflib.SequenceMatcher(None, [t.lower() for t in a_toks], [t.lower() for t in b_toks])
+    pairs: List[Tuple[str, str]] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag != "replace":
+            continue
+        if (i2 - i1) > 3 or (j2 - j1) > 3:
+            continue
+        heard = " ".join(a_toks[i1:i2]).strip()
+        corr = " ".join(b_toks[j1:j2]).strip()
+        if not heard or not corr or heard.lower() == corr.lower():
+            continue
+        if len(heard) < 2 or len(corr) < 2 or len(heard) > 40 or len(corr) > 40:
+            continue
+        if heard.isdigit() and corr.isdigit():
+            continue
+        pairs.append((heard, corr))
+    return pairs
+
+
+def mine_post_dictation_edits(hex_entries: List[dict], user_prompts: List[dict]) -> List[dict]:
+    """Mine real mishearings from (1) history.json -> USER_EXPLICIT edits (0<dt<=90s) & (2) <=14s retry pairs."""
+    agg: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+    def _record(heard: str, corr: str, source: str, sample: str) -> None:
+        h_clean = _sanitize_snippet(heard, 48)
+        c_clean = _sanitize_snippet(corr, 48)
+        if not h_clean or not c_clean or h_clean.lower() == c_clean.lower():
+            return
+        if "[email]" in h_clean or "[secret]" in h_clean or "[redacted]" in h_clean or "[email]" in c_clean or "[secret]" in c_clean:
+            return
+        key = (h_clean.lower(), c_clean.lower())
+        rec = agg.get(key)
+        if rec is None:
+            route_kind = "replacement" if (" " in h_clean or "-" in c_clean or "/" in c_clean) else "vocab"
+            rec = {
+                "heard": h_clean,
+                "corrected": c_clean,
+                "count": 0,
+                "source": source,
+                "routeKind": route_kind,
+                "sample": _sanitize_snippet(sample, 130),
+            }
+            agg[key] = rec
+        rec["count"] += 1
+
+    # 1. Align Hex history entries against USER_EXPLICIT prompts within (0, 90s]
+    prompt_pts: List[Tuple[float, str]] = []
+    for p in user_prompts or []:
+        t_ms = _parse_iso_epoch_ms(p.get("ts"))
+        txt = str(p.get("text") or "").strip()
+        if t_ms and txt:
+            prompt_pts.append((t_ms, txt))
+    prompt_pts.sort(key=lambda x: x[0])
+
+    hex_pts: List[Tuple[float, str]] = []
+    for e in hex_entries or []:
+        t_ms = _parse_iso_epoch_ms(e.get("ts"))
+        txt = str(e.get("final") or e.get("raw") or "").strip()
+        if t_ms and txt:
+            hex_pts.append((t_ms, txt))
+    hex_pts.sort(key=lambda x: x[0])
+
+    for ht, htxt in hex_pts:
+        h_low = htxt.lower()
+        for pt, ptxt in prompt_pts:
+            dt = pt - ht
+            if dt <= 0:
+                continue
+            if dt > 90_000:
+                break
+            sim = difflib.SequenceMatcher(None, h_low, ptxt.lower()).ratio()
+            if 0.55 <= sim < 1.0 and h_low != ptxt.lower():
+                for heard, corr in _extract_word_diffs(htxt, ptxt):
+                    _record(heard, corr, "prompt-edit", ptxt)
+                break
+
+    # 2. Consecutive Hex retry pairs (<= 14s apart, similarity 0.55..<1.0)
+    for i in range(len(hex_pts) - 1):
+        t1, txt1 = hex_pts[i]
+        t2, txt2 = hex_pts[i + 1]
+        dt = t2 - t1
+        if 0 < dt <= 14_000 and txt1.lower() != txt2.lower():
+            sim = difflib.SequenceMatcher(None, txt1.lower(), txt2.lower()).ratio()
+            if 0.55 <= sim < 1.0:
+                for heard, corr in _extract_word_diffs(txt1, txt2):
+                    _record(heard, corr, "retry-pair", txt2)
+
+    out = sorted(agg.values(), key=lambda x: (-x["count"], x["heard"].lower()))
+    return out[:20]
+
+
+def run_quickjs_sandbox(phrase: str, config_path: Optional[Path] = None) -> dict:
+    """Trace an input phrase across all 4 deterministic hex.config.ts transform stages via Node."""
+    cfg_p = config_path or get_hex_config_ts_path()
+    if not cfg_p.is_file():
+        return {"ok": False, "error": f"Hex transform config not found at {cfg_p}", "stages": []}
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return {"ok": False, "error": "node runtime not found on PATH", "stages": []}
+
+    runner = (
+        'import fs from "node:fs"; import { stripTypeScriptTypes } from "node:module"; import vm from "node:vm";\n'
+        'const cfgPath = process.argv[1]; const phrase = process.argv[2] || "";\n'
+        'const rawTs = fs.readFileSync(cfgPath, "utf8");\n'
+        'const stripped = typeof stripTypeScriptTypes === "function" ? stripTypeScriptTypes(rawTs, { mode: "strip" }) : rawTs;\n'
+        'const jsCode = stripped.replace(/^import\\s+.*$/gm, "").replace(/export\\s+default\\s+defineHexConfig\\(/, "module.exports = (");\n'
+        'const ctx = { module: { exports: null } }; vm.runInNewContext(jsCode, ctx);\n'
+        'const t = ctx.module.exports.transformations || {};\n'
+        'const order = ["dedup-stutters", "skill-activations", "contextual-tech-polish", "question-mark-restore"];\n'
+        'const t0 = Date.now(); let cur = phrase; const stages = [];\n'
+        'for (const name of order) {\n'
+        '  const fn = t[name] && t[name].transform;\n'
+        '  const next = typeof fn === "function" ? String(fn(cur)) : cur;\n'
+        '  stages.push({ name, output: next, changed: next !== cur });\n'
+        '  cur = next;\n'
+        '}\n'
+        'console.log(JSON.stringify({ ok: true, input: phrase, finalOutput: cur, stages, durationMs: Date.now() - t0 }));\n'
+    )
+    try:
+        proc = subprocess.run(
+            [node_bin, "--input-type=module", "-e", runner, str(cfg_p), str(phrase or "")],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            return {"ok": False, "error": (proc.stderr or proc.stdout or f"rc={proc.returncode}")[:240], "stages": []}
+        return json.loads((proc.stdout or "").strip())
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "stages": []}
+
+
+def run_transform_regressions(config_path: Optional[Path] = None) -> dict:
+    """Run Command Deck's 57+ Hex QuickJS regression test suite with --json output."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return {"ok": False, "error": "node runtime not found on PATH", "passed": 0, "failed": 0, "total": 0, "cases": []}
+    test_script = SCRIPT_DIR.parent / "tests" / "test_hex_transforms.mjs"
+    if not test_script.is_file():
+        return {"ok": False, "error": f"Test script missing: {test_script}", "passed": 0, "failed": 0, "total": 0, "cases": []}
+    cmd = [node_bin, str(test_script), "--json"]
+    if config_path is not None:
+        cmd.append(str(config_path))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        raw = (proc.stdout or "").strip()
+        if raw:
+            return json.loads(raw)
+        return {"ok": False, "error": (proc.stderr or f"rc={proc.returncode}")[:240], "passed": 0, "failed": 0, "total": 0, "cases": []}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "passed": 0, "failed": 0, "total": 0, "cases": []}
+
+
+def record_drill_attempt(target: str, matched: bool, *, state_path: Optional[Path] = None) -> dict:
+    """Persist Hex Spoken-Slash & Phonetic Flashcard drill streaks (0600)."""
+    sp = state_path or (DATA_DIR / "hex_drill_state.json")
+    data: Dict[str, Any] = {"version": 1, "cards": {}}
+    if sp.is_file():
+        try:
+            raw = json.loads(sp.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("cards"), dict):
+                data = raw
+        except Exception:
+            pass
+    key = str(target or "").strip()
+    if not key:
+        return {"ok": False, "error": "target is required"}
+    card = data["cards"].get(key) or {"attempts": 0, "matches": 0, "streak": 0, "bestStreak": 0}
+    card["attempts"] = int(card.get("attempts") or 0) + 1
+    if matched:
+        card["matches"] = int(card.get("matches") or 0) + 1
+        card["streak"] = int(card.get("streak") or 0) + 1
+        card["bestStreak"] = max(int(card.get("bestStreak") or 0), card["streak"])
+    else:
+        card["streak"] = 0
+    card["lastAt"] = _utc_now_iso()
+    data["cards"][key] = card
+    sp.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = sp.with_name(f".{sp.name}.{os.getpid()}.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.replace(tmp, sp)
+    return {"ok": True, "target": key, "card": card}
 
 
 # ---------------------------------------------------------------------------
 # Live Mutators (Local + Cross-Peer Parity Sync)
 # ---------------------------------------------------------------------------
+
+def _replace_file(path: Path, data: bytes) -> None:
+    path = path.resolve()  # keep a symlink into a dotfiles checkout intact
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def _require_readable_settings(snap: dict) -> None:
+    """Without this, an unreadable settings.json looks like an empty one and gets written back as such."""
+    if not snap.get("settingsReadable"):
+        raise RuntimeError("Hex settings.json is missing or unreadable; nothing was changed. Open Hex once, then retry.")
+
 
 def apply_parity_bundle(bundle: dict) -> dict:
     """Apply a canonical Hex config bundle locally using Hex's official live CLI."""
@@ -1287,9 +1524,12 @@ def apply_parity_bundle(bundle: dict) -> dict:
         if not ts_path.parent.exists():
             _run_hex(["commands", "init"])
         ts_path.parent.mkdir(parents=True, exist_ok=True)
-        ts_path.write_text(cfg_ts, encoding="utf-8")
+        previous = ts_path.read_bytes() if ts_path.is_file() else None
+        _replace_file(ts_path, cfg_ts.encode("utf-8"))
         rc_chk, _, _ = _run_hex(["commands", "check"])
         ts_ok = rc_chk == 0
+        if not ts_ok and previous is not None:
+            _replace_file(ts_path, previous)
 
     # 2. Apply shared scalar settings
     parity = bundle.get("parity") or {}
@@ -1437,6 +1677,7 @@ def add_replacement_everywhere(matched_phrase: str, output: str, sync_peers: boo
     if not mp or not out_txt:
         raise ValueError("matched_phrase and output are required")
     snap = collect_local_hex_snapshot(max_history=5, include_raw_texts=False)
+    _require_readable_settings(snap)
     dp = snap.get("dictationProcessing") or {}
     dm = dict(dp.get("default_mode") or {"name": "Global", "applications": [], "browser_hosts": [], "replacements": [], "transformations": []})
     repls = list(dm.get("replacements") or [])
@@ -1456,6 +1697,7 @@ def add_replacement_everywhere(matched_phrase: str, output: str, sync_peers: boo
 
 def sync_hex_parity_to_peers() -> dict:
     snap = collect_local_hex_snapshot(max_history=10, include_raw_texts=False)
+    _require_readable_settings(snap)
     bundle = {
         "parity": snap.get("parity"),
         "vocabulary": snap.get("vocabulary"),

@@ -259,7 +259,7 @@ class BridgeUnitTests(unittest.TestCase):
             raw_conn.close()
 
             c1 = lm.init_db(d1)
-            self.assertEqual(c1.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(c1.execute("PRAGMA user_version").fetchone()[0], lm.SCHEMA_VERSION)
             legacy_rows = c1.execute("SELECT id, event_id, actor FROM action_events ORDER BY id").fetchall()
             self.assertEqual(len(legacy_rows), 2)
             self.assertNotEqual(legacy_rows[0]["event_id"], legacy_rows[1]["event_id"])
@@ -544,6 +544,57 @@ class BridgeUnitTests(unittest.TestCase):
             self.assertEqual(res2["node"], "mac-host")
             self.assertEqual(res2["stdout"], "42")
             m_post2.assert_called_once()
+
+    def test_antigravity_mcp_claude_toolset_and_depth_guard(self) -> None:
+        reqs = "\n".join(
+            json.dumps(m)
+            for m in [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "life_briefing", "arguments": {}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "agy_open_conversation", "arguments": {}}},
+            ]
+        ) + "\n"
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "antigravity_mcp.py"), "--stdio", "--toolset", "claude"],
+            input=reqs,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=15,
+            check=True,
+        )
+        resps = {r["id"]: r["result"] for r in (json.loads(ln) for ln in proc.stdout.splitlines() if ln.strip())}
+        offered = {t["name"] for t in resps[2]["tools"]}
+        self.assertEqual(offered, set(antigravity_mcp.CLAUDE_TOOLSET_ALLOWLIST))
+        self.assertNotIn("life_briefing", offered)
+        self.assertNotIn("agy_open_conversation", offered)
+        self.assertTrue(resps[3]["isError"])
+        self.assertIn("disabled in --toolset claude", resps[3]["content"][0]["text"])
+        self.assertTrue(resps[4]["isError"])
+
+        # Symmetric 1-hop recursion guard: AGENT_BRIDGE_DEPTH=1 must fail closed before delegating
+        depth_reqs = "\n".join(
+            json.dumps(m)
+            for m in [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "agy_ask", "arguments": {"prompt": "loop"}}},
+            ]
+        ) + "\n"
+        env_nested = {**os.environ, "AGENT_BRIDGE_DEPTH": "1"}
+        proc_d = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "antigravity_mcp.py"), "--stdio", "--toolset", "claude"],
+            input=depth_reqs,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            env=env_nested,
+            timeout=15,
+            check=True,
+        )
+        resps_d = {r["id"]: r["result"] for r in (json.loads(ln) for ln in proc_d.stdout.splitlines() if ln.strip())}
+        self.assertTrue(resps_d[2]["isError"])
+        self.assertIn("one-hop agent bridge limit", resps_d[2]["content"][0]["text"])
 
 
 if __name__ == "__main__":

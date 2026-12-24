@@ -28,7 +28,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote
 
 DEFAULT_REDACT_CONFIG = Path.home() / ".config" / "cortex" / "public_doc_redact.json"
-SKIP_ARTIFACT_NAMES = {"task.md", "implementation_plan.md", "walkthrough.md"}
+SKIP_ARTIFACT_NAMES = {"task.md", "implementation_plan.md", "walkthrough.md", "handoff.md"}
+SKIP_ARTIFACT_PREFIXES = ("handoff-", "triage-")
 
 # Universal zero-PII / zero-leak audit patterns (always enforced)
 UNIVERSAL_AUDIT_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
@@ -123,6 +124,8 @@ def infer_github_owner_and_repo(repo_dir: Path) -> Tuple[Optional[str], str]:
             ["git", "-C", str(repo_dir), "remote", "get-url", "origin"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )
@@ -182,7 +185,8 @@ def discover_session_docs(brain_dir: Path, conversation_id: Optional[str]) -> Li
     for p in sorted(conv_dir.iterdir()):
         if not p.is_file() or p.suffix.lower() != ".md":
             continue
-        if p.name.lower() in SKIP_ARTIFACT_NAMES:
+        lname = p.name.lower()
+        if lname in SKIP_ARTIFACT_NAMES or any(lname.startswith(pfx) for pfx in SKIP_ARTIFACT_PREFIXES):
             continue
         head = p.read_text(encoding="utf-8", errors="replace")[:5000]
         title_m = re.search(r"^#\s+(.+)$", head, re.MULTILINE)
@@ -406,6 +410,37 @@ def audit_markdown_files(
     return privacy_findings, broken_links
 
 
+def _sync_research_ledger_repo_doc(session_id: str, dest_path: Path) -> None:
+    """Non-destructively update repo_doc_path in Deep Research ledger.db when /wrap publishes a DR-* dossier."""
+    if os.environ.get("CORTEX_NO_SYNC") == "1" or os.environ.get("DEEP_RESEARCH_NO_WRITEBACK") == "1":
+        return
+    db_override = os.environ.get("DEEP_RESEARCH_DB_PATH", "").strip()
+    dr_dir = os.environ.get("DEEP_RESEARCH_DIR", "").strip()
+    db_p = Path(db_override).expanduser() if db_override else (Path(dr_dir).expanduser() / "ledger.db" if dr_dir else Path.home() / ".config" / "deep-research" / "ledger.db")
+    if not db_p.is_file():
+        return
+    try:
+        import sqlite3
+        conn = sqlite3.connect(str(db_p), timeout=3.0)
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "repo_doc_path" in cols:
+                conn.execute(
+                    "UPDATE sessions SET repo_doc_path = ? WHERE id = ?",
+                    (str(dest_path.resolve()), session_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE sessions SET artifact_path = ? WHERE id = ? AND (artifact_path = '' OR artifact_path LIKE '%\\\\%')",
+                    (str(dest_path.resolve()), session_id),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Sanitize, cross-link, and zero-PII audit session docs for /wrap repo publishing."
@@ -466,6 +501,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             for item in findings + broken:
                 print(f"  - {item}", file=sys.stderr)
             return 1
+        # Optional writeback into Deep Research SQLite ledger when publishing DR-* docs
+        dr_m = re.search(r"(?<![A-Z0-9])(DR-\d{8}-[A-Z0-9]{4})(?![A-Z0-9])", dest_posix) or re.search(
+            r"(?<![A-Z0-9])(DR-\d{8}-[A-Z0-9]{4})(?![A-Z0-9])", cleaned[:4000]
+        )
+        if dr_m:
+            _sync_research_ledger_repo_doc(dr_m.group(1), out_p)
         print(f"PUBLISHED & VERIFIED: {out_p} (0 privacy findings, 0 broken links)")
         return 0
 

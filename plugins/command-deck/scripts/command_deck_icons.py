@@ -20,6 +20,9 @@ from typing import Dict, Optional, Tuple
 
 ALLOWED_REMOTE_ICON_PREFIXES = ("https://www.gstatic.com/",)
 MAX_LOCAL_SVG_BYTES = 14 * 1024
+MAX_LOCAL_RASTER_BYTES = 4 * 1024
+MAX_APP_SVG_BYTES = 4 * 1024
+_APP_ICON_CACHE: Dict[str, str] = {}
 
 
 def svg_to_data_uri(svg: str) -> str:
@@ -428,6 +431,16 @@ CUSTOM_ICONS: Dict[str, str] = {
         "#e11d48", "#f43f5e",
         '<polyline points="5,12.5 8.5,12.5 10.3,8 13.5,16.5 15.5,11.5 19,11.5"/>',
     ),
+    "skill:messages": _badge(
+        "#0891b2", "#00b8d4",
+        '<path d="M6 7.5h12a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H10l-3.5 2.5v-2.5H6A1.5 1.5 0 0 1 4.5 15V9A1.5 1.5 0 0 1 6 7.5z"/>'
+        '<line x1="8" y1="11" x2="16" y2="11"/><line x1="8" y1="13.8" x2="13.2" y2="13.8"/>',
+    ),
+    "skill:fastmail": _badge(
+        "#1d4ed8", "#0ea5e9",
+        '<rect x="5" y="7" width="14" height="10" rx="1.6"/>'
+        '<polyline points="5.5,7.8 12,13 18.5,7.8"/>',
+    ),
 
     # --- Rules, Hooks & Generic Fallbacks ---
     "kind:rule": _badge(
@@ -457,6 +470,122 @@ CUSTOM_ICONS: Dict[str, str] = {
         "#4338ca", "#7c3aed",
         '<circle cx="12" cy="9.2" r="2.8"/><path d="M6.8 17.8a5.2 5.2 0 0 1 10.4 0"/>',
     ),
+
+    # --- Active Omarchy / Sovereign Plugins & Skills ---
+    "homelab": _badge(
+        "#0f766e", "#1d4ed8",
+        '<rect x="5.5" y="6.2" width="13" height="4.4" rx="1.2"/><rect x="5.5" y="13.4" width="13" height="4.4" rx="1.2"/>'
+        '<circle cx="8.2" cy="8.4" r="0.8" fill="#34d399" stroke="none"/><circle cx="8.2" cy="15.6" r="0.8" fill="#38bdf8" stroke="none"/>'
+        '<line x1="12" y1="10.6" x2="12" y2="13.4"/>',
+    ),
+    "omarchy-bridge": _badge(
+        "#4f46e5", "#06b6d4",
+        '<polygon points="12,5.2 18.2,17.2 14.8,17.2 12,11.6 9.2,17.2 5.8,17.2" fill="#fff" stroke="none"/>',
+    ),
+    "council": _badge(
+        "#b45309", "#dc2626",
+        '<circle cx="12" cy="7.2" r="2"/><circle cx="7.2" cy="15.2" r="2"/><circle cx="16.8" cy="15.2" r="2"/>'
+        '<circle cx="12" cy="12.2" r="1" fill="#fff" stroke="none"/>',
+    ),
+    "deep-research": _badge(
+        "#0f766e", "#0ea5e9",
+        '<circle cx="11" cy="11" r="4.5"/><line x1="14.5" y1="14.5" x2="18.2" y2="18.2"/>'
+        '<circle cx="11" cy="11" r="1.5" fill="#fff" stroke="none"/>',
+    ),
+    "desk-presence": _badge(
+        "#0284c7", "#6366f1",
+        '<circle cx="12" cy="12" r="2.2" fill="#fff" stroke="none"/>'
+        '<path d="M8.5 8.5a5 5 0 0 1 7 0M6.2 6.2a8.2 8.2 0 0 1 11.6 0M8.5 15.5a5 5 0 0 0 7 0"/>',
+    ),
+    "op-bot": _badge(
+        "#1d4ed8", "#0284c7",
+        '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2.5"/>'
+        '<line x1="12" y1="9.5" x2="12" y2="14.5" stroke-width="2"/>',
+    ),
+    "physproof-lean": _badge(
+        "#4338ca", "#7c3aed",
+        '<path d="M7.5 17L12 6.8 16.5 17"/><line x1="9.2" y1="13.5" x2="14.8" y2="13.5"/>'
+        '<circle cx="17.5" cy="7.5" r="1.3" fill="#fff" stroke="none"/>',
+    ),
+    "command-deck": _badge(
+        "#4f46e5", "#0ea5e9",
+        '<path d="M8.5 8.5a2 2 0 1 1 2 2h-2v-2zm0 7a2 2 0 1 0 2-2h-2v2zm7-7a2 2 0 1 0-2 2h2v-2zm0 7a2 2 0 1 1-2-2h2v2z"/>'
+        '<rect x="10.5" y="10.5" width="3" height="3"/>',
+    ),
+    "skill:omarchy": _badge(
+        "#4f46e5", "#06b6d4",
+        '<polygon points="12,5.2 18.2,17.2 14.8,17.2 12,11.6 9.2,17.2 5.8,17.2" fill="#fff" stroke="none"/>',
+    ),
+    "skill:keychron": _badge(
+        "#334155", "#6366f1",
+        '<rect x="5" y="7.5" width="14" height="9" rx="1.8"/>'
+        '<line x1="7.5" y1="10.5" x2="9" y2="10.5"/><line x1="11" y1="10.5" x2="13" y2="10.5"/><line x1="15" y1="10.5" x2="16.5" y2="10.5"/>'
+        '<line x1="8.5" y1="13.8" x2="15.5" y2="13.8"/>',
+    ),
+    "skill:desk-presence": _badge(
+        "#0284c7", "#6366f1",
+        '<circle cx="12" cy="12" r="2.2" fill="#fff" stroke="none"/>'
+        '<path d="M8.5 8.5a5 5 0 0 1 7 0M8.5 15.5a5 5 0 0 0 7 0"/>',
+    ),
+    "skill:bitflux": _badge(
+        "#0284c7", "#10b981",
+        '<polyline points="5.5,15.5 9.2,11.2 12.6,13.5 18.5,7.5"/>'
+        '<circle cx="18.5" cy="7.5" r="1.4" fill="#fff" stroke="none"/>',
+    ),
+    "skill:atlas": _badge(
+        "#4f46e5", "#0ea5e9",
+        '<circle cx="12" cy="12" r="6"/><polygon points="10.2,10.2 15.6,8.4 13.8,13.8 8.4,15.6" fill="#fff" stroke="none"/>',
+    ),
+
+    # --- 4-Tier System Runtime Atlas Domain Stack & Status SVGs ---
+    "sys:omni": _badge(
+        "#0891b2", "#a855f7",
+        '<circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2.2" fill="#fff" stroke="none"/>',
+    ),
+    "sys:browser": _badge(
+        "#1d4ed8", "#10b981",
+        '<circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2.1" fill="#fff" stroke="none"/>'
+        '<line x1="12" y1="6.5" x2="17" y2="9.5"/>',
+    ),
+    "sys:pixel": _badge(
+        "#0f766e", "#10b981",
+        '<rect x="8" y="5.2" width="8" height="13.6" rx="1.8"/><line x1="10.8" y1="16.5" x2="13.2" y2="16.5"/>',
+    ),
+    "sys:cloud": _badge(
+        "#0284c7", "#4f46e5",
+        '<path d="M7.5 16h9.5a2.6 2.6 0 0 0 .4-5.15A4.4 4.4 0 0 0 9 9.7a3 3 0 0 0-1.5 6.3z"/>',
+    ),
+    "sys:fleet": _badge(
+        "#4338ca", "#06b6d4",
+        '<circle cx="7" cy="12" r="2"/><circle cx="17" cy="7.5" r="2"/><circle cx="17" cy="16.5" r="2"/>'
+        '<line x1="9" y1="11.2" x2="15" y2="8.4"/><line x1="9" y1="12.8" x2="15" y2="15.6"/>',
+    ),
+    "sys:audio": _badge(
+        "#7c3aed", "#ec4899",
+        '<polygon points="6.5,10 9.8,10 13.5,6.8 13.5,17.2 9.8,14 6.5,14" fill="#fff" stroke="none"/>'
+        '<path d="M16 9.5a3.5 3.5 0 0 1 0 5"/>',
+    ),
+    "sys:security": _badge(
+        "#1d4ed8", "#0f766e",
+        '<path d="M12 5.5l6 2.5v4.5c0 3.5-2.5 5.8-6 7-3.5-1.2-6-3.5-6-7V8z"/>'
+        '<polyline points="9.5,12 11.2,13.8 14.8,9.8"/>',
+    ),
+    "sys:messaging": _badge(
+        "#0891b2", "#0284c7",
+        '<path d="M6 7.5h12a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H10l-3.5 2.5v-2.5H6A1.5 1.5 0 0 1 4.5 15V9A1.5 1.5 0 0 1 6 7.5z"/>',
+    ),
+    "sys:system": _badge(
+        "#334155", "#475569",
+        '<rect x="6" y="6.5" width="12" height="11" rx="2"/><polyline points="9,10.5 11.5,12.5 9,14.5"/><line x1="12.5" y1="14.5" x2="15.5" y2="14.5"/>',
+    ),
+    "sys:ai": _badge(
+        "#6366f1", "#ec4899",
+        '<path d="M12 5.2c.6 3.8 2.8 6.2 6.8 6.8-4 .6-6.2 3-6.8 6.8-.6-3.8-2.8-6.2-6.8-6.8 4-.6 6.2-3 6.8-6.8z" fill="#fff" stroke="none"/>',
+    ),
+    "status:running": _raw_svg('<circle cx="12" cy="12" r="7" fill="rgba(16,185,129,0.22)" stroke="#10b981" stroke-width="1.6"/><circle cx="12" cy="12" r="3.4" fill="#34d399"/>'),
+    "status:failed": _raw_svg('<circle cx="12" cy="12" r="8" fill="rgba(244,63,94,0.22)" stroke="#f43f5e" stroke-width="1.6"/><line x1="12" y1="8" x2="12" y2="13" stroke="#fb7185" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="16" r="1.1" fill="#fb7185"/>'),
+    "status:timer": _raw_svg('<circle cx="12" cy="12" r="7.5" fill="rgba(6,182,212,0.16)" stroke="#06b6d4" stroke-width="1.6"/><polyline points="12,8 12,12 15,13.8" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round"/>'),
+    "status:jit": _raw_svg('<polygon points="13,4.5 6.5,13 11.6,13 10.6,19.5 17.5,11 12.4,11" fill="#fbbf24"/>'),
 }
 
 
@@ -477,16 +606,16 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "iconKey": "agy-bridge",
     },
     "messages-mesh_messages": {
-        "title": "Messages Mesh (4-Device SMS/MMS/RCS)",
-        "description": "Self-hosted dual-path SMS, MMS, and RCS sync across homelab-host, win-host, mac-host, and android-phone + OLED 3-pane Hub.",
+        "title": "Messages Mesh (Legacy → cortex_vault)",
+        "description": "Merged into cortex_vault (Cortex v2.7+): 4-device SMS/MMS/RCS sync + OLED 3-pane Messages Hub.",
         "category": "Comms & Messaging",
-        "iconKey": "beeper-bridge",
+        "iconKey": "skill:messages",
     },
     "beeper-bridge_beeper": {
-        "title": "Beeper Unified Messaging",
-        "description": "Search, read, draft, react, and send across Matrix, SMS/RCS, iMessage, WhatsApp, Signal, and Telegram + offline FTS5.",
+        "title": "Beeper Unified Messaging (Retired)",
+        "description": "Retired in favor of Cortex unified 4-device Messages Mesh (cortex_vault).",
         "category": "Comms & Messaging",
-        "iconKey": "beeper-bridge",
+        "iconKey": "skill:messages",
     },
     "chrome_devtools": {
         "title": "Chrome DevTools Automation",
@@ -513,8 +642,8 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "iconKey": "command-deck",
     },
     "cortex_vault": {
-        "title": "Cortex — Memory & Knowledge Graph",
-        "description": "Persistent SQLite FTS5 memories, 60fps Knowledge Graph Studio, report registry, Watchlist & Playbooks, and peer sync.",
+        "title": "Cortex — Memory, KG & Unified Comms",
+        "description": "Persistent SQLite FTS5 memories, 60fps Knowledge Graph Studio, reports, transcripts, Watchlist & Playbooks, plus unified 4-device SMS/MMS/RCS Messages, Fastmail JMAP & Gmail recall.",
         "category": "Sovereign & Research",
         "iconKey": "cortex",
     },
@@ -597,10 +726,10 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "iconKey": "data-agent-kit-plugin",
     },
     "fastmail-bridge_jmap": {
-        "title": "Fastmail JMAP (example.com)",
-        "description": "Instant JMAP search, full thread reading, triage, and draft creation for you@example.com.",
+        "title": "Fastmail JMAP (Legacy → cortex_vault)",
+        "description": "Merged into cortex_vault (Cortex v2.7+): pure-Python JMAP search, threads, triage & drafts for you@example.com.",
         "category": "Comms & Messaging",
-        "iconKey": "fastmail-bridge",
+        "iconKey": "skill:fastmail",
     },
     "figma_figma": {
         "title": "Figma Design & Code Connect",
@@ -692,7 +821,147 @@ MCP_SERVER_META: Dict[str, Dict[str, str]] = {
         "category": "Windows & Desktop",
         "iconKey": "windows-bridge",
     },
+    "homelab_netops": {
+        "title": "Homelab, Sensor, Mesh & Tailscale NOC",
+        "description": "Proxmox VE, OpenWrt + AdGuard Home, UniFi Flex Mini 2.5G, Deep Sensor SPAN Zeek/PCAP, Smart Home, Tailscale ACLs/DNS, and Peer Mesh.",
+        "category": "Homelab, Mesh & Devices",
+        "iconKey": "homelab",
+    },
+    "omarchy-bridge_omarchy": {
+        "title": "Omarchy Linux & Hyprland Bridge",
+        "description": "Native Wayland/Hyprland desktop state, window management, grim screenshots, wl-clipboard, PipeWire AudioGuard, and HUD notifications.",
+        "category": "Omarchy & Linux Desktop",
+        "iconKey": "omarchy-bridge",
+    },
+    "council_ledger": {
+        "title": "Executive Council Decision Ledger",
+        "description": "Live adversarial multi-seat Council sessions, verdicts, decision history, and opt-in Cortex Memory logging.",
+        "category": "Sovereign Memory, Research & Council",
+        "iconKey": "council",
+    },
+    "deep-research_ledger": {
+        "title": "Deep Research Observatory Ledger",
+        "description": "Subscription-only multi-agent Deep Research sessions, primary-source dossiers, skepticism audits, and research history.",
+        "category": "Sovereign Memory, Research & Council",
+        "iconKey": "deep-research",
+    },
+    "pixel-bridge_desk_presence": {
+        "title": "DeskPresence BLE Proximity & Sleep Mode",
+        "description": "3-node signed-HMAC BLE proximity automation, Bedtime Sleep Mode across workstations/Pixel, RSSI thresholds, and lock/wake actions.",
+        "category": "Omarchy & Linux Desktop",
+        "iconKey": "desk-presence",
+    },
 }
+
+
+# ---------------------------------------------------------------------------
+# Freedesktop Real App Icon Resolver (<= 8 KB raster / <= 14 KB SVG gate)
+# ---------------------------------------------------------------------------
+_APP_ICON_CANDIDATES: Dict[str, Tuple[Tuple[str, ...], str]] = {
+    "antigravity": (
+        (
+            "~/.local/share/icons/hicolor/48x48/apps/omarchy-agent-agy.png",
+            "~/.local/share/icons/hicolor/32x32/apps/omarchy-agent-agy.png",
+            "~/.local/share/icons/hicolor/64x64/apps/omarchy-agent-agy.png",
+            "/usr/share/icons/hicolor/48x48/apps/antigravity.png",
+        ),
+        _badge("#6366f1", "#ec4899", '<path d="M7 17.5L12 6.2l5 11.3"/><line x1="8.8" y1="14" x2="15.2" y2="14"/>'),
+    ),
+    "claude": (
+        (
+            "/usr/share/icons/hicolor/48x48/apps/claude-desktop.png",
+            "~/.local/share/icons/hicolor/48x48/apps/omarchy-agent-claude.png",
+            "/usr/share/icons/hicolor/32x32/apps/claude-desktop.png",
+        ),
+        _badge("#d97706", "#ea580c", '<circle cx="12" cy="12" r="5.5"/><path d="M9.5 14.5L12 8.5l2.5 6" stroke-width="1.9"/>'),
+    ),
+    "chrome_web": (
+        (
+            "~/.local/share/icons/hicolor/48x48/apps/chrome-testing.png",
+            "~/.local/share/icons/hicolor/32x32/apps/chrome-testing.png",
+            "/usr/share/icons/hicolor/48x48/apps/google-chrome.png",
+            "/usr/share/icons/hicolor/48x48/apps/chromium.png",
+        ),
+        _badge("#1d4ed8", "#16a34a", '<circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2.1" fill="#fff" stroke="none"/><line x1="12" y1="6.5" x2="17" y2="9.5"/><line x1="7.2" y1="9.5" x2="10.2" y2="14.5"/>'),
+    ),
+    "terminal": (
+        (
+            "/usr/share/icons/hicolor/scalable/apps/foot.svg",
+            "~/.local/share/icons/hicolor/48x48/apps/omarchy-terminal.png",
+            "/usr/share/icons/hicolor/48x48/apps/com.mitchellh.ghostty.png",
+            "/usr/share/icons/hicolor/48x48/apps/Alacritty.png",
+        ),
+        _badge("#0f172a", "#334155", '<rect x="5" y="6.5" width="14" height="11" rx="2"/><polyline points="8.5,10.5 11.2,12.5 8.5,14.5"/><line x1="12.5" y1="14.5" x2="15.8" y2="14.5"/>'),
+    ),
+    "code_editor": (
+        (
+            "/usr/share/icons/hicolor/48x48/apps/code.png",
+            "/usr/share/icons/hicolor/48x48/apps/dev.zed.Zed.png",
+            "/usr/share/icons/breeze-dark/apps/48/accessories-text-editor.svg",
+        ),
+        _badge("#0ea5e9", "#2563eb", '<polyline points="9,8.5 5.5,12 9,15.5"/><polyline points="15,8.5 18.5,12 15,15.5"/><line x1="13" y1="7.5" x2="11" y2="16.5"/>'),
+    ),
+    "media_youtube": (
+        (
+            "/usr/share/icons/hicolor/scalable/apps/mpv.svg",
+            "/usr/share/icons/hicolor/48x48/apps/mpv.png",
+        ),
+        _badge("#dc2626", "#9333ea", '<polygon points="9.5,7.8 17,12 9.5,16.2" fill="#fff" stroke="none"/><circle cx="12" cy="12" r="6.2"/>'),
+    ),
+    "voice_capture": (
+        (
+            "~/.local/share/icons/hicolor/48x48/apps/anomaly.hex.png",
+            "~/.local/share/icons/hicolor/32x32/apps/anomaly.hex.png",
+        ),
+        _badge("#be123c", "#f97316", '<polygon points="12,5.5 17.5,8.7 17.5,15.3 12,18.5 6.5,15.3 6.5,8.7"/><circle cx="12" cy="12" r="2.1" fill="#fff" stroke="none"/>'),
+    ),
+    "global_default": (
+        (),
+        _badge("#6366f1", "#4338ca", '<circle cx="12" cy="12" r="6"/><line x1="6" y1="12" x2="18" y2="12"/><ellipse cx="12" cy="12" rx="2.6" ry="6"/>'),
+    ),
+    "system_wm": (
+        (),
+        _badge("#4f46e5", "#06b6d4", '<rect x="5" y="6" width="6" height="5" rx="1"/><rect x="13" y="6" width="6" height="12" rx="1"/><rect x="5" y="13" width="6" height="5" rx="1"/>'),
+    ),
+}
+
+
+def resolve_app_group_icon(app_key: str) -> str:
+    """Resolve a real Freedesktop app icon (<= 8 KB PNG or <= 14 KB SVG) with crisp bespoke fallback."""
+    key = (app_key or "global_default").strip().lower()
+    if key in _APP_ICON_CACHE:
+        return _APP_ICON_CACHE[key]
+    paths, fallback_uri = _APP_ICON_CANDIDATES.get(key, _APP_ICON_CANDIDATES["global_default"])
+    for raw_p in paths:
+        p = Path(raw_p).expanduser()
+        try:
+            if not p.is_file():
+                continue
+            size = p.stat().st_size
+            suf = p.suffix.lower()
+            if suf == ".svg" and 20 < size <= MAX_APP_SVG_BYTES:
+                txt = p.read_text(encoding="utf-8", errors="replace")
+                if "<svg" in txt.lower():
+                    uri = svg_to_data_uri(txt)
+                    _APP_ICON_CACHE[key] = uri
+                    return uri
+            elif suf == ".png" and 20 < size <= MAX_LOCAL_RASTER_BYTES:
+                b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+                uri = f"data:image/png;base64,{b64}"
+                _APP_ICON_CACHE[key] = uri
+                return uri
+        except OSError:
+            continue
+    _APP_ICON_CACHE[key] = fallback_uri
+    return fallback_uri
+
+
+def _compact_icon_entry(src: str, fallback: Optional[str] = None, source: str = "generated") -> dict:
+    """Omit redundant `fallback` for inline data: URIs or when identical to `src`."""
+    entry: Dict[str, str] = {"src": src, "source": source}
+    if fallback and fallback != src and not src.startswith("data:"):
+        entry["fallback"] = fallback
+    return entry
 
 
 def resolve_plugin_icon(plugin_dir: Path, plugin_name: str, manifest: dict) -> dict:
@@ -705,7 +974,7 @@ def resolve_plugin_icon(plugin_dir: Path, plugin_name: str, manifest: dict) -> d
 
     # 1. Official remote brand URL (e.g., Google gstatic.com SVGs/PNGs)
     if logo_ref.startswith(ALLOWED_REMOTE_ICON_PREFIXES):
-        return {"src": logo_ref, "fallback": fallback, "source": "official"}
+        return _compact_icon_entry(logo_ref, fallback=fallback, source="official")
 
     # 2. Local SVG file referenced in manifest or conventional assets/logo.svg (<= 14 KB)
     candidates = []
@@ -723,25 +992,42 @@ def resolve_plugin_icon(plugin_dir: Path, plugin_name: str, manifest: dict) -> d
                 if 20 < size <= MAX_LOCAL_SVG_BYTES:
                     raw = cand.read_text(encoding="utf-8", errors="replace")
                     if "<svg" in raw.lower():
-                        return {"src": svg_to_data_uri(raw), "fallback": fallback, "source": "plugin-svg"}
+                        return _compact_icon_entry(svg_to_data_uri(raw), fallback=fallback, source="plugin-svg")
         except Exception:
             continue
 
-    # 3. Handcrafted bespoke / official-style vector SVG
-    return {"src": fallback, "fallback": fallback, "source": "generated"}
+    # 3. Handcrafted bespoke / official-style vector SVG (no duplicate fallback)
+    return _compact_icon_entry(fallback, fallback=None, source="generated")
 
 
-def build_icon_registry(plugins_meta: list) -> Dict[str, dict]:
-    """Build a single deduplicated icon registry referenced by key across all tabs."""
+def build_icon_registry(plugins_meta: list, needed_keys: Optional[set] = None) -> Dict[str, dict]:
+    """Build a single deduplicated icon registry referenced by key across all tabs.
+
+    When `needed_keys` is provided, emits only referenced keys + essential generic/app/system keys
+    so uninstalled legacy icons never bloat cold-open JSON.
+    """
     reg: Dict[str, dict] = {}
+    always_keys = {
+        "command-deck", "kind:plugin", "kind:skill", "kind:mcp", "kind:rule", "kind:hook", "kind:agent",
+        "status:running", "status:failed", "status:timer", "status:jit",
+    }
     for k, uri in CUSTOM_ICONS.items():
-        reg[k] = {"src": uri, "fallback": uri, "source": "generated"}
+        if needed_keys is None or k in needed_keys or k in always_keys or k.startswith(("mode:", "agent:")):
+            reg[k] = _compact_icon_entry(uri, fallback=None, source="generated")
+    for app_key in _APP_ICON_CANDIDATES:
+        ak = f"app:{app_key}"
+        if needed_keys is None or ak in needed_keys:
+            uri = resolve_app_group_icon(app_key)
+            reg[ak] = _compact_icon_entry(uri, fallback=None, source="app-icon")
     for pm in plugins_meta:
         pname = pm["name"]
         pdir = pm["dir"]
         ico = pm["icon"]
-        reg[pname] = ico
-        reg[pdir] = ico
+        # Ensure compacted form (no src==fallback duplication)
+        compact = _compact_icon_entry(ico.get("src", ""), fallback=ico.get("fallback"), source=ico.get("source", "generated"))
+        reg[pname] = compact
+        if pdir != pname:
+            reg[pdir] = compact
     return reg
 
 

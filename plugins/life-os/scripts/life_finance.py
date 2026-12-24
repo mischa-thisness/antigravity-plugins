@@ -25,10 +25,13 @@ import calendar
 import concurrent.futures
 import csv
 import hashlib
+import http.client
 import io
 import json
+import math
 import os
 import re
+import shutil
 import socket
 import sqlite3
 import ssl
@@ -160,11 +163,13 @@ def _safe_float(v: Any, default: Optional[float] = None) -> Optional[float]:
         return default
     try:
         if isinstance(v, str):
-            cleaned = v.strip().replace("$", "").replace(",", "").replace("+", "")
+            # Venmo writes outflows as "- $25.00"; some banks use the Unicode minus sign
+            cleaned = re.sub(r"[\s$,+]", "", v).replace("\u2212", "-")
             if cleaned.startswith("(") and cleaned.endswith(")"):
                 cleaned = "-" + cleaned[1:-1]
-            return float(cleaned)
-        return float(v)
+            v = cleaned
+        out = float(v)
+        return out if math.isfinite(out) else default
     except Exception:
         return default
 
@@ -442,8 +447,10 @@ def load_secrets() -> Dict[str, Any]:
                 data.update(raw)
                 if not isinstance(data.get("items"), dict):
                     data["items"] = {}
+            else:
+                data["_load_failed"] = True
         except Exception:
-            pass
+            data["_load_failed"] = True  # save_secrets keeps a copy instead of overwriting the tokens
 
     # Env var fallbacks (non-destructive)
     if not data["client_id"] and os.environ.get("PLAID_CLIENT_ID"):
@@ -464,7 +471,13 @@ def save_secrets(data: Dict[str, Any]) -> None:
             os.chmod(SECRETS_DIR, stat.S_IRWXU)
         except Exception:
             pass
-    tmp = SECRETS_FILE.with_suffix(".json.tmp")
+    data = dict(data)
+    if data.pop("_load_failed", False) and SECRETS_FILE.exists():
+        # The file could not be parsed or read: saving now would drop every access token (and Trial slot) in it.
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        shutil.copy2(SECRETS_FILE, SECRETS_FILE.with_name(f"{SECRETS_FILE.name}.unreadable-{stamp}"))
+    tmp = SECRETS_FILE.with_name(f"{SECRETS_FILE.name}.{os.getpid()}.tmp")
+    private_file(tmp)
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     _restrict_file_permissions(tmp)
     tmp.replace(SECRETS_FILE)
@@ -673,6 +686,9 @@ class PlaidClient:
             ) from he
         except urllib.error.URLError as ue:
             raise PlaidAPIError(f"Network error contacting Plaid ({self.env}): {ue.reason}") from ue
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            # A timeout or a dropped connection while reading the body is not a URLError
+            raise PlaidAPIError(f"Network error contacting Plaid ({self.env}): {exc or type(exc).__name__}") from exc
 
     def validate_credentials(self) -> Dict[str, Any]:
         """Free zero-item check via /institutions/get count=1."""
@@ -968,6 +984,7 @@ def register_linked_item(
         inst_color = inst.get("primary_color") or ""
 
     now = utc_now_iso()
+    cfg = load_secrets()  # re-read: another process may have saved a token during the network calls above
     is_new_prod = target_env == "production" and item_id not in (cfg.get("items") or {})
     cfg.setdefault("items", {})[item_id] = {
         "access_token": access_token,
@@ -1056,15 +1073,230 @@ def _upsert_accounts(
     return n
 
 
-def _is_transfer_category(cat_primary: str, cat_detailed: str, name: str) -> int:
+_GENERIC_BANK_TOKENS = {
+    "bank", "banking", "card", "credit", "debit", "checking", "savings", "account",
+    "gold", "platinum", "silver", "rewards", "cash", "visa", "mastercard", "payment",
+    "payments", "autopay", "online", "transfer", "ach", "loan", "financial", "services",
+}
+
+STALE_CYCLE_DAYS: Dict[str, int] = {
+    "WEEKLY": 12,
+    "BIWEEKLY": 22,
+    "SEMI_MONTHLY": 23,
+    "MONTHLY": 46,
+    "QUARTERLY": 137,
+    "ANNUALLY": 548,
+}
+
+
+# Real instalment loans: money that leaves, even when the lender also issued a linked credit card.
+_INSTALMENT_LOAN_RE = re.compile(r"\b(mortgage|(auto|car|student|personal) (loan|payment))", re.I)
+
+
+def _extract_brand_tokens(text: str) -> set[str]:
+    return {
+        t for t in re.findall(r"[a-z0-9]{4,}", (text or "").lower())
+        if t not in _GENERIC_BANK_TOKENS
+    }
+
+
+def _get_linked_credit_tokens(conn: sqlite3.Connection) -> Tuple[set[str], set[str]]:
+    """Return (linked_credit_account_ids, linked_credit_brand_tokens) from fin_accounts."""
+    acct_ids: set[str] = set()
+    brands: set[str] = set()
+    try:
+        rows = conn.execute(
+            "SELECT account_id, institution_name, name, official_name FROM fin_accounts WHERE lower(type) = 'credit'"
+        ).fetchall()
+        for r in rows:
+            aid = (r["account_id"] or "").strip()
+            if aid:
+                acct_ids.add(aid)
+            brands |= _extract_brand_tokens(f"{r['institution_name'] or ''} {r['name'] or ''} {r['official_name'] or ''}")
+    except Exception:
+        pass
+    return acct_ids, brands
+
+
+def _has_paired_transfer_leg(
+    conn: sqlite3.Connection,
+    account_id: str,
+    tx_date: str,
+    signed_amt: float,
+) -> bool:
+    """True if an opposite-sign transaction of equal magnitude (±$0.05) exists on another linked account within ±5 days."""
+    d_str = (tx_date or "").strip()[:10]
+    if not account_id or len(d_str) < 10 or abs(signed_amt) < 0.01:
+        return False
+    try:
+        d = date.fromisoformat(d_str)
+    except Exception:
+        return False
+    d_min = (d - timedelta(days=5)).isoformat()
+    d_max = (d + timedelta(days=5)).isoformat()
+    row = conn.execute(
+        """
+        SELECT 1 FROM fin_transactions
+        WHERE account_id != ?
+          AND date >= ? AND date <= ?
+          AND ((? < 0 AND amount > 0) OR (? > 0 AND amount < 0))
+          AND ABS(amount + ?) <= 0.05
+        LIMIT 1
+        """,
+        (account_id, d_min, d_max, signed_amt, signed_amt, signed_amt),
+    ).fetchone()
+    return row is not None
+
+
+def _is_transfer_category(
+    cat_primary: str,
+    cat_detailed: str,
+    name: str,
+    *,
+    conn: Optional[sqlite3.Connection] = None,
+    account_id: str = "",
+    tx_date: str = "",
+    signed_amt: float = 0.0,
+    merchant: str = "",
+    credit_account_ids: Optional[set[str]] = None,
+    credit_brand_tokens: Optional[set[str]] = None,
+) -> int:
+    """
+    Classify internal transfers & linked credit-card paydowns while keeping external
+    auto/student/mortgage loans and unlinked credit-card payments as real cash outflows.
+    """
     cp = (cat_primary or "").upper()
     cd = (cat_detailed or "").upper()
-    if cp in ("TRANSFER_IN", "TRANSFER_OUT", "LOAN_PAYMENTS") or "CREDIT_CARD_PAYMENT" in cd or "ACCOUNT_TRANSFER" in cd:
+    low = f"{name or ''} {merchant or ''}".lower()
+    if cp in ("TRANSFER_IN", "TRANSFER_OUT") or "ACCOUNT_TRANSFER" in cd:
         return 1
-    low = (name or "").lower()
-    if any(k in low for k in ("autopay payment", "credit card payment", "internal transfer", "instant transfer")):
+    if any(k in low for k in ("internal transfer", "instant transfer", "account transfer")):
+        return 1
+
+    is_cc_or_loan_pay = (
+        cp == "LOAN_PAYMENTS"
+        or "CREDIT_CARD_PAYMENT" in cd
+        or any(k in low for k in ("autopay payment", "credit card payment", "card payment", "robinhood credit"))
+    )
+    if not is_cc_or_loan_pay:
+        return 0
+
+    if conn is None and credit_account_ids is None and credit_brand_tokens is None:
+        # Without DB context (e.g. standalone CSV row fallback), only flag explicit internal transfer wording
+        return 1 if "credit card payment" in low else 0
+
+    c_ids = credit_account_ids
+    c_brands = credit_brand_tokens
+    if (c_ids is None or c_brands is None) and conn is not None:
+        c_ids, c_brands = _get_linked_credit_tokens(conn)
+    c_ids = c_ids or set()
+    c_brands = c_brands or set()
+
+    # 1. Payment credit leg landing directly on a linked credit card account
+    if account_id and account_id in c_ids and signed_amt > 0:
+        return 1
+    # 2. Outflow from checking/depository naming a linked credit institution (e.g. Chime -> Robinhood Gold Card)
+    tx_tokens = _extract_brand_tokens(low)
+    is_loan = bool(_INSTALMENT_LOAN_RE.search(f"{low} {cd.replace('_', ' ')}"))
+    if c_brands and not is_loan and (tx_tokens & c_brands):
+        return 1
+    # 3. Paired opposite-sign leg (±5d, ±$0.05) across any two linked accounts
+    if conn is not None and _has_paired_transfer_leg(conn, account_id, tx_date, signed_amt):
         return 1
     return 0
+
+
+def repair_transfer_flags(conn: sqlite3.Connection) -> int:
+    """Re-evaluate is_transfer on loan/card-payment rows (except rows the user categorised) using linked-account scoping."""
+    ensure_finance_schema(conn)
+    c_ids, c_brands = _get_linked_credit_tokens(conn)
+    rows = conn.execute(
+        """
+        SELECT transaction_id, account_id, date, amount, name, merchant_name,
+               category_primary, category_detailed, is_transfer
+        FROM fin_transactions
+        WHERE user_category = '' AND (
+           category_primary IN ('LOAN_PAYMENTS', 'TRANSFER_IN', 'TRANSFER_OUT')
+           OR category_detailed LIKE '%CREDIT_CARD_PAYMENT%'
+           OR category_detailed LIKE '%ACCOUNT_TRANSFER%'
+           OR lower(name) LIKE '%credit%'
+           OR lower(name) LIKE '%autopay%'
+           OR lower(name) LIKE '%transfer%')
+        """
+    ).fetchall()
+    updated = 0
+    now = utc_now_iso()
+    for r in rows:
+        expected = _is_transfer_category(
+            r["category_primary"] or "",
+            r["category_detailed"] or "",
+            r["name"] or "",
+            conn=conn,
+            account_id=r["account_id"] or "",
+            tx_date=r["date"] or "",
+            signed_amt=float(r["amount"] or 0.0),
+            merchant=r["merchant_name"] or "",
+            credit_account_ids=c_ids,
+            credit_brand_tokens=c_brands,
+        )
+        if int(r["is_transfer"] or 0) != expected:
+            conn.execute(
+                "UPDATE fin_transactions SET is_transfer = ?, updated_at = ? WHERE transaction_id = ?",
+                (expected, now, r["transaction_id"]),
+            )
+            updated += 1
+    if updated:
+        conn.commit()
+    return updated
+
+
+def _is_recurring_transfer(
+    rc: Dict[str, Any],
+    credit_account_ids: set[str],
+    credit_brand_tokens: set[str],
+) -> bool:
+    cat = (rc.get("category") or "").upper()
+    blob = f"{rc.get('merchant_name') or ''} {rc.get('description') or ''}".lower()
+    if cat in ("TRANSFER_IN", "TRANSFER_OUT") or "ACCOUNT_TRANSFER" in cat:
+        return True
+    if any(k in blob for k in ("internal transfer", "instant transfer", "account transfer")):
+        return True
+    aid = (rc.get("account_id") or "").strip()
+    if aid and aid in credit_account_ids and (rc.get("direction") or "").lower() == "inflow":
+        return True
+    is_cc_or_loan = (
+        cat == "LOAN_PAYMENTS"
+        or any(k in blob for k in ("credit card", "card payment", "robinhood credit", "autopay payment"))
+    )
+    if is_cc_or_loan and credit_brand_tokens and not _INSTALMENT_LOAN_RE.search(blob) and (_extract_brand_tokens(blob) & credit_brand_tokens):
+        return True
+    return False
+
+
+def _is_recurring_stream_stale(
+    rc: Dict[str, Any],
+    *,
+    today: date,
+    item_sync_dates: Optional[Dict[str, date]] = None,
+) -> bool:
+    """Sync-anchored 1.5x cycle staleness check so ended payroll/subscriptions never project indefinitely."""
+    st = (rc.get("status") or "").upper()
+    if st in ("TOMBSTONED", "INACTIVE", "CANCELLED"):
+        return True
+    ld_str = (rc.get("last_date") or "").strip()[:10]
+    if len(ld_str) < 10:
+        return False
+    try:
+        ld = date.fromisoformat(ld_str)
+    except Exception:
+        return False
+    anchor = today
+    iid = (rc.get("item_id") or "").strip()
+    if item_sync_dates and iid in item_sync_dates:
+        anchor = min(today, item_sync_dates[iid])
+    freq = (rc.get("frequency") or "MONTHLY").upper()
+    max_gap = STALE_CYCLE_DAYS.get(freq, 46)
+    return (anchor - ld).days > max_gap
 
 
 _GAMING_RE = re.compile(
@@ -1074,9 +1306,9 @@ _GAMING_RE = re.compile(
     re.I,
 )
 _AI_CLOUD_RE = re.compile(
-    r"\b(anthropic|claude|openai|chatgpt|xai|grok|cloudflare|cursor|google one|"
+    r"\b(anthropic|claude|openai|chatgpt|xai|grok|cloudflare|cursor|google\s*\*?\s*one|"
     r"github|vercel|fastmail|1password|raycast|mullvad|tailscale|obscura|"
-    r"dataforseo|paddle\.net|beeper|notion|linear|figma|namecheap|porkbun|"
+    r"dataforseo|paddle\.net|notion|linear|figma|namecheap|porkbun|"
     r"hetzner|digitalocean|autosync|gold annual subscription|x corp\. paid|"
     r"brilliant\.org|peak finder|apple\.com/bill|icloud)\b",
     re.I,
@@ -1209,7 +1441,8 @@ def _add_months_safe(d: date, months: int) -> date:
     return date(y, m, day)
 
 
-def _step_recurring_date(d: date, freq: str) -> date:
+def _step_recurring_date(d: date, freq: str, bill_day: int = 0) -> date:
+    """Next occurrence. bill_day keeps a bill due on the 29th-31st from sticking at the 28th after February."""
     f = (freq or "MONTHLY").upper()
     if f == "WEEKLY":
         return d + timedelta(days=7)
@@ -1220,11 +1453,8 @@ def _step_recurring_date(d: date, freq: str) -> date:
             return date(d.year, d.month, min(d.day + 15, calendar.monthrange(d.year, d.month)[1]))
         nm = _add_months_safe(date(d.year, d.month, 1), 1)
         return date(nm.year, nm.month, max(1, min(d.day - 15, 14)))
-    if f == "ANNUALLY":
-        return _add_months_safe(d, 12)
-    if f == "QUARTERLY":
-        return _add_months_safe(d, 3)
-    return _add_months_safe(d, 1)
+    nxt = _add_months_safe(d, {"ANNUALLY": 12, "QUARTERLY": 3}.get(f, 1))
+    return nxt.replace(day=min(max(bill_day, d.day), calendar.monthrange(nxt.year, nxt.month)[1]))
 
 
 def project_recurring_occurrences(
@@ -1233,12 +1463,15 @@ def project_recurring_occurrences(
     today: date,
     window_start: date,
     window_end: date,
+    item_sync_dates: Optional[Dict[str, date]] = None,
 ) -> Tuple[str, List[str]]:
     """
     Compute the next upcoming occurrence date (>= today) and all occurrence dates
-    inside [window_start, window_end] for a recurring stream, even when Plaid
-    leaves next_expected_date blank (annual streams) or stale in the past.
+    inside [window_start, window_end] for a recurring stream, halting projection
+    whenever the stream has exceeded its sync-anchored 1.5x cycle staleness window.
     """
+    if _is_recurring_stream_stale(rc, today=today, item_sync_dates=item_sync_dates):
+        return "", []
     freq = (rc.get("frequency") or "MONTHLY").upper()
     anchor_str = (rc.get("next_expected_date") or "").strip()[:10] or (rc.get("last_date") or "").strip()[:10]
     if not anchor_str or len(anchor_str) < 10:
@@ -1250,12 +1483,13 @@ def project_recurring_occurrences(
 
     # If we only had last_date, step once forward to get the first expected occurrence
     used_last_only = not bool((rc.get("next_expected_date") or "").strip())
-    cur = _step_recurring_date(anchor, freq) if used_last_only else anchor
+    bill_day = anchor.day
+    cur = _step_recurring_date(anchor, freq, bill_day) if used_last_only else anchor
 
     # Roll forward until cur >= window_start (guard against infinite loops)
     guard = 0
     while cur < window_start and guard < 200:
-        nxt = _step_recurring_date(cur, freq)
+        nxt = _step_recurring_date(cur, freq, bill_day)
         if nxt <= cur:
             break
         cur = nxt
@@ -1282,7 +1516,7 @@ def project_recurring_occurrences(
             occurrences.append(iso)
         if not next_upcoming and scan >= today:
             next_upcoming = iso
-        nxt = _step_recurring_date(scan, freq)
+        nxt = _step_recurring_date(scan, freq, bill_day)
         if nxt <= scan:
             break
         scan = nxt
@@ -1291,7 +1525,7 @@ def project_recurring_occurrences(
     if not next_upcoming:
         # e.g., annual stream > 12 months out or anchor > window_end
         while scan < today and guard < 200:
-            nxt = _step_recurring_date(scan, freq)
+            nxt = _step_recurring_date(scan, freq, bill_day)
             if nxt <= scan:
                 break
             scan = nxt
@@ -1325,7 +1559,17 @@ def _upsert_plaid_transactions(
             merchant = (t["counterparties"][0] or {}).get("name") or ""
         name = t.get("name") or merchant or "Transaction"
         cat_p = _auto_category_override(cat_p, name, merchant, cat_d)
-        is_xfer = _is_transfer_category(cat_p, cat_d, name)
+        tx_dt = t.get("date") or local_today_iso()
+        is_xfer = _is_transfer_category(
+            cat_p,
+            cat_d,
+            name,
+            conn=conn,
+            account_id=aid,
+            tx_date=tx_dt,
+            signed_amt=signed_amt,
+            merchant=merchant,
+        )
         conn.execute(
             """
             INSERT INTO fin_transactions(
@@ -1341,7 +1585,8 @@ def _upsert_plaid_transactions(
                 category_detailed=excluded.category_detailed, pending=excluded.pending,
                 payment_channel=excluded.payment_channel, location_city=excluded.location_city,
                 location_region=excluded.location_region, logo_url=excluded.logo_url,
-                is_transfer=excluded.is_transfer, updated_at=excluded.updated_at
+                is_transfer=CASE WHEN fin_transactions.user_category != '' THEN fin_transactions.is_transfer ELSE excluded.is_transfer END,
+                updated_at=excluded.updated_at
             """,
             (
                 tid, aid, item_id, t.get("date") or local_today_iso(),
@@ -1352,6 +1597,17 @@ def _upsert_plaid_transactions(
                 t.get("logo_url") or "", is_xfer, now,
             ),
         )
+        # A posted charge gets a new id and its pending row is removed: carry the user's own edits over
+        old = conn.execute(
+            "SELECT user_category, notes, is_transfer FROM fin_transactions WHERE transaction_id = ? AND (user_category != '' OR notes != '')",
+            (t.get("pending_transaction_id") or "",),
+        ).fetchone()
+        if old:
+            conn.execute(
+                "UPDATE fin_transactions SET user_category = ?, notes = ?, is_transfer = CASE WHEN ? != '' THEN ? ELSE is_transfer END "
+                "WHERE transaction_id = ? AND user_category = '' AND notes = ''",
+                (old["user_category"], old["notes"], old["user_category"], old["is_transfer"], tid),
+            )
         count += 1
     return count
 
@@ -1396,12 +1652,41 @@ def _upsert_securities(conn: sqlite3.Connection, securities: List[Dict[str, Any]
     return n
 
 
+def _amount_owed(balance: float, is_manual: Any) -> float:
+    """Plaid: positive = owed, negative = the lender owes you (overpaid card). Hand-entered debts may use either sign."""
+    return abs(balance) if is_manual else balance
+
+
+# A stored live quote only counts while it is at least as recent as the price the brokerage reported.
+_HOLDING_VALUE_SQL = """
+    CASE WHEN s.live_price > 0 AND h.quantity > 0
+              AND substr(s.live_updated_at, 1, 10) >= substr(h.institution_price_as_of, 1, 10)
+         THEN h.quantity * s.live_price ELSE h.institution_value END
+"""
+
+
+def _linked_investment_value(conn: sqlite3.Connection) -> float:
+    """Visible linked investment accounts: priced holdings where an account has them, else its reported balance."""
+    row = conn.execute(
+        f"""
+        SELECT COALESCE(SUM(CASE WHEN v.val > 0 THEN v.val ELSE a.current_balance END), 0.0)
+        FROM fin_accounts a
+        LEFT JOIN (
+            SELECT h.account_id, SUM({_HOLDING_VALUE_SQL}) AS val
+            FROM fin_holdings h JOIN fin_securities s ON s.security_id = h.security_id
+            GROUP BY h.account_id
+        ) v ON v.account_id = a.account_id
+        WHERE lower(a.type) = 'investment' AND a.is_manual = 0 AND a.is_hidden = 0
+        """
+    ).fetchone()
+    return float(row[0] or 0.0)
+
+
 def record_net_worth_snapshot(conn: sqlite3.Connection) -> Dict[str, Any]:
     today = local_today_iso()
     now = utc_now_iso()
     rows = conn.execute("SELECT type, subtype, current_balance, is_manual, is_hidden FROM fin_accounts WHERE is_hidden = 0").fetchall()
     cash = 0.0
-    plaid_inv = 0.0
     manual_inv = 0.0
     cc = 0.0
     loans = 0.0
@@ -1414,29 +1699,14 @@ def record_net_worth_snapshot(conn: sqlite3.Connection) -> Dict[str, Any]:
         elif t == "investment":
             if r["is_manual"]:
                 manual_inv += bal
-            else:
-                plaid_inv += bal
         elif t == "credit":
-            cc += abs(bal)
+            cc += _amount_owed(bal, r["is_manual"])
         elif t == "loan":
-            loans += abs(bal)
+            loans += _amount_owed(bal, r["is_manual"])
         else:
             other += bal
     # Align snapshot investment total with live holdings + manual investment accounts
-    port_row = conn.execute(
-        """
-        SELECT COALESCE(SUM(
-            CASE WHEN s.live_price IS NOT NULL AND s.live_price > 0 AND h.quantity > 0
-                 THEN h.quantity * s.live_price
-                 ELSE h.institution_value END
-        ), 0.0) AS val
-        FROM fin_holdings h
-        JOIN fin_securities s ON s.security_id = h.security_id
-        WHERE h.quantity != 0 OR h.institution_value != 0
-        """
-    ).fetchone()
-    port_val = float(port_row["val"] or 0.0) if port_row else 0.0
-    inv = (port_val if port_val > 0 else plaid_inv) + manual_inv
+    inv = _linked_investment_value(conn) + manual_inv
     nw = round(cash + inv + other - cc - loans, 2)
     conn.execute(
         """
@@ -1534,6 +1804,8 @@ def sync_item(conn: sqlite3.Connection, item_id: str, inv_days: int = 730) -> Di
             return {"ok": False, "item_id": item_id, "error_code": exc.error_code, "error": str(exc)}
         stats["warnings"].append(f"balance: {exc.error_code or exc}")
 
+    conn.commit()  # here and below: never hold the database write lock during the next network call
+
     # 3. Incremental Transactions Sync (/transactions/sync)
     if not products or "transactions" in products:
         try:
@@ -1554,6 +1826,8 @@ def sync_item(conn: sqlite3.Connection, item_id: str, inv_days: int = 730) -> Di
                 stats["warnings"].append(f"transactions: {exc.error_code or exc}")
             elif exc.error_code == "PRODUCT_NOT_READY":
                 stats["warnings"].append("transactions: initial history still syncing at Plaid — click Sync again in ~30s")
+
+    conn.commit()
 
     # 4. Recurring Streams (/transactions/recurring/get)
     if not products or "transactions" in products:
@@ -1599,9 +1873,23 @@ def sync_item(conn: sqlite3.Connection, item_id: str, inv_days: int = 730) -> Di
                         ),
                     )
                     stats["recurring"] += 1
+            if seen_streams:
+                qmarks = ",".join("?" for _ in seen_streams)
+                conn.execute(
+                    f"UPDATE fin_recurring SET is_active = 0, updated_at = ? "
+                    f"WHERE item_id = ? AND stream_id NOT LIKE 'local-%' AND stream_id NOT IN ({qmarks})",
+                    [now, item_id] + seen_streams,
+                )
+            else:
+                conn.execute(
+                    "UPDATE fin_recurring SET is_active = 0, updated_at = ? WHERE item_id = ? AND stream_id NOT LIKE 'local-%'",
+                    (now, item_id),
+                )
         except PlaidAPIError as exc:
             if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_ACCOUNTS"):
                 stats["warnings"].append(f"recurring: {exc.error_code or exc}")
+
+    conn.commit()
 
     # 5. Investments Holdings & 24-Month Investment Transactions (Robinhood / Brokerage!)
     if not products or "investments" in products:
@@ -1659,6 +1947,7 @@ def sync_item(conn: sqlite3.Connection, item_id: str, inv_days: int = 730) -> Di
             if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_INVESTMENT_ACCOUNTS", "NO_ACCOUNTS"):
                 stats["warnings"].append(f"holdings: {exc.error_code or exc}")
 
+        conn.commit()
         try:
             end_d = local_today_iso()
             start_d = (datetime.now().astimezone().date() - timedelta(days=max(30, min(inv_days, 730)))).strftime("%Y-%m-%d")
@@ -1695,6 +1984,8 @@ def sync_item(conn: sqlite3.Connection, item_id: str, inv_days: int = 730) -> Di
         except PlaidAPIError as exc:
             if exc.error_code not in ("PRODUCTS_NOT_SUPPORTED", "INVALID_PRODUCT", "PRODUCT_NOT_READY", "NO_INVESTMENT_ACCOUNTS", "NO_ACCOUNTS"):
                 stats["warnings"].append(f"inv_txns: {exc.error_code or exc}")
+
+    conn.commit()
 
     # 6. Liabilities (Credit Card APRs, Next Due Dates, Min Payments — e.g., Robinhood Gold Card)
     if not products or "liabilities" in products:
@@ -1757,7 +2048,9 @@ def _fetch_yahoo_quote(ticker: str, sec_type: str = "") -> Optional[Tuple[float,
         return None
     if sec_type in ("cash", "derivative") or re.match(r"^[A-Z]{1,6}\d{6}[CP]\d+", sym):
         return None
-    y_sym = f"{sym}-USD" if (sec_type == "cryptocurrency" or sym in CRYPTO_TICKERS) else sym.replace(".", "-")
+    # BTC, ETH, LTC, COMP... are also stock/ETF tickers: only guess crypto when the brokerage gives no real type
+    is_crypto = sec_type == "cryptocurrency" or (sym in CRYPTO_TICKERS and sec_type in ("", "other"))
+    y_sym = f"{sym}-USD" if is_crypto else sym.replace(".", "-")
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y_sym)}?range=1d&interval=1d"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 LifeOS/1.0"})
     try:
@@ -1825,7 +2118,11 @@ def sync_all_items(
 
     item_results: List[Dict[str, Any]] = []
     for iid in target_ids:
-        item_results.append(sync_item(conn, iid, inv_days=inv_days))
+        try:
+            item_results.append(sync_item(conn, iid, inv_days=inv_days))
+        except Exception as exc:  # one bank must not stop the others
+            conn.rollback()
+            item_results.append({"ok": False, "item_id": iid, "error": str(exc)[:300]})
 
     quote_res = refresh_live_quotes(conn) if refresh_quotes else None
     snap = record_net_worth_snapshot(conn)
@@ -1879,15 +2176,28 @@ def run_auto_finance_tick(conn: sqlite3.Connection, min_interval_minutes: int = 
 # ==============================================================================
 
 
+def _manual_account_id(data: Dict[str, Any]) -> str:
+    inst = (data.get("institution_name") or "Manual").strip()
+    name = (data.get("name") or "").strip()
+    return (data.get("account_id") or "").strip() or (
+        "manual-" + re.sub(r"[^a-z0-9]+", "-", f"{inst}-{name}".lower()).strip("-")[:48]
+    )
+
+
 def upsert_manual_account(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
     ensure_finance_schema(conn)
+    data = {k: v for k, v in data.items() if v is not None}
+    row = conn.execute("SELECT * FROM fin_accounts WHERE account_id = ?", (_manual_account_id(data),)).fetchone()
+    if row:
+        # Updating one field (usually the balance) must not reset the type, APR or due date
+        keep = ("account_id", "name", "institution_name", "official_name", "mask", "type", "subtype", "current_balance",
+                "credit_limit", "apr_pct", "min_payment", "next_due_date", "notes")
+        data = {**{k: row[k] for k in keep}, **data}
     name = (data.get("name") or "").strip()
     if not name:
         raise ValueError("name is required")
     inst = (data.get("institution_name") or "Manual").strip()
-    aid = (data.get("account_id") or "").strip() or (
-        "manual-" + re.sub(r"[^a-z0-9]+", "-", f"{inst}-{name}".lower()).strip("-")[:48]
-    )
+    aid = _manual_account_id(data)
     acct_type = (data.get("type") or "depository").strip().lower()
     if acct_type not in ("depository", "investment", "credit", "loan", "other"):
         acct_type = "depository"
@@ -1924,17 +2234,21 @@ def upsert_manual_account(conn: sqlite3.Connection, data: Dict[str, Any]) -> Dic
 
 
 def _parse_date_any(raw: str) -> str:
-    s = (raw or "").strip()
-    if not s:
-        return local_today_iso()
-    if re.match(r"^\d{4}-\d{2}-\d{2}", s):
-        return s[:10]
-    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%b %d, %Y", "%m-%d-%Y"):
+    """ISO date for a bank-export date cell, or "" when it is not a date (never guess today)."""
+    words = (raw or "").strip().split()
+    if not words:
+        return ""
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%m-%d-%Y", "%b %d, %Y", "%B %d, %Y"):
+        text = " ".join(words[:3]) if " " in fmt else words[0].split("T")[0]
         try:
-            return datetime.strptime(s.split(" ")[0], fmt).strftime("%Y-%m-%d")
-        except Exception:
+            return datetime.strptime(text, fmt).strftime("%Y-%m-%d")
+        except ValueError:
             pass
-    return local_today_iso()
+    return ""
+
+
+# Robinhood "Trans Code" values that move or invest money rather than spend it
+_ROBINHOOD_NON_SPEND_CODES = {"BUY", "SELL", "BTO", "BTC", "STO", "STC", "ACH", "RTP"}
 
 
 def import_csv_transactions(
@@ -1985,12 +2299,20 @@ def import_csv_transactions(
     now = utc_now_iso()
     imported = 0
     skipped = 0
-    for idx, row in enumerate(reader):
+    duplicates = 0
+    # The n-th identical row (date, name, amount) is new only if fewer than n are already stored, so importing
+    # overlapping exports never doubles spending and two equal coffees on one day are both kept.
+    seen: Dict[Tuple[str, str, float], int] = {}
+    stored: Dict[Tuple[str, str, float], int] = {}
+    for row in reader:
         raw_date = (row.get(c_date) or "").strip() if c_date else ""
         if not raw_date:
             skipped += 1
             continue
         dt = _parse_date_any(raw_date)
+        if not dt:
+            skipped += 1
+            continue
         name = (row.get(c_name) or "").strip() if c_name else ""
         if c_from and c_to and (row.get(c_from) or row.get(c_to)):
             peer = f"{(row.get(c_from) or '').strip()} -> {(row.get(c_to) or '').strip()}".strip(" ->")
@@ -2006,22 +2328,36 @@ def import_csv_transactions(
             skipped += 1
             continue
         cat = ((row.get(c_cat) or default_category).strip() if c_cat else default_category).upper() or "UNCATEGORIZED"
-        sig = hashlib.sha1(f"{account_id}|{dt}|{name}|{amt:.2f}|{idx}".encode("utf-8")).hexdigest()[:16]
+        cat_detail = ""
+        is_xfer = _is_transfer_category(cat, "", name)
+        if "trans code" in norm_cols and cat in _ROBINHOOD_NON_SPEND_CODES:
+            cat_detail, cat, is_xfer = cat, ("TRANSFER_IN" if amt > 0 else "TRANSFER_OUT"), 1
+        key = (dt, name[:180], round(amt, 2))
+        if key not in stored:
+            stored[key] = conn.execute(
+                "SELECT COUNT(*) FROM fin_transactions WHERE account_id = ? AND source = 'csv' AND date = ? AND name = ? AND amount = ?",
+                (account_id, *key),
+            ).fetchone()[0]
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] <= stored[key]:
+            duplicates += 1
+            continue
+        sig = hashlib.sha1(f"{account_id}|{dt}|{name}|{amt:.2f}|#{seen[key]}".encode("utf-8")).hexdigest()[:16]
         tid = f"csv-{sig}"
         conn.execute(
             """
             INSERT INTO fin_transactions(
                 transaction_id, account_id, item_id, date, name, merchant_name,
-                amount, iso_currency, category_primary, pending, is_transfer, source, updated_at
+                amount, iso_currency, category_primary, category_detailed, pending, is_transfer, source, updated_at
             )
-            VALUES(?, ?, 'manual', ?, ?, ?, ?, 'USD', ?, 0, ?, 'csv', ?)
+            VALUES(?, ?, 'manual', ?, ?, ?, ?, 'USD', ?, ?, 0, ?, 'csv', ?)
             ON CONFLICT(transaction_id) DO NOTHING
             """,
-            (tid, account_id, dt, name[:180], name[:90], round(amt, 2), cat[:60], _is_transfer_category(cat, "", name), now),
+            (tid, account_id, dt, name[:180], name[:90], round(amt, 2), cat[:60], cat_detail, is_xfer, now),
         )
         imported += 1
     conn.commit()
-    return {"ok": True, "account_id": account_id, "imported": imported, "skipped": skipped}
+    return {"ok": True, "account_id": account_id, "imported": imported, "duplicates": duplicates, "skipped": skipped}
 
 
 def scan_email_wallet_signals(conn: sqlite3.Connection, limit: int = 25) -> List[Dict[str, Any]]:
@@ -2083,7 +2419,7 @@ def build_portfolio_report(conn: sqlite3.Connection, inv_tx_limit: int = 120) ->
         FROM fin_holdings h
         JOIN fin_securities s ON s.security_id = h.security_id
         LEFT JOIN fin_accounts a ON a.account_id = h.account_id
-        WHERE h.quantity != 0 OR h.institution_value != 0
+        WHERE (h.quantity != 0 OR h.institution_value != 0) AND COALESCE(a.is_hidden, 0) = 0
         """
     ).fetchall()
 
@@ -2099,13 +2435,15 @@ def build_portfolio_report(conn: sqlite3.Connection, inv_tx_limit: int = 120) ->
         qty = float(r["quantity"] or 0.0)
         inst_price = float(r["institution_price"] or 0.0)
         live_price = _safe_float(r["live_price"], None)
+        if (r["live_updated_at"] or "")[:10] < (r["institution_price_as_of"] or "")[:10]:
+            live_price = None  # the brokerage has reported a newer price since the last quote refresh
         eff_price = live_price if (live_price is not None and live_price > 0) else (inst_price or _safe_float(r["close_price"], 0.0) or 0.0)
         mkt_val = round(qty * eff_price, 2) if (live_price is not None and live_price > 0 and qty > 0) else round(float(r["institution_value"] or (qty * eff_price)), 2)
         cost = _safe_float(r["cost_basis"], None)
         avg_cost = round(cost / qty, 4) if (cost is not None and qty > 0) else None
         ugain = round(mkt_val - cost, 2) if cost is not None else None
         ugain_pct = round((ugain / cost) * 100.0, 2) if (ugain is not None and cost and cost > 0) else None
-        chg_pct = _safe_float(r["live_change_pct"], None)
+        chg_pct = _safe_float(r["live_change_pct"], None) if live_price is not None else None
         day_gain = round(mkt_val - (mkt_val / (1.0 + chg_pct / 100.0)), 2) if (chg_pct is not None and chg_pct != -100.0) else None
 
         total_val += mkt_val
@@ -2187,9 +2525,10 @@ def build_portfolio_report(conn: sqlite3.Connection, inv_tx_limit: int = 120) ->
     div_rows = conn.execute(
         """
         SELECT date, amount, subtype, tx_type FROM fin_investment_txns
-        WHERE (lower(tx_type) = 'cash' AND (lower(subtype) LIKE '%dividend%' OR lower(subtype) LIKE '%interest%'))
-           OR lower(subtype) LIKE '%dividend%'
-           OR lower(name) LIKE '%dividend%'
+        WHERE lower(tx_type) NOT IN ('buy', 'sell', 'transfer', 'cancel')
+          AND lower(subtype) NOT LIKE '%reinvest%'
+          AND ((lower(tx_type) = 'cash' AND lower(subtype) LIKE '%interest%')
+               OR lower(subtype) LIKE '%dividend%' OR lower(name) LIKE '%dividend%')
         """
     ).fetchall()
     div_ytd = 0.0
@@ -2335,17 +2674,222 @@ def query_transactions(
 
 
 _INCOME_CATS = {"INCOME", "PAYROLL", "DIVIDEND", "INTEREST", "UNEMPLOYMENT", "TAX_REFUND"}
+_EARNED_INCOME_RE = re.compile(
+    r"\b(payroll|direct\s*dep|salary|wages|dividend|interest\s+payment|interest\s+earned|"
+    r"unemployment|dws|tax\s*refund|irs\s*treas)\b",
+    re.I,
+)
+_EXPLICIT_REFUND_RE = re.compile(
+    r"\b(refund|return|reversal|chargeback|merchandise\s+credit|rebate)\b",
+    re.I,
+)
+
+_SUBSCRIPTION_FAMILY_RULES: List[Tuple[re.Pattern, str, str]] = [
+    (re.compile(r"google\s*\*?\s*one", re.I), "google_one", "Google One"),
+    (re.compile(r"\b(anthropic|claude)\b", re.I), "anthropic", "Anthropic"),
+    (re.compile(r"\b(openai|chatgpt)\b", re.I), "openai", "OpenAI"),
+    (re.compile(r"\b(xai|grok|x\s+corp\.?\s+paid)\b", re.I), "xai_grok", "xAI / X"),
+    (re.compile(r"\bcursor\b", re.I), "cursor", "Cursor"),
+    (re.compile(r"\bcloudflare\b", re.I), "cloudflare", "Cloudflare"),
+    (re.compile(r"\bgithub\b", re.I), "github", "GitHub"),
+    (re.compile(r"\bfastmail\b", re.I), "fastmail", "Fastmail"),
+    (re.compile(r"\b1password\b", re.I), "1password", "1Password"),
+    (re.compile(r"\bmullvad\b", re.I), "mullvad", "Mullvad"),
+    (re.compile(r"\btailscale\b", re.I), "tailscale", "Tailscale"),
+    (re.compile(r"\b(youtube|you\s+tube)\b", re.I), "youtube", "YouTube"),
+    (re.compile(r"\bspotify\b", re.I), "spotify", "Spotify"),
+    (re.compile(r"\bnetflix\b", re.I), "netflix", "Netflix"),
+    (re.compile(r"\b(apple\.com/bill|icloud)\b", re.I), "apple_icloud", "Apple / iCloud"),
+]
+
+
+def _normalize_subscription_family(name: str, merchant: str = "") -> Tuple[str, str]:
+    blob = f"{merchant or ''} {name or ''}".strip()
+    for pat, fkey, disp in _SUBSCRIPTION_FAMILY_RULES:
+        if pat.search(blob):
+            return fkey, disp
+    raw = (merchant or name or "subscription").strip()
+    cleaned = re.sub(r"\b\d{2}\s*m\b", "", raw, flags=re.I)
+    cleaned = re.sub(r"[^a-z0-9]+", "_", cleaned.lower()).strip("_")[:24] or "subscription"
+    return cleaned, raw
+
+
+def _norm_merchant_match_key(name: str, merchant: str = "") -> str:
+    blob = f"{merchant or ''} {name or ''}".lower()
+    if "amazon" in blob or "amzn" in blob:
+        return "amazon"
+    fkey, _ = _normalize_subscription_family(name, merchant)
+    if fkey and fkey != "subscription":
+        return fkey[:18]
+    return re.sub(r"[^a-z0-9]+", "", (merchant or name or "").lower())[:18]
+
+
+def detect_local_recurring_streams(
+    conn: sqlite3.Connection,
+    *,
+    today: Optional[date] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Detect recurring software/AI/streaming subscriptions and concurrent multi-seat
+    plans (e.g. 3 Google*One AI Ultra seats) directly from fin_transactions.
+    """
+    ref_today = today or datetime.now().astimezone().date()
+    since_iso = (ref_today - timedelta(days=105)).isoformat()
+    recent_45_iso = (ref_today - timedelta(days=45)).isoformat()
+    known_ids = {
+        r["stream_id"]: int(r["is_muted"] or 0)
+        for r in conn.execute("SELECT stream_id, is_muted FROM fin_recurring WHERE stream_id LIKE 'local-%'").fetchall()
+    }
+    rows = conn.execute(
+        """
+        SELECT transaction_id, account_id, item_id, date, name, merchant_name, amount,
+               COALESCE(NULLIF(user_category, ''), category_primary) AS cat
+        FROM fin_transactions
+        WHERE date >= ?
+          AND amount < 0
+          AND COALESCE(is_transfer, 0) = 0
+        ORDER BY date ASC, transaction_id ASC
+        """,
+        (since_iso,),
+    ).fetchall()
+
+    # Cluster subscription-eligible outflows by (family_key, ±12% price tier)
+    clusters: List[Dict[str, Any]] = []
+    for r in rows:
+        amt = abs(float(r["amount"] or 0.0))
+        if amt < 1.0:
+            continue
+        nm = r["name"] or ""
+        merch = r["merchant_name"] or ""
+        cat = (r["cat"] or "").upper()
+        blob = f"{merch} {nm}"
+        is_sub_eligible = (
+            cat in ("SOFTWARE_AND_AI", "STREAMING_AND_MEDIA")
+            or bool(_AI_CLOUD_RE.search(blob))
+            or bool(_STREAMING_RE.search(blob))
+            or bool(re.search(r"\b(subscription|membership|monthly)\b", blob, re.I))
+        )
+        if not is_sub_eligible:
+            continue
+        fkey, disp = _normalize_subscription_family(nm, merch)
+        matched_cluster = None
+        for cl in clusters:
+            if cl["family_key"] == fkey and abs(amt - cl["mean_amt"]) <= max(1.50, cl["mean_amt"] * 0.12):
+                matched_cluster = cl
+                break
+        tx_entry = {
+            "transaction_id": r["transaction_id"],
+            "account_id": r["account_id"] or "",
+            "item_id": r["item_id"] or "",
+            "date": (r["date"] or "")[:10],
+            "amount": round(amt, 2),
+            "cat": _auto_category_override(cat, nm, merch),
+            "name": nm,
+            "merchant": merch,
+        }
+        if matched_cluster is None:
+            clusters.append({
+                "family_key": fkey,
+                "display_name": disp,
+                "mean_amt": amt,
+                "txns": [tx_entry],
+            })
+        else:
+            matched_cluster["txns"].append(tx_entry)
+            matched_cluster["mean_amt"] = sum(x["amount"] for x in matched_cluster["txns"]) / len(matched_cluster["txns"])
+
+    synthesized: List[Dict[str, Any]] = []
+    for cl in clusters:
+        txns = cl["txns"]
+        if len(txns) < 2:
+            continue
+        latest_dt_str = txns[-1]["date"]
+        if latest_dt_str < recent_45_iso:
+            continue
+        try:
+            latest_dt = date.fromisoformat(latest_dt_str)
+            first_dt = date.fromisoformat(txns[0]["date"])
+        except Exception:
+            continue
+
+        # Charges within [latest_dt - 24 days, latest_dt] represent distinct concurrent seats in the current cycle
+        cycle_floor = (latest_dt - timedelta(days=24)).isoformat()
+        current_cycle_txns = [t for t in txns if t["date"] >= cycle_floor]
+        seat_count = len(current_cycle_txns)
+        span_days = (latest_dt - first_dt).days
+
+        # Require either multi-month recurrence (span >= 25d) OR multi-seat known subscription family (seat_count >= 2)
+        known_family = any(pat.search(f"{txns[-1]['merchant']} {txns[-1]['name']}") for pat, _, _ in _SUBSCRIPTION_FAMILY_RULES)
+        if span_days < 25 and not (known_family and seat_count >= 2):
+            continue
+
+        tier_bucket = int(round(cl["mean_amt"] / 5.0) * 5) if cl["mean_amt"] >= 20 else int(round(cl["mean_amt"]))
+        for idx, stx in enumerate(current_cycle_txns, start=1):
+            sid = f"local-{cl['family_key']}-t{tier_bucket}-s{idx}"
+            if known_ids.get(sid):
+                continue
+            try:
+                nxt_dt = _add_months_safe(date.fromisoformat(stx["date"]), 1).isoformat()
+            except Exception:
+                nxt_dt = ""
+            disp_lbl = f"{cl['display_name']} (Seat {idx}/{seat_count})" if seat_count > 1 else cl["display_name"]
+            synthesized.append({
+                "stream_id": sid,
+                "account_id": stx["account_id"],
+                "item_id": stx["item_id"],
+                "direction": "outflow",
+                "merchant_name": disp_lbl,
+                "description": stx["name"],
+                "category": stx["cat"] or "SOFTWARE_AND_AI",
+                "frequency": "MONTHLY",
+                "average_amount": round(stx["amount"], 2),
+                "last_amount": round(stx["amount"], 2),
+                "last_date": stx["date"],
+                "next_expected_date": nxt_dt,
+                "is_active": 1,
+                "is_muted": 0,
+                "status": "MATURE",
+                "family_key": cl["family_key"],
+                "price_bucket": tier_bucket,
+                "seat_index": idx,
+                "seat_count": seat_count,
+                "source": "local_detector",
+            })
+    # Keep an inactive row per detected stream: the mute button updates fin_recurring by stream_id
+    new_rows = [s for s in synthesized if s["stream_id"] not in known_ids]
+    if new_rows:
+        now = utc_now_iso()
+        conn.executemany(
+            "INSERT OR IGNORE INTO fin_recurring(stream_id, account_id, item_id, direction, merchant_name, description, "
+            "category, frequency, average_amount, last_amount, last_date, is_active, updated_at) "
+            "VALUES(?, ?, ?, 'outflow', ?, ?, ?, 'MONTHLY', ?, ?, ?, 0, ?)",
+            [
+                (s["stream_id"], s["account_id"], s["item_id"], s["merchant_name"], s["description"],
+                 s["category"], s["average_amount"], s["last_amount"], s["last_date"], now)
+                for s in new_rows
+            ],
+        )
+        conn.commit()
+    return synthesized
 
 
 def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Dict[str, Any]:
     ensure_finance_schema(conn)
+    repair_transfer_flags(conn)
     cfg_status = get_public_config_status(conn)
     items = [dict(r) for r in conn.execute("SELECT * FROM fin_items ORDER BY institution_name ASC").fetchall()]
+    item_sync_dates: Dict[str, date] = {}
     for it in items:
         try:
             it["products"] = json.loads(it.get("products_json") or "[]")
         except Exception:
             it["products"] = []
+        ls_raw = (it.get("last_sync_at") or "")[:10]
+        if len(ls_raw) == 10:
+            try:
+                item_sync_dates[it["item_id"]] = date.fromisoformat(ls_raw)
+            except Exception:
+                pass
 
     all_accts_raw = [
         dict(r)
@@ -2373,7 +2917,6 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
             accounts.append(a)
 
     total_cash = 0.0
-    plaid_inv_bal = 0.0
     manual_inv_bal = 0.0
     total_cc = 0.0
     total_cc_lim = 0.0
@@ -2392,14 +2935,12 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         elif t == "investment":
             if a.get("is_manual"):
                 manual_inv_bal += bal
-            else:
-                plaid_inv_bal += bal
         elif t == "credit":
-            cur_cc = abs(bal)
+            cur_cc = _amount_owed(bal, a.get("is_manual"))
             total_cc += cur_cc
             if a.get("credit_limit"):
                 total_cc_lim += float(a["credit_limit"])
-                a["utilization_pct"] = round((cur_cc / float(a["credit_limit"])) * 100.0, 1) if float(a["credit_limit"]) > 0 else 0.0
+                a["utilization_pct"] = round((max(0.0, cur_cc) / float(a["credit_limit"])) * 100.0, 1) if float(a["credit_limit"]) > 0 else 0.0
             if a.get("next_due_date") and a["next_due_date"] >= today_iso and cur_cc > 0.01:
                 stmt_bal = _safe_float(a.get("last_statement_balance"), None)
                 min_pay = _safe_float(a.get("min_payment"), None)
@@ -2419,14 +2960,13 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
                     "statement_balance": round(stmt_bal, 2) if stmt_bal is not None else None,
                 })
         elif t == "loan":
-            total_loans += abs(bal)
+            total_loans += _amount_owed(bal, a.get("is_manual"))
         else:
             other_assets += bal
 
     portfolio = build_portfolio_report(conn, inv_tx_limit=80)
     # Include manual investment/crypto accounts alongside live Plaid holdings!
-    plaid_eff_inv = portfolio["total_value"] if portfolio["total_value"] > 0 else round(plaid_inv_bal, 2)
-    effective_inv = round(plaid_eff_inv + manual_inv_bal, 2)
+    effective_inv = round(_linked_investment_value(conn) + manual_inv_bal, 2)
     net_worth = round(total_cash + effective_inv + other_assets - total_cc - total_loans, 2)
 
     # Most recent 90 days of Net Worth snapshots (never frozen on oldest 90!)
@@ -2438,8 +2978,9 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
     ]
     nw_delta = None
     nw_delta_pct = None
-    if len(nw_hist) >= 2:
-        prev_nw = float(nw_hist[-2]["net_worth_usd"] or 0.0)
+    earlier = [s for s in nw_hist if s["snap_date"] < today_iso]  # today's snapshot may not exist yet
+    if earlier:
+        prev_nw = float(earlier[-1]["net_worth_usd"] or 0.0)
         nw_delta = round(net_worth - prev_nw, 2)
         if abs(prev_nw) > 0.01:
             nw_delta_pct = round((nw_delta / abs(prev_nw)) * 100.0, 2)
@@ -2451,18 +2992,40 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
 
     tx_6m = conn.execute(
         """
-        SELECT t.date, t.amount, t.is_transfer,
+        SELECT t.date, t.amount, t.is_transfer, t.name, t.merchant_name, t.category_detailed,
                COALESCE(NULLIF(t.merchant_name, ''), t.name) AS merch,
                COALESCE(NULLIF(t.user_category, ''), t.category_primary) AS cat,
                COALESCE(a.type, 'depository') AS acct_type
         FROM fin_transactions t
         LEFT JOIN fin_accounts a ON a.account_id = t.account_id
         WHERE t.date >= ?
+        ORDER BY t.date ASC, t.transaction_id ASC
         """,
         (d6m,),
     ).fetchall()
 
+    # Build 90-day prior-purchase lookup by normalized merchant so depository refunds (e.g. Amazon RTS)
+    # offset spending instead of inflating earned income, without sweeping unrelated P2P/income credits.
+    prior_purchases_by_merch: Dict[str, List[Tuple[date, float, str]]] = {}
+    for tr in tx_6m:
+        if tr["is_transfer"]:
+            continue
+        amt_v = float(tr["amount"] or 0.0)
+        if amt_v < 0:
+            dt_s = (tr["date"] or "")[:10]
+            try:
+                dt_o = date.fromisoformat(dt_s)
+            except Exception:
+                continue
+            mkey = _norm_merchant_match_key(tr["name"] or "", tr["merchant_name"] or "")
+            if mkey:
+                prior_purchases_by_merch.setdefault(mkey, []).append(
+                    (dt_o, abs(amt_v), (tr["cat"] or "SHOPPING").upper())
+                )
+
     inc_30d = 0.0
+    other_inflows_30d = 0.0
+    refunds_30d = 0.0
     spend_30d = 0.0
     cat_30d: Dict[str, float] = {}
     cat_mtd: Dict[str, float] = {}
@@ -2479,22 +3042,52 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         cat = (tr["cat"] or "UNCATEGORIZED").upper()
         merch = (tr["merch"] or "Other").strip()[:42]
         acct_type = (tr["acct_type"] or "depository").lower()
+        raw_blob = f"{tr['name'] or ''} {tr['merchant_name'] or ''} {tr['category_detailed'] or ''}"
         if ym not in by_month:
             by_month[ym] = {"income": 0.0, "spend": 0.0}
         if amt > 0:
-            # Credit card credits or non-income category refunds offset spending instead of inflating Income
-            is_refund = (acct_type == "credit" and cat not in _INCOME_CATS) or (cat not in _INCOME_CATS and cat != "UNCATEGORIZED" and acct_type != "depository")
+            explicit_refund = bool(_EXPLICIT_REFUND_RE.search(raw_blob))
+            is_earned = (cat in _INCOME_CATS or bool(_EARNED_INCOME_RE.search(raw_blob))) and not explicit_refund
+            matched_purchase_cat = ""
+            if not is_earned:
+                mkey = _norm_merchant_match_key(tr["name"] or "", tr["merchant_name"] or "")
+                try:
+                    cur_d = date.fromisoformat(dt)
+                except Exception:
+                    cur_d = None
+                if mkey and cur_d and mkey in prior_purchases_by_merch:
+                    recent_out = [
+                        (pd, pamt, pcat)
+                        for (pd, pamt, pcat) in prior_purchases_by_merch[mkey]
+                        if 0 <= (cur_d - pd).days <= 90
+                    ]
+                    if recent_out and amt <= sum(x[1] for x in recent_out) * 1.15:
+                        matched_purchase_cat = recent_out[-1][2]
+            is_refund = (
+                not is_earned
+                and (
+                    acct_type == "credit"
+                    or explicit_refund
+                    or bool(matched_purchase_cat)
+                    or (cat not in _INCOME_CATS and cat != "UNCATEGORIZED" and acct_type != "depository")
+                )
+            )
             if is_refund:
+                eff_ref_cat = matched_purchase_cat or (cat if cat != "UNCATEGORIZED" else "SHOPPING")
                 by_month[ym]["spend"] = max(0.0, by_month[ym]["spend"] - amt)
                 if dt >= d30:
+                    refunds_30d = round(refunds_30d + amt, 2)
                     spend_30d = max(0.0, spend_30d - amt)
-                    cat_30d[cat] = round(max(0.0, cat_30d.get(cat, 0.0) - amt), 2)
+                    cat_30d[eff_ref_cat] = round(max(0.0, cat_30d.get(eff_ref_cat, 0.0) - amt), 2)
                 if dt >= mtd_start:
-                    cat_mtd[cat] = round(max(0.0, cat_mtd.get(cat, 0.0) - amt), 2)
-            else:
+                    cat_mtd[eff_ref_cat] = round(max(0.0, cat_mtd.get(eff_ref_cat, 0.0) - amt), 2)
+            elif is_earned:
                 by_month[ym]["income"] += amt
                 if dt >= d30:
                     inc_30d += amt
+            else:
+                if dt >= d30:
+                    other_inflows_30d = round(other_inflows_30d + amt, 2)
         elif amt < 0:
             out_abs = abs(amt)
             by_month[ym]["spend"] += out_abs
@@ -2549,8 +3142,13 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         {"month": ym, "income": round(v["income"], 2), "spend": round(v["spend"], 2), "net": round(v["income"] - v["spend"], 2)}
         for ym, v in sorted(by_month.items())[-6:]
     ]
-    net_30d = round(inc_30d - spend_30d, 2)
-    savings_rate_30d = round((net_30d / inc_30d) * 100.0, 1) if inc_30d > 0 else None
+    net_30d = round((inc_30d + other_inflows_30d) - spend_30d, 2)
+    if inc_30d >= 500.0:
+        savings_rate_30d: Optional[float] = round(((inc_30d - spend_30d) / inc_30d) * 100.0, 1)
+        savings_rate_note = ""
+    else:
+        savings_rate_30d = None
+        savings_rate_note = "Earned income < $500 in last 30d; showing net operating cashflow instead of % savings rate."
 
     # Budgets + MTD progress (respecting parent rollups like FOOD_AND_DRINK -> GROCERIES + DINING_AND_COFFEE)
     budget_rows = [dict(r) for r in conn.execute("SELECT * FROM fin_budgets ORDER BY category ASC").fetchall()]
@@ -2598,22 +3196,37 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         if v > 0
     ]
 
-    # Recurring streams — deduplicate duplicate active merchant streams (e.g. ANTHROPIC* vs Anthropic*)
-    raw_recurring = [
+    # Recurring streams — filter linked CC paydowns & stale streams, and merge local multi-seat subscriptions!
+    credit_acct_ids, credit_brand_tokens = _get_linked_credit_tokens(conn)
+    plaid_recurring = [
         dict(r)
         for r in conn.execute(
             "SELECT * FROM fin_recurring WHERE is_active = 1 AND COALESCE(is_muted, 0) = 0 "
             "ORDER BY direction DESC, last_date DESC, average_amount DESC LIMIT 100"
         ).fetchall()
     ]
+    local_recurring = detect_local_recurring_streams(conn, today=today)
+    # Local multi-seat streams lead for seat-counted families so seat_index 1..N is preserved cleanly
+    raw_recurring = local_recurring + plaid_recurring
     freq_mult = {"WEEKLY": 4.333, "BIWEEKLY": 2.167, "SEMI_MONTHLY": 2.0, "MONTHLY": 1.0, "QUARTERLY": 1.0 / 3.0, "ANNUALLY": 1.0 / 12.0}
-    dedup_rec: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    dedup_rec: Dict[Tuple[str, str, str, int, int], Dict[str, Any]] = {}
+    stale_recurring_count = 0
+    transfer_recurring_filtered = 0
     for rc in raw_recurring:
+        if _is_recurring_transfer(rc, credit_acct_ids, credit_brand_tokens):
+            transfer_recurring_filtered += 1
+            continue
+        if _is_recurring_stream_stale(rc, today=today, item_sync_dates=item_sync_dates):
+            stale_recurring_count += 1
+            continue
         rc["average_amount"] = round(float(rc.get("average_amount") or 0.0), 2)
         rc["last_amount"] = round(float(rc.get("last_amount") or 0.0), 2)
         raw_name = (rc.get("merchant_name") or rc.get("description") or "Subscription").strip()
-        norm_key = re.sub(r"[^a-z0-9]+", "", raw_name.lower())[:24] or rc["stream_id"]
-        dkey = (norm_key, (rc.get("direction") or "outflow").lower(), (rc.get("frequency") or "MONTHLY").upper())
+        fkey = rc.get("family_key") or _normalize_subscription_family(rc.get("description") or "", raw_name)[0]
+        amt_ref = rc["average_amount"] or rc["last_amount"]
+        pbucket = int(rc.get("price_bucket") if rc.get("price_bucket") is not None else (round(amt_ref / 5.0) * 5 if amt_ref >= 20 else round(amt_ref)))
+        seat_idx = int(rc.get("seat_index") or 1)
+        dkey = (fkey, (rc.get("direction") or "outflow").lower(), (rc.get("frequency") or "MONTHLY").upper(), pbucket, seat_idx)
         if dkey in dedup_rec:
             dedup_rec[dkey].setdefault("merged_stream_ids", [dedup_rec[dkey]["stream_id"]]).append(rc["stream_id"])
             dedup_rec[dkey]["merged_count"] = len(dedup_rec[dkey]["merged_stream_ids"])
@@ -2622,7 +3235,7 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         rc["merged_count"] = 1
         dedup_rec[dkey] = rc
 
-    recurring_rows = sorted(dedup_rec.values(), key=lambda x: (0 if x["direction"] == "outflow" else 1, -x["average_amount"]))
+    recurring_rows = sorted(dedup_rec.values(), key=lambda x: (0 if x["direction"] == "outflow" else 1, -x["average_amount"], int(x.get("seat_index") or 1)))
     rec_out_mo = 0.0
     rec_in_mo = 0.0
     cal_win_start = today - timedelta(days=35)
@@ -2635,7 +3248,7 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
         mo_est = round(float(rc["average_amount"] or 0.0) * mult, 2)
         rc["monthly_estimate"] = mo_est
         proj_next, occ_dates = project_recurring_occurrences(
-            rc, today=today, window_start=cal_win_start, window_end=cal_win_end
+            rc, today=today, window_start=cal_win_start, window_end=cal_win_end, item_sync_dates=item_sync_dates
         )
         rc["projected_next_date"] = proj_next
         rc["effective_next_date"] = proj_next or (rc.get("next_expected_date") or "")
@@ -2686,7 +3299,9 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
     recent_txns = query_transactions(conn, limit=tx_limit)
     wallet_signals = scan_email_wallet_signals(conn, limit=20)
     monthly_burn_ref = spend_30d if spend_30d > 50 else rec_out_mo
-    cash_runway_months = round(total_cash / monthly_burn_ref, 1) if (monthly_burn_ref > 0 and total_cash > 0) else None
+    liquid_cash = round(total_cash + float(portfolio.get("brokerage_cash") or 0.0), 2)
+    cash_runway_months = round(liquid_cash / monthly_burn_ref, 1) if (monthly_burn_ref > 0 and liquid_cash > 0) else None
+    depository_runway_months = round(total_cash / monthly_burn_ref, 1) if (monthly_burn_ref > 0 and total_cash > 0) else None
 
     return {
         "config": cfg_status,
@@ -2695,6 +3310,7 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
             "net_worth_delta": nw_delta,
             "net_worth_delta_pct": nw_delta_pct,
             "total_cash": round(total_cash, 2),
+            "liquid_cash": liquid_cash,
             "total_investments": round(effective_inv, 2),
             "brokerage_cash": portfolio["brokerage_cash"],
             "invested_value": portfolio["invested_value"],
@@ -2705,16 +3321,24 @@ def build_finance_dashboard(conn: sqlite3.Connection, tx_limit: int = 100) -> Di
             "day_gain_pct": portfolio["day_gain_pct"],
             "total_credit_debt": round(total_cc, 2),
             "total_credit_limit": round(total_cc_lim, 2),
-            "credit_utilization_pct": round((total_cc / total_cc_lim) * 100.0, 1) if total_cc_lim > 0 else 0.0,
+            "credit_utilization_pct": round((max(0.0, total_cc) / total_cc_lim) * 100.0, 1) if total_cc_lim > 0 else 0.0,
             "total_loan_debt": round(total_loans, 2),
             "other_assets": round(other_assets, 2),
             "income_30d": round(inc_30d, 2),
+            "earned_income_30d": round(inc_30d, 2),
+            "other_inflows_30d": round(other_inflows_30d, 2),
+            "refunds_netted_30d": round(refunds_30d, 2),
             "spend_30d": round(spend_30d, 2),
             "net_cashflow_30d": net_30d,
+            "net_operating_cashflow_30d": net_30d,
             "savings_rate_30d": savings_rate_30d,
+            "savings_rate_note": savings_rate_note,
             "cash_runway_months": cash_runway_months,
+            "depository_runway_months": depository_runway_months,
             "recurring_monthly_outflow": round(rec_out_mo, 2),
             "recurring_monthly_inflow": round(rec_in_mo, 2),
+            "stale_recurring_halted": stale_recurring_count,
+            "transfer_recurring_filtered": transfer_recurring_filtered,
             "dividends_ytd": portfolio["dividends_ytd"],
             "dividends_12m": portfolio["dividends_12m"],
             "account_count": len(accounts),

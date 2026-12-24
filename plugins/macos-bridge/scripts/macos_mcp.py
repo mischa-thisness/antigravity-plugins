@@ -53,13 +53,17 @@ def _env_with_brew() -> Dict[str, str]:
     parts = [p for p in extra if p not in cur.split(":")]
     if parts:
         env["PATH"] = ":".join(parts) + ":" + cur
+    # Apps started from the Dock have no locale, and then pbcopy / pbpaste garble non-ASCII text.
+    if not (env.get("LC_ALL") or env.get("LC_CTYPE") or env.get("LANG")):
+        env["LC_CTYPE"] = "UTF-8"
     return env
 
 
-def run_cmd(argv: List[str], input_text: Optional[str] = None, timeout: float = 10.0, env: Optional[Dict[str, str]] = None) -> str:
+def run_cmd(argv: List[str], input_text: Optional[str] = None, timeout: float = 10.0, env: Optional[Dict[str, str]] = None, strip: bool = True) -> str:
     proc = subprocess.run(
         argv,
-        input=input_text,
+        # Without DEVNULL a child would read the MCP client's request stream.
+        **({"input": input_text} if input_text is not None else {"stdin": subprocess.DEVNULL}),
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -69,7 +73,7 @@ def run_cmd(argv: List[str], input_text: Optional[str] = None, timeout: float = 
     )
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout or f"exit {proc.returncode}").strip())
-    return proc.stdout.strip()
+    return proc.stdout.strip() if strip else proc.stdout
 
 
 def run_jxa(script: str, payload: Dict[str, Any], timeout: float = 12.0) -> str:
@@ -405,6 +409,8 @@ def _window_manage(args: Dict[str, Any]) -> Dict[str, Any]:
             return parsed
 
     # Pure JXA fallback (when Hammerspoon is not running)
+    if args.get("window_id") is not None and action != "list":
+        raise ValueError("window_id needs Hammerspoon (hs) to be running; use app or title instead.")
     jxa = """
     function run(argv) {
       const p = JSON.parse(argv[0]);
@@ -493,7 +499,7 @@ def _search_files(args: Dict[str, Any]) -> Dict[str, Any]:
             for ext in exts:
                 cmd.extend(["-g", f"*.{ext}"])
             cmd.extend(["--", query, search_root])
-            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, env=_env_with_brew())
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, env=_env_with_brew())
             matches = []
             for ln in proc.stdout.splitlines():
                 parts = ln.split(":", 2)
@@ -550,7 +556,7 @@ def _search_files(args: Dict[str, Any]) -> Dict[str, Any]:
         for ext in exts:
             cmd.extend(["-e", ext])
         cmd.extend(["--", query, search_root])
-        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, env=_env_with_brew())
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15.0, env=_env_with_brew())
         lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()][:limit]
         return {"backend": "fd", "query": query, "root": search_root, "count": len(lines), "paths": lines, "results": lines}
 
@@ -616,6 +622,9 @@ def _capture_screen(args: Dict[str, Any]) -> Dict[str, Any]:
                     disp_idx = int(m["index"])
                     meta["monitor"] = m.get("name")
                     break
+            else:
+                if low and low != "primary":
+                    raise ValueError(f"Display {display!r} not found. Available: {', '.join(str(m.get('name')) for m in monitors) or 'none reported'}")
         cmd.extend(["-D", str(disp_idx)])
         meta["display"] = disp_idx
     elif target == "window":
@@ -937,7 +946,8 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
         if mode in ("hud", "both"):
             hud_text = f"{title}: {message}" if title and title != "Antigravity" else message
-            hud_lit = json.dumps(hud_text)
+            # Decoded inside Lua: JSON's \uXXXX is not a valid escape in a Lua string.
+            hud_lit = f"hs.json.decode({json.dumps(json.dumps([hud_text]))})[1]"
             hs_res = _run_hs(
                 f"if type(agentHUD) == 'function' then agentHUD({hud_lit}, {duration}); return 'agentHUD' "
                 f"else hs.alert.show({hud_lit}, {duration}); return 'hs.alert' end",
@@ -979,7 +989,7 @@ def handle_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         action = (args.get("action") or "").strip().lower()
         if action in ("read", "get"):
             max_chars = max(1, min(int(args.get("max_chars", 20000) or 20000), 200000))
-            txt = run_cmd(["/usr/bin/pbpaste"])
+            txt = run_cmd(["/usr/bin/pbpaste"], strip=False)
             return {"content": [{"type": "text", "text": txt[:max_chars]}]}
         if action in ("write", "set"):
             text = str(args.get("text") or "")
@@ -1116,6 +1126,9 @@ def serve_stdio() -> None:
             _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}, use_cl)
             continue
 
+        if not isinstance(msg, dict):
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid JSON-RPC request"}}, use_cl)
+            continue
         method = msg.get("method")
         req_id = msg.get("id")
         if req_id is None:

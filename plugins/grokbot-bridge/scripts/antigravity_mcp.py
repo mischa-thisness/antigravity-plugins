@@ -40,8 +40,20 @@ import agy_bridge  # noqa: E402
 import x_research  # noqa: E402
 
 SERVER_NAME = "antigravity-mcp"
-SERVER_VERSION = "2.3.0"
+SERVER_VERSION = "2.4.0"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
+
+CLAUDE_TOOLSET_ALLOWLIST = frozenset({
+    "agy_ask",
+    "agy_run_skill",
+    "agy_deep_research",
+    "agy_job_status",
+    "agy_jobs_list",
+    "agy_job_cancel",
+    "agy_list_capabilities",
+})
+AGENT_DELEGATION_TOOLS = frozenset({"agy_ask", "agy_run_skill", "agy_deep_research"})
+ACTIVE_TOOLSET = "all"
 
 ALLOWED_CORE_LIFE_TOOLS = {
     "life_briefing",
@@ -192,9 +204,7 @@ def ensure_token() -> str:
         if len(tok) >= 24:
             return tok
     tok = "agy_mcp_" + secrets.token_urlsafe(32)
-    agy_bridge.TOKEN_FILE.write_text(tok + "\n", encoding="utf-8")
-    if os.name != "nt":
-        agy_bridge.TOKEN_FILE.chmod(0o600)
+    Path(agy_bridge.private_file(agy_bridge.TOKEN_FILE)).write_text(tok + "\n", encoding="utf-8")
     return tok
 
 
@@ -246,17 +256,17 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "agy_deep_research",
         "description": (
-            "Launch an exhaustive Deep Research investigation using Antigravity's multi-agent adversarial /deep-research "
-            "pipeline ('antigravity', subscription-backed default), optional managed Deep Research via gemini-api ('gemini-api'), or both ('both'). "
-            "Runs asynchronously by default so Grok Bot never times out; saves a Markdown report, indexes it in Cortex, "
-            "and pushes a completion webhook back to Grok Bot if configured."
+            "Launch an exhaustive, 100% subscription-only Deep Research investigation using Antigravity's "
+            "multi-agent adversarial /deep-research pipeline ('antigravity'). Paid external research APIs "
+            "(gemini-api / tavily) are strictly disabled. Runs asynchronously by default, pre-registers in "
+            "~/.config/deep-research/ledger.db, saves a Markdown report, indexes it in Cortex, and pushes a "
+            "completion webhook back to Grok Bot if configured."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "topic": {"type": "string", "description": "Research question, due diligence scope, or technical topic."},
-                "engine": {"type": "string", "enum": ["antigravity", "gemini-api", "both"], "description": "Deep research engine (default 'antigravity')."},
-                "gemini_agent": {"type": "string", "description": "Google managed agent ID when engine includes gemini-api (default 'deep-research-max-preview-04-2026')."},
+                "engine": {"type": "string", "enum": ["antigravity"], "description": "Deep research engine (subscription-only 'antigravity')."},
                 "node": {"type": "string", "description": "Optional target node name (default 'local')."},
                 "model": {"type": "string", "description": "Antigravity model (default 'gemini-4-neon-xhigh')."},
                 "is_async": {"type": "boolean", "description": "Run detached in background (default true; strongly recommended)."},
@@ -657,6 +667,8 @@ _TOOLS_LOCK = threading.Lock()
 def get_all_tools() -> List[Dict[str, Any]]:
     """Return core bridge tools plus dynamically discovered allowlisted Life OS, Homelab Stack, and Cortex Hub tools."""
     global _TOOLS_CACHE
+    if ACTIVE_TOOLSET == "claude":
+        return [t for t in TOOLS if t.get("name") in CLAUDE_TOOLSET_ALLOWLIST]
     with _TOOLS_LOCK:
         if _TOOLS_CACHE is not None:
             return _TOOLS_CACHE
@@ -677,8 +689,34 @@ def get_all_tools() -> List[Dict[str, Any]]:
         return _TOOLS_CACHE
 
 
+def _check_bridge_depth() -> Optional[str]:
+    """Fail-closed 1-hop recursion guard symmetrical with claude-peer."""
+    raw = os.environ.get("AGENT_BRIDGE_DEPTH", "")
+    if not raw.strip():
+        return None
+    try:
+        depth = int(raw.strip())
+    except ValueError:
+        return f"Forbidden: invalid AGENT_BRIDGE_DEPTH={raw!r}; refusing nested agent hop."
+    if depth != 0:
+        return (
+            f"Forbidden: one-hop agent bridge limit reached (AGENT_BRIDGE_DEPTH={depth}). "
+            "Return findings directly to the calling agent instead of nesting another hop."
+        )
+    return None
+
+
 def _check_life_tool_allowlist(name: str, args: Dict[str, Any]) -> Optional[str]:
     low = (name or "").strip().lower()
+    if ACTIVE_TOOLSET == "claude" and name not in CLAUDE_TOOLSET_ALLOWLIST:
+        return (
+            f"Forbidden: tool '{name}' is disabled in --toolset claude mode "
+            "(only allowlisted Antigravity agent/research/job tools are exposed)."
+        )
+    if name in AGENT_DELEGATION_TOOLS:
+        depth_err = _check_bridge_depth()
+        if depth_err:
+            return depth_err
     if low in FORBIDDEN_REMOTE_TOOLS or any(low.startswith(p) for p in FORBIDDEN_LIFE_TOOL_PREFIXES):
         return (
             f"Forbidden: tool '{name}' is blocked on remote MCP bridge "
@@ -862,20 +900,26 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         topic = str(args.get("topic") or "").strip()
         if not topic:
             return {"ok": False, "error": "topic is required"}
-        engine = str(args.get("engine") or "antigravity")
+        engine = str(args.get("engine") or "antigravity").strip().lower()
+        if engine != "antigravity":
+            return {
+                "ok": False,
+                "rejected": True,
+                "error": f"Forbidden engine='{engine}': /deep-research is strictly 100% Antigravity subscription-only (paid gemini-api/tavily disabled). Use engine='antigravity'.",
+            }
         is_async = bool(args.get("is_async", True))
         eff_routine = _default_notify_routine(args)
         dr_model = str(args.get("model") or "gemini-4-neon-xhigh")
         jid = agy_bridge.job_create(
             "deep-research",
             topic,
-            engine=engine,
+            engine="antigravity",
             node=str(args.get("node") or agy_bridge.self_host()),
             skill="deep-research",
             model=dr_model,
             effort=agy_bridge.effective_effort(dr_model, ""),
             webhook_routine=eff_routine,
-            meta={"timeout": 1800, "gemini_agent": str(args.get("gemini_agent") or "deep-research-max-preview-04-2026")},
+            meta={"timeout": 1800},
         )
         if not is_async:
             return agy_bridge._execute_job_inline(jid)
@@ -904,6 +948,7 @@ def _dispatch_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
     if name == "agy_job_status":
         row = agy_bridge.job_get(str(args.get("job_id") or ""))
+        row = agy_bridge._reap_if_dead(row) if row else None
         return {"ok": bool(row), "job": row} if row else {"ok": False, "error": "Job not found"}
 
     if name == "agy_jobs_list":
@@ -1097,6 +1142,8 @@ def handle_jsonrpc(req: Dict[str, Any], *, request_id: str = "") -> Optional[Dic
     method = req.get("method")
     req_id = req.get("id")
     params = req.get("params") or {}
+    if not isinstance(params, dict) or not isinstance(params.get("arguments") or {}, dict):
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid params: expected a JSON object"}}
 
     if method == "notifications/initialized" or (method and str(method).startswith("notifications/")):
         return None
@@ -1190,9 +1237,13 @@ def run_stdio() -> int:
             continue
         try:
             msg = json.loads(line)
-        except Exception:
-            continue
-        resp = handle_jsonrpc(msg)
+        except ValueError:
+            resp: Optional[Dict[str, Any]] = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error: the line is not valid JSON"}}
+        else:
+            if isinstance(msg, dict):
+                resp = handle_jsonrpc(msg)
+            else:
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected a JSON object"}}
         if resp is not None:
             raw = (json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8")
             sys.stdout.buffer.write(raw)
@@ -1227,6 +1278,9 @@ def make_handler(expected_token: str):
         protocol_version = "HTTP/1.1"
         server_version = "antigravity-mcp"
         sys_version = ""
+        # Drops clients that stop sending or reading. Longer than the 90 s for which the Funnel and
+        # tunnel proxies keep an idle connection, so they never reuse one that was just closed here.
+        timeout = 120
 
         def log_message(self, fmt: str, *args: Any) -> None:
             ts = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -1269,6 +1323,15 @@ def make_handler(expected_token: str):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _send_stream_headers(self) -> None:
+            self.send_response(200)
+            self._cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.close_connection = True
+
         def _read_body(self) -> bytes:
             te = self.headers.get("Transfer-Encoding", "").lower()
             if "chunked" in te:
@@ -1280,6 +1343,8 @@ def make_handler(expected_token: str):
                         break
                     size_str = line.split(b";", 1)[0].strip()
                     size = int(size_str, 16)
+                    if size < 0:
+                        raise ValueError("Invalid chunk size")
                     if size == 0:
                         while True:
                             trailer = self.rfile.readline(1024)
@@ -1300,6 +1365,19 @@ def make_handler(expected_token: str):
         def _check_auth(self) -> bool:
             if not self._check_origin():
                 return False
+            auth = self.headers.get("Authorization", "")
+            api_key = self.headers.get("X-API-Key", "")
+            got = ""
+            if auth.startswith("Bearer "):
+                got = auth[7:].strip()
+            elif api_key:
+                got = api_key.strip()
+            # Compared as bytes: compare_digest raises on non-ASCII text.
+            valid = bool(got) and hmac.compare_digest(got.encode("utf-8", "surrogateescape"), expected_token.encode("utf-8"))
+            # The client address comes from a header, so anyone can fail under yours. A full-length token
+            # cannot be guessed, so the right one always gets in; only a short custom one waits its turn.
+            if valid and len(expected_token) >= 24:
+                return True
             ip = self._client_ip()
             now = time.time()
             with AUTH_FAIL_LOCK:
@@ -1315,19 +1393,12 @@ def make_handler(expected_token: str):
                 if len(hist) >= 15:
                     self._send_json(429, {"error": "Too Many Requests: auth rate limit exceeded"})
                     return False
-            auth = self.headers.get("Authorization", "")
-            api_key = self.headers.get("X-API-Key", "")
-            got = ""
-            if auth.startswith("Bearer "):
-                got = auth[7:].strip()
-            elif api_key:
-                got = api_key.strip()
             if not got:
                 with AUTH_FAIL_LOCK:
                     AUTH_FAILS.setdefault(ip, []).append(now)
                 self._send_json(401, {"error": "Unauthorized: missing Authorization Bearer token or X-API-Key"})
                 return False
-            if not hmac.compare_digest(got, expected_token):
+            if not valid:
                 with AUTH_FAIL_LOCK:
                     AUTH_FAILS.setdefault(ip, []).append(now)
                 self._send_json(403, {"error": "Forbidden: invalid MCP bearer token"})
@@ -1365,29 +1436,32 @@ def make_handler(expected_token: str):
                 return
             if parsed.path == "/v1/snapshot":
                 qs = parse_qs(parsed.query)
-                ev_lim = int((qs.get("event_limit") or ["80"])[0])
-                job_lim = int((qs.get("job_limit") or ["40"])[0])
+                try:
+                    ev_lim = int((qs.get("event_limit") or ["80"])[0])
+                    job_lim = int((qs.get("job_limit") or ["40"])[0])
+                except ValueError:
+                    self._send_json(400, {"error": "event_limit and job_limit must be whole numbers"})
+                    return
                 self._send_json(200, agy_bridge.collect_local_monitor_data(event_limit=ev_lim, job_limit=job_lim))
                 return
-            if parsed.path == "/sse":
+            if parsed.path in ("/sse", "/mcp"):
                 with ACTIVE_STREAMS_LOCK:
-                    if ACTIVE_STREAMS["count"] >= MAX_CONCURRENT_STREAMS:
-                        self._send_json(429, {"error": "Too Many Requests: active stream limit exceeded"})
-                        return
-                    ACTIVE_STREAMS["count"] += 1
+                    full = ACTIVE_STREAMS["count"] >= MAX_CONCURRENT_STREAMS
+                    if not full:
+                        ACTIVE_STREAMS["count"] += 1
+                if full:
+                    self._send_json(429, {"error": "Too Many Requests: active stream limit exceeded"})
+                    return
+                self.close_connection = True  # a stream has no length, so its end must close the connection
+
+            if parsed.path == "/sse":
                 # Legacy MCP SSE endpoint
                 sid = uuid.uuid4().hex
                 q: queue.Queue = queue.Queue(maxsize=100)
                 with SSE_SESSIONS_LOCK:
                     SSE_SESSIONS[sid] = q
-                self.send_response(200)
-                self._cors_headers()
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "keep-alive")
-                self.send_header("X-Accel-Buffering", "no")
-                self.end_headers()
                 try:
+                    self._send_stream_headers()
                     self.wfile.write(f"event: endpoint\ndata: /messages?sessionId={sid}\n\n".encode("utf-8"))
                     self.wfile.flush()
                     for _ in range(30):
@@ -1408,20 +1482,9 @@ def make_handler(expected_token: str):
                 return
 
             if parsed.path == "/mcp":
-                with ACTIVE_STREAMS_LOCK:
-                    if ACTIVE_STREAMS["count"] >= MAX_CONCURRENT_STREAMS:
-                        self._send_json(429, {"error": "Too Many Requests: active stream limit exceeded"})
-                        return
-                    ACTIVE_STREAMS["count"] += 1
                 # Streamable HTTP optional server-initiated SSE channel (capped at 10m)
-                self.send_response(200)
-                self._cors_headers()
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("Connection", "keep-alive")
-                self.send_header("X-Accel-Buffering", "no")
-                self.end_headers()
                 try:
+                    self._send_stream_headers()
                     for _ in range(30):
                         self.wfile.write(b": keepalive\n\n")
                         self.wfile.flush()
@@ -1453,6 +1516,11 @@ def make_handler(expected_token: str):
                 if not isinstance(payload, dict):
                     self._send_json(400, {"ok": False, "error": "Expected JSON object"})
                     return
+                try:
+                    mm_timeout = int(payload.get("timeout") or 180)
+                except (TypeError, ValueError):
+                    self._send_json(400, {"ok": False, "error": "timeout must be a whole number of seconds"})
+                    return
                 res = agy_bridge.run_multimodal(
                     prompt=str(payload.get("prompt") or ""),
                     media=payload.get("media") if isinstance(payload.get("media"), list) else None,
@@ -1460,7 +1528,7 @@ def make_handler(expected_token: str):
                     effort=str(payload.get("effort") or ""),
                     json_schema=payload.get("json_schema") if isinstance(payload.get("json_schema"), dict) else None,
                     allow_web_search=bool(payload.get("allow_web_search", False)),
-                    timeout=int(payload.get("timeout") or 180),
+                    timeout=mm_timeout,
                 )
                 self._send_json(200 if res.get("ok") else 502, res, extra_headers={"X-Request-Id": req_id_hdr})
                 return
@@ -1473,7 +1541,13 @@ def make_handler(expected_token: str):
                     with SSE_SESSIONS_LOCK:
                         q = SSE_SESSIONS.get(sid)
                     if q is not None:
-                        q.put(resp)
+                        try:
+                            q.put(resp, timeout=5)
+                        except queue.Full:
+                            with SSE_SESSIONS_LOCK:
+                                SSE_SESSIONS.pop(sid, None)
+                            self._send_json(503, {"error": "The event stream is not being read; reconnect to /sse"})
+                            return
                         self._send_json(202, {"accepted": True}, extra_headers={"X-Request-Id": req_id_hdr})
                         return
                     self._send_json(200, resp, extra_headers={"X-Request-Id": req_id_hdr})
@@ -1536,11 +1610,52 @@ def make_handler(expected_token: str):
     return MCPHTTPHandler
 
 
+class BridgeHTTPServer(ThreadingHTTPServer):
+    """One thread per connection, but never more than MAX_CONNECTIONS of them."""
+
+    MAX_CONNECTIONS = 64
+    request_queue_size = 64
+    allow_reuse_address = os.name != "nt"  # on Windows it would let a second server share the port
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._slots = threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        slots = self._slots
+        if not slots.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+
+        def work() -> None:
+            try:
+                self.process_request_thread(request, client_address)
+            finally:
+                slots.release()
+
+        try:
+            threading.Thread(target=work, daemon=True).start()
+        except RuntimeError:
+            slots.release()
+            self.shutdown_request(request)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], OSError):  # a client that hung up is not worth a traceback
+            super().handle_error(request, client_address)
+
+
 def run_http(host: str, port: int) -> int:
     os.environ["ANTIGRAVITY_MCP_HTTP_MODE"] = "1"
     tools_loaded = get_all_tools()
     token = ensure_token()
-    server = ThreadingHTTPServer((host, port), make_handler(token))
+    if len(token) < 24:
+        sys.stderr.write("WARNING: ANTIGRAVITY_BRIDGE_TOKEN is shorter than 24 characters and could be guessed; use a long random value.\n")
+    server = BridgeHTTPServer((host, port), make_handler(token))
     sys.stderr.write(f"[{SERVER_NAME} v{SERVER_VERSION}] Listening on http://{host}:{port}/mcp (and /sse, /health) with {len(tools_loaded)} tools\n")
     sys.stderr.flush()
     try:
@@ -1552,13 +1667,24 @@ def run_http(host: str, port: int) -> int:
     return 0
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Antigravity MCP Server for Grok Bot (stdio + Streamable HTTP)")
+def main(argv: Optional[List[str]] = None) -> int:
+    global ACTIVE_TOOLSET
+    parser = argparse.ArgumentParser(description="Antigravity MCP Server for Grok Bot & Claude (stdio + Streamable HTTP)")
     parser.add_argument("--stdio", action="store_true", help="Run over stdio JSON-RPC (default if --http not set)")
     parser.add_argument("--http", action="store_true", help="Run Streamable HTTP + SSE MCP server")
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=18791, help="HTTP bind port (default 18791)")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--toolset",
+        choices=("all", "claude"),
+        default="all",
+        help="Restrict exposed/callable MCP tools (default: all; 'claude' exposes the 7-tool Antigravity interop allowlist).",
+    )
+    args = parser.parse_args(argv)
+    ACTIVE_TOOLSET = args.toolset
+    if ACTIVE_TOOLSET == "claude":
+        os.environ.setdefault("AGENT_BRIDGE_CHILD_DEPTH", "1")
+        os.environ.setdefault("AGENT_BRIDGE_CHILD_ORIGIN", "claude")
 
     if args.http:
         return run_http(args.host, args.port)

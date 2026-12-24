@@ -11,7 +11,7 @@ Pure Python 3.9+ stdlib across Linux, macOS, and Windows 11. Zero LLM tokens, ze
     paced Crossref `updated-by`/`update-to`/`relation` (catches 5/6 EoCs & <9-mo lag).
   - Lane 3 (`osv`, `github`, `x_research`):
       * `osv`: `<= 500`-query chunked + HTTP-400 halving + `next_page_token` paginated OSV.dev
-        with `modified`-timestamp cursor delta skipping.
+        (repeat hits are idempotent by alert UID).
       * `github`: Release drift check for `repo`/`formal_spec` dossiers against `as_of_date`.
       * `x_research`: `<20 ms` strictly read-only (`?mode=ro`) `x_research.db` cross-match
         linking newly bookmarked high-signal posts against tracked DOIs/repos & open gaps.
@@ -25,6 +25,7 @@ Hard Invariants:
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import os
 import re
@@ -87,7 +88,7 @@ def parse_arxiv_atom_withdrawals(xml_text: str) -> List[Dict[str, str]]:
     if not xml_text or "<" not in xml_text:
         return hits
     try:
-        root = ET.fromstring(xml_text)
+        root = primary_fetch.parse_untrusted_xml(xml_text)
     except Exception:
         return hits
     ns = {
@@ -117,6 +118,17 @@ def parse_arxiv_atom_withdrawals(xml_text: str) -> List[Dict[str, str]]:
                 }
             )
     return hits
+
+
+def _next_slice(conn: sqlite3.Connection, lane: str, ids: Sequence[str], max_items: int) -> List[str]:
+    """Up to `max_items` ids continuing after the last one the previous sweep checked, wrapping round."""
+    ordered = sorted(ids)
+    n = max(1, int(max_items))
+    if len(ordered) <= n:
+        return ordered
+    last = str((research_db.list_watchtower_cursors(conn).get(lane) or {}).get("cursor_value") or "")
+    start = bisect.bisect_right(ordered, last) % len(ordered)
+    return (ordered[start:] + ordered[:start])[:n]
 
 
 def _load_target_sessions_and_sources(
@@ -156,7 +168,7 @@ def _sweep_arxiv_lane(
         if m:
             base = re.sub(r"v\d+$", "", m.group(1), flags=re.IGNORECASE).lower()
             id_to_sessions.setdefault(base, set()).add(str(src["session_id"]))
-    ids = sorted(id_to_sessions.keys())[: max(1, int(max_items))]
+    ids = _next_slice(conn, "arxiv", list(id_to_sessions), max_items)
     if not ids:
         research_db.update_watchtower_cursor(conn, "arxiv", duration_ms=(time.monotonic() - t0) * 1000.0, checked_count=0, alerts_found=0)
         return 0, []
@@ -165,6 +177,7 @@ def _sweep_arxiv_lane(
         lambda u: primary_fetch.http_get_cached(u, timeout=15.0, lane="arxiv_atom", min_interval_sec=3.5, ttl_sec=3600)
     )
     new_alerts: List[Dict[str, Any]] = []
+    checked = 0
     # Batch <= 40 IDs per Atom id_list call
     for i in range(0, len(ids), 40):
         batch = ids[i : i + 40]
@@ -173,6 +186,7 @@ def _sweep_arxiv_lane(
         res = fetcher(atom_url)
         if not res.get("ok") or not res.get("body"):
             continue
+        checked += len(batch)
         for hit in parse_arxiv_atom_withdrawals(str(res["body"])):
             aid = hit["arxiv_id"]
             for sid in sorted(id_to_sessions.get(aid.lower()) or id_to_sessions.get(aid) or ()):
@@ -193,12 +207,12 @@ def _sweep_arxiv_lane(
     research_db.update_watchtower_cursor(
         conn,
         "arxiv",
-        cursor_value=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        cursor_value=ids[-1],
         duration_ms=(time.monotonic() - t0) * 1000.0,
-        checked_count=len(ids),
+        checked_count=checked,
         alerts_found=len(new_alerts),
     )
-    return len(ids), new_alerts
+    return checked, new_alerts
 
 
 def _sweep_doi_lane(
@@ -215,26 +229,27 @@ def _sweep_doi_lane(
         if bool(src.get("retracted")):
             continue
         url = str(src.get("url") or "")
-        m = primary_fetch.DOI_RE.search(url)
-        if not m:
+        doi = primary_fetch.clean_doi(url)
+        if not doi:
             continue
-        doi = m.group(1).rstrip(".,);")
         # Route DataCite arXiv DOIs strictly to Lane 1 (skip Crossref 404s!)
         if doi.lower().startswith("10.48550/arxiv."):
             continue
         doi_to_sessions.setdefault(doi, set()).add(str(src["session_id"]))
 
-    dois = sorted(doi_to_sessions.keys())[: max(1, int(max_items))]
+    dois = _next_slice(conn, "doi", list(doi_to_sessions), max_items)
     if not dois:
         research_db.update_watchtower_cursor(conn, "doi", duration_ms=(time.monotonic() - t0) * 1000.0, checked_count=0, alerts_found=0)
         return 0, []
 
     resolver = work_fn or primary_fetch.fetch_scholarly_work
     new_alerts: List[Dict[str, Any]] = []
+    checked = 0
     for doi in dois:
         wk = resolver(doi)
         if not wk.get("ok"):
             continue
+        checked += 1
         recs = wk.get("retraction_records") or []
         has_eoc = any("concern" in str(r.get("type") or "").lower() for r in recs)
         if wk.get("is_retracted") or has_eoc:
@@ -259,12 +274,12 @@ def _sweep_doi_lane(
     research_db.update_watchtower_cursor(
         conn,
         "doi",
-        cursor_value=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        cursor_value=dois[-1],
         duration_ms=(time.monotonic() - t0) * 1000.0,
-        checked_count=len(dois),
+        checked_count=checked,
         alerts_found=len(new_alerts),
     )
-    return len(dois), new_alerts
+    return checked, new_alerts
 
 
 def _sweep_osv_lane(
@@ -275,7 +290,7 @@ def _sweep_osv_lane(
     extra_queries: Optional[Sequence[Dict[str, Any]]] = None,
     osv_fn: Any = None,
 ) -> Tuple[int, List[Dict[str, Any]]]:
-    """Lane 3a: <=500-batch paginated OSV.dev advisory monitor with modified-timestamp cursor."""
+    """Lane 3a: <=500-batch paginated OSV.dev advisory monitor; repeat hits are idempotent by alert UID."""
     t0 = time.monotonic()
     cursors = research_db.list_watchtower_cursors(conn)
     mod_after = str((cursors.get("osv") or {}).get("cursor_value") or "")
@@ -307,7 +322,8 @@ def _sweep_osv_lane(
         research_db.update_watchtower_cursor(conn, "osv", duration_ms=(time.monotonic() - t0) * 1000.0, checked_count=0, alerts_found=0)
         return 0, []
 
-    fetcher = osv_fn or (lambda qs: primary_fetch.fetch_osv(qs, batch_size=500, hydrate=False, modified_after=mod_after))
+    # No `modified_after` filter: it would hide existing advisories from dossiers added since the last sweep.
+    fetcher = osv_fn or (lambda qs: primary_fetch.fetch_osv(qs, batch_size=500, hydrate=False))
     res = fetcher(queries)
     new_alerts: List[Dict[str, Any]] = []
     latest_mod = mod_after
@@ -367,10 +383,10 @@ def _sweep_osv_lane(
         "osv",
         cursor_value=(latest_mod or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")) if res.get("ok") else "",
         duration_ms=(time.monotonic() - t0) * 1000.0,
-        checked_count=len(queries),
+        checked_count=len(queries) if res.get("ok") else 0,
         alerts_found=len(new_alerts),
     )
-    return len(queries), new_alerts
+    return (len(queries) if res.get("ok") else 0), new_alerts
 
 
 def _sweep_github_lane(
@@ -400,7 +416,7 @@ def _sweep_github_lane(
         if (sid, as_of) not in repo_to_sessions[slug]:
             repo_to_sessions[slug].append((sid, as_of))
 
-    slugs = sorted(repo_to_sessions.keys())[: max(1, int(max_items))]
+    slugs = _next_slice(conn, "github", list(repo_to_sessions), max_items)
     if not slugs:
         research_db.update_watchtower_cursor(conn, "github", duration_ms=(time.monotonic() - t0) * 1000.0, checked_count=0, alerts_found=0)
         return 0, []
@@ -414,11 +430,15 @@ def _sweep_github_lane(
         )
     )
     new_alerts: List[Dict[str, Any]] = []
+    checked = 0
     for slug in slugs:
         api_url = f"https://api.github.com/repos/{slug}/releases/latest"
         res = fetcher(api_url)
+        if int(res.get("status") or 0) == 404:
+            checked += 1  # the repository has no releases
         if not res.get("ok") or not res.get("body"):
             continue
+        checked += 1
         try:
             rel = json.loads(str(res["body"]))
         except Exception:
@@ -447,12 +467,12 @@ def _sweep_github_lane(
     research_db.update_watchtower_cursor(
         conn,
         "github",
-        cursor_value=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        cursor_value=slugs[-1],
         duration_ms=(time.monotonic() - t0) * 1000.0,
-        checked_count=len(slugs),
+        checked_count=checked,
         alerts_found=len(new_alerts),
     )
-    return len(slugs), new_alerts
+    return checked, new_alerts
 
 
 _GAP_STOPWORDS = frozenset(
@@ -530,9 +550,9 @@ def _sweep_x_research_lane(
         ma = ARXIV_URL_RE.search(u)
         if ma:
             id_index.setdefault(re.sub(r"v\d+$", "", ma.group(1), flags=re.IGNORECASE).lower(), set()).add(sid)
-        md = primary_fetch.DOI_RE.search(u)
-        if md:
-            id_index.setdefault(md.group(1).rstrip(".,);").lower(), set()).add(sid)
+        doi = primary_fetch.clean_doi(u).lower()
+        if doi:
+            id_index.setdefault(doi, set()).add(sid)
         mg = GITHUB_REPO_RE.search(u)
         if mg:
             slug = mg.group(1).rstrip("/").removesuffix(".git").lower()
@@ -616,7 +636,7 @@ def _sweep_x_research_lane(
                 for m_a in ARXIV_URL_RE.findall(blob):
                     found_ids.add(re.sub(r"v\d+$", "", m_a, flags=re.IGNORECASE).lower())
                 for m_d in primary_fetch.DOI_RE.findall(blob):
-                    found_ids.add(m_d.rstrip(".,);").lower())
+                    found_ids.add(primary_fetch.clean_doi(m_d).lower())
                 for m_g in GITHUB_REPO_RE.findall(blob):
                     sl = m_g.rstrip("/").removesuffix(".git").lower()
                     if sl.count("/") == 1:

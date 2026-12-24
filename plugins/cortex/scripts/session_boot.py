@@ -26,7 +26,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-import cortex_engine
 import cortex_runtime
 
 cortex_runtime.configure_utf8_stdio()
@@ -138,12 +137,49 @@ def fetch_life_os_pulse(cortex_dir: Path) -> Tuple[str, List[str]]:
                 pass
 
 
+def fetch_triage_queue_pulse(cortex_dir: Path) -> Tuple[int, str, str]:
+    """Ultra-fast (<0.5ms) zero-token-when-empty check for pending event-driven triage alerts."""
+    pending_dir = cortex_dir / "triage_queue" / "pending"
+    if not pending_dir.is_dir():
+        return 0, "", ""
+    items: List[Tuple[int, str, str, str]] = []
+    sev_rank = {"critical": 0, "warn": 1, "warning": 1, "info": 2}
+    try:
+        for entry in os.scandir(pending_dir):
+            if not entry.is_file() or not entry.name.endswith(".json"):
+                continue
+            try:
+                ev = json.loads(Path(entry.path).read_text(encoding="utf-8", errors="replace"))
+                sev = str(ev.get("severity") or "warn").lower()
+                src = cortex_runtime.sanitize_injected_label(str(ev.get("source") or "event"))
+                title = cortex_runtime.sanitize_injected_label(clean_snippet(str(ev.get("title") or entry.name), 90))
+                items.append((sev_rank.get(sev, 2), sev.upper(), src, title))
+            except Exception:
+                items.append((2, "INFO", "event", entry.name))
+    except OSError:
+        return 0, "", ""
+    if not items:
+        return 0, "", ""
+    items.sort(key=lambda t: (t[0], t[2], t[3]))
+    lines = [
+        f"## Pending Triage Queue ({len(items)} item{'s' if len(items) != 1 else ''} · run `/handoff` `drain` to spawn sidebar chats)"
+    ]
+    for _, sev, src, title in items[:3]:
+        lines.append(f"- `[{sev}]` **{src}**: {title}")
+    if len(items) > 3:
+        lines.append(f"- _(+{len(items) - 3} more pending in `~/.gemini/cortex/triage_queue/pending/`)_")
+    notice = f"⚠ {len(items)} pending triage alert{'s' if len(items) != 1 else ''} (`/handoff` drain)"
+    return len(items), "\n".join(lines), notice
+
+
 def main() -> None:
     try:
         payload = cortex_runtime.read_hook_stdin(timeout_sec=2.5)
         if cortex_runtime.is_subagent(payload):
             cortex_runtime.write_hook_json({})
             return
+
+        import cortex_engine  # after the subagent check, which does not need it
 
         cortex_dir = cortex_runtime.get_cortex_dir()
         conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
@@ -380,6 +416,17 @@ def main() -> None:
                         rlines.append(f"- `{rws}` ({rage}): {rgoal}")
                     blocks.append({"id": "recent_repos", "text": "\n".join(rlines), "priority": 30, "constitutional": False})
 
+        triage_cnt, triage_block, triage_notice = fetch_triage_queue_pulse(cortex_dir)
+        if triage_cnt > 0 and triage_block:
+            blocks.append(
+                {
+                    "id": "triage_queue",
+                    "text": triage_block,
+                    "priority": 55,
+                    "constitutional": False,
+                }
+            )
+
         blocks.append(
             {
                 "id": "footer",
@@ -426,6 +473,8 @@ def main() -> None:
             worker_err = cortex_runtime.read_worker_notice(cortex_dir, consume=True)
             if worker_err:
                 parts.append(f"⚠ {worker_err}")
+            if triage_notice:
+                parts.append(triage_notice)
             nstep = cortex_runtime.notice_step(
                 " · ".join(parts),
                 title="◈ cortex",

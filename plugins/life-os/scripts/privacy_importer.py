@@ -2,7 +2,7 @@
 """
 Portable Sovereign Privacy Importer (v3.1.0 — Python 3.9+ stdlib only).
 
-Safely imports non-secret metadata into privacy_cases.db:
+Safely imports non-secret metadata into unified life_os.db:
   --sync-brokers      Sync 140+ broker umbrellas & reconcile statuses with ccpa_cases
   --import-1password  Deep metadata-only 1Password LOGIN audit via op / op-bot (ZERO secrets stored!)
   --import-csv PATH   Metadata-only CSV import (Bitwarden/1Password/Browser export; ignores password cols)
@@ -60,7 +60,7 @@ def norm_domain(raw: str) -> str:
         s = s.split("@", 1)[1]
     s = re.sub(r"^https?://", "", s)
     s = s.split("/")[0].split("?")[0].split(":")[0]
-    s = re.sub(r"^(www|mail|email|noreply|no-reply|info|support|accounts|account|auth|login|signin|m)\.", "", s)
+    s = re.sub(r"^(www|mail|email|noreply|no-reply|info|support|accounts|account|auth|login|signin|m)\.(?=[^.]+\.)", "", s)
     return s
 
 
@@ -85,6 +85,19 @@ def _load_passkey_dataset() -> Dict[str, Any]:
         return json.loads(ds_path.read_text(encoding="utf-8"))
     except Exception:
         return {"verified_saved_passkeys": [], "verified_sso_providers": {}, "passkey_domains": {}}
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib repeats the Authorization header on redirects: never follow one to another host or to http."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlparse(req.full_url), urllib.parse.urlparse(newurl)
+        if (new.scheme, new.netloc) != (old.scheme, old.netloc):
+            raise urllib.error.URLError(f"Refused redirect to {new.scheme}://{new.netloc} with a mail token")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_TOKEN_OPENER = urllib.request.build_opener(_SameHostRedirect())
 
 
 def load_profile(data_dir: Path, profile_arg: Optional[str]) -> Dict[str, Any]:
@@ -131,7 +144,7 @@ def upsert_account_non_destructive(
             (svc.lower(),),
         ).fetchone()
 
-    now_ts = pm.local_now_iso()
+    now_ts = pm.utc_stamp()
     if existing:
         old_src = [s.strip() for s in (existing["discovery_sources"] or "").split(",") if s.strip()]
         merged_src = ",".join(sorted(set(old_src + [source_tag])))
@@ -167,7 +180,7 @@ def upsert_account_non_destructive(
 def sync_brokers(conn: sqlite3.Connection) -> Dict[str, Any]:
     inserted = pm._seed_broker_registry(conn)
     today = pm.local_today().strftime("%Y-%m-%d")
-    now_ts = pm.local_now_iso()
+    now_ts = pm.utc_stamp()
 
     # Reconcile existing ccpa_cases rows into broker_registry cleanly (single preload, no N+1)
     status_map = {
@@ -269,7 +282,7 @@ def _parse_iso_utc(ts: str) -> Optional[datetime]:
             return datetime.fromisoformat(s[:-1] + "+00:00").astimezone(timezone.utc)
         dt = datetime.fromisoformat(s.replace(" ", "T"))
         if dt.tzinfo is None:
-            return dt.astimezone(timezone.utc)
+            return dt.replace(tzinfo=timezone.utc)  # stored stamps are UTC (privacy_mcp.utc_stamp)
         return dt.astimezone(timezone.utc)
     except Exception:
         return None
@@ -625,10 +638,14 @@ def import_1password(
             continue
         active_items.append(item)
 
+    if not active_items and conn.execute("SELECT 1 FROM account_inventory WHERE in_1password = 1 LIMIT 1").fetchone():
+        # A renamed vault or a revoked grant also lists nothing: do not archive the whole inventory over it
+        return {"status": "error", "auth_mode": eff_auth, "error": f"1Password returned no logins for vault '{vault or 'all'}'; nothing was changed."}
+
     fast_infos = [_build_fast_item_info(it) for it in active_items]
     domain_op_counts = collections.Counter(x["domain"] for x in fast_infos if x["domain"])
 
-    now_ts = pm.local_now_iso()
+    now_ts = pm.utc_stamp()
     all_db_rows = [dict(r) for r in conn.execute("SELECT * FROM account_inventory").fetchall()]
     by_id = {r["id"]: r for r in all_db_rows}
     by_op_id = {r["op_item_id"]: r for r in all_db_rows if r.get("op_item_id")}
@@ -946,27 +963,25 @@ def import_1password(
                 new_svc = info["title"]
                 reconciled_titles += 1
 
+            fields = {
+                "service_name": new_svc, "domain": new_dom, "account_email": new_email, "username": new_user,
+                "discovery_sources": merged_src, "oauth_provider": oauth_prov, "in_1password": 1,
+                "op_item_id": info["id"], "op_vault": info["vault"], "op_title": info["title"], "op_url": info["primary_url"],
+                "has_password": has_pw, "auth_method": auth_method, "password_strength": info["pw_strength"],
+                "is_reused_password": is_reused, "has_totp": 1 if info["has_totp"] else 0, "has_passkey": has_pk,
+                "passkey_supported": pk_supported, "passkey_setup_url": pk_setup_url, "rotation_status": rot_status,
+                "rotation_reason": rot_reason, "hibp_breached": hibp_breached, "op_tags": tags_str,
+                "op_item_updated_at": item_upd_val,
+            }
+            # Peers keep the newest row: only touch updated_at on a real change, or this audit would
+            # overwrite a keep/delete decision made on another machine since the last sync.
+            changed = any(existing.get(k) != v for k, v in fields.items())
+            fields["op_synced_at"] = now_ts
+            if changed:
+                fields["updated_at"] = now_ts
             conn.execute(
-                """
-                UPDATE account_inventory
-                SET service_name = ?, domain = ?, account_email = ?, username = ?,
-                    discovery_sources = ?, oauth_provider = ?,
-                    in_1password = 1, op_item_id = ?, op_vault = ?, op_title = ?, op_url = ?,
-                    has_password = ?, auth_method = ?, password_strength = ?, is_reused_password = ?,
-                    has_totp = ?, has_passkey = ?, passkey_supported = ?, passkey_setup_url = ?,
-                    rotation_status = ?, rotation_reason = ?, hibp_breached = ?,
-                    op_tags = ?, op_synced_at = ?, op_item_updated_at = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    new_svc, new_dom, new_email, new_user,
-                    merged_src, oauth_prov,
-                    info["id"], info["vault"], info["title"], info["primary_url"],
-                    has_pw, auth_method, info["pw_strength"], is_reused,
-                    1 if info["has_totp"] else 0, has_pk, pk_supported, pk_setup_url,
-                    rot_status, rot_reason, hibp_breached,
-                    tags_str, now_ts, item_upd_val, now_ts, existing["id"],
-                ),
+                f"UPDATE account_inventory SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+                (*fields.values(), existing["id"]),
             )
             updated += 1
         else:
@@ -1003,11 +1018,14 @@ def import_1password(
 
     # Reconcile all remaining rows NOT matched to an active 1Password LOGIN item
     active_1p_domains = {info["domain"] for info in inspected if info["domain"]}
+    scanned_vaults = {info["vault"].lower() for info in inspected if info["vault"]}
     archived_1p_count = 0
     not_in_1p_count = 0
     for row_id, r in by_id.items():
         if row_id in claimed_row_ids:
             continue
+        if vault and r.get("in_1password") and (r.get("op_vault") or "").lower() not in scanned_vaults | {""}:
+            continue  # lives in a vault this run did not list
         srcs = [s.strip().lower() for s in (r.get("discovery_sources") or "").split(",") if s.strip()]
         rdom = root_domain(norm_domain(r.get("domain") or ""))
         is_1p_only = (srcs == ["1password"])
@@ -1243,7 +1261,7 @@ def _jmap_request(token: str, api_url: str, method_calls: List[Any]) -> Dict[str
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    with _TOKEN_OPENER.open(req, timeout=20) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
@@ -1261,7 +1279,7 @@ def import_fastmail(
             "https://api.fastmail.com/jmap/session",
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         )
-        with urllib.request.urlopen(sess_req, timeout=15) as resp:
+        with _TOKEN_OPENER.open(sess_req, timeout=15) as resp:
             sess = json.loads(resp.read().decode("utf-8", errors="replace"))
         api_url = sess["apiUrl"]
         acct_id = sess["primaryAccounts"]["urn:ietf:params:jmap:mail"]
@@ -1358,7 +1376,7 @@ def import_tosdr(conn: sqlite3.Connection, limit: int = 120) -> Dict[str, Any]:
     flagged_edges = 0
     samples: List[Dict[str, Any]] = []
     today = pm.local_today().strftime("%Y-%m-%d")
-    now_ts = pm.local_now_iso()
+    now_ts = pm.utc_stamp()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         for hit in ex.map(_fetch_tosdr_one, rows):

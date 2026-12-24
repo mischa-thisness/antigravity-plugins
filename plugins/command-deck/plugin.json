@@ -1,16 +1,17 @@
 {
   "name": "command-deck",
   "displayName": "Command",
-  "version": "2.4.0",
-  "description": "Searchable Capability Atlas & SEP-1865 MCP App aggregating every installed Antigravity plugin, slash skill, MCP server/tool, subagent, rule, and hook — with cross-host usage analytics, lifetime & windowed Token Burn telemetry, Hex Dictation audit, Keychron Q12 HE & M7 8K keyboard/mouse hardware control, context-budget pruning, and NL PreInvocation auto-routing.",
+  "version": "3.1.0",
+  "description": "Command v3.1 — 7-Pillar Operational Cockpit & Sovereign Intelligence Pack (<250ms cold open): Command Pulse + Live Cross-Harness Fuel Advisor + Pre-Diagnosed Systemd Self-Healing Triage, Omni Studio 2.0 + Cluster Root-Cause Source Tracer, Input & Mouse Matrix + Zero-Keylogger Chord-Sequence Macro Miner + Opt-In App-Aware Keychron M7 8K DPI/Polling, Hex Studio + Unified Say-It-Once 3-Way Compiler (TDD QuickJS gate) + Multimodal Hex Annotate Action Compiler, Capabilities + Turn-1 Context Budget + Always-On Rule Diet Auditor, 4-Tier System Atlas, and Unified Tufte Analytics + Cache-Bust Forensics & Empirical /handoff Knees.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open Command Deck Token Burn analytics across win-host and mac-host",
-    "Open the Command Deck analytics tab to show which skills and commands I actually use",
-    "Check my Keychron Q12 HE keyboard and M7 8K mouse settings",
-    "Open the Command Deck Dictation & Prompt Audit subcategory and check Hex parity across win-host and mac-host",
-    "What skills and MCP tools do I have for creating a presentation from research?",
-    "Test what natural-language phrases auto-route to skills in Command Deck"
+    "Open Command Pulse to check live context budget, token burn, and system health",
+    "Open Command Input & Mouse Matrix to customize my Keychron M7 8K per-app mouse buttons and Q12 HE shortcuts",
+    "Open Command Omni Studio to inspect 25-session friction taxonomy, rule effectiveness, and Neon XHigh audits",
+    "Open Command Hex Studio to trace hex.config.ts transforms, inspect Hex Annotate captures, and mine dictation edits",
+    "Open Command Capabilities to review Turn-1 context budget, JIT Standby candidates, and transcript-mined auto-routes",
+    "Open Command System Atlas to check running/failed systemd services and custom binaries",
+    "Open Command Analytics to inspect 14d Tufte sparklines, Token Burn curves, and Gemini Telemetry Synthesis"
   ],
   "author": {
     "name": "Mischa (mischa-thisness)",

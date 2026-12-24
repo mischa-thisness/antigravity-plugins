@@ -278,7 +278,7 @@ def _save_ip_cache() -> None:
                 items = sorted(_IP_CACHE.items(), key=lambda kv: kv[1].get("ts", 0), reverse=True)[:1200]
                 _IP_CACHE.clear()
                 _IP_CACHE.update(items)
-            IP_CACHE_PATH.write_text(json.dumps(_IP_CACHE, separators=(",", ":")), encoding="utf-8")
+            core._write_owner_only(IP_CACHE_PATH, json.dumps(_IP_CACHE, separators=(",", ":")))
         except Exception:
             pass
 
@@ -308,7 +308,11 @@ def classify_ip_scope(ip_str: str) -> str:
     return "public"
 
 
+_LOOKUPS_PAUSED_UNTIL = 0.0  # time.monotonic(); set when ipwho.is answers nothing, so each refresh does not wait for it
+
+
 def enrich_public_ips(ips: List[str], max_lookup: int = 24) -> Dict[str, Dict[str, Any]]:
+    global _LOOKUPS_PAUSED_UNTIL
     _load_ip_cache()
     now = time.time()
     result: Dict[str, Dict[str, Any]] = {}
@@ -326,7 +330,7 @@ def enrich_public_ips(ips: List[str], max_lookup: int = 24) -> Dict[str, Dict[st
             elif ip not in to_query and len(to_query) < max_lookup:
                 to_query.append(ip)
 
-    if to_query:
+    if to_query and time.monotonic() >= _LOOKUPS_PAUSED_UNTIL:
         # Query HTTPS-only ipwho.is concurrently (zero cleartext HTTP over WAN, capped at 10 uncached IPs/call, 24h local cache)
         def _lookup_one(qip: str) -> Tuple[str, Optional[Dict[str, Any]]]:
             try:
@@ -367,6 +371,8 @@ def enrich_public_ips(ips: List[str], max_lookup: int = 24) -> Dict[str, Dict[st
                     changed = True
         if changed:
             _save_ip_cache()
+        else:
+            _LOOKUPS_PAUSED_UNTIL = time.monotonic() + 60.0
 
     for ip in ips:
         if ip not in result:

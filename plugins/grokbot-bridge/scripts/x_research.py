@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import json
 import os
 import re
@@ -28,7 +29,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from private_files import private_file  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -197,6 +202,10 @@ def parse_created_at(val: Any, ts_hint: Optional[int] = None) -> Tuple[str, int]
         return "", 0
     if s.isdigit():
         iv = int(s)
+        if iv > 10**14:
+            return "", 0  # not a time (a post ID, for example)
+        if iv > 10**11:
+            iv //= 1000  # milliseconds
         dt = datetime.fromtimestamp(iv, tz=timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ"), iv
     # ISO-8601
@@ -513,7 +522,7 @@ CREATE TABLE IF NOT EXISTS sync_runs (
 def open_db(db_override: Optional[Path] = None) -> sqlite3.Connection:
     p = resolve_db_path(db_override)
     p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(p), timeout=30.0)
+    conn = sqlite3.connect(private_file(p), timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -1241,6 +1250,55 @@ def _hydrate_single_with_parents(tweet_id: str, max_parent_depth: int = 2) -> Tu
     return tweet_id, parsed, ""
 
 
+PERMANENT_FETCH_ERRORS = ("invalid_tweet_id", "missing_tweet_field", "http_401", "http_403", "http_404", "http_410")
+MAX_SERVER_ERRORS = 5
+
+
+def _record_fetch_failure(conn: sqlite3.Connection, tweet_id: str, err: str) -> bool:
+    """Store why a fetch failed. Returns True when the post is given up on.
+
+    Deleted and protected posts are given up at once. Rate limits and network trouble say nothing about
+    the post, so it stays pending. Any other HTTP error counts, and MAX_SERVER_ERRORS of them give up.
+    """
+    give_up = err.startswith(PERMANENT_FETCH_ERRORS)
+    if not give_up and err.startswith("http_") and err != "http_429":
+        row = conn.execute("SELECT hydration_error FROM items WHERE tweet_id = ?", (tweet_id,)).fetchone()
+        m = re.match(r"try (\d+): ", str(row["hydration_error"] or "") if row else "")
+        tries = int(m.group(1)) + 1 if m else 1
+        give_up = tries >= MAX_SERVER_ERRORS
+        err = f"try {tries}: {err}"
+    elif not give_up:
+        return False
+    conn.execute(
+        "UPDATE items SET hydrated = ?, hydration_error = ?, updated_at = ? WHERE tweet_id = ? AND hydrated = 0",
+        (2 if give_up else 0, err[:200], utc_now(), tweet_id),
+    )
+    return give_up
+
+
+@contextlib.contextmanager
+def hydrator_lock(db_override: Optional[Path] = None) -> Iterator[bool]:
+    """Yield True for the one background hydrator of this vault, False while another one is running."""
+    path = resolve_db_path(db_override)
+    fh = open(private_file(path.with_name(path.name + ".hydrate.lock")), "r+b")
+    try:
+        try:
+            if IS_WINDOWS:
+                import msvcrt
+
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True  # closing the file releases the lock, also after a crash
+    finally:
+        fh.close()
+
+
 def hydrate_pending(
     *,
     tweet_ids: Optional[Sequence[str]] = None,
@@ -1282,10 +1340,11 @@ def hydrate_pending(
 
         if not target_ids:
             rem = conn.execute("SELECT COUNT(*) FROM items WHERE hydrated = 0").fetchone()[0]
-            return {"ok": True, "hydrated": 0, "failed": 0, "remaining_unhydrated": rem, "needs_fallback_ids": [], "duration_ms": 0}
+            return {"ok": True, "hydrated": 0, "failed": 0, "deferred": 0, "remaining_unhydrated": rem, "needs_fallback_ids": [], "duration_ms": 0}
 
         hydrated_n = 0
         failed_n = 0
+        deferred_n = 0
         fallback_ids: List[str] = []
         pool_workers = max(1, min(workers, len(target_ids), 8))
 
@@ -1296,17 +1355,12 @@ def hydrate_pending(
                 if parsed:
                     _merge_and_upsert_item(conn, parsed, stream="", owner_handle=owner_handle)
                     hydrated_n += 1
-                else:
-                    # Mark as 2 (failed/protected/deleted) so we don't spin forever
-                    conn.execute(
-                        "UPDATE items SET hydrated = 2, hydration_error = ?, updated_at = ? WHERE tweet_id = ? AND hydrated = 0",
-                        (err[:200], utc_now(), tid),
-                    )
+                elif _record_fetch_failure(conn, tid, err):
                     failed_n += 1
                     fallback_ids.append(tid)
-                if (hydrated_n + failed_n) % 25 == 0:
-                    conn.commit()
-        conn.commit()
+                else:
+                    deferred_n += 1
+                conn.commit()  # each time: an open write would block every other writer during the next fetch
         rem = conn.execute("SELECT COUNT(*) FROM items WHERE hydrated = 0").fetchone()[0]
     finally:
         conn.close()
@@ -1322,6 +1376,7 @@ def hydrate_pending(
         "ok": True,
         "hydrated": hydrated_n,
         "failed": failed_n,
+        "deferred": deferred_n,
         "remaining_unhydrated": rem,
         "needs_fallback_ids": fallback_ids[:50],
         "duration_ms": int((time.time() - t0) * 1000),
@@ -1329,13 +1384,47 @@ def hydrate_pending(
     }
 
 
+def hydrate_all(
+    *,
+    workers: int = 6,
+    force: bool = False,
+    db_override: Optional[Path] = None,
+    vault_override: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Work through every pending post, unless another process is already doing that for this vault."""
+    tot_h = 0
+    tot_f = 0
+    vexp: Dict[str, Any] = {}
+    while True:
+        before = tot_h + tot_f
+        with hydrator_lock(db_override) as only_one:
+            if not only_one:
+                return {"ok": True, "hydrated": tot_h, "failed": tot_f, "already_running": True}
+            while True:
+                step = hydrate_pending(limit=200, workers=workers, force=force, export_after=False, db_override=db_override, vault_override=vault_override)
+                tot_h += int(step.get("hydrated") or 0)
+                tot_f += int(step.get("failed") or 0)
+                if force or int(step.get("remaining_unhydrated") or 0) == 0 or (step.get("hydrated") == 0 and step.get("failed") == 0):
+                    break
+            vexp = export_vault(db_override=db_override, vault_override=vault_override)
+        # Posts that arrived during the export had no run of their own (it saw the lock), so look again.
+        conn = open_db(db_override)
+        try:
+            pending = _quick_totals(conn)["pending_hydration"]
+        finally:
+            conn.close()
+        if force or pending == 0 or tot_h + tot_f == before:
+            return {"ok": True, "hydrated": tot_h, "failed": tot_f, "vault": vexp}
+
+
 def _spawn_background_hydrator(db_override: Optional[Path] = None, vault_override: Optional[Path] = None) -> bool:
     """Launch a detached background hydrator subprocess so MCP calls never time out during large backfills."""
-    cmd = [sys.executable, str(Path(__file__).resolve()), "hydrate", "--all", "--workers", "6"]
+    cmd = [sys.executable, str(Path(__file__).resolve())]
     if db_override:
         cmd.extend(["--db", str(db_override)])
     if vault_override:
         cmd.extend(["--vault-dir", str(vault_override)])
+    cmd.extend(["hydrate", "--all", "--workers", "6"])
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     kwargs: Dict[str, Any] = {
@@ -1607,7 +1696,7 @@ def _sanitize_fts_query(q: str) -> str:
     if not s:
         return ""
     # Preserve explicit quoted phrases and simple alphanumeric terms; strip stray FTS operators
-    tokens = re.findall(r'"[^"]+"|[A-Za-z0-9_.\-/]+', s)
+    tokens = re.findall(r'"[^"]+"|[\w.\-/]+', s)
     cleaned: List[str] = []
     for tok in tokens:
         if tok.startswith('"') and tok.endswith('"') and len(tok) > 2:
@@ -2146,6 +2235,16 @@ def _render_item_md(row: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _write_if_changed(path: Path, text: str) -> None:
+    """Leave an identical file alone, so file sync and Obsidian only see the months that changed."""
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass
+    path.write_text(text, encoding="utf-8")
+
+
 def export_vault(
     *,
     db_override: Optional[Path] = None,
@@ -2229,7 +2328,7 @@ def export_vault(
         mlines = [f"# X Research Archive — {ym}", "", f"> `{len(rows)}` hydrated items", ""]
         for r in rows:
             mlines.append(_render_item_md(r))
-        (monthly_dir / f"{ym}.md").write_text("\n".join(mlines), encoding="utf-8")
+        _write_if_changed(monthly_dir / f"{ym}.md", "\n".join(mlines))
         months_written.append(ym)
 
     return {
@@ -2307,7 +2406,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     v_ov = Path(args.vault_dir) if args.vault_dir else None
 
     if args.cmd == "configure":
-        out = save_config({"owner_handle": args.handle, "owner_user_id": args.user_id})
+        out = save_config({"owner_handle": args.handle or None, "owner_user_id": args.user_id or None})
     elif args.cmd == "state":
         out = get_sync_state(db_override=db_ov)
     elif args.cmd == "stats":
@@ -2337,16 +2436,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             out = {"ok": False, "error": "Unsupported JSON input"}
     elif args.cmd == "hydrate":
         if args.all:
-            tot_h = 0
-            tot_f = 0
-            while True:
-                step = hydrate_pending(limit=200, workers=args.workers, force=args.force, export_after=False, db_override=db_ov, vault_override=v_ov)
-                tot_h += int(step.get("hydrated") or 0)
-                tot_f += int(step.get("failed") or 0)
-                if args.force or int(step.get("remaining_unhydrated") or 0) == 0 or (step.get("hydrated") == 0 and step.get("failed") == 0):
-                    break
-            vexp = export_vault(db_override=db_ov, vault_override=v_ov)
-            out = {"ok": True, "hydrated": tot_h, "failed": tot_f, "vault": vexp}
+            out = hydrate_all(workers=args.workers, force=args.force, db_override=db_ov, vault_override=v_ov)
         else:
             out = hydrate_pending(limit=args.limit, workers=args.workers, force=args.force, db_override=db_ov, vault_override=v_ov)
     elif args.cmd == "search":

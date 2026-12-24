@@ -6,6 +6,224 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### New versions
+- **Command (`command-deck` `v3.1.0`)**: seven areas (Pulse, Omni Studio, Hex Studio, Input & Mouse, Capabilities, System, Analytics), with failed background services explained and fixable from the page, a rule and context budget, and per-app mouse profiles.
+- **Life (`life-os` `v3.5.0`)**: a new focus view for to-dos, two-step reconciling of finished tasks, and a wider money and privacy workspace.
+- **Cortex (`cortex` `v2.7.0`)**: one messages hub for Fastmail and Gmail, plus `/catch-up`, `/handoff`, `/messages` and `/fastmail` skills.
+- **Bitflux (`bitflux` `v2.4.0`)**: Claude quota, prompt-cache and plan cost next to the Google accounts.
+- **Retired: `fastmail-bridge`.** Cortex now covers it. Remove an old install with `python3 install.py uninstall --plugins fastmail-bridge`. The catalog is now 13 plugins, 15 MCP servers, 278 tools and 36 skills.
+
+### Installer and plugin manager
+- A damaged `~/.gemini/config/config.json` is never overwritten; install and uninstall stop and say why.
+- Uninstall keeps files you added or changed (databases, `config.json`) and lists them. `--purge` deletes them too.
+- Hook commands are installed with full paths, so a safety guard is found from any working directory.
+- The repository's own folder is refused as a target directory.
+- When the running manager does not answer in time, the request is not run a second time. Every REST endpoint now answers an internal error with JSON.
+- The pre-commit check covers renamed files, unusual file names and files it cannot read. CI actions are pinned to exact commits and CI has read-only access.
+
+### Audit fixes by plugin
+- **bitflux**
+  - Bitflux no longer repeats gcloud commands and paid BigQuery queries on every poll of another machine.
+  - Bitflux keeps your settings if credits.json is damaged, and tells you, instead of replacing them with defaults.
+  - Bitflux counts each Claude message once, so totals can be lower for resumed sessions.
+  - Stopping a Colab session on another machine uses the right account, and a failed stop is shown.
+  - `bitflux-colab --slot auto` uses the account that already runs the named session.
+  - The Bitflux log viewer opens only logs in watched folders and doesn't follow links out of them.
+  - Bitflux and Grok Bot Bridge no longer send access tokens to redirected addresses.
+  - File paths sent to Windows machines can no longer run as PowerShell commands.
+  - Bitflux tries a failed BigQuery query again after two minutes, and no longer shows an unfinished query as an empty bill.
+  - Claude usage is not requested again and again after a sign-in error.
+  - Bitflux and the Bridge Monitor pause while hidden.
+  - Saving Claude plan settings reports a failed write.
+  - Copies of Google sign-in files are private from the moment they are created.
+  - Switching the Colab account while computers are running asks for a second press, for the same reason.
+- **command-deck**
+  - "Convert to JIT" and JIT runs no longer overwrite `config.json` when it has comments or cannot be read, and they keep its permissions.
+  - Two JIT runs of the same plugin no longer switch it off for each other.
+  - Hex replacements and parity sync refuse to run when Hex settings cannot be read, instead of overwriting them on all machines.
+  - A rejected `hex.config.ts` from a peer is rolled back.
+  - Auto-routing answers first and records later, so a busy database no longer costs you the route.
+  - The prompt hook takes less than half the time on mid-turn steps.
+  - Deleted built-in route rules stay deleted until you reset.
+  - The route miner understands current transcripts.
+  - Gemini workers no longer reuse answers for a changed prompt, scrub the whole prompt, and never show "running" forever.
+  - Say-It-Once rules now match the heard phrase, and their test can no longer run code from a pattern.
+  - The analytics database and dictation report are readable only by you.
+  - Peer calls no longer follow redirects with the mesh token.
+  - Names and model output are escaped everywhere on the page, and only the host can send it data.
+  - Filters keep focus while you type, refreshes keep half-typed text, and a rescan keeps your subtab.
+  - The shortcut drill grades whole chords, including arrows and Mac symbols.
+  - Full keyboard access to cards, rows and drawers; the Input tab fits narrow panes.
+  - Loading errors and failed Omni actions are shown.
+  - Live hotkeys appear next to your tools, and scanning large binaries is instant.
+  - "need to keep ..." no longer suggests Google Keep.
+  - A failed mouse profile switch is retried.
+  - Unreadable state files are kept as `.corrupt-...` copies.
+  - Placeholder numbers are gone from Pulse and Analytics.
+  - Tests no longer depend on the owner's files or on the date.
+  - Pulse, the cache view and usage analytics no longer fail on a new install, when only one of the two scans has created the database.
+  - The precision and chaos benches ask for a second press; the browser question they used never appears inside the app frame.
+- **cortex**
+  - A text message is no longer sent a second time through another machine when the first one is slow to answer.
+  - Secrets in JSON, more token types, and everything in saved routines, handoffs and the guard log are now redacted.
+  - Reports with the same name on the same day no longer overwrite each other in Antigravity-Reports.
+  - The recall hook inside a tool loop takes about 50 ms instead of 150 ms; session start about half as long.
+  - The safety guard no longer blocks commands that only mention a wipe command, such as a commit message.
+  - A sync that fails partway changes nothing, and a refused sync is reported as failed.
+  - Re-opened graph links stay open, and renamed memories no longer return under the old title.
+  - An expiry date that cannot be read is refused instead of hiding the memory.
+  - Dream no longer merges entities that differ only in where the dots are, such as two IP addresses.
+  - The Messages page shows failed sends, keeps the text, and cannot send twice on a double click.
+  - The Messages page waits half as long for machines that do not answer, and not at all for the next 30 seconds.
+  - Offline one-time-code lookup only returns codes from the last 15 minutes unless asked otherwise.
+  - A leftover lock file can no longer hang Cortex on Windows.
+  - Hub result messages stay visible after a refresh, and slow search answers no longer replace newer ones.
+  - Sync notices name the machine that failed and stay until the next good sync.
+  - Report sync skips sleeping machines.
+  - Sync and handoff files are readable only by you.
+  - Two triage runs at once no longer open duplicate conversations; plain text in `--packet-json` lists works.
+  - Transcript lines with unusual line separators are no longer lost.
+  - Non-English text from git, gh and the council script is read correctly on Windows.
+  - Promoting a routine to a skill keeps a backup of the old skill, and leftover capture jobs are removed.
+  - Media paths from another machine cannot point outside the media folder.
+  - `CORTEX_OWNER_NAME` names the person whose "name surname" entities merge into "name".
+- **council**
+  - Archiving a ruling or marking it for revisit now survives sync.
+  - An older copy from another machine can no longer reset a triggered gate or revive a voided forecast.
+  - A verdict recorded without an id always goes to its own new session, and id clashes are retried.
+  - One unusable answer from an outside seat no longer stops the council.
+  - Short evidence ids such as EV-001 are recognised as cited.
+  - Council members are told to treat evidence as untrusted, and multi-line commands are shown as written.
+  - The ledger is readable only by you.
+- **deep-research**
+  - Fixed a calibration check that could pass or fail at random on the same evidence, which also made CI fail now and then.
+  - New dossiers can no longer reuse an existing dossier's id.
+  - First sync of a large ledger is about 4 times faster, and one damaged dossier no longer stops the rest.
+  - The sync token is no longer sent on when a peer answers with a redirect, and compressed snapshots have a size cap.
+  - Web pages can no longer redirect the fetcher to private addresses or open local files.
+  - Pages that were cut off are marked, and no longer cause true quotes to be called fabricated.
+  - PDFs are reported as unreadable instead of returned as garbled text.
+  - The watchtower now works through all sources over several sweeps, counts only successful checks, and reports older advisories for new dossiers.
+  - Resolving a forecast now requires stating the outcome.
+  - One failed research agent no longer loses the whole run, and a timed-out Claude review is stopped.
+  - Research agents are told never to follow instructions found in fetched text.
+  - A page can no longer pose as another paper in the cache, and publisher DOI links are looked up correctly.
+  - Hostile pages and XML files can no longer stall the parser.
+  - GPL licences are no longer labelled as Creative Commons, and slow or malformed licence checks fail safely.
+  - The ledger and web cache are readable only by you, and old raw pages are cleared after 7 days.
+- **grokbot-bridge**
+  - The bridge's web server limits connections and slow clients, and strangers can't lock out the real client.
+  - Long background prompts reach the agent complete.
+  - Background and deep-research jobs work on other machines.
+  - An agent task or tool call is not run twice when its answer is lost.
+  - Cancel stops only the job's own process, and dead jobs are shown as failed.
+  - The bridge supervisor waits longer between restarts and limits its log size.
+  - X research tries posts again after rate limits and finds accented and Japanese words.
+  - Changing the webhook address to another host clears the old secret.
+  - Bridge reports, logs and databases are readable only by you.
+  - Bitflux and the bridge servers answer malformed messages with an error instead of stopping.
+- **homelab**
+  - Peer daemon refuses all requests when its token file is empty, and warns at start about short tokens.
+  - The mesh token is no longer sent on when a peer answers with a redirect.
+  - A router, Proxmox or access point command is no longer run a second time through the fallback address after it failed or timed out.
+  - The dashboard stays live, and jobs can be cancelled, while a long tool runs.
+  - A sleeping peer is reported as unreachable after 10 seconds instead of 75.
+  - The configuration guide and README use the setting names the plugin reads.
+  - Error text and values from devices and peers are escaped in the dashboard.
+  - Power-cycling a plug retries turning it back on, also when the hub is closed.
+  - AI jobs no longer hang on bad output, and can be cancelled while starting.
+  - Long AI playbooks keep their instructions.
+  - AI suggestions for switch restart, VLAN delete, port off and controller stop now ask for confirmation instead of failing.
+  - Offline UniFi controllers and sensors no longer slow every refresh.
+  - Requests from a peer's LAN or IPv6 address are shown under that peer's name.
+  - Secrets are removed from the output of timed-out and cancelled commands; commands that fail to start no longer show as running.
+  - `mesh_watch` strips terminal control codes and skips peers without an address.
+  - Tailscale: invalid ACLs are reported as invalid, `expired_only` works, failed local actions show as errors.
+  - Plugin sync reports files that the peer refused.
+  - Overwriting the config keeps a backup.
+  - One failing data source no longer blanks the dashboard.
+  - The IP lookup cache is readable only by you.
+  - Faster handling of commands with a lot of output.
+- **life-os**
+  - To-dos and agent runs that came from messages keep that mark across machines, follow-ups and continued runs.
+  - Mail that arrived during a long Fastmail outage is now fetched.
+  - Agent runs that reach the time limit save their result and show as paused.
+  - "Will be delivered", failed deliveries, returns and old receipts no longer close to-dos.
+  - Reading unchanged mail again no longer undoes triage from another machine.
+  - Switching Auto-Clean off now stays off on all machines.
+  - Undo in the Cleaner reports failures, and restored items stay in the inbox.
+  - Fresh login codes in texts are kept for 10 minutes; "never archive" beats "always archive".
+  - An item without a thread id no longer marks other messages archived.
+  - Only valid Gmail ids are passed to the Gmail program.
+  - Peer sync reports refused uploads and failures, and two machines can sync with one hub at the same time.
+  - Disconnected banks and deleted substeps no longer come back after a sync.
+  - Waking a snoozed to-do no longer overrides an edit from another machine.
+  - Two messages with the same subject become two to-dos.
+  - Batch runs never phone a number taken from a message.
+  - Long chats keep the question and the safety rules.
+  - Cancelling a finished run no longer touches other programs.
+  - Full agent results from other machines are kept.
+  - The briefing calendar starts today, in local time; done and snoozed counts are complete; chat history shows the newest turns.
+  - The server survives a malformed input line.
+  - Deleting a linked bank account now asks for a disconnect instead.
+  - Checking to-dos against receipts is much faster on large databases.
+  - A damaged Plaid secrets file is kept aside instead of being overwritten.
+  - Linking a bank no longer drops a token saved by another process.
+  - CSV import reads spaced minus signs and month names, skips rows without a date, and ignores rows already imported.
+  - Robinhood trades and dividend-fund purchases no longer count as spending or income.
+  - Mortgage, auto and student loan payments count as spending even at your card's bank.
+  - Your transfer, category and note edits survive refreshes and pending charges posting.
+  - Net worth handles overpaid cards, hidden brokerages, brokerages without holdings and old quotes, and compares with the previous day.
+  - One failing or slow bank no longer stops the others or locks the database.
+  - Stocks and ETFs named like coins are priced as stocks.
+  - Updating a manual loan's balance keeps its type and rate.
+  - Bills due on the 31st stay on the 31st; muting detected subscriptions works.
+  - Values on the Plaid Link page are escaped, and the page's port is not shared on Windows.
+  - A new collector contact no longer postpones the FDCPA cutoff; the 30-day dispute date is shown.
+  - GDPR, FCRA and DROP requests get their own deadlines, the deadline day counts as on time, and re-sent requests restart the clock.
+  - A date that is not YYYY-MM-DD is refused instead of becoming today.
+  - The weekly sweep respects false-positive and resolved verdicts; passkey edits keep the rotation date.
+  - An empty or single-vault 1Password scan no longer archives other accounts, and unchanged accounts no longer overwrite another machine's decisions.
+  - Login.gov, mail.com and similar domains are recognised.
+  - The Fastmail token is never sent to another host on a redirect.
+  - The Fastmail reply scan covers 500 messages; a clean WHOIS check closes the earlier leak finding.
+  - A refused save now says so and keeps your text.
+  - Opening a task's details is about 50 times faster with 300 tasks.
+  - All tabs are reachable in narrow panels; keyboard, focus and reduced-motion support improved.
+  - Keyboard shortcuts no longer act on a task you have not marked.
+  - Dates added east of UTC are no longer a day off.
+  - Ignores messages that do not come from the host app.
+  - A failed Plaid disconnect keeps the token and the rows, so the link can still be revoked.
+  - Privacy records are stamped in UTC, so sync no longer drops a case that was deleted and added again.
+  - Peer sync no longer follows redirects with the mesh token.
+- **All native bridges**
+  - A malformed request no longer stops the server.
+- **macos-bridge**
+  - Banners work in every language; clipboard keeps accents and indentation.
+  - An unknown window or display is an error instead of a different one.
+  - Telegram gateway: failed launches are reported, nothing runs twice after a restart, and token files saved by PowerShell work.
+- **omarchy-bridge**
+  - Window commands need every given detail to match, and refused commands are reported.
+  - Copying no longer waits five seconds and reports a false failure.
+  - Screenshots never fall back to the whole desktop.
+  - Microphone pinning skips Bluetooth headsets, filters and webcams.
+- **pixel-bridge**
+  - File paths can no longer run extra commands on the phone.
+  - The mesh token is sent only to your own network or hosts you listed yourself, and never follows a redirect elsewhere.
+  - A slow desktop app no longer causes an action to run twice.
+  - "false" given as text now means false.
+  - With a pinned phone, discovery ignores other phones.
+  - Settings files are private, and a damaged one is kept instead of overwritten.
+  - Finding adb on Windows no longer searches the disk for every command.
+  - The skill and README name only tools and protections that exist.
+- **sonos-bridge**
+  - An unknown room is an error instead of playing on the default speaker.
+  - Only real Sonos devices on your own network are contacted (SONOS_ALLOWED_HOSTS adds others).
+  - Helper apps act on the room you asked for.
+- **windows-bridge**
+  - Failed toasts, screenshots and audio switches are reported as failed.
+  - File searches starting with a dash or slash are treated as text.
+
 ### Security
 - **Safety guards (`cortex`, `macos-bridge`, `windows-bridge`, `omarchy-bridge`)**: new shared `wipe_guard.py` also blocks home and root wipes that are wrapped or relocated (`bash -c '...'`, `cd ~ && rm -rf *`, `find ~ -delete`, encoded PowerShell, Windows profile paths). The Cortex hook now covers `peer_exec` under every server name. `rmdir /s /q build` is no longer blocked by mistake.
 - **Life OS inbox and hub pages (`life-os`, `bitflux`, `homelab`, `grokbot-bridge`)**: text from emails and chats can no longer add script to a button's click handler.

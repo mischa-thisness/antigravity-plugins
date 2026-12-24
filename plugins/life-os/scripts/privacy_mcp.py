@@ -6,18 +6,19 @@ integrated into Life OS (`life-os_hub`).
 
 100% Portable & Shareable (Python 3.9+ stdlib only, zero external dependencies):
 - Data directory defaults to $LIFE_OS_DATA_DIR or $PRIVACY_COUNSEL_DATA_DIR or ~/.gemini/cortex.
-- Non-destructive migrations preserve all v1/v2/v3 rows in privacy_cases.db.
+- Non-destructive migrations preserve all v1/v2/v3 privacy rows in unified life_os.db.
 - Auto-seeds 155+ data broker & umbrella rows from datasets/broker_umbrellas.json.
 - Tracks 1Password logins, accounts without passwords, rotation queues (P0/P1/weak/breached), and passkey readiness (ZERO plaintext secrets stored).
 """
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import os
 import sqlite3
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -45,6 +46,19 @@ def local_now_iso() -> str:
     return datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def utc_stamp() -> str:
+    """Timestamp for stored rows: sync compares them between machines as UTC (SQLite's own format)."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def utc_to_local(stamp: str) -> str:
+    """A stored utc_stamp() as local time, for display."""
+    try:
+        return datetime.strptime(stamp[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return stamp
+
+
 def parse_iso_date(value: Optional[str]) -> date:
     if value:
         try:
@@ -54,11 +68,31 @@ def parse_iso_date(value: Optional[str]) -> date:
     return local_today()
 
 
+def is_iso_date(value: Any) -> bool:
+    try:
+        datetime.strptime(str(value or "")[:10], "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
+def date_arg(args: Dict[str, Any], field: str) -> str:
+    """A date argument as YYYY-MM-DD or "". Anything else is refused: guessing would give a wrong legal deadline."""
+    raw = str(args.get(field) or "").strip()
+    if raw and not is_iso_date(raw):
+        raise ValueError(f"{field} must be YYYY-MM-DD, got {raw!r}")
+    return raw[:10]
+
+
 def add_calendar_days(start_iso: str, days: int) -> str:
+    if start_iso and not is_iso_date(start_iso):
+        return ""
     return (parse_iso_date(start_iso) + timedelta(days=days)).strftime("%Y-%m-%d")
 
 
 def add_business_days(start_iso: str, business_days: int) -> str:
+    if start_iso and not is_iso_date(start_iso):
+        return ""
     cur = parse_iso_date(start_iso)
     added = 0
     while added < business_days:
@@ -66,6 +100,41 @@ def add_business_days(start_iso: str, business_days: int) -> str:
         if cur.weekday() < 5:
             added += 1
     return cur.strftime("%Y-%m-%d")
+
+
+def add_months(start_iso: str, months: int) -> str:
+    start = parse_iso_date(start_iso)
+    y, m0 = divmod(start.year * 12 + start.month - 1 + months, 12)
+    return date(y, m0 + 1, min(start.day, calendar.monthrange(y, m0 + 1)[1])).strftime("%Y-%m-%d")
+
+
+def request_deadlines(sent: str, jurisdiction: str) -> Dict[str, str]:
+    """Receipt-confirmation, response and extended deadlines for a request sent on `sent`."""
+    law = (jurisdiction or "").upper()
+    if "GDPR" in law and "CCPA" not in law:  # Art. 12(3): one month, extendable by two more; no 10-day receipt rule
+        return {"ack": "", "respond": add_months(sent, 1), "extended": add_months(sent, 3)}
+    if law.startswith("FCRA"):  # 15 U.S.C. 1681i(a)(1): 30 days, 45 when extended
+        return {"ack": "", "respond": add_calendar_days(sent, 30), "extended": add_calendar_days(sent, 45)}
+    return {"ack": add_business_days(sent, 10), "respond": add_calendar_days(sent, 45), "extended": add_calendar_days(sent, 90)}
+
+
+def debt_clocks(row: Dict[str, Any], today: str) -> Dict[str, Any]:
+    """Add the dates that matter to the consumer to a debt_collector_cases row.
+
+    FDCPA suits run one year from each violation (15 U.S.C. 1692k(d)), so the cutoff shown is the earliest one
+    still ahead: a later contact never extends the time to sue over an earlier one.
+    """
+    first, latest = str(row.get("first_contact_date") or ""), str(row.get("latest_contact_date") or "")
+    cutoffs = sorted({add_calendar_days(d, 365) for d in (first, latest) if is_iso_date(d)})
+    if cutoffs:
+        ahead = [c for c in cutoffs if c >= today]
+        row["fdcpa_sol_1yr_cutoff"] = ahead[0] if ahead else cutoffs[-1]
+    if is_iso_date(first):
+        row["fdcpa_first_contact_cutoff"] = add_calendar_days(first, 365)
+        if not row.get("validation_notice_sent"):
+            # 15 U.S.C. 1692g(b): a written dispute within 30 days of the notice stops collection until it is verified
+            row["validation_dispute_deadline_30d"] = add_calendar_days(first, 30)
+    return row
 
 
 def _ensure_columns(conn: sqlite3.Connection, table: str, columns: Dict[str, str]) -> None:
@@ -84,7 +153,7 @@ def _seed_broker_registry(conn: sqlite3.Connection) -> int:
     except Exception:
         return 0
     brokers = payload.get("brokers") or []
-    now_ts = local_now_iso()
+    now_ts = utc_stamp()
     inserted = 0
     for b in brokers:
         name = (b.get("name") or "").strip()
@@ -178,14 +247,28 @@ def _migrate_legacy_privacy_db(conn: sqlite3.Connection, data_dir: Path) -> int:
     return migrated
 
 
-def init_db(data_dir: Path) -> sqlite3.Connection:
-    data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(private_file(data_dir / "life_os.db"), timeout=15.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 15000")
-    conn.execute("PRAGMA foreign_keys = ON")
+PRIVACY_TABLE_KEYS: Dict[str, tuple] = {
+    "ccpa_cases": (("broker",), "updated_at"),
+    "spam_senders": (("sender_domain",), "updated_at"),
+    "account_inventory": (("service_name",), "updated_at"),
+    "broker_registry": (("name",), "updated_at"),
+    "data_sharing_edges": (("source_service", "target_entity", "edge_type"), "updated_at"),
+    "osint_snapshots": (("source_tool", "finding_key"), "last_seen"),
+    "debt_collector_cases": (("collector_name",), "updated_at"),
+}
 
+
+def ensure_privacy_schema(conn: sqlite3.Connection, data_dir: Optional[Path] = None) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS sync_tombstones (
+            entity_type TEXT NOT NULL,
+            entity_key TEXT NOT NULL,
+            deleted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+            PRIMARY KEY(entity_type, entity_key)
+        );
+        """
+    )
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS ccpa_cases (
@@ -383,19 +466,58 @@ def init_db(data_dir: Path) -> sqlite3.Connection:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_account_op_item_id ON account_inventory(op_item_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_account_hygiene ON account_inventory(in_1password, rotation_status, auth_method)")
 
-    _migrate_legacy_privacy_db(conn, data_dir)
+    if data_dir is not None:
+        _migrate_legacy_privacy_db(conn, data_dir)
 
     legacy_rows = conn.execute(
-        "SELECT id, sent_date FROM ccpa_cases WHERE ack_deadline_10bd = '' AND sent_date != ''"
+        "SELECT id, sent_date FROM ccpa_cases WHERE ack_deadline_10bd = '' AND sent_date != '' "
+        "AND upper(jurisdiction) NOT LIKE '%GDPR%' AND upper(jurisdiction) NOT LIKE 'FCRA%'"
     ).fetchall()
     for row in legacy_rows:
         ack_dl = add_business_days(row["sent_date"], 10)
         conn.execute("UPDATE ccpa_cases SET ack_deadline_10bd = ? WHERE id = ?", (ack_dl, row["id"]))
 
+    conn.execute(
+        "UPDATE ccpa_cases SET deadline_90d = date(sent_date, '+90 days') "
+        "WHERE status = 'drop_submitted' AND deadline_90d = '' AND date(sent_date) IS NOT NULL"
+    )
+
     if conn.execute("SELECT COUNT(*) FROM broker_registry").fetchone()[0] == 0:
         _seed_broker_registry(conn)
 
     conn.commit()
+
+
+def delete_privacy_row(conn: sqlite3.Connection, table: str, key_vals: tuple, deleted_at: str = "") -> int:
+    if table not in PRIVACY_TABLE_KEYS:
+        raise ValueError(f"Unsupported privacy table for tombstone delete: {table}")
+    key_cols, _ = PRIVACY_TABLE_KEYS[table]
+    if len(key_cols) != len(key_vals):
+        raise ValueError(f"Expected {len(key_cols)} key values for {table}")
+    where_sql = " AND ".join(f"{c} = ?" for c in key_cols)
+    cur = conn.execute(f"DELETE FROM {table} WHERE {where_sql}", tuple(str(v) for v in key_vals))
+    ts = deleted_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ekey = "|".join(str(v) for v in key_vals)
+    conn.execute(
+        """
+        INSERT INTO sync_tombstones(entity_type, entity_key, deleted_at) VALUES(?, ?, ?)
+        ON CONFLICT(entity_type, entity_key) DO UPDATE SET
+            deleted_at = CASE WHEN excluded.deleted_at > sync_tombstones.deleted_at THEN excluded.deleted_at ELSE sync_tombstones.deleted_at END
+        """,
+        (f"privacy:{table}", ekey, ts),
+    )
+    conn.commit()
+    return cur.rowcount
+
+
+def init_db(data_dir: Path) -> sqlite3.Connection:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(private_file(data_dir / "life_os.db"), timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    conn.execute("PRAGMA foreign_keys = ON")
+    ensure_privacy_schema(conn, data_dir)
     return conn
 
 
@@ -484,6 +606,14 @@ def load_hub_html() -> str:
     return "<html><body><h2>Privacy Hub UI file missing.</h2></body></html>"
 
 
+# A deadline day is still on time. A bounced request never started the clock, and DROP brokers have up to
+# 45 days to fetch a request plus 45 to act on it, so those cases are tracked by deadline_90d instead.
+_OVERDUE_SQL = (
+    "status NOT IN ('completed','verified_removed','extended_90d','drop_submitted','bounced') "
+    "AND deadline_45d != '' AND deadline_45d < ?"
+)
+
+
 def build_summary(conn: sqlite3.Connection, today: str) -> Dict[str, Any]:
     def group_counts(sql: str) -> Dict[str, int]:
         return {row[0]: row[1] for row in conn.execute(sql).fetchall()}
@@ -495,11 +625,11 @@ def build_summary(conn: sqlite3.Connection, today: str) -> Dict[str, Any]:
             "by_status": group_counts("SELECT status, COUNT(*) FROM ccpa_cases GROUP BY status"),
             "by_category": group_counts("SELECT category, COUNT(*) FROM ccpa_cases GROUP BY category"),
             "overdue_10bd_ack": conn.execute(
-                "SELECT COUNT(*) FROM ccpa_cases WHERE status = 'sent' AND ack_deadline_10bd != '' AND ack_deadline_10bd <= ?",
+                "SELECT COUNT(*) FROM ccpa_cases WHERE status = 'sent' AND ack_deadline_10bd != '' AND ack_deadline_10bd < ?",
                 (today,),
             ).fetchone()[0],
             "overdue_45d": conn.execute(
-                "SELECT COUNT(*) FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed','extended_90d') AND deadline_45d <= ?",
+                f"SELECT COUNT(*) FROM ccpa_cases WHERE {_OVERDUE_SQL}",
                 (today,),
             ).fetchone()[0],
             "rechecks_due": conn.execute(
@@ -628,7 +758,7 @@ def build_summary(conn: sqlite3.Connection, today: str) -> Dict[str, Any]:
             ).fetchone()[0],
             "by_auth_method": group_counts("SELECT auth_method, COUNT(*) FROM account_inventory GROUP BY auth_method"),
             "by_rotation_status": group_counts("SELECT rotation_status, COUNT(*) FROM account_inventory GROUP BY rotation_status"),
-            "last_op_sync": conn.execute("SELECT COALESCE(MAX(op_synced_at), '') FROM account_inventory").fetchone()[0] or "",
+            "last_op_sync": utc_to_local(conn.execute("SELECT COALESCE(MAX(op_synced_at), '') FROM account_inventory").fetchone()[0] or ""),
         },
     }
 
@@ -639,7 +769,8 @@ TOOLS: List[Dict[str, Any]] = [
         "description": (
             "Create or update a CCPA/CPRA/DROP/FCRA/GDPR deletion or opt-out case in the SQLite ledger. "
             "Auto-computes 10-business-day receipt confirmation deadline (11 CCR § 7021(a)), 45-day fulfillment "
-            "deadline (Cal. Civ. Code § 1798.130(a)(2)(A)), optional 90-day extension, and 90-day re-listing recheck "
+            "deadline (Cal. Civ. Code § 1798.130(a)(2)(A); one month for GDPR, 30 days for FCRA), optional 90-day "
+            "extension (also the outer limit for DROP), and 90-day re-listing recheck "
             "upon completion, and appends an immutable audit entry to case_events."
         ),
         "inputSchema": {
@@ -964,7 +1095,8 @@ TOOLS: List[Dict[str, Any]] = [
         "description": (
             "Create or update a credit debt collector evidence & statutory enforcement case (FDCPA 15 U.S.C. § 1692, "
             "Reg F 12 CFR Part 1006, FCRA § 1681s-2(b)/§ 1681n, NM UPA NMSA 57-12, CA Rosenthal/CCRAA). "
-            "Auto-computes 30-day FCRA CRA dispute deadline and 1-year FDCPA SOL cutoff."
+            "Auto-computes the 30-day FCRA CRA dispute deadline, the earliest 1-year FDCPA SOL cutoff still ahead, and the "
+            "30-day window to dispute the debt in writing (15 U.S.C. § 1692g(b), counted from first_contact_date)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1103,7 +1235,7 @@ def build_privacy_snapshot(conn: sqlite3.Connection, today: Optional[str] = None
             for r in conn.execute("SELECT * FROM osint_snapshots ORDER BY last_seen DESC LIMIT 150").fetchall()
         ],
         "debt_cases": [
-            dict(r)
+            debt_clocks(dict(r), today_iso)
             for r in conn.execute(
                 "SELECT * FROM debt_collector_cases ORDER BY is_time_barred DESC, latest_contact_date DESC"
             ).fetchall()
@@ -1189,24 +1321,31 @@ def search_privacy(conn: sqlite3.Connection, query: str, limit: int = 25) -> Dic
 
 def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Dict[str, Any]:
     today = local_today().strftime("%Y-%m-%d")
-    now_ts = local_now_iso()
+    now_ts = utc_stamp()
 
     if name == "ccpa_upsert_case":
         broker = args["broker"].strip()
         status = args["status"]
         existing = conn.execute("SELECT * FROM ccpa_cases WHERE broker = ?", (broker,)).fetchone()
-        explicit_sent = (args.get("sent_date") or "").strip()[:10]
-        sent = explicit_sent if explicit_sent else (existing["sent_date"] if existing else today)
-        ack_dl = add_business_days(sent, 10)
-        dl_45 = add_calendar_days(sent, 45)
-        dl_90 = add_calendar_days(sent, 90) if status == "extended_90d" else (existing["deadline_90d"] if existing else "")
-        recheck = (args.get("recheck_date") or "").strip()[:10]
+        explicit_sent = date_arg(args, "sent_date")
+        # A new request after a bounce, a blocked portal or a re-listing starts a new statutory clock today
+        resent = bool(existing) and status in ("sent", "drop_submitted") and existing["status"] in (
+            "bounced", "portal_required", "blocked_captcha", "relisted", "completed", "verified_removed"
+        )
+        sent = explicit_sent or (existing["sent_date"] if existing and not resent else today)
+        recheck = date_arg(args, "recheck_date")
         if not recheck and status in ("completed", "verified_removed"):
             recheck = add_calendar_days(today, 90)
         elif not recheck and existing:
             recheck = existing["recheck_date"]
         category = args.get("category") or (existing["category"] if existing else "people_search")
         jurisdiction = args.get("jurisdiction") or (existing["jurisdiction"] if existing else "CCPA_CPRA")
+        dl = request_deadlines(sent, jurisdiction)
+        ack_dl, dl_45 = dl["ack"], dl["respond"]
+        if status in ("extended_90d", "drop_submitted"):
+            dl_90 = dl["extended"]
+        else:
+            dl_90 = existing["deadline_90d"] if existing and not resent else ""
 
         def pick(field: str) -> str:
             val = (args.get(field) or "").strip()
@@ -1246,7 +1385,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
         detail = "; ".join(
             p for p in [
                 f"ticket={args.get('ticket_ref')}" if args.get("ticket_ref") else "",
-                f"sent={sent}" if explicit_sent else "",
+                f"sent={sent}" if explicit_sent or resent else "",
                 (args.get("notes") or "").strip(),
             ] if p
         )
@@ -1272,9 +1411,9 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
     if name == "ccpa_action_queue":
         bounced = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status IN ('bounced','portal_required','blocked_captcha','relisted','action_required') ORDER BY broker").fetchall()]
         needs_reply = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status = 'needs_reply' ORDER BY broker").fetchall()]
-        missed_ack_10bd = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status = 'sent' AND ack_deadline_10bd != '' AND ack_deadline_10bd <= ? ORDER BY ack_deadline_10bd ASC", (today,)).fetchall()]
-        overdue = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status NOT IN ('completed','verified_removed','extended_90d') AND deadline_45d <= ? ORDER BY deadline_45d ASC", (today,)).fetchall()]
-        overdue_90d = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status = 'extended_90d' AND deadline_90d != '' AND deadline_90d <= ? ORDER BY deadline_90d ASC", (today,)).fetchall()]
+        missed_ack_10bd = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status = 'sent' AND ack_deadline_10bd != '' AND ack_deadline_10bd < ? ORDER BY ack_deadline_10bd ASC", (today,)).fetchall()]
+        overdue = [dict(r) for r in conn.execute(f"SELECT * FROM ccpa_cases WHERE {_OVERDUE_SQL} ORDER BY deadline_45d ASC", (today,)).fetchall()]
+        overdue_90d = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status IN ('extended_90d','drop_submitted') AND deadline_90d != '' AND deadline_90d < ? ORDER BY deadline_90d ASC", (today,)).fetchall()]
         rechecks_due = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status IN ('completed','verified_removed') AND recheck_date != '' AND recheck_date <= ? ORDER BY recheck_date ASC", (today,)).fetchall()]
         pending = [dict(r) for r in conn.execute("SELECT * FROM ccpa_cases WHERE status IN ('sent','acknowledged','drop_submitted','extended_90d') ORDER BY deadline_45d ASC").fetchall()]
         return _text_result(
@@ -1317,7 +1456,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
         domain = args["sender_domain"].strip().lower()
         existing = conn.execute("SELECT * FROM spam_senders WHERE sender_domain = ?", (domain,)).fetchone()
         action = args.get("action_taken") or (existing["action_taken"] if existing else "pending")
-        explicit_ad = (args.get("action_date") or "").strip()[:10]
+        explicit_ad = date_arg(args, "action_date")
         if explicit_ad:
             action_date = explicit_ad
         elif action != "pending":
@@ -1387,7 +1526,8 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
         merged_sources = ",".join(sorted(set(old_src + new_src)))
         fin_flag = int(bool(args["has_financial_or_tax_data"])) if "has_financial_or_tax_data" in args else (existing["has_financial_or_tax_data"] if existing else 0)
         del_status = args.get("deletion_status") or (existing["deletion_status"] if existing else "not_started")
-        dl_45 = (args.get("deadline_45d") or "").strip()[:10]
+        dl_45 = date_arg(args, "deadline_45d")
+        date_arg(args, "grace_period_end")
         if not dl_45 and del_status == "requested_email":
             dl_45 = existing["deadline_45d"] if (existing and existing["deadline_45d"]) else add_calendar_days(today, 45)
         elif not dl_45 and existing:
@@ -1527,7 +1667,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
                 continue
             rot_status = args.get("rotation_status") if args.get("rotation_status") is not None else row["rotation_status"]
             rot_reason = args.get("rotation_reason") if args.get("rotation_reason") is not None else row["rotation_reason"]
-            rot_at = today if rot_status == "rotated" else row["rotated_at"]
+            rot_at = today if args.get("rotation_status") == "rotated" else row["rotated_at"]
             has_pk = int(bool(args["has_passkey"])) if "has_passkey" in args and args["has_passkey"] is not None else row["has_passkey"]
             has_pw = int(bool(args["has_password"])) if "has_password" in args and args["has_password"] is not None else row["has_password"]
             pk_sup = args.get("passkey_supported") if args.get("passkey_supported") is not None else ("saved" if has_pk else row["passkey_supported"])
@@ -1769,7 +1909,13 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
             (tool, fkey),
         ).fetchone()
         final_status = req_status
-        if existing and existing["status"] in ("removed", "resolved") and req_status in ("active", "new"):
+        if existing and req_status in ("active", "new") and (
+            existing["status"] == "false_positive"
+            or (existing["status"] == "resolved" and tool in ("xposedornot", "hibp", "leakcheck"))
+        ):
+            # The weekly sweep reports the same page or past breach every time; the user's verdict stands
+            final_status = existing["status"]
+        elif existing and existing["status"] in ("removed", "resolved") and req_status in ("active", "new"):
             final_status = "reappeared"
         elif not existing and req_status == "active":
             final_status = "new"
@@ -1814,8 +1960,12 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
             val = (args.get(field) or "").strip()
             return val if val else (existing[field] if existing else default)
 
-        latest_contact = pick_d("latest_contact_date")
-        fdcpa_sol = add_calendar_days(latest_contact, 365) if latest_contact else (existing["fdcpa_sol_1yr_cutoff"] if existing else "")
+        for f in ("first_contact_date", "latest_contact_date", "cra_dispute_sent_date"):
+            date_arg(args, f)
+        first_contact, latest_contact = pick_d("first_contact_date"), pick_d("latest_contact_date")
+        fdcpa_sol = debt_clocks({"first_contact_date": first_contact, "latest_contact_date": latest_contact}, today).get(
+            "fdcpa_sol_1yr_cutoff", existing["fdcpa_sol_1yr_cutoff"] if existing else ""
+        )
         cra_sent = pick_d("cra_dispute_sent_date")
         cra_dl = add_calendar_days(cra_sent, 30) if cra_sent else (existing["cra_dispute_deadline_30d"] if existing else "")
 
@@ -1842,7 +1992,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
             """,
             (
                 collector, pick_d("original_creditor"), pick_d("account_last4"), pick_d("claimed_balance"),
-                pick_d("file_reference"), pick_d("first_contact_date"), latest_contact,
+                pick_d("file_reference"), first_contact, latest_contact,
                 int(args["contact_count"]) if "contact_count" in args else (existing["contact_count"] if existing else 1),
                 int(bool(args["is_time_barred"])) if "is_time_barred" in args else (existing["is_time_barred"] if existing else 0),
                 int(bool(args["validation_notice_sent"])) if "validation_notice_sent" in args else (existing["validation_notice_sent"] if existing else 0),
@@ -1852,7 +2002,8 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
             ),
         )
         conn.commit()
-        return _text_result(dict(conn.execute("SELECT * FROM debt_collector_cases WHERE collector_name = ?", (collector,)).fetchone()))
+        saved = conn.execute("SELECT * FROM debt_collector_cases WHERE collector_name = ?", (collector,)).fetchone()
+        return _text_result(debt_clocks(dict(saved), today))
 
     if name == "debt_case_list":
         clauses, params = [], []
@@ -1863,7 +2014,7 @@ def handle_tool(name: str, args: Dict[str, Any], conn: sqlite3.Connection) -> Di
         if args.get("time_barred_only"):
             clauses.append("is_time_barred = 1")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        rows = [dict(r) for r in conn.execute(f"SELECT * FROM debt_collector_cases {where} ORDER BY is_time_barred DESC, latest_contact_date DESC", params).fetchall()]
+        rows = [debt_clocks(dict(r), today) for r in conn.execute(f"SELECT * FROM debt_collector_cases {where} ORDER BY is_time_barred DESC, latest_contact_date DESC", params).fetchall()]
         return _text_result(rows)
 
     if name == "open_privacy_hub":

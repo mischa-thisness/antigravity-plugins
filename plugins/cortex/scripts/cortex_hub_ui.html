@@ -4642,7 +4642,6 @@ async function refreshAll() {
   if (tabLoaded.reports) loadReports(repState.offset);
   if (tabLoaded.transcripts) loadTranscripts(txState.offset, false);
   if (tabLoaded.x_research && typeof loadXResearch === "function") loadXResearch(xrState.offset);
-  toast("Reloaded live Cortex telemetry");
 }
 async function syncPeers() {
   document.getElementById("actionsPopover").classList.remove("open");
@@ -4769,7 +4768,8 @@ async function runOmnibox() {
   if (!q) return;
   let r;
   try { r = await callTool("cortex_ui_omnibox", { query: q }); }
-  catch (e) { document.getElementById("omniResults").innerHTML = '<div class="empty">Search failed.</div>'; return; }
+  catch (e) { if (q === omniLastQuery) document.getElementById("omniResults").innerHTML = '<div class="empty">Search failed.</div>'; return; }
+  if (q !== omniLastQuery) return; // a slower answer to an older query
 
   const parts = [];
   if ((r.entities || []).length) {
@@ -4875,7 +4875,7 @@ document.addEventListener("click", (ev) => {
     case "run-dream": runDream(false); break;
     case "run-dream-demote": runDream(true); break;
     case "sync-peers": syncPeers(); break;
-    case "refresh-all": refreshAll(); break;
+    case "refresh-all": refreshAll().then(() => toast("Reloaded live Cortex telemetry")); break;
     case "switch-tab": switchTab(el.dataset.tab); break;
     case "fit-graph": fitGraph(true); break;
     case "zoom-graph": zoomGraphBy(Number(el.dataset.factor || 1.2)); break;

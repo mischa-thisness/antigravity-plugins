@@ -25,13 +25,14 @@ import argparse
 import base64
 import hmac
 import http.server
+import ipaddress
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import socketserver
-import ssl
 import struct
 import subprocess
 import sys
@@ -49,6 +50,7 @@ SERVER_TITLE = "Pixel Companion Suite (ADB, scrcpy, :1822 Homelab Bridge, Shizuk
 SERVER_VERSION = "2.0.0"
 DEFAULT_MCP_PORT = 18434
 DEFAULT_BRIDGE_PORT = 1822
+AUDIT_MAX_BYTES = 5_000_000
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
 
 DESKTOP_PROXY_TOOLS = {
@@ -204,11 +206,29 @@ def load_config() -> Dict[str, Any]:
     return cfg
 
 
+def _as_bool(value: Any, default: bool = False) -> bool:
+    """Agents and hand-edited files send "false" as text; plain bool() would read that as True."""
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
 def save_config(cfg: Dict[str, Any]) -> Path:
     path = primary_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            # load_config() ignored it, so saving over it would lose the user's settings.
+            os.replace(path, path.with_suffix(".json.corrupt"))
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+    # The file can hold agent_remote_token, so it is private from the first byte.
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(cfg, indent=2, sort_keys=True) + "\n")
     os.replace(tmp, path)
     return path
 
@@ -279,6 +299,8 @@ def _audit_log(tool: str, args: Dict[str, Any], status: str, detail: str = "") -
     try:
         audit_path = Path.home() / ".local" / "state" / "pixel-bridge" / "audit.jsonl"
         audit_path.parent.mkdir(parents=True, exist_ok=True)
+        if audit_path.exists() and audit_path.stat().st_size > AUDIT_MAX_BYTES:
+            os.replace(audit_path, audit_path.with_suffix(".jsonl.1"))
         entry = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "tool": tool,
@@ -292,6 +314,41 @@ def _audit_log(tool: str, args: Dict[str, Any], status: str, detail: str = "") -
             os.chmod(audit_path, 0o600)
     except Exception:
         pass
+
+
+class _TokenRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """urllib repeats every header after a redirect; a bearer token must not follow it to another origin."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            old_u, new_u = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+            if (old_u.scheme, old_u.netloc) != (new_u.scheme, new_u.netloc):
+                for h in ("Authorization", "X-token"):
+                    new.remove_header(h)
+        return new
+
+
+def _open_with_token(req: urllib.request.Request, timeout: float) -> Any:
+    return urllib.request.build_opener(_TokenRedirectHandler()).open(req, timeout=timeout)
+
+
+def _mesh_token_allowed(url: str, owner_configured: bool) -> bool:
+    """The mesh token goes to this machine, the tailnet and the local network.
+
+    Any other host needs https and an entry in the owner's config.env: an agent can add
+    hosts with set_host but cannot write that file.
+    """
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_private or ip in ipaddress.ip_network("100.64.0.0/10"):
+            return True
+    except ValueError:
+        if host == "localhost" or host.endswith((".ts.net", ".local")) or (host and "." not in host):
+            return True
+    return owner_configured and parsed.scheme == "https"
 
 
 def _resolve_bridge_host(cfg: Dict[str, Any]) -> Tuple[str, Optional[str]]:
@@ -330,7 +387,7 @@ def bridge_request(
         headers["X-Token"] = tok
     req = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _open_with_token(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             try:
                 return True, json.loads(raw), warn
@@ -402,6 +459,9 @@ def load_mesh_hosts(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
 # Binary Resolution & Safe Process Helpers
 # ---------------------------------------------------------------------------
 
+_FOUND_BINARIES: Dict[str, str] = {}  # Windows only: finding adb walks the WinGet tree, twice per command.
+
+
 def resolve_binary(name: str) -> str:
     env_key = "ADB" if name == "adb" else ("SCRCPY" if name == "scrcpy" else "")
     if env_key and os.environ.get(env_key):
@@ -410,6 +470,9 @@ def resolve_binary(name: str) -> str:
             return cand
 
     if os.name == "nt":
+        found_before = _FOUND_BINARIES.get(name, "")
+        if found_before and Path(found_before).is_file():
+            return found_before
         exe = f"{name}.exe"
         local_app = os.environ.get("LOCALAPPDATA", "")
         candidates = [
@@ -424,6 +487,7 @@ def resolve_binary(name: str) -> str:
                         candidates.append(found)
         for c in candidates:
             if c and c.is_file():
+                _FOUND_BINARIES[name] = str(c)
                 return str(c)
         return shutil.which(exe) or shutil.which(name) or exe
 
@@ -445,7 +509,8 @@ def run_cmd(args: List[str], timeout: float = 8.0, stdin_text: Optional[str] = N
     try:
         res = subprocess.run(
             args,
-            input=stdin_text,
+            # Without this, adb and ssh inherit and drain the MCP client's request stream.
+            **({"input": stdin_text} if stdin_text is not None else {"stdin": subprocess.DEVNULL}),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -573,7 +638,7 @@ def resolve_or_reconnect_adb(allow_discovery: bool = False) -> Optional[str]:
                 if pinned and pinned.lower() in svc.lower():
                     if endpoint not in targets:
                         targets.insert(0, endpoint)
-                else:
+                elif not pinned or ":" in pinned:
                     add_unique(endpoint)
                 if lan_ip:
                     add_unique(f"{lan_ip}:{port_s}")
@@ -628,7 +693,7 @@ def _try_heal_via_desk_bridge(cfg: Dict[str, Any]) -> Optional[str]:
     for h in hosts:
         try:
             req = urllib.request.Request(f"http://{h}:{port}/status", headers=headers, method="GET")
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
+            with _open_with_token(req, timeout=1.5) as resp:
                 doc = json.loads(resp.read().decode("utf-8", errors="replace"))
             bridge_host = h
             docked = bool(doc.get("wireless_docked"))
@@ -686,7 +751,7 @@ def _try_heal_via_desk_bridge(cfg: Dict[str, Any]) -> Optional[str]:
             headers={**headers, "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=6.5) as resp:
+        with _open_with_token(req, timeout=6.5) as resp:
             doc = json.loads(resp.read().decode("utf-8", errors="replace"))
         tls_port = int(doc.get("tls_port") or -1)
         new_lan = str(doc.get("lan_ip") or rep_lan)
@@ -859,7 +924,7 @@ def build_status_snapshot(refresh: bool = True, include_notifications: bool = Fa
     notifications: List[Dict[str, str]] = []
 
     if serial:
-        notif_flag = " --noredact" if cfg.get("unredacted_notifications", True) else ""
+        notif_flag = " --noredact" if _as_bool(cfg.get("unredacted_notifications"), True) else ""
         probe = (
             "echo ===BAT===; dumpsys battery | grep -E 'level:|temperature:|AC powered:|USB powered:|Wireless powered:'; "
             "echo ===PWR===; dumpsys power | grep -E 'mWakefulness=' | head -n 1; "
@@ -974,11 +1039,11 @@ def build_status_snapshot(refresh: bool = True, include_notifications: bool = Fa
             "beam_audio": beam,
         },
         "agent_guardrails": {
-            "agent_mcp_enabled": bool(cfg.get("agent_mcp_enabled", True)),
+            "agent_mcp_enabled": _as_bool(cfg.get("agent_mcp_enabled"), True),
             "agent_mcp_port": int(cfg.get("agent_mcp_port") or DEFAULT_MCP_PORT),
-            "agent_allow_input": bool(cfg.get("agent_allow_input", True)),
-            "agent_allow_shell": bool(cfg.get("agent_allow_shell", False)),
-            "agent_allow_file_transfer": bool(cfg.get("agent_allow_file_transfer", True)),
+            "agent_allow_input": _as_bool(cfg.get("agent_allow_input"), True),
+            "agent_allow_shell": _as_bool(cfg.get("agent_allow_shell"), False),
+            "agent_allow_file_transfer": _as_bool(cfg.get("agent_allow_file_transfer"), True),
         },
     }
     if include_notifications:
@@ -1353,7 +1418,7 @@ def _start_standalone_scrcpy(session: str, args: Dict[str, Any]) -> Tuple[bool, 
     max_fps = int(args.get("max_fps") or (120 if os.name == "nt" else 60))
     max_fps = max(15, min(120, max_fps))
     beam = probe_beam_audio()
-    include_audio = bool(args.get("include_audio", False)) and not beam.get("streaming")
+    include_audio = _as_bool(args.get("include_audio"), False) and not beam.get("streaming")
 
     cmd = [resolve_binary("scrcpy"), "-s", serial]
     if os.name == "nt":
@@ -1399,18 +1464,19 @@ def _start_standalone_scrcpy(session: str, args: Dict[str, Any]) -> Tuple[bool, 
     if Path(adb_bin).exists():
         env["ADB"] = adb_bin
 
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env)
-    except Exception as e:
-        return False, {"ok": False, "error": f"scrcpy_launch_failed: {e}"}
-
-    time.sleep(0.35)
-    if proc.poll() is not None:
-        err_txt = ""
+    # A file, not a pipe: nobody reads stderr during a long session, and a full pipe freezes scrcpy.
+    with tempfile.TemporaryFile() as err_fh:
         try:
-            err_txt = (proc.stderr.read() or b"").decode("utf-8", errors="replace").strip() if proc.stderr else ""
-        except Exception:
-            pass
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=err_fh, stdin=subprocess.DEVNULL, env=env)
+        except Exception as e:
+            return False, {"ok": False, "error": f"scrcpy_launch_failed: {e}"}
+        time.sleep(0.35)
+        exited = proc.poll() is not None
+        err_txt = ""
+        if exited:
+            err_fh.seek(0)
+            err_txt = err_fh.read().decode("utf-8", errors="replace").strip()
+    if exited:
         return False, {"ok": False, "error": "scrcpy_exited_immediately", "exit_code": proc.returncode, "stderr": err_txt[-400:]}
 
     with _SESSION_LOCK:
@@ -1436,7 +1502,7 @@ def _clipboard_set(text: str) -> Tuple[bool, Dict[str, Any]]:
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
+            with _open_with_token(req, timeout=1.5) as resp:
                 if 200 <= resp.status < 300:
                     return True, {"ok": True, "tier": "bridge_1822", "chars": len(text)}
         except Exception:
@@ -1464,7 +1530,7 @@ def _clipboard_get() -> Tuple[bool, Dict[str, Any]]:
                 headers["Authorization"] = f"Bearer {tok}"
                 headers["X-Token"] = tok
             req = urllib.request.Request(f"http://{host}:{tasker_port}/clipboard/get", headers=headers, method="GET")
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
+            with _open_with_token(req, timeout=1.5) as resp:
                 if 200 <= resp.status < 300:
                     raw = resp.read().decode("utf-8", errors="replace").rstrip("\r\n")
                     if raw.lstrip().startswith("{"):
@@ -1480,13 +1546,23 @@ def _clipboard_get() -> Tuple[bool, Dict[str, Any]]:
 
 
 def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
+    """Runs a tool; a bad argument or a failed write becomes an error reply, not a dead server."""
+    try:
+        return _execute_tool(name, args)
+    except (ValueError, TypeError, OverflowError) as e:
+        return False, {"ok": False, "error": "invalid_argument", "detail": str(e)[:300]}
+    except Exception as e:
+        return False, {"ok": False, "error": "tool_failed", "detail": f"{type(e).__name__}: {e}"[:300]}
+
+
+def _execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     cfg = load_config()
     if not isinstance(args, dict):
         args = {}
 
     if name == "pixel_status":
-        refresh = bool(args.get("refresh", True))
-        inc_notif = bool(args.get("include_notifications", False))
+        refresh = _as_bool(args.get("refresh"), True)
+        inc_notif = _as_bool(args.get("include_notifications"), False)
         return True, build_status_snapshot(refresh=refresh, include_notifications=inc_notif)
 
     if name == "pixel_sessions":
@@ -1553,14 +1629,14 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         if action == "list":
             limit = max(1, min(100, int(args.get("limit") or 25)))
             pkg_filter = str(args.get("package") or "").strip().lower()
-            flag = " --noredact" if cfg.get("unredacted_notifications", True) else ""
+            flag = " --noredact" if _as_bool(cfg.get("unredacted_notifications"), True) else ""
             rc, out, err = run_adb(["-s", serial, "shell", f"dumpsys notification{flag} | grep -E 'NotificationRecord\\(|android\\.title=|android\\.text=|android\\.bigText=' | head -n 400"], timeout=7.0)
             if rc != 0 and not out:
                 return False, {"ok": False, "error": f"dumpsys_failed: {err}"}
             items = parse_notifications(out.splitlines(), max_items=limit)
             if pkg_filter:
                 items = [it for it in items if pkg_filter in it["package"].lower() or pkg_filter in it["app"].lower()]
-            return True, {"ok": True, "count": len(items), "unredacted": bool(cfg.get("unredacted_notifications", True)), "notifications": items}
+            return True, {"ok": True, "count": len(items), "unredacted": _as_bool(cfg.get("unredacted_notifications"), True), "notifications": items}
         if action == "post":
             title = str(args.get("title") or "Pixel Agent").strip()[:120]
             text = str(args.get("text") or "").strip()[:500]
@@ -1601,7 +1677,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
             return False, {"ok": False, "error": "device_offline"}
         if action == "list_installed":
             cmd = ["-s", serial, "shell", "pm", "list", "packages"]
-            if args.get("third_party_only"):
+            if _as_bool(args.get("third_party_only")):
                 cmd.append("-3")
             rc, out, err = run_adb(cmd, timeout=8.0)
             if rc != 0:
@@ -1639,7 +1715,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         return False, {"ok": False, "error": f"invalid_action: {action}"}
 
     if name == "pixel_input":
-        if not bool(cfg.get("agent_allow_input", True)):
+        if not _as_bool(cfg.get("agent_allow_input"), True):
             return False, {
                 "ok": False,
                 "error": "agent_input_disabled",
@@ -1677,7 +1753,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
             if not KEYCODE_RE.match(kc):
                 return False, {"ok": False, "error": "invalid_keycode (use integer 0..999 or KEYCODE_*)"}
             cmd = ["-s", serial, "shell", "input", "keyevent"]
-            if args.get("long_press"):
+            if _as_bool(args.get("long_press")):
                 cmd.append("--longpress")
             cmd.append(kc)
             rc, _, err = run_adb(cmd, timeout=4.0)
@@ -1687,7 +1763,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
     if name == "pixel_capture":
         mode = str(args.get("mode") or "screenshot").lower()
         out_dir = Path(tempfile.gettempdir()) / "pixel-captures"
-        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         if mode == "screenshot":
             dest = Path(str(args.get("output_path") or (out_dir / f"pixel-{stamp}.png"))).expanduser()
@@ -1753,14 +1829,14 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
             xml_text = dest.read_text(encoding="utf-8", errors="replace")
             node_count = xml_text.count("<node ")
             res_obj: Dict[str, Any] = {"ok": True, "mode": "ui_xml", "path": str(dest), "bytes": len(xml_text.encode("utf-8")), "node_count": node_count}
-            if bool(args.get("include_xml", True)):
+            if _as_bool(args.get("include_xml"), True):
                 res_obj["xml"] = xml_text[:32768]
                 res_obj["truncated"] = len(xml_text) > 32768
             return True, res_obj
         return False, {"ok": False, "error": f"invalid_mode: {mode}"}
 
     if name == "pixel_files":
-        if not bool(cfg.get("agent_allow_file_transfer", True)):
+        if not _as_bool(cfg.get("agent_allow_file_transfer"), True):
             return False, {"ok": False, "error": "agent_file_transfer_disabled"}
         action = str(args.get("action") or "list").lower()
         remote = str(args.get("remote_path") or "/sdcard/Download")
@@ -1771,7 +1847,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         if not serial:
             return False, {"ok": False, "error": "device_offline"}
         if action == "list":
-            rc, out, err = run_adb(["-s", serial, "shell", "ls", "-la", clean_remote], timeout=6.0)
+            rc, out, err = run_adb(["-s", serial, "shell", f"ls -la {shlex.quote(clean_remote)}"], timeout=6.0)
             entries = [ln for ln in out.splitlines() if ln.strip()][:200]
             return rc == 0, {"ok": rc == 0, "remote_path": clean_remote, "entries": entries, "stderr": err}
         if action == "push":
@@ -1794,15 +1870,15 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         if not serial:
             return False, {"ok": False, "error": "device_offline"}
         if action == "wifi":
-            on = bool(args.get("enabled", True))
+            on = _as_bool(args.get("enabled"), True)
             rc, out, err = run_adb(["-s", serial, "shell", "svc", "wifi", "enable" if on else "disable"], timeout=5.0)
             return rc == 0, {"ok": rc == 0, "wifi": on, "stdout": out, "stderr": err}
         if action == "bluetooth":
-            on = bool(args.get("enabled", True))
+            on = _as_bool(args.get("enabled"), True)
             rc, out, err = run_adb(["-s", serial, "shell", "svc", "bluetooth", "enable" if on else "disable"], timeout=5.0)
             return rc == 0, {"ok": rc == 0, "bluetooth": on, "stdout": out, "stderr": err}
         if action == "dnd":
-            mode = str(args.get("mode") or ("priority" if args.get("enabled", True) else "off")).lower()
+            mode = str(args.get("mode") or ("priority" if _as_bool(args.get("enabled"), True) else "off")).lower()
             mapped = {"off": "off", "false": "off", "priority": "priority", "on": "on", "total": "on", "alarms": "alarms"}.get(mode)
             if not mapped:
                 return False, {"ok": False, "error": "invalid_dnd_mode (off|priority|total|alarms)"}
@@ -1819,7 +1895,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
             rc, _, err = run_adb(["-s", serial, "shell", "settings", "put", "system", "screen_brightness", str(val)], timeout=4.0)
             return rc == 0, {"ok": rc == 0, "brightness": val, "stderr": err}
         if action == "stay_awake":
-            mode = str(args.get("mode") or ("usb" if args.get("enabled", True) else "false")).lower()
+            mode = str(args.get("mode") or ("usb" if _as_bool(args.get("enabled"), True) else "false")).lower()
             if mode not in ("true", "false", "usb", "ac", "wireless"):
                 return False, {"ok": False, "error": "invalid stay_awake mode (true|false|usb|ac|wireless)"}
             rc, out, err = run_adb(["-s", serial, "shell", "svc", "power", "stayon", mode], timeout=4.0)
@@ -1883,22 +1959,25 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
             tok_path = Path.home() / ".config" / "antigravity-mesh" / "token"
             mesh_tok = tok_path.read_text(encoding="utf-8").strip() if tok_path.exists() else ""
             results: Dict[str, Any] = {}
-            ctx = ssl.create_default_context()
+            owner_urls = set(load_mesh_hosts({"mesh_hosts": {}}).values())
             for k, url in targets.items():
                 if os.environ.get("PIXEL_SELFTEST_OFFLINE") == "1":
                     results[k] = {"ok": False, "error": "offline_selftest_mode"}
                     continue
                 probe_path = "/api/status" if k == "bookcast" else "/v1/status"
                 hdrs = {"Accept": "application/json"}
-                if mesh_tok:
+                withheld = bool(mesh_tok) and not _mesh_token_allowed(url, url in owner_urls)
+                if mesh_tok and not withheld:
                     hdrs["Authorization"] = f"Bearer {mesh_tok}"
                 try:
                     req = urllib.request.Request(url.rstrip("/") + probe_path, headers=hdrs, method="GET")
-                    with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+                    with _open_with_token(req, timeout=3.5) as resp:
                         body = json.loads(resp.read().decode("utf-8", errors="replace"))
                         results[k] = {"ok": True, "status_code": resp.status, "summary": redact_secrets(body)}
                 except Exception as e:
                     results[k] = {"ok": False, "error": str(e)}
+                if withheld:
+                    results[k]["token_withheld"] = "Not a local, tailnet or owner-configured https host; list it in the mesh config.env to send the token."
             return True, {"ok": True, "results": results}
         return False, {"ok": False, "error": f"invalid_action: {action}"}
 
@@ -1931,7 +2010,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
                     if k == "bridge_port":
                         cfg["tasker_port"] = pv
                 elif k in ("unredacted_notifications", "agent_mcp_enabled", "agent_allow_input", "agent_allow_shell", "agent_allow_file_transfer"):
-                    cfg[k] = bool(v)
+                    cfg[k] = _as_bool(v)
                 elif k == "mesh_hosts":
                     if not isinstance(v, dict):
                         rejected.append(k)
@@ -1967,9 +2046,9 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
                 serial = resolve_or_reconnect_adb(allow_discovery=False)
                 if serial:
                     cmd.extend(["--device", serial])
-                if bool(args.get("flat", True)):
+                if _as_bool(args.get("flat"), True):
                     cmd.append("--flat")
-                if bool(args.get("full", False)):
+                if _as_bool(args.get("full"), False):
                     cmd.append("--full")
                 rc, out, err = run_cmd(cmd, timeout=15.0)
                 if rc == 0 and out:
@@ -2003,7 +2082,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         target = str(args.get("target") or "status").strip()
         if target not in SHIZUKU_INSPECT_TARGETS:
             return False, {"ok": False, "error": f"invalid_target (allowed: {', '.join(SHIZUKU_INSPECT_TARGETS)})"}
-        raw_mode = bool(args.get("raw", False))
+        raw_mode = _as_bool(args.get("raw"), False)
         if target == "status":
             ep = "/shizuku/status"
         else:
@@ -2055,7 +2134,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         return ok_c, res_map
 
     if name == "pixel_adb_shell":
-        if not bool(cfg.get("agent_allow_shell", False)):
+        if not _as_bool(cfg.get("agent_allow_shell"), False):
             return False, {
                 "ok": False,
                 "error": "agent_shell_disabled",
@@ -2073,7 +2152,7 @@ def execute_tool(name: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]
         return rc == 0, {"ok": rc == 0, "returncode": rc, "stdout": out[:32000], "stderr": err[:4000]}
 
     if name == "pixel_termux_exec":
-        if not bool(cfg.get("agent_allow_shell", False)):
+        if not _as_bool(cfg.get("agent_allow_shell"), False):
             return False, {
                 "ok": False,
                 "error": "agent_shell_disabled",
@@ -2176,10 +2255,10 @@ def build_agent_manifest(port: int) -> Dict[str, Any]:
             "loopback_only_default": True,
             "browser_origin_blocked": True,
             "bearer_auth_configured": bool(configured_token(cfg)),
-            "agent_mcp_enabled": bool(cfg.get("agent_mcp_enabled", True)),
-            "agent_allow_input": bool(cfg.get("agent_allow_input", True)),
-            "agent_allow_shell": bool(cfg.get("agent_allow_shell", False)),
-            "agent_allow_file_transfer": bool(cfg.get("agent_allow_file_transfer", True)),
+            "agent_mcp_enabled": _as_bool(cfg.get("agent_mcp_enabled"), True),
+            "agent_allow_input": _as_bool(cfg.get("agent_allow_input"), True),
+            "agent_allow_shell": _as_bool(cfg.get("agent_allow_shell"), False),
+            "agent_allow_file_transfer": _as_bool(cfg.get("agent_allow_file_transfer"), True),
         },
     }
 
@@ -2372,7 +2451,7 @@ class PixelHTTPHandler(http.server.BaseHTTPRequestHandler):
             if path not in ("/.well-known/agent.json", "/openapi.json") and not constant_time_eq(provided_tok, expected_tok):
                 return 401, {"ok": False, "error": "unauthorized"}
 
-        if path not in ("/.well-known/agent.json", "/openapi.json") and not bool(cfg.get("agent_mcp_enabled", True)):
+        if path not in ("/.well-known/agent.json", "/openapi.json") and not _as_bool(cfg.get("agent_mcp_enabled"), True):
             return 503, {"ok": False, "error": "agent_mcp_disabled", "hint": "Set agent_mcp_enabled=true in ~/.config/pixel/config.json."}
 
         return None
@@ -2461,7 +2540,12 @@ class PixelHTTPHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(denied[0], denied[1])
             return
 
-        length = int(self.headers.get("Content-Length") or "0")
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self.close_connection = True
+            self._send_json(400, {"ok": False, "error": "invalid_content_length"})
+            return
         if length < 0 or length > 2_097_152:
             self._send_json(413, {"ok": False, "error": "payload_too_large"})
             return
@@ -2510,6 +2594,32 @@ class PixelHTTPHandler(http.server.BaseHTTPRequestHandler):
 # Stdio Mode (Fast Proxy to Embedded Desktop MCP + Standalone Fallback)
 # ---------------------------------------------------------------------------
 
+def _reply_after_lost_answer(raw_line: str, reason: str) -> Optional[Tuple[int, str]]:
+    """The desktop app received the call but no usable answer came back.
+
+    It may have acted already, so only a harmless read may run again here (None). Anything
+    else gets an error reply: repeating a tap, a toggle or a push would do it twice.
+    """
+    try:
+        req = json.loads(raw_line)
+        params = req.get("params") or {}
+        if req.get("method") != "tools/call":
+            return None
+        args = params.get("arguments") or {}
+        if params.get("name") in ("pixel_status", "pixel_capture") or str(args.get("action") or "status").lower() in ("status", "list", "get", "list_devices", "list_installed", "foreground", "list_hosts", "probe_status"):
+            return None
+        if "id" not in req:
+            return 202, ""
+        payload = {"ok": False, "error": "desktop_app_no_answer", "detail": reason, "hint": "It may still have been carried out. Check the state before trying again."}
+        return 504, json.dumps({
+            "jsonrpc": "2.0",
+            "id": req["id"],
+            "result": {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}], "structuredContent": payload, "isError": True},
+        })
+    except Exception:
+        return None
+
+
 def proxy_to_desktop_mcp(raw_line: str) -> Optional[Tuple[int, str]]:
     if os.environ.get("PIXEL_NO_PROXY") == "1" or os.environ.get("PIXEL_SELFTEST_OFFLINE") == "1":
         return None
@@ -2527,9 +2637,11 @@ def proxy_to_desktop_mcp(raw_line: str) -> Optional[Tuple[int, str]]:
         body = e.read().decode("utf-8", errors="replace")
         if e.code in (400, 401, 403, 503):
             return e.code, body
-        return None
-    except Exception:
-        return None
+        return _reply_after_lost_answer(raw_line, f"HTTP {e.code}") if e.code >= 500 else None
+    except urllib.error.URLError:
+        return None  # Never connected: the app is closed, so the standalone tools take over.
+    except Exception as e:
+        return _reply_after_lost_answer(raw_line, str(e) or type(e).__name__)
 
 
 def _write_stdio_msg(payload: Any, use_cl: bool) -> None:

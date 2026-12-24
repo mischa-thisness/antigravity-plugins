@@ -16,6 +16,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -35,6 +36,7 @@ TOKEN_FILE = CONFIG_DIR / "token"
 PEERS_FILE = CONFIG_DIR / "peers.json"
 NOISE_CATS = {"health", "cortex-sync", "cortex-artifacts"}
 PRINT_LOCK = threading.Lock()
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def _enable_win_ansi() -> None:
@@ -118,7 +120,33 @@ def _peer_url(cfg: dict, peer: str) -> tuple[str, str]:
         pname = matches[0]
     if pname == self_name:
         return pname, f"http://127.0.0.1:{int(cfg.get('port') or 18789)}"
-    return pname, peers[pname]["url"].rstrip("/")
+    url = str((peers[pname] or {}).get("url") or "").rstrip("/")
+    if not url:
+        raise SystemExit(f"Peer '{pname}' has no 'url' in {PEERS_FILE}")
+    return pname, url
+
+
+def _clean(val):
+    """Drop terminal control characters (all but newline and tab) from anything a peer sent."""
+    if isinstance(val, str):
+        return CONTROL_CHARS.sub("", val)
+    if isinstance(val, dict):
+        return {_clean(k): _clean(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_clean(v) for v in val]
+    return val
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Peers never redirect, and following one would hand the bearer token to another host."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def _open_url(req: urllib.request.Request, timeout: float):
+    https = urllib.request.HTTPSHandler(context=ssl.create_default_context())
+    return urllib.request.build_opener(https, _NoRedirect).open(req, timeout=timeout)
 
 
 def _http_json(url: str, token: str, method: str = "GET", payload: dict | None = None, timeout: int = 8) -> dict:
@@ -132,9 +160,8 @@ def _http_json(url: str, token: str, method: str = "GET", payload: dict | None =
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    ctx = ssl.create_default_context() if url.startswith("https://") else None
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+    with _open_url(req, timeout=timeout) as resp:
+        return _clean(json.loads(resp.read().decode("utf-8", errors="replace")))
 
 
 def _print_event_line(target: str, ev: dict, *, prefix: str = "", interactive: bool = False) -> None:
@@ -224,8 +251,7 @@ def _stream_peer(target: str, base_url: str, token: str, *, interactive: bool, s
                     "X-Mesh-Client": "mesh-watch",
                 },
             )
-            ctx = ssl.create_default_context() if url.startswith("https://") else None
-            with urllib.request.urlopen(req, timeout=45, context=ctx) as resp:
+            with _open_url(req, timeout=45) as resp:
                 ev_name = "message"
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
@@ -240,7 +266,7 @@ def _stream_peer(target: str, base_url: str, token: str, *, interactive: bool, s
                         continue
                     data_str = line.split(":", 1)[1].strip()
                     try:
-                        data = json.loads(data_str)
+                        data = _clean(json.loads(data_str))
                     except Exception:
                         continue
 
@@ -283,7 +309,7 @@ def _stream_peer(target: str, base_url: str, token: str, *, interactive: bool, s
             return
         except Exception as exc:
             with PRINT_LOCK:
-                print(f"{YELLOW}[{target}] SSE disconnected ({exc}); reconnecting in 2s...{RESET}")
+                print(f"{YELLOW}[{target}] SSE disconnected ({_clean(str(exc))}); reconnecting in 2s...{RESET}")
                 sys.stdout.flush()
             time.sleep(2.0)
 
@@ -312,7 +338,9 @@ def main() -> int:
     targets: list[tuple[str, str]] = []
     if args.all:
         for pname, meta in (cfg.get("peers") or {}).items():
-            if isinstance(meta, dict) and (meta.get("os") or "").lower() in ("windows", "darwin", "linux"):
+            if isinstance(meta, dict) and (meta.get("os") or "").lower() in ("windows", "darwin", "linux") and (
+                pname == self_name or meta.get("url")
+            ):
                 targets.append(_peer_url(cfg, pname))
     else:
         targets.append(_peer_url(cfg, args.peer or self_name))
@@ -322,7 +350,7 @@ def main() -> int:
             try:
                 _print_snapshot(pname, base, token, args.limit, args.interactive)
             except Exception as exc:
-                print(f"{RED}[{pname}] Error: {exc}{RESET}")
+                print(f"{RED}[{pname}] Error: {_clean(str(exc))}{RESET}")
         return 0
 
     if len(targets) == 1:

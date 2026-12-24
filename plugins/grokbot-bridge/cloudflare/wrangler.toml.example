@@ -7,5 +7,9 @@ UPSTREAM_URL = "https://<primary-host>.<your-tailnet>.ts.net"
 FALLBACK_UPSTREAM_URL = "https://<backup-host>.<your-tailnet>.ts.net"
 HEALTH_TIMEOUT_MS = "2500"
 
+# Required for edge authentication: without this secret the Worker relays requests with any token, and only
+# the bridge itself checks them. Use the token from ~/.config/antigravity-bridge/token.
+#   npx wrangler secret put BRIDGE_TOKEN
+
 # Optional: bind a custom domain on your Cloudflare zone
 # routes = [{ pattern = "agy-mcp.example.com", custom_domain = true }]

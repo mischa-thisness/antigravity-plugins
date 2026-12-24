@@ -12,13 +12,13 @@ description: >-
 - **Local Node CLI:** Auto-discovers the platform `tailscale` / `tailscale.exe` binary on macOS, Windows, and Linux.
 
 ## Tool Playbook
-1. **Devices:** `ts_devices_list`, `ts_device_get`, `ts_device_update` (`rename`, `authorize`, `key_expiry`, `set_tags`, `set_routes`, `set_ip`, `expire_key`), `ts_device_delete` (requires `confirm_hostname`).
-2. **DNS & Split DNS:** `ts_dns_get`, `ts_dns_update` (MagicDNS, nameservers, search paths, Split DNS, `overrideLocalDns`).
-3. **ACLs / Policy:** `ts_acl_get`, `ts_acl_validate_or_set` (defaults to `validate_only: true`; always validate first, then apply with ETag `If-Match`).
+1. **Devices:** `ts_devices_list`, `ts_device_get`, `ts_device_update` (`name`, `authorized`, `key_expiry_disabled`, `tags`, `routes`), `ts_device_delete` (requires `confirm=true`).
+2. **DNS & Split DNS:** `ts_dns_get`, `ts_dns_update` (`section`: `preferences`, `nameservers`, `searchpaths`, `splitDns`).
+3. **ACLs / Policy:** `ts_acl_get`, `ts_acl_validate_or_set` (only validates by default; then apply with `apply=true` and `if_match` set to the ETag from `ts_acl_get`).
 4. **Keys, Settings & Audit Logs:** `ts_keys_manage`, `ts_tailnet_settings`, `ts_api_raw`.
-5. **Local Node & Exit Nodes:** `ts_local_status`, `ts_local_control` (`up`, `down`, `set_exit_node`, `suggest_exit_node`, `set_prefs`, `ping`, `file_send`, `serve_status`, `funnel_status`).
+5. **Local Node & Exit Nodes:** `ts_local_status` (`status`, `netcheck`, `exit_nodes`, `serve`), `ts_local_control` (`set_exit_node`, `clear_exit_node`, `ping`, `set_accept_routes`).
 
 ## Safety Rules
 - Never log, echo, or commit raw OAuth client secrets or minted auth keys.
-- Always validate ACL policies (`validate_only: true`) before applying.
+- Always validate ACL policies (without `apply`) before applying.
 - Require explicit confirmation before deleting any active device.

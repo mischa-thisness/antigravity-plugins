@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Bitflux — Multi-Ultra Tokens, Colab &amp; GCloud</title>
+<title>Bitflux — Multi-Ultra Tokens, Claude, Colab &amp; GCloud</title>
 <style>
   :root {
     --bg: var(--color-background-primary, #070b12);
@@ -31,6 +31,9 @@
     --u3: #ec4899;
     --u3-soft: rgba(236, 72, 153, 0.18);
     --u3-fg: #f9a8d4;
+    --claude: #d97757;
+    --claude-soft: rgba(217, 119, 87, 0.18);
+    --claude-fg: #f4a282;
     --err: #ef4444;
     --err-soft: rgba(239, 68, 68, 0.18);
     --err-fg: #fca5a5;
@@ -48,6 +51,7 @@
     --u1-fg: #047857;
     --u2-fg: #6d28d9;
     --u3-fg: #be185d;
+    --claude-fg: #b4532a;
     --err-fg: #b91c1c;
     --teal-fg: #0f766e;
     --surface3: rgba(226, 232, 240, 0.7);
@@ -156,6 +160,7 @@
   .acct-chip.u1 { border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.10); }
   .acct-chip.u2 { border-color: rgba(167, 139, 250, 0.50); background: rgba(167, 139, 250, 0.12); }
   .acct-chip.u3 { border-color: rgba(236, 72, 153, 0.52); background: rgba(236, 72, 153, 0.13); }
+  .acct-chip.claude { border-color: rgba(217, 119, 87, 0.55); background: rgba(217, 119, 87, 0.14); color: var(--claude-fg); }
   .acct-chip.active-ring { box-shadow: 0 0 0 1.5px rgba(56, 189, 248, 0.45); }
 
   /* Controls & Buttons */
@@ -195,6 +200,13 @@
     padding: 4.5px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
   }
   .btn-u3:hover { background: var(--u3); color: #0b0f17; }
+  .btn-claude {
+    background: var(--claude-soft); color: var(--claude-fg);
+    border-color: rgba(217, 119, 87, 0.52); font-weight: 700;
+    padding: 4.5px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+    border-radius: 7px; border-width: 1px; border-style: solid; font-family: inherit; font-size: 11.5px;
+  }
+  .btn-claude:hover { background: var(--claude); color: #0b0f17; }
   .btn-ghost {
     background: var(--surface); color: var(--muted);
     padding: 4.5px 9px; cursor: pointer; font-weight: 600;
@@ -366,6 +378,7 @@
   .p-gcloud { background: var(--gcloud-soft); color: var(--gcloud-fg); border: 1px solid rgba(56, 189, 248, 0.32); }
   .p-u2, .p-purple { background: var(--u2-soft); color: var(--u2-fg); border: 1px solid rgba(167, 139, 250, 0.35); }
   .p-u3, .p-rose { background: var(--u3-soft); color: var(--u3-fg); border: 1px solid rgba(236, 72, 153, 0.38); }
+  .p-claude { background: var(--claude-soft); color: var(--claude-fg); border: 1px solid rgba(217, 119, 87, 0.42); }
   .p-err { background: var(--err-soft); color: var(--err-fg); border: 1px solid rgba(239, 68, 68, 0.35); }
   .p-teal { background: var(--teal-soft); color: var(--teal-fg); border: 1px solid rgba(20, 184, 166, 0.32); }
   .p-dim { background: rgba(148, 163, 184, 0.13); color: var(--muted); }
@@ -496,6 +509,10 @@
     border-color: rgba(236, 72, 153, 0.48);
     background: linear-gradient(145deg, rgba(236, 72, 153, 0.09), rgba(34, 211, 238, 0.05) 55%, var(--surface));
   }
+  .card.claude-card {
+    border-color: rgba(217, 119, 87, 0.50);
+    background: linear-gradient(145deg, rgba(217, 119, 87, 0.11), rgba(245, 158, 11, 0.04) 55%, var(--surface));
+  }
   .h-card {
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 11px; padding: 11px 13px; position: relative; overflow: hidden;
@@ -544,6 +561,8 @@
   .seg-cache { background: var(--ok); height: 100%; }
   .seg-fresh { background: var(--gcloud); height: 100%; }
   .seg-out { background: var(--u2); height: 100%; }
+  .seg-claude { background: var(--claude); height: 100%; }
+  .seg-cw { background: #fb923c; height: 100%; }
 
   .quota-row { margin: 6px 0; }
   .quota-head { display: flex; justify-content: space-between; align-items: center; font-size: 11.2px; margin-bottom: 3px; gap: 6px; flex-wrap: wrap; }
@@ -809,7 +828,7 @@
         </span>
         <span id="liveDot" class="dot"></span>
         <span class="title">Bitflux</span>
-        <span class="pill p-dim hide-mobile" style="font-size:10px;">Tokens · Colab · GCP</span>
+        <span class="pill p-dim hide-mobile" style="font-size:10px;">Tokens · Claude · Colab · GCP</span>
         <div id="headerAcctStrip" class="acct-strip"></div>
         <span id="hostChips" class="hide-mobile" style="display:inline-flex;gap:4px;flex-wrap:wrap;"></span>
       </div>
@@ -844,6 +863,7 @@
       <div class="tabs">
         <button class="tab active" data-tab="overview" onclick="switchTab('overview')"><span data-nav-ico="network"></span> Overview &amp; Map</button>
         <button class="tab" data-tab="tokens" onclick="switchTab('tokens')"><span data-nav-ico="flux"></span> Token Analytics <span id="cntTokens" class="cnt">7D</span></button>
+        <button class="tab" data-tab="claude" onclick="switchTab('claude')"><span data-nav-ico="claude"></span> Claude <span id="cntClaude" class="cnt">—</span></button>
         <button class="tab" data-tab="colab" onclick="switchTab('colab')"><span data-nav-ico="gpu"></span> Colab Compute <span id="cntLive" class="cnt">0</span></button>
         <button class="tab" data-tab="gcloud" onclick="switchTab('gcloud')"><span data-nav-ico="cloud"></span> GCloud Fleet <span id="cntGcloud" class="cnt">0</span></button>
         <button class="tab" data-tab="credits" onclick="switchTab('credits')"><span data-nav-ico="vault"></span> Credits &amp; Runway <span id="cntCredits" class="cnt">$0</span></button>
@@ -1020,6 +1040,7 @@
             <span class="pill p-u1">● U1 Primary</span>
             <span class="pill p-u2">● U2 Secondary</span>
             <span class="pill p-u3">● U3 Tertiary</span>
+            <span class="pill p-claude">● Claude</span>
             <span class="pill p-colab">● Colab CU</span>
             <span class="pill p-gcloud">● GCloud USD</span>
           </div>
@@ -1097,6 +1118,124 @@
       <span class="section-title"><span data-nav-ico="sparkles" style="color:var(--gcloud-fg);"></span> Actionable Token &amp; Quota Optimization Playbook</span>
     </div>
     <div id="tokensSuggestionsGrid" class="bento-grid"></div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- TAB 2B: ANTHROPIC CLAUDE DESKTOP, CODE CLI, QUOTAS & ROI MODULE     -->
+  <!-- =================================================================== -->
+  <div id="pane-claude" style="display:none;">
+    <div class="explainer-box" style="border-color:rgba(217, 119, 87, 0.35);">
+      <strong style="color:var(--claude-fg);">Anthropic Claude Telemetry &amp; Subscription Guard:</strong> Tracks <strong>Claude Desktop</strong> &amp; <strong>Claude Code CLI</strong> across Peer Mesh hosts, live <strong>5-Hour Burst</strong> &amp; <strong>7-Day Weekly</strong> OAuth rate limits (including Opus/Sonnet sub-caps &amp; Extra Usage overdraft), exact deduplicated JSONL token &amp; prompt-cache analytics (<code>1.25×</code> cache writes vs <code>0.1×</code> reads), and side-by-side <strong>Tri-Ultra vs. Claude</strong> billing renewal dates.
+    </div>
+
+    <!-- Runtime, Fleet & Quick Actions Card -->
+    <div id="claudeRuntimeCard" class="card claude-card" style="margin-bottom:11px;"></div>
+
+    <div class="section-hdr" style="margin-top:4px;">
+      <span class="section-title"><span data-nav-ico="claude" style="color:var(--claude-fg);"></span> Claude Quota Tanks, Prompt Cache &amp; ROI</span>
+      <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+        <span style="font-size:11px;color:var(--muted);font-weight:700;">Claude Window:</span>
+        <div class="seg" id="claudeWinSeg">
+          <button data-cwin="5h" onclick="setClaudeWindow('5h')">5 Hours</button>
+          <button data-cwin="24h" onclick="setClaudeWindow('24h')">24 Hours</button>
+          <button class="active" data-cwin="7d" onclick="setClaudeWindow('7d')">7 Days</button>
+          <button data-cwin="30d" onclick="setClaudeWindow('30d')">30 Days</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quota Tanks + Prompt Cache / Trend Split -->
+    <div class="split-2">
+      <div id="claudeQuotaCard" class="card claude-card"></div>
+      <div id="claudeAnatomyCard" class="card"></div>
+    </div>
+
+    <!-- Unified AI Subscription Portfolio (Tri-Ultra U1/U2/U3 vs Claude) -->
+    <div id="claudePortfolioCard" class="card" style="margin-bottom:11px;"></div>
+
+    <!-- Per-Project & Per-Model/Context Breakdown -->
+    <div class="split-2">
+      <div id="claudeProjectsCard" class="card"></div>
+      <div id="claudeModelsCard" class="card"></div>
+    </div>
+
+    <!-- Recent Claude Sessions -->
+    <div id="claudeSessionsCard" class="card" style="margin-bottom:11px;"></div>
+
+    <!-- Smart Claude Optimization Suggestions -->
+    <div class="section-hdr">
+      <span class="section-title"><span data-nav-ico="sparkles" style="color:var(--claude-fg);"></span> Claude Optimization &amp; Plan Advisor</span>
+    </div>
+    <div id="claudeSuggestionsGrid" class="bento-grid"></div>
+
+    <!-- Collapsible Claude Subscription & Quota Settings Editor -->
+    <div class="card">
+      <details style="background:var(--surface2);border:1px solid var(--border);border-radius:9px;padding:9px 11px;">
+        <summary style="cursor:pointer;font-weight:800;font-size:11.8px;color:var(--claude-fg);">⚙ Configure Claude Plan, Billing Renewal Day &amp; Overdraft Guard (Syncs Peers)</summary>
+        <div style="margin-top:10px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+            <button class="btn-ghost btn-sm" onclick="applyClaudePreset('pro', 20)">Preset: Pro ($20/mo)</button>
+            <button class="btn-ghost btn-sm" onclick="applyClaudePreset('max_5x', 100)">Preset: Max 5× ($100/mo)</button>
+            <button class="btn-claude btn-sm" onclick="applyClaudePreset('max_20x', 200)">Preset: Max 20× ($200/mo)</button>
+            <button class="btn-ghost btn-sm" onclick="applyClaudePreset('evaluating', 0)">Preset: Evaluating</button>
+            <button class="btn-ghost btn-sm" onclick="openExternal('https://claude.ai/settings/billing')">Claude Billing ↗</button>
+          </div>
+          <div class="form-grid" style="margin-bottom:9px;">
+            <div class="field">
+              <label>Plan Tier</label>
+              <select id="clCfgTier" oninput="claudeFormDirty=true">
+                <option value="evaluating">Evaluating</option>
+                <option value="free">Claude Free ($0)</option>
+                <option value="pro">Claude Pro ($20/mo)</option>
+                <option value="max_5x">Claude Max 5× ($100/mo)</option>
+                <option value="max_20x">Claude Max 20× ($200/mo)</option>
+                <option value="team">Claude Team ($30/mo)</option>
+                <option value="api">Anthropic API (PAYG)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Subscription Status</label>
+              <select id="clCfgStatus" oninput="claudeFormDirty=true">
+                <option value="evaluating">Evaluating</option>
+                <option value="active">Active</option>
+                <option value="paused">Paused</option>
+                <option value="canceled">Canceled</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Monthly Cost (USD)</label>
+              <input id="clCfgCost" type="number" step="0.01" min="0" oninput="claudeFormDirty=true" />
+            </div>
+            <div class="field">
+              <label>Billing Renewal Day (1–31)</label>
+              <input id="clCfgBillingDay" type="number" step="1" min="1" max="31" placeholder="e.g. 21" oninput="claudeFormDirty=true" />
+            </div>
+            <div class="field">
+              <label>Manual 5H % Used (optional fallback)</label>
+              <input id="clCfgMan5h" type="number" step="0.5" min="0" max="100" placeholder="Leave blank if OAuth live" oninput="claudeFormDirty=true" />
+            </div>
+            <div class="field">
+              <label>Manual 7D % Used (optional fallback)</label>
+              <input id="clCfgMan7d" type="number" step="0.5" min="0" max="100" placeholder="Leave blank if OAuth live" oninput="claudeFormDirty=true" />
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-weight:700;cursor:pointer;">
+              <input id="clCfgExtraGuard" type="checkbox" style="width:auto;" onchange="claudeFormDirty=true" />
+              Warn if Extra Usage (pay-per-token overdraft) is enabled
+            </label>
+          </div>
+          <div class="field" style="margin-bottom:9px;">
+            <label>Notes</label>
+            <input id="clCfgNotes" type="text" placeholder="e.g. Testing Claude Max 20x vs Ultra U2/U3…" oninput="claudeFormDirty=true" />
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button class="btn-claude" onclick="saveClaudeConfigForm()">Save Claude Config &amp; Sync Peers</button>
+          </div>
+          <div id="clCfgToast" class="toast"></div>
+        </div>
+      </details>
+    </div>
   </div>
 
   <!-- =================================================================== -->
@@ -1267,6 +1406,7 @@
             <select id="evPlatform">
               <option value="colab">Google Colab</option>
               <option value="gcloud">Google Cloud (gcloud)</option>
+              <option value="claude">Anthropic Claude</option>
               <option value="hybrid">Hybrid</option>
             </select>
           </div>
@@ -1351,8 +1491,8 @@
   </div>
 
   <div class="footer-note">
-    <span id="lastSyncText">Connecting to Bitflux v2.1…</span>
-    <span>Bitflux · Multi-Ultra Token &amp; Cloud Telemetry · Silent Peer Mesh · Secrets Redacted</span>
+    <span id="lastSyncText">Connecting to Bitflux v2.4…</span>
+    <span>Bitflux · Multi-Ultra &amp; Claude Token &amp; Cloud Telemetry · Silent Peer Mesh · Secrets Redacted</span>
   </div>
 </div>
 
@@ -1385,11 +1525,13 @@ const SVG_ICONS = {
   globe: '<svg class="ico ico-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
   code: '<svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
   server: '<svg class="ico ico-sm" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>',
+  claude: '<svg class="ico" viewBox="0 0 24 24"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3 5.3 18.7"/></svg>',
 };
 
 const SYMBOLOGY_KEY = [
   { icon: "network", color: "var(--gcloud-fg)", title: "Flow Map & Topology", desc: "Accounts -> pools -> live projects" },
   { icon: "flux", color: "var(--ok-fg)", title: "Token Flux & Cache", desc: "AI token velocity & KV reuse" },
+  { icon: "claude", color: "var(--claude-fg)", title: "Anthropic Claude", desc: "Desktop/Code 5H/7D quotas & cache ROI" },
   { icon: "gauge", color: "var(--u2-fg)", title: "Quota Tank (7D / 5H)", desc: "Active AI Ultra subscription meter" },
   { icon: "shield", color: "var(--u1-fg)", title: "Reserve & $0/$1 Guard", desc: "U1 2% floor, $0 cap, $1 kill-switch" },
   { icon: "gpu", color: "var(--colab-fg)", title: "Colab Compute (CU)", desc: "Active remote GPU & High-RAM VMs" },
@@ -1505,6 +1647,27 @@ const GLOSSARY_ITEMS = [
     tech: "scheduling.provisioningModel == 'SPOT'."
   },
   {
+    term: "Claude 5-Hour & 7-Day Quotas (Pro / Max 5× / Max 20×)",
+    cat: "Anthropic Claude",
+    badge: "p-claude",
+    plain: "Anthropic meters Claude subscriptions with a rolling 5-hour burst cap and a 7-day weekly cap (plus optional Opus/Sonnet model sub-caps). Bitflux polls OAuth usage safely on a 5-minute TTL cache with automatic post-reset rollover.",
+    tech: "GET api.anthropic.com/api/oauth/usage (anthropic-beta: oauth-2025-04-20) via ~/.claude/.credentials.json or OS keyring."
+  },
+  {
+    term: "Claude Prompt Cache Write (1.25×) vs. Cache Read (0.1×)",
+    cat: "Anthropic Claude",
+    badge: "p-claude",
+    plain: "Writing a new prompt cache prefix costs 1.25× base input tokens, while reading from that cache on follow-up turns within ~5 minutes costs just 0.1× (90% off). Batching follow-ups keeps hit rates high.",
+    tech: "Parsed from deduplicated ~/.claude/projects/*/*.jsonl assistant message.usage blocks."
+  },
+  {
+    term: "Claude Extra Usage Overdraft Guard",
+    cat: "Anthropic Claude",
+    badge: "p-err",
+    plain: "Optional Anthropic billing switch that bills pay-per-token overages once your 5-hour or 7-day cap hits 100%. Bitflux flags it prominently if enabled so you keep a hard $0 ceiling.",
+    tech: "OAuth usage response extra_usage.is_enabled + ~/.config/bitflux/claude_config.json."
+  },
+  {
     term: "Symbology & Color Legend",
     cat: "Symbols & Colors",
     badge: "p-teal",
@@ -1519,6 +1682,9 @@ let state = null;
 let activeTab = "overview";
 let hostFilter = "all";
 let tokenWindow = "7d";
+let claudeWindow = "7d";
+let claudeChartMode = "daily";
+let claudeFormDirty = false;
 let selectedTopoNode = "u3";
 let pollTimer = null;
 let expandedRunIds = new Set();
@@ -1815,7 +1981,7 @@ function switchTab(tab) {
     openGlossaryModal();
     return;
   }
-  const valid = ["overview", "tokens", "colab", "gcloud", "credits", "events"];
+  const valid = ["overview", "tokens", "claude", "colab", "gcloud", "credits", "events"];
   if (!valid.includes(tab)) tab = "overview";
   activeTab = tab;
   for (const el of document.querySelectorAll(".tab")) {
@@ -1846,6 +2012,17 @@ function setTokenWindow(win) {
   }
 }
 
+function setClaudeWindow(win) {
+  claudeWindow = win;
+  for (const b of document.querySelectorAll("#claudeWinSeg button")) {
+    b.classList.toggle("active", b.getAttribute("data-cwin") === win);
+  }
+  if (state) {
+    renderClaudeTab(false);
+    renderHeader();
+  }
+}
+
 function reportSize() {
   try {
     rpcNotify("ui/notifications/size-changed", { height: Math.min(940, document.body.scrollHeight + 24) });
@@ -1868,6 +2045,7 @@ function hydrate(snap) {
   renderHeroStrip();
   renderOverviewTab();
   renderTokenTab();
+  renderClaudeTab(firstLoad || !claudeFormDirty);
   renderColabTab();
   renderGCloud();
   renderCreditsTab(firstLoad || !creditsFormDirty);
@@ -1896,8 +2074,17 @@ function renderHeader() {
     return `<span class="pill ${cls}" data-tip-title="Peer Host: ${esc(h.host)}" data-tip="${esc(h.error || ((h.os || 'host') + ' · ' + h.runs_count + ' tracked runs · ' + h.active_processes + ' active cloud procs'))}">${h.online ? "●" : "○"} ${esc(h.host)}</span>`;
   }).join("");
 
-  // Multi-Ultra quick pills in header (U1 / U2 / U3)
+  // Multi-Ultra quick pills in header (U1 / U2 / U3) + Claude chip
   const accts = (state.analytics && state.analytics.accounts) || [];
+  const clState = state.claude || {};
+  const clRt = clState.runtime || {};
+  const clQ = clState.quota || {};
+  const cl7dRem = clQ.seven_day && clQ.seven_day.remaining_pct != null ? clQ.seven_day.remaining_pct : null;
+  const clTok7 = (((clState.tokens || {}).windows || {})[claudeWindow] || {}).total || 0;
+  const clChipVal = cl7dRem != null
+    ? `${cl7dRem.toFixed(0)}% 7D`
+    : (clRt.desktop_running ? "App Live" : (clRt.desktop_installed ? "App Ready" : (clRt.cli_installed ? "CLI Ready" : "Setup")));
+  const clChipTip = `Anthropic Claude (${(clState.plan && clState.plan.plan_label) || "Claude"}) — Desktop: ${clRt.desktop_running ? "Running" : (clRt.desktop_installed ? "Installed" : "Not installed")} ${clRt.desktop_version || ""} · CLI: ${clRt.cli_installed ? ("v" + (clRt.cli_version || "?")) : "Not installed"} · 7D Tokens: ${fmtTok(clTok7)}. Click to open Claude module.`;
   document.getElementById("headerAcctStrip").innerHTML = accts.map(a => {
     const css = slotCss(a.slot);
     const wk = a.weekly_left_pct != null ? `${a.weekly_left_pct.toFixed(0)}% 7D` : "—";
@@ -1910,10 +2097,16 @@ function renderHeader() {
       <span>${esc(a.badge)}</span>
       <span style="opacity:0.9;">${esc(wk)}${esc(extra)}</span>
     </button>`;
-  }).join("");
+  }).join("") + `<button class="acct-chip claude ${clRt.desktop_running || clRt.cli_running ? 'active-ring' : ''}" onclick="switchTab('claude')" data-tip-title="Claude Module" data-tip="${esc(clChipTip)}">
+      ${ico("claude")}
+      <span>Claude</span>
+      <span style="opacity:0.92;">${esc(clChipVal)}</span>
+    </button>`;
 
   const tokWin = (((state.analytics || {}).tokens || {}).windows || {})[tokenWindow] || {};
   document.getElementById("cntTokens").textContent = fmtTok(tokWin.total || 0);
+  const cntClEl = document.getElementById("cntClaude");
+  if (cntClEl) cntClEl.textContent = cl7dRem != null ? `${cl7dRem.toFixed(0)}%` : (clTok7 > 0 ? fmtTok(clTok7) : (clRt.desktop_running ? "LIVE" : (clRt.desktop_installed ? "APP" : "—")));
   document.getElementById("cntLive").textContent = String(sessions.length + liveRuns.length);
   document.getElementById("cntGcloud").textContent = String(
     (((state.gcloud && state.gcloud.configurations) || []).length) +
@@ -2163,7 +2356,13 @@ function renderTopologyDiagram() {
   const gcloudOwnerId = slotCss(gcloudOwner.slot);
   const acctIds = accts.map(a => slotCss(a.slot));
   const has3 = accts.length >= 3;
-  const svgH = has3 ? 432 : 415;
+  const clMod = state.claude || {};
+  const clRt = clMod.runtime || {};
+  const clQ = clMod.quota || {};
+  const clPlan = clMod.plan || {};
+  const clW7 = ((clMod.tokens || {}).windows || {})["7d"] || {};
+  const hasClaudeNode = Boolean(clRt.desktop_installed || clRt.cli_installed || (clW7.total || 0) > 0 || clQ.five_hour || clQ.seven_day);
+  const svgH = hasClaudeNode ? (has3 ? 556 : 506) : (has3 ? 432 : 415);
   const colabAuthCnt = colabAuthSlotIds.length || ((c.authenticated_slots || []).length) || 1;
   const colabTotCnt = c.total_slots_configured || accts.length || 3;
   const gcloudLiveCnt = g.claimed_slots_count || gcloudActiveSlotIds.length || 1;
@@ -2198,10 +2397,22 @@ function renderTopologyDiagram() {
     title: `AI Token & KV Cache Optical Engine (${fmtTok(w7.total)} in 7d)`,
     badge: "p-ok",
     plain: `Processed ${(w7.calls || 0).toLocaleString()} AI turns with a ${w7.cache_hit_pct || 0}% KV cache hit rate (${w7.cache_reuse_x || 1}× reuse multiplier), unlocking ~${fmtUsd(w7.est_api_usd)} of API-equivalent compute on subscription.`,
-    links: [...acctIds, "prism", ...projs.map((_, i) => "proj_" + i)],
+    links: [...acctIds, ...(hasClaudeNode ? ["claude_vault"] : []), "prism", ...projs.map((_, i) => "proj_" + i)],
     actionTab: "tokens",
     actionLabel: "Open Token Breakdown →"
   };
+  if (hasClaudeNode) {
+    const c7r = clQ.seven_day ? `${clQ.seven_day.remaining_pct}%` : "—";
+    const c5r = clQ.five_hour ? `${clQ.five_hour.remaining_pct}%` : "—";
+    topoNodesMeta.claude_vault = {
+      title: `Claude · ${clPlan.plan_label || "Anthropic Claude"} (${clRt.desktop_running ? "Desktop Live" : (clRt.desktop_installed ? "Desktop Ready" : "CLI Ready")})`,
+      badge: "p-claude",
+      plain: `Desktop ${clRt.desktop_version ? "v" + clRt.desktop_version : (clRt.desktop_installed ? "installed" : "not installed")} · CLI ${clRt.cli_installed ? "v" + (clRt.cli_version || "?") : "optional"} · 7D Tank: ${c7r} · 5H Burst: ${c5r} · 7D Local Tokens: ${fmtTok(clW7.total || 0)} (≈ ${fmtUsd(clW7.est_api_usd || 0)} API eq).`,
+      links: ["claude_vault", "prism", ...projs.map((_, i) => "proj_" + i)],
+      actionTab: "claude",
+      actionLabel: "Open Claude Module →"
+    };
+  }
   topoNodesMeta.colab_pool = {
     title: `Tri-Ultra Colab Compute Pool (${colabAuthCnt}/${colabTotCnt} Live) · ${sessions.length} Active VMs`,
     badge: "p-colab",
@@ -2360,19 +2571,57 @@ function renderTopologyDiagram() {
     return edges;
   }).join("");
 
+  const claudeVaultY = has3 ? 418 : 376;
+  const claudeNodeSvg = hasClaudeNode ? (() => {
+    const c7Pct = clQ.seven_day && clQ.seven_day.remaining_pct != null ? clQ.seven_day.remaining_pct : null;
+    const c5Pct = clQ.five_hour && clQ.five_hour.remaining_pct != null ? clQ.five_hour.remaining_pct : null;
+    const barFill = c7Pct != null ? Math.round(168 * Math.min(100, c7Pct) / 100) : (clRt.desktop_running ? 168 : 64);
+    const badgeTxt = clPlan.badge || "CLAUDE";
+    const subTxt = clRt.desktop_running
+      ? `● Desktop Live ${clRt.desktop_version ? "v" + clRt.desktop_version : ""}`
+      : (clRt.desktop_installed ? `✓ Desktop ${clRt.desktop_version ? "v" + clRt.desktop_version : "Installed"}` : "CLI Telemetry Ready");
+    const botTxt = clQ.seven_day && clQ.seven_day.resets_human
+      ? `Resets in ${clQ.seven_day.resets_human}`
+      : ((clW7.total || 0) > 0 ? `7D: ${fmtTok(clW7.total)} · ${fmtUsd(clW7.est_api_usd)}` : "Click to configure plan & CLI");
+    return `
+      <g class="t-node" data-nid="claude_vault" onclick="selectTopoNode('claude_vault')" onmouseenter="hoverTopoNode('claude_vault')" onmouseleave="hoverTopoNode(null)">
+        <g class="t-lift">
+          <rect x="24" y="${claudeVaultY}" width="286" height="112" rx="14" fill="${clRt.desktop_running ? '#1c1210' : '#141016'}" stroke="#d97757" stroke-opacity="${clRt.desktop_running ? '0.92' : '0.68'}" stroke-width="${clRt.desktop_running ? '2.1' : '1.6'}"/>
+          <circle cx="72" cy="${claudeVaultY + 56}" r="31" fill="rgba(217,119,87,0.16)" stroke="#d97757" stroke-opacity="0.55" stroke-width="1.4"/>
+          <path d="M72 ${claudeVaultY + 34}v44M50 ${claudeVaultY + 56}h44M56.5 ${claudeVaultY + 40.5}l31 31M87.5 ${claudeVaultY + 40.5}l-31 31" stroke="#f4a282" stroke-width="2.6" stroke-linecap="round"/>
+          <text x="124" y="${claudeVaultY + 25}" fill="#f4a282" font-size="12.6" font-weight="800">${esc(clPlan.plan_label || "Claude")}</text>
+          <rect x="248" y="${claudeVaultY + 12}" width="54" height="17" rx="8" fill="rgba(217,119,87,0.20)" stroke="rgba(244,162,130,0.58)" stroke-width="0.9"/>
+          <text x="275" y="${claudeVaultY + 23.5}" text-anchor="middle" fill="#fed7aa" font-size="9.0" font-weight="800">${esc(badgeTxt)}</text>
+          <text x="124" y="${claudeVaultY + 44}" fill="#cbd5e1" font-size="10.8">7D: ${c7Pct != null ? c7Pct + "%" : "—"} · 5H: ${c5Pct != null ? c5Pct + "%" : "—"}</text>
+          <rect x="124" y="${claudeVaultY + 53}" width="168" height="6" rx="3" fill="#1e293b"/>
+          <rect x="124" y="${claudeVaultY + 53}" width="${barFill}" height="6" rx="3" fill="#d97757"/>
+          <text x="124" y="${claudeVaultY + 76}" fill="#f4a282" font-size="10.3" font-weight="700">${esc(subTxt)}</text>
+          <text x="124" y="${claudeVaultY + 94}" fill="#94a3b8" font-size="10.1">${esc(botTxt)}</text>
+        </g>
+      </g>
+    `;
+  })() : "";
+
+  const claudeEdgeSvg = hasClaudeNode ? `
+    <path class="t-edge" data-from="claude_vault" data-to="prism" d="M 310 ${claudeVaultY + 46} C 382 ${claudeVaultY + 46}, 372 128, 435 128" fill="none" stroke="#d97757" stroke-opacity="${clRt.desktop_running ? '0.62' : '0.32'}" stroke-width="${clRt.desktop_running ? '2.8' : '1.9'}"/>
+    <path class="t-edge ${clRt.desktop_running ? 'flow-anim' : 'flow-anim-slow'}" data-from="claude_vault" data-to="prism" d="M 310 ${claudeVaultY + 46} C 382 ${claudeVaultY + 46}, 372 128, 435 128" fill="none" stroke="#f4a282" stroke-dasharray="7 9" stroke-width="2.0"/>
+  ` : "";
+
   const svg = `
     <svg id="cloudTopoSvg" class="topo-svg" viewBox="0 0 1180 ${svgH}" xmlns="http://www.w3.org/2000/svg">
       <!-- Column Headers -->
-      <text x="32" y="24" fill="#64748b" font-size="10.5" font-weight="800" letter-spacing="1.2">1 · ULTRA ACCOUNTS (${accts.length}×)</text>
+      <text x="32" y="24" fill="#64748b" font-size="10.5" font-weight="800" letter-spacing="1.2">1 · AI ACCOUNTS (${accts.length}× ULTRA${hasClaudeNode ? " + CLAUDE" : ""})</text>
       <text x="435" y="24" fill="#64748b" font-size="10.5" font-weight="800" letter-spacing="1.2">2 · TOKEN CACHE &amp; CLOUD POOLS</text>
       <text x="858" y="24" fill="#64748b" font-size="10.5" font-weight="800" letter-spacing="1.2">3 · LIVE PROJECTS &amp; WORKLOADS</text>
 
       <!-- Optical Conduit Edges -->
       ${acctEdgesSvg}
+      ${claudeEdgeSvg}
       ${projEdgesSvg}
 
-      <!-- COL 1: MULTI-ULTRA VAULTS (U1 / U2 / U3) -->
+      <!-- COL 1: MULTI-ULTRA VAULTS (U1 / U2 / U3) + CLAUDE VAULT -->
       ${acctNodesSvg}
+      ${claudeNodeSvg}
 
       <!-- COL 2: TOKEN & KV CACHE PRISM -->
       <g class="t-node" data-nid="prism" onclick="selectTopoNode('prism')" onmouseenter="hoverTopoNode('prism')" onmouseleave="hoverTopoNode(null)">
@@ -2438,7 +2687,7 @@ function applyTopoHighlight(focusId) {
   for (const e of svg.querySelectorAll(".t-edge")) {
     const f = e.getAttribute("data-from");
     const t = e.getAttribute("data-to");
-    e.classList.toggle("lit", (f === focusId || t === focusId) || (litSet.has(f) && litSet.has(t) && (focusId === "u1" || focusId === "u2" || focusId === "u3")));
+    e.classList.toggle("lit", (f === focusId || t === focusId) || (litSet.has(f) && litSet.has(t) && (focusId === "u1" || focusId === "u2" || focusId === "u3" || focusId === "claude_vault")));
   }
 }
 
@@ -2865,6 +3114,459 @@ function renderTokenTab() {
 
   // 6. Full Smart Suggestions
   document.getElementById("tokensSuggestionsGrid").innerHTML = buildSuggestionsHtml(12);
+}
+
+/* TAB 2B: ANTHROPIC CLAUDE MODULE RENDERER & ACTIONS */
+function renderClaudeTab(fillInputs) {
+  const cl = state.claude || {};
+  const rt = cl.runtime || {};
+  const hosts = cl.hosts || (rt.host ? [rt] : []);
+  const plan = cl.plan || {};
+  const quota = cl.quota || {};
+  const tok = cl.tokens || {};
+  const win = ((tok.windows || {})[claudeWindow]) || {};
+  const w7 = ((tok.windows || {})["7d"]) || {};
+  const w30 = ((tok.windows || {})["30d"]) || {};
+  const sugs = cl.suggestions || [];
+  const port = cl.subscription_portfolio || {};
+
+  // 1. Runtime & Fleet Strip
+  const rtCard = document.getElementById("claudeRuntimeCard");
+  if (rtCard) {
+    const deskBadge = rt.desktop_running
+      ? `<span class="pill p-ok">● Running ${esc(rt.desktop_version ? "v" + rt.desktop_version : "")}</span>`
+      : (rt.desktop_installed
+          ? `<span class="pill p-claude">✓ Installed ${esc(rt.desktop_version ? "v" + rt.desktop_version : "")}</span>`
+          : `<span class="pill p-dim">Not Installed</span>`);
+    const cliBadge = rt.cli_installed
+      ? `<span class="pill ${rt.cli_running ? "p-ok" : "p-gcloud"}">${rt.cli_running ? "● Active" : "✓ Ready"} v${esc(rt.cli_version || "?")}</span>`
+      : `<span class="pill p-dim">Optional CLI Not Installed</span>`;
+    const planStCls = plan.status === "active" ? "p-ok" : (plan.status === "canceled" ? "p-err" : "p-claude");
+    const renewalTxt = plan.next_renewal_date
+      ? `Renews <strong>${esc(plan.next_renewal_date)}</strong> (in ${plan.days_until_renewal}d)`
+      : (plan.monthly_cost_usd > 0 ? "Set billing day below" : "Evaluating / No active recurring charge");
+
+    rtCard.innerHTML = `
+      <div class="card-top" style="margin-bottom:6px;">
+        <div class="card-title">
+          <span class="pill p-claude">${ico("claude")} ${esc(plan.badge || "CLAUDE")}</span>
+          <span>${esc(plan.plan_label || "Anthropic Claude")}</span>
+          <span class="pill ${planStCls}">${esc((plan.status || "evaluating").toUpperCase())}</span>
+          ${plan.monthly_cost_usd > 0 ? `<span class="pill p-dim">${fmtUsd(plan.monthly_cost_usd)}/mo</span>` : ""}
+        </div>
+        <div class="card-actions">
+          <button class="btn-claude btn-sm" onclick="launchClaudeApp(this)">${rt.desktop_running ? "Focus / New Claude" : "▶ Launch Claude App"}</button>
+          <button class="btn-ghost btn-sm" onclick="refreshClaudeNow(this)">↻ Probe Claude</button>
+          <button class="btn-ghost btn-sm" onclick="openExternal('https://claude.ai/settings/usage')">Claude Usage ↗</button>
+        </div>
+      </div>
+      <div class="kv-row" style="margin-bottom:6px;">
+        <div class="kv-box">
+          <div class="kv-k"><span>Claude Desktop App</span><span>GUI</span></div>
+          <div class="kv-v" style="font-size:11.5px;">${deskBadge}</div>
+        </div>
+        <div class="kv-box">
+          <div class="kv-k"><span>Claude Code CLI</span><span>TTY</span></div>
+          <div class="kv-v" style="font-size:11.5px;">${cliBadge}</div>
+        </div>
+        <div class="kv-box">
+          <div class="kv-k"><span>Desktop MCP Servers</span><span>MCP</span></div>
+          <div class="kv-v" style="font-size:11.5px;"><strong>${rt.desktop_mcp_servers_count || 0}</strong> configured</div>
+        </div>
+        <div class="kv-box">
+          <div class="kv-k"><span>Billing Cycle</span><span>USD</span></div>
+          <div class="kv-v" style="font-size:11.3px;">${renewalTxt}</div>
+        </div>
+      </div>
+      ${hosts.length ? `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:10.8px;color:var(--muted);">
+          <strong style="color:var(--fg);">Peer Fleet:</strong>
+          ${hosts.map(h => `<span class="pill ${h.desktop_running || h.cli_running ? "p-claude" : "p-dim"}">${esc(h.host)}: ${h.desktop_installed ? "Desktop ✓" : "No App"} · ${h.cli_installed ? "CLI ✓" : "No CLI"}</span>`).join("")}
+        </div>
+      ` : ""}
+      <div id="claudeActionStatus" style="font-size:11px;color:var(--ok-fg);"></div>
+    `;
+  }
+
+  // 2. Live Quota Tanks Card
+  const qCard = document.getElementById("claudeQuotaCard");
+  if (qCard) {
+    const qSt = String(quota.status || "no_oauth_credentials");
+    const qStMap = {
+      live: ["p-ok", "OAuth LIVE"],
+      cached: ["p-gcloud", "OAuth Cached (5m TTL)"],
+      rate_limited: ["p-colab", "429 Backoff (Safe)"],
+      manual_snapshot: ["p-claude", "Manual Snapshot"],
+      token_expired: ["p-err", "Token Expired"],
+      no_oauth_credentials: ["p-dim", "Awaiting CLI OAuth"],
+      error: ["p-err", "Probe Error"],
+    };
+    const [qCls, qLbl] = qStMap[qSt] || ["p-dim", qSt];
+    const ex = quota.extra_usage || {};
+
+    function quotaGaugeRow(title, winObj, grad, tip) {
+      if (!winObj) {
+        return `
+          <div class="quota-row" data-tip-title="${esc(title)}" data-tip="${esc(tip)}">
+            <div class="quota-head">
+              <span><strong>${esc(title)}:</strong> <span style="color:var(--muted);">Not linked yet</span></span>
+              <span class="mono" style="font-size:10.5px;color:var(--muted);">—</span>
+            </div>
+            <div class="quota-track"><div class="quota-fill" style="width:0%;background:${grad};"></div></div>
+          </div>`;
+      }
+      const rem = Number(winObj.remaining_pct ?? 0);
+      return `
+        <div class="quota-row" data-tip-title="${esc(title)}" data-tip="${esc(tip)}">
+          <div class="quota-head">
+            <span><strong>${esc(title)}:</strong> <strong>${rem.toFixed(1)}%</strong> remaining <span style="color:var(--muted);">(${Number(winObj.used_pct || 0).toFixed(1)}% used)</span></span>
+            <span class="mono" style="font-size:10.5px;color:var(--muted);">${ico("clock")} ${winObj.resets_human && winObj.resets_human !== "—" ? "Resets in <strong>" + esc(winObj.resets_human) + "</strong>" : "Manual"}</span>
+          </div>
+          <div class="quota-track"><div class="quota-fill" style="width:${Math.max(0, Math.min(100, rem))}%;background:${grad};"></div></div>
+        </div>`;
+    }
+
+    qCard.innerHTML = `
+      <div class="card-top">
+        <div class="card-title">
+          <span>${ico("gauge")} Claude Subscription Quota Tanks</span>
+          <span class="pill ${qCls}">${esc(qLbl)}</span>
+        </div>
+        ${ex.is_enabled
+          ? `<span class="pill p-err">⚠ Extra Usage ON</span>`
+          : `<span class="pill p-ok">Extra Usage OFF ($0 Cap)</span>`}
+      </div>
+      ${quotaGaugeRow("7-Day Weekly Allowance", quota.seven_day, "linear-gradient(90deg, #d97757, #fbbf24)", "Main 7-day rolling subscription cap across Claude Pro / Max 5x / Max 20x.")}
+      ${quotaGaugeRow("5-Hour Burst Window", quota.five_hour, "linear-gradient(90deg, #fb923c, #38bdf8)", "Rolling 5-hour demand smoothing window that refills independently of your 7-day cap.")}
+      ${quota.seven_day_opus ? quotaGaugeRow("7-Day Opus Sub-Cap", quota.seven_day_opus, "linear-gradient(90deg, #ec4899, #d97757)", "Model-specific weekly Opus cap.") : ""}
+      ${quota.seven_day_sonnet ? quotaGaugeRow("7-Day Sonnet Sub-Cap", quota.seven_day_sonnet, "linear-gradient(90deg, #10b981, #38bdf8)", "Model-specific weekly Sonnet cap.") : ""}
+      ${qSt === "no_oauth_credentials" ? `
+        <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(217,119,87,0.08);border:1px dashed rgba(217,119,87,0.35);font-size:11px;color:var(--muted);">
+          <strong style="color:var(--claude-fg);">How to light up live 5H &amp; 7D bars:</strong> Sign into Claude Desktop now (it's open on your desktop), and optionally install Claude Code CLI (<code>omarchy install ai cli claude</code> → <code>claude</code>) so Bitflux reads live OAuth rate limits + per-project JSONL transcripts automatically — or enter observed % manually in the Config panel below.
+        </div>
+      ` : (quota.error ? `<div style="font-size:10.8px;color:var(--err-fg);margin-top:6px;">${esc(quota.error)}</div>` : "")}
+    `;
+  }
+
+  // 3. Token & Prompt-Cache Anatomy + 14d/24h Chart
+  const anCard = document.getElementById("claudeAnatomyCard");
+  if (anCard) {
+    const inp = Number(win.input || 0);
+    const cw = Number(win.cache_write || 0);
+    const cr = Number(win.cache_read || 0);
+    const out = Number(win.output || 0);
+    const tot = Math.max(1, inp + cw + cr + out);
+    const pInp = (100 * inp / tot).toFixed(1);
+    const pCw = (100 * cw / tot).toFixed(1);
+    const pCr = (100 * cr / tot).toFixed(1);
+    const pOut = (100 * out / tot).toFixed(1);
+    const apiEq = Number(win.est_api_usd || 0);
+    const projMoApi = Math.max(Number(w30.est_api_usd || 0), Number(w7.est_api_usd || 0) * 4.28);
+    const roiTxt = plan.monthly_cost_usd > 0 && projMoApi > 0
+      ? `${(projMoApi / plan.monthly_cost_usd).toFixed(1)}× plan value`
+      : (projMoApi > 0 ? `~${fmtUsd(projMoApi)}/mo API eq` : "Awaiting Claude JSONL sessions");
+
+    const series = claudeChartMode === "hourly" ? (tok.hourly_24h || []) : (tok.daily_14d || []);
+    const maxS = Math.max(1, ...series.map(s => Number(s.total || 0)));
+    const barsHtml = series.length ? series.map(s => {
+      const tVal = Number(s.total || 0);
+      const hPct = Math.max(tVal > 0 ? 6 : 2, Math.round(100 * tVal / maxS));
+      return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;" data-tip-title="${esc(s.label)}" data-tip="${fmtTok(tVal)} tokens · ${s.calls || 0} calls · ${s.cache_hit_pct || 0}% cache hit">
+        <div style="width:100%;height:74px;display:flex;align-items:flex-end;justify-content:center;">
+          <div style="width:78%;height:${hPct}%;border-radius:4px 4px 1px 1px;background:${tVal > 0 ? "linear-gradient(180deg,#f4a282,#d97757)" : "var(--surface2)"};"></div>
+        </div>
+        <span style="font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;">${esc(s.label)}</span>
+      </div>`;
+    }).join("") : "";
+
+    anCard.innerHTML = `
+      <div class="card-top">
+        <div class="card-title">
+          <span>${ico("flux")} Token &amp; Prompt-Cache Anatomy (${esc(claudeWindow.toUpperCase())})</span>
+          <span class="pill p-ok">${win.cache_hit_pct || 0}% Hit (${win.cache_reuse_x || 1}×)</span>
+        </div>
+        <div class="seg">
+          <button class="${claudeChartMode === "daily" ? "active" : ""}" onclick="claudeChartMode='daily';renderClaudeTab(false)">14D</button>
+          <button class="${claudeChartMode === "hourly" ? "active" : ""}" onclick="claudeChartMode='hourly';renderClaudeTab(false)">24H</button>
+        </div>
+      </div>
+      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="font-size:21px;font-weight:800;color:var(--claude-fg);">${fmtTok(win.total || 0)} <span style="font-size:12px;color:var(--muted);font-weight:600;">(${(win.calls || 0).toLocaleString()} turns · ${win.sessions || 0} chats)</span></div>
+        <span class="pill p-claude">API Eq: ${fmtUsd(apiEq)} · ${esc(roiTxt)}</span>
+      </div>
+      <div class="split-bar">
+        <div class="seg-fresh" style="width:${pInp}%" title="Fresh Input ${pInp}%"></div>
+        <div class="seg-cw" style="width:${pCw}%" title="Cache Writes (1.25x) ${pCw}%"></div>
+        <div class="seg-cache" style="width:${pCr}%" title="Cache Reads (0.1x) ${pCr}%"></div>
+        <div class="seg-out" style="width:${pOut}%" title="Output ${pOut}%"></div>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:10.6px;color:var(--muted);margin-bottom:8px;">
+        <span><strong style="color:var(--gcloud-fg);">● Fresh:</strong> ${fmtTok(inp)}</span>
+        <span><strong style="color:#fb923c;">● Cache Write:</strong> ${fmtTok(cw)}</span>
+        <span><strong style="color:var(--ok-fg);">● Cache Read:</strong> ${fmtTok(cr)}</span>
+        <span><strong style="color:var(--u2-fg);">● Output:</strong> ${fmtTok(out)}</span>
+      </div>
+      <div style="display:flex;gap:3px;align-items:flex-end;padding-top:4px;border-top:1px solid var(--border);">${barsHtml}</div>
+    `;
+  }
+
+  // 4. Unified AI Subscription Portfolio (Tri-Ultra U1/U2/U3 vs Claude)
+  const portCard = document.getElementById("claudePortfolioCard");
+  if (portCard) {
+    const items = port.items || [];
+    const nextCh = port.next_charge;
+    portCard.innerHTML = `
+      <div class="card-top">
+        <div class="card-title">
+          <span>${ico("vault")} Unified AI Subscription Portfolio &amp; Renewal Radar (Tri-Ultra vs. Claude)</span>
+          <span class="pill p-colab">Active Monthly: ${fmtUsd(port.active_monthly_total_usd || 0)}/mo</span>
+        </div>
+        ${nextCh ? `<span class="pill ${nextCh.urgent ? "p-err" : "p-dim"}">Next Charge: ${esc(nextCh.badge)} on ${esc(nextCh.next_renewal_date)} (${nextCh.days_until_renewal}d · ${fmtUsd(nextCh.monthly_cost_usd)})</span>` : ""}
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Subscription</th>
+              <th>Status</th>
+              <th>Monthly</th>
+              <th>Billing Day</th>
+              <th>Next Renewal</th>
+              <th>7D Quota Left</th>
+              <th>Cloud Compute Pool</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map(it => {
+              const isCl = it.provider === "anthropic";
+              const bCls = isCl ? "p-claude" : slotPill(it.id);
+              const sCls = it.status === "active" ? "p-ok" : (it.status === "canceled" ? "p-err" : "p-claude");
+              const renCell = it.next_renewal_date
+                ? `<span class="${it.urgent ? "pill p-err" : ""}">${esc(it.next_renewal_date)} (${it.days_until_renewal}d)</span>`
+                : "—";
+              const compCell = isCl
+                ? `<span style="color:var(--muted);">Local App + CLI</span>`
+                : `${it.colab_cu != null ? fmtNum(it.colab_cu, 0) + " CU" : "—"} · ${it.gcloud_usd != null ? fmtUsd(it.gcloud_usd) + " GCP" : "—"}`;
+              return `
+                <tr>
+                  <td><span class="pill ${bCls}">${esc(it.badge)}</span> <strong>${esc(it.label)}</strong></td>
+                  <td><span class="pill ${sCls}">${esc(it.status)}</span></td>
+                  <td class="mono"><strong>${fmtUsd(it.monthly_cost_usd)}</strong></td>
+                  <td class="mono">${it.billing_day != null ? "Day " + esc(it.billing_day) : "—"}</td>
+                  <td class="mono">${renCell}</td>
+                  <td>${it.weekly_left_pct != null ? "<strong>" + Number(it.weekly_left_pct).toFixed(1) + "%</strong>" : "—"}</td>
+                  <td style="font-size:11px;">${compCell}</td>
+                </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // 5. Projects & Models Tables
+  const pCard = document.getElementById("claudeProjectsCard");
+  if (pCard) {
+    const projs = ((tok.projects_by_window || {})[claudeWindow]) || tok.by_project || [];
+    pCard.innerHTML = `
+      <div class="card-top">
+        <div class="card-title"><span>${ico("folder")} Claude Usage by Project (${esc(claudeWindow.toUpperCase())})</span></div>
+        <span class="pill p-dim">${projs.length} repos</span>
+      </div>
+      ${projs.length ? `
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Project</th><th>Total Tokens</th><th>Cache Hit</th><th>API Eq</th><th>Turns</th></tr></thead>
+            <tbody>
+              ${projs.map(p => `
+                <tr>
+                  <td><strong>${esc(p.label)}</strong></td>
+                  <td class="mono">${fmtTok(p.total)} <span style="color:var(--muted);">(${p.share_pct}%)</span></td>
+                  <td><span class="pill ${p.cache_hit_pct >= 80 ? "p-ok" : "p-colab"}">${p.cache_hit_pct}%</span></td>
+                  <td class="mono">${fmtUsd(p.est_api_usd)}</td>
+                  <td class="mono">${(p.calls || 0).toLocaleString()}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : `<div class="empty">No local Claude Code project transcripts in <code>~/.claude/projects/</code> yet.</div>`}
+    `;
+  }
+
+  const mCard = document.getElementById("claudeModelsCard");
+  if (mCard) {
+    const mods = tok.by_model || [];
+    const ctxs = tok.context_buckets || [];
+    mCard.innerHTML = `
+      <div class="card-top">
+        <div class="card-title"><span>${ico("cpu")} Claude Models &amp; Context Depth (7D)</span></div>
+        <span class="pill p-dim">${tok.files_scanned || 0} JSONL files</span>
+      </div>
+      ${mods.length ? `
+        <div class="tbl-wrap" style="margin-bottom:10px;">
+          <table>
+            <thead><tr><th>Model</th><th>Share</th><th>Tokens</th><th>Cache Hit</th><th>API Eq</th></tr></thead>
+            <tbody>
+              ${mods.map(m => `
+                <tr>
+                  <td><strong>${esc(m.label)}</strong></td>
+                  <td class="mono">${m.share_pct}%</td>
+                  <td class="mono">${fmtTok(m.total)}</td>
+                  <td>${m.cache_hit_pct}%</td>
+                  <td class="mono">${fmtUsd(m.est_api_usd)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : `<div class="empty" style="margin-bottom:8px;">Model breakdown populates automatically from Claude sessions.</div>`}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${ctxs.map(cb => `<span class="pill p-dim" data-tip-title="Context Bucket ${esc(cb.label)}" data-tip="${cb.calls || 0} turns (${fmtTok(cb.total)} tokens)">${esc(cb.label)}: <strong>${cb.calls || 0}</strong></span>`).join("")}
+      </div>
+    `;
+  }
+
+  // 6. Recent Sessions
+  const sCard = document.getElementById("claudeSessionsCard");
+  if (sCard) {
+    const rs = tok.recent_sessions || [];
+    sCard.innerHTML = `
+      <div class="card-top">
+        <div class="card-title"><span>${ico("activity")} Recent Claude Sessions</span></div>
+        <span class="pill p-dim">${rs.length} recent</span>
+      </div>
+      ${rs.length ? `
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>Session</th><th>Project</th><th>Host</th><th>Model</th><th>Turns</th><th>Tokens</th><th>API Eq</th><th>Last Active</th></tr></thead>
+            <tbody>
+              ${rs.map(s => `
+                <tr>
+                  <td class="mono">${esc(s.session_short)}</td>
+                  <td><strong>${esc(s.project)}</strong></td>
+                  <td><span class="pill p-dim">${esc(s.host)}</span></td>
+                  <td>${esc(s.model)}</td>
+                  <td class="mono">${s.calls}</td>
+                  <td class="mono">${fmtTok(s.total)}</td>
+                  <td class="mono">${fmtUsd(s.est_api_usd)}</td>
+                  <td class="mono">${fmtRel(s.last_active)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : `<div class="empty">Start a chat in Claude Desktop or Claude Code — sessions appear here automatically.</div>`}
+    `;
+  }
+
+  // 7. Smart Suggestions
+  const sgGrid = document.getElementById("claudeSuggestionsGrid");
+  if (sgGrid) {
+    sgGrid.innerHTML = sugs.length ? sugs.map(sg => `
+      <div class="card">
+        <div class="card-top" style="margin-bottom:4px;">
+          <div class="card-title">
+            <span class="pill ${sg.priority === "high" ? "p-err" : (sg.priority === "ok" ? "p-ok" : "p-claude")}">${esc(sg.category || "Claude")}</span>
+            <span class="pill p-dim">${esc(sg.est_savings || "")}</span>
+          </div>
+          ${sg.action_copy ? `<button class="btn-ghost btn-sm" onclick="${sg.action_copy.startsWith("http") ? "openExternal(" + jsStr(sg.action_copy) + ")" : "copyText(" + jsStr(sg.action_copy) + ", this)"}">${esc(sg.action_label || "Copy")}</button>` : ""}
+        </div>
+        <div style="font-weight:800;font-size:12.4px;margin-bottom:4px;">${esc(sg.title)}</div>
+        <div style="font-size:11.3px;color:var(--fg);margin-bottom:4px;">${esc(sg.plain_english)}</div>
+        <div style="font-size:10.5px;color:var(--muted);font-family:var(--mono);">${esc(sg.technical_detail || "")}</div>
+      </div>
+    `).join("") : `<div class="empty" style="grid-column:1 / -1;">All Claude telemetry signals healthy.</div>`;
+  }
+
+  // 8. Fill Config Form
+  if (fillInputs) {
+    const cfg = cl.config || {};
+    const mq = cfg.manual_quota || {};
+    const elTier = document.getElementById("clCfgTier");
+    if (elTier) elTier.value = cfg.plan_tier || "evaluating";
+    const elSt = document.getElementById("clCfgStatus");
+    if (elSt) elSt.value = cfg.subscription_status || "evaluating";
+    const elCost = document.getElementById("clCfgCost");
+    if (elCost) elCost.value = cfg.monthly_cost_usd ?? 0;
+    const elDay = document.getElementById("clCfgBillingDay");
+    if (elDay) elDay.value = cfg.billing_day != null ? cfg.billing_day : "";
+    const elM5 = document.getElementById("clCfgMan5h");
+    if (elM5) elM5.value = mq.five_h_used_pct != null ? mq.five_h_used_pct : "";
+    const elM7 = document.getElementById("clCfgMan7d");
+    if (elM7) elM7.value = mq.seven_d_used_pct != null ? mq.seven_d_used_pct : "";
+    const elGuard = document.getElementById("clCfgExtraGuard");
+    if (elGuard) elGuard.checked = cfg.extra_usage_guard !== false;
+    const elNotes = document.getElementById("clCfgNotes");
+    if (elNotes) elNotes.value = cfg.notes || "";
+  }
+}
+
+function applyClaudePreset(tier, cost) {
+  claudeFormDirty = true;
+  const elTier = document.getElementById("clCfgTier");
+  const elCost = document.getElementById("clCfgCost");
+  const elSt = document.getElementById("clCfgStatus");
+  if (elTier) elTier.value = tier;
+  if (elCost) elCost.value = cost;
+  if (elSt) elSt.value = tier === "evaluating" ? "evaluating" : "active";
+  saveClaudeConfigForm();
+}
+
+async function saveClaudeConfigForm() {
+  const tier = document.getElementById("clCfgTier").value;
+  const status = document.getElementById("clCfgStatus").value;
+  const cost = Number(document.getElementById("clCfgCost").value || 0);
+  const bdayRaw = document.getElementById("clCfgBillingDay").value.trim();
+  const m5Raw = document.getElementById("clCfgMan5h").value.trim();
+  const m7Raw = document.getElementById("clCfgMan7d").value.trim();
+  const args = {
+    plan_tier: tier,
+    subscription_status: status,
+    monthly_cost_usd: cost,
+    extra_usage_guard: document.getElementById("clCfgExtraGuard").checked,
+    notes: document.getElementById("clCfgNotes").value.trim(),
+  };
+  if (bdayRaw !== "") args.billing_day = parseInt(bdayRaw, 10);
+  if (m5Raw !== "") args.manual_five_h_used_pct = Number(m5Raw);
+  if (m7Raw !== "") args.manual_seven_d_used_pct = Number(m7Raw);
+  try {
+    const res = await rpcSend("tools/call", { name: "cloud_configure_claude", arguments: args });
+    const d = (res && res.structuredContent) || {};
+    if (d.ok) {
+      claudeFormDirty = false;
+      showToast("clCfgToast", true, `Saved Claude config${d.peer_synced ? " & mirrored to peers ✓" : " ✓"}`);
+      await refreshNow(true);
+    } else {
+      showToast("clCfgToast", false, d.error || "Failed to save Claude config");
+    }
+  } catch (e) {
+    showToast("clCfgToast", false, String(e.message || e));
+  }
+}
+
+async function launchClaudeApp(btn) {
+  const prev = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "Launching…"; }
+  const msgEl = document.getElementById("claudeActionStatus");
+  try {
+    const res = await rpcSend("tools/call", { name: "cloud_switch_account", arguments: { action: "launch_claude_desktop" } });
+    const d = (res && res.structuredContent) || {};
+    if (msgEl) {
+      msgEl.style.color = d.ok ? "var(--ok-fg)" : "var(--err-fg)";
+      msgEl.textContent = d.ok ? "✓ Claude Desktop launched." : `✗ ${d.error || "Launch failed"} ${d.hint || ""}`;
+    }
+    if (d.ok) setTimeout(() => refreshNow(true), 2000);
+  } catch (e) {
+    if (msgEl) { msgEl.style.color = "var(--err-fg)"; msgEl.textContent = "✗ " + String(e.message || e); }
+  } finally {
+    setTimeout(() => { if (btn) { btn.disabled = false; btn.textContent = prev; } }, 1500);
+  }
+}
+
+async function refreshClaudeNow(btn) {
+  const prev = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "Probing…"; }
+  try {
+    await rpcSend("tools/call", { name: "cloud_switch_account", arguments: { action: "refresh_claude_usage" } });
+    await refreshNow(true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = prev; }
+  }
 }
 
 /* TAB 3: Colab Compute & Runs Renderer */
@@ -3599,11 +4301,17 @@ async function executeStopSession(session, host, configPath, slot) {
   renderColabTab();
   renderOverviewTab();
   try {
-    await rpcSend("tools/call", {
+    const res = await rpcSend("tools/call", {
       name: "cloud_stop_session",
       arguments: { session, host, config_path: configPath, slot: slot || "" }
     });
+    const d = (res && res.structuredContent) || {};
     await refreshNow(true);
+    if (!d.ok) {
+      const why = `Failed to stop session ${session}: ` + (d.error || d.stderr || "no answer from the colab CLI");
+      setCloudUltraMsg(why, true);
+      document.getElementById("lastSyncText").textContent = why;
+    }
   } catch (e) {
     setCloudUltraMsg("Failed to stop session: " + (e.message || e), true);
   }
@@ -3648,7 +4356,15 @@ function closeLogModal() {
   document.getElementById("logModal").classList.remove("open");
 }
 
+let refreshesRunning = 0;
+
+/* Automatic polls wait for the previous answer and stop while the page is hidden */
+function pollNow() {
+  if (refreshesRunning === 0 && !document.hidden) refreshNow(false);
+}
+
 async function refreshNow(force) {
+  refreshesRunning += 1;
   const btn = document.getElementById("btnRefresh");
   if (btn) btn.disabled = true;
   try {
@@ -3661,6 +4377,7 @@ async function refreshNow(force) {
   } catch (e) {
     document.getElementById("lastSyncText").textContent = "Refresh error: " + String(e.message || e);
   } finally {
+    refreshesRunning -= 1;
     if (btn) btn.disabled = false;
   }
 }
@@ -3968,7 +4685,11 @@ async function startBitfluxNodeSwitch(node, target) {
   }
 }
 
+let fleetStatusRunning = false;
+
 async function refreshCloudUltraStatus() {
+  if (fleetStatusRunning) return;
+  fleetStatusRunning = true;
   try {
     const res = await rpcSend("tools/call", { name: "cloud_switch_account", arguments: { action: "fleet_status" } });
     const d = (res && res.structuredContent) || {};
@@ -3976,6 +4697,8 @@ async function refreshCloudUltraStatus() {
     renderAccountDrawerState(d.cloud || {});
   } catch (_) {
     renderAccountDrawerState(null);
+  } finally {
+    fleetStatusRunning = false;
   }
 }
 
@@ -4090,7 +4813,10 @@ async function toggleAiCredits(enabled) {
   }
 }
 
+let cloudForceArmed = { key: "", until: 0 };
 async function startCloudOAuth(action, target, force = false) {
+  if (cloudForceArmed.key === action + "|" + target && Date.now() < cloudForceArmed.until) force = true;
+  cloudForceArmed = { key: "", until: 0 };
   setCloudUltraMsg(`Launching official Google OAuth (${action} → ${target})…`, false);
   try {
     const res = await rpcSend("tools/call", {
@@ -4100,9 +4826,10 @@ async function startCloudOAuth(action, target, force = false) {
     const d = (res && res.structuredContent) || {};
     if (!d.ok) {
       if (d.error === "active_colab_sessions_detected" && !force) {
-        if (confirm("Active Colab VMs are currently running. Force sign-out & switch Colab CLI account anyway?")) {
-          return startCloudOAuth(action, target, true);
-        }
+        // confirm() does nothing in the sandboxed app frame, so the next press on the same account forces it.
+        cloudForceArmed = { key: action + "|" + target, until: Date.now() + 15000 };
+        setCloudUltraMsg("Colab computers are running on the current account. Press the same button again within 15 seconds to sign out and switch anyway.", true);
+        return;
       }
       setCloudUltraMsg(`✗ ${d.detail || d.error || "Failed to start OAuth"}`, true);
       return;
@@ -4210,17 +4937,18 @@ function resetPollTimer() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   const ms = Number(document.getElementById("pollSelect").value || 0);
   if (ms > 0) {
-    pollTimer = setInterval(() => { refreshNow(false); }, ms);
+    pollTimer = setInterval(pollNow, ms);
   }
 }
 document.getElementById("pollSelect").addEventListener("change", resetPollTimer);
+document.addEventListener("visibilitychange", () => { if (pollTimer) pollNow(); });
 
 /* SEP-1865 Boot Handshake */
 (async function boot() {
   try {
     const init = await rpcSend("ui/initialize", {
       protocolVersion: "2025-11-25",
-      appInfo: { name: "Bitflux", version: "2.3.0" },
+      appInfo: { name: "Bitflux", version: "2.4.0" },
       appCapabilities: {}
     });
     if (init && init.hostContext) applyStyles(init.hostContext);

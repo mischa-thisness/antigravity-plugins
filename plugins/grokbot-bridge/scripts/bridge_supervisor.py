@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TextIO
 
 IS_WINDOWS = os.name == "nt"
 BRIDGE_DIR = Path.home() / ".config" / "antigravity-bridge"
@@ -27,7 +29,7 @@ MCP_SCRIPT = Path.home() / ".gemini" / "config" / "plugins" / "grokbot-bridge" /
 def _log(msg: str) -> None:
     BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
-    with open(LOG_FILE, "a", encoding="utf-8") as f:
+    with open_log(LOG_FILE) as f:
         f.write(f"[{ts}] {msg}\n")
 
 
@@ -61,65 +63,97 @@ def _python_console() -> str:
     return str(exe)
 
 
+MAX_LOG_BYTES = 10 * 1024 * 1024
+STABLE_AFTER_S = 120.0
+
+
+def open_log(path: Path, max_bytes: int = MAX_LOG_BYTES) -> TextIO:
+    """Open a log for appending; one that grew past max_bytes is first moved to <name>.1."""
+    try:
+        if path.stat().st_size > max_bytes:
+            os.replace(path, path.with_name(path.name + ".1"))
+    except OSError:
+        pass
+    return open(path, "a", encoding="utf-8")
+
+
+def restart_delay(failures: int) -> float:
+    """5 s after the first crash, doubling up to 5 minutes while the program keeps failing."""
+    return 0.0 if failures <= 0 else min(300.0, 5.0 * 2 ** (failures - 1))
+
+
+class Child:
+    """One supervised program: started when it is missing, restarted with a growing delay when it fails."""
+
+    def __init__(self, name: str, log_path: Path) -> None:
+        self.name = name
+        self.log_path = log_path
+        self.proc: subprocess.Popen | None = None
+        self.started = 0.0
+        self.failures = 0
+        self.next_start = 0.0
+
+    def ensure(self, cmd: list[str], env: dict, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                return
+            self.failures = 1 if now - self.started > STABLE_AFTER_S else self.failures + 1
+            self.next_start = now + restart_delay(self.failures)
+            _log(f"{self.name} exited with rc={self.proc.returncode}; restarting in {restart_delay(self.failures):.0f}s")
+            self.proc = None
+        if now < self.next_start:
+            return
+        try:
+            with open_log(self.log_path) as log:
+                self.proc = subprocess.Popen(cmd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, **_no_win())
+            self.started = now
+            _log(f"Started {self.name} (pid={self.proc.pid})")
+        except OSError as exc:
+            self.failures += 1
+            self.next_start = now + restart_delay(self.failures)
+            _log(f"Could not start {self.name}: {exc}; retrying in {restart_delay(self.failures):.0f}s")
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
+
+
 def main() -> int:
     BRIDGE_DIR.mkdir(parents=True, exist_ok=True)
     PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
     _log(f"Supervisor starting (pid={os.getpid()})")
+    mcp = Child("antigravity_mcp", BRIDGE_DIR / "antigravity_mcp.log")
+    tunnel = Child("cloudflared", BRIDGE_DIR / "cloudflared.log")
 
-    mcp_proc: subprocess.Popen | None = None
-    cf_proc: subprocess.Popen | None = None
-    mcp_log = open(BRIDGE_DIR / "antigravity_mcp.log", "a", encoding="utf-8")
-    cf_log = open(BRIDGE_DIR / "cloudflared.log", "a", encoding="utf-8")
-
+    # A plain kill must also stop the children, or the old server keeps the port when we come back.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         while True:
             # 1. Ensure antigravity_mcp HTTP server is running
-            if mcp_proc is None or mcp_proc.poll() is not None:
-                if mcp_proc is not None:
-                    _log(f"antigravity_mcp exited with rc={mcp_proc.returncode}; restarting")
-                env = os.environ.copy()
-                env["PYTHONUTF8"] = "1"
-                mcp_proc = subprocess.Popen(
-                    [_python_console(), str(MCP_SCRIPT), "--http", "--host", "127.0.0.1", "--port", "18791"],
-                    stdout=mcp_log,
-                    stderr=mcp_log,
-                    stdin=subprocess.DEVNULL,
-                    env=env,
-                    **_no_win(),
-                )
-                _log(f"Started antigravity_mcp (pid={mcp_proc.pid}) on 127.0.0.1:18791")
+            env = os.environ.copy()
+            env["PYTHONUTF8"] = "1"
+            mcp.ensure([_python_console(), str(MCP_SCRIPT), "--http", "--host", "127.0.0.1", "--port", "18791"], env)
 
             # 2. Ensure cloudflared tunnel is running (if token file exists)
-            if CF_TOKEN_FILE.exists():
-                cf_bin = _find_cloudflared()
-                if cf_bin and (cf_proc is None or cf_proc.poll() is not None):
-                    if cf_proc is not None:
-                        _log(f"cloudflared exited with rc={cf_proc.returncode}; restarting")
-                    tok = CF_TOKEN_FILE.read_text(encoding="utf-8").strip()
-                    if tok:
-                        cf_env = os.environ.copy()
-                        cf_env["TUNNEL_TOKEN"] = tok
-                        cf_proc = subprocess.Popen(
-                            [cf_bin, "tunnel", "--no-autoupdate", "--protocol", "http2", "run"],
-                            stdout=cf_log,
-                            stderr=cf_log,
-                            stdin=subprocess.DEVNULL,
-                            env=cf_env,
-                            **_no_win(),
-                        )
-                        _log(f"Started cloudflared tunnel (pid={cf_proc.pid})")
+            try:
+                tok = CF_TOKEN_FILE.read_text(encoding="utf-8").strip()
+            except OSError:
+                tok = ""
+            cf_bin = _find_cloudflared() if tok else None
+            if cf_bin:
+                cf_env = os.environ.copy()
+                cf_env["TUNNEL_TOKEN"] = tok
+                tunnel.ensure([cf_bin, "tunnel", "--no-autoupdate", "--protocol", "http2", "run"], cf_env)
             time.sleep(5.0)
     except KeyboardInterrupt:
         pass
     finally:
-        for p in (cf_proc, mcp_proc):
-            if p and p.poll() is None:
-                try:
-                    p.terminate()
-                except Exception:
-                    pass
-        mcp_log.close()
-        cf_log.close()
+        tunnel.stop()
+        mcp.stop()
     return 0
 
 

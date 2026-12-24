@@ -37,8 +37,10 @@ import peer_mesh_core as mesh_mod
 
 IS_WINDOWS = os.name == "nt"
 DEFAULT_TIMEOUT_SEC = 180
+PREVIEW_INTERVAL_SEC = 0.25
 MAX_JOBS = 25
 MAX_PROMPT_CHARS = 14000
+PROMPT_TAIL_CHARS = 4000  # kept when a prompt is too long: playbooks put their instructions after the data
 
 _JOBS_LOCK = threading.RLock()
 _JOBS: Dict[str, Dict[str, Any]] = {}
@@ -207,6 +209,13 @@ def _prune_old_jobs() -> None:
             _JOBS.pop(jid, None)
 
 
+def _bounded_int(value: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(value or default)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def parse_and_validate_actions(raw_md: str) -> Tuple[str, List[Dict[str, Any]]]:
     """Extract and strictly validate ```homelab-actions``` JSON array; return (clean_md, validated_actions)."""
     if not raw_md:
@@ -255,8 +264,8 @@ def parse_and_validate_actions(raw_md: str) -> Tuple[str, List[Dict[str, Any]]]:
                     vantage = "zima"
                 clean_args["vantage"] = vantage
                 clean_args["interface"] = str(clean_args.get("interface") or ("eth0" if vantage == "zima" else "br-lan"))
-                clean_args["max_packets"] = max(20, min(250, int(clean_args.get("max_packets") or 60)))
-                clean_args["duration_s"] = max(2, min(10, int(clean_args.get("duration_s") or 5)))
+                clean_args["max_packets"] = _bounded_int(clean_args.get("max_packets"), 60, 20, 250)
+                clean_args["duration_s"] = _bounded_int(clean_args.get("duration_s"), 5, 2, 10)
             elif tool == "peer_cancel_job":
                 if not clean_args.get("peer") or not clean_args.get("job_id"):
                     continue
@@ -278,6 +287,12 @@ def parse_and_validate_actions(raw_md: str) -> Tuple[str, List[Dict[str, Any]]]:
             elif tool == "netops_sensor_control" and (
                 act_name in ("mitmproxy_start", "pcap_prune")
                 or (act_name == "service_action" and str(clean_args.get("op") or "").lower() == "stop")
+            ):
+                confirm_req = True
+            elif tool == "netops_unifi_control" and (  # the switch code refuses these without confirm=true
+                act_name in ("restart_switch", "delete_vlan")
+                or (act_name == "configure_port" and clean_args.get("enable") is False)
+                or (act_name == "controller_service" and str(clean_args.get("op") or "").lower() == "stop")
             ):
                 confirm_req = True
 
@@ -371,8 +386,11 @@ def _run_worker(job_id: str, prompt: str, conversation_id: str, effort: str, tim
     with _JOBS_LOCK:
         _PROCS[job_id] = proc
         job = _JOBS.get(job_id)
-        if job:
+        cancelled = bool(job and job.get("status") == "cancelled")
+        if job and not cancelled:
             job["current_step"] = "Connected to Antigravity AI — reasoning over live telemetry..."
+    if cancelled:  # cancelled while the process was starting
+        _kill_proc_tree(proc)
 
     timed_out = threading.Event()
 
@@ -399,6 +417,7 @@ def _run_worker(job_id: str, prompt: str, conversation_id: str, effort: str, tim
 
     conv_id = conversation_id or ""
     text_chunks: List[str] = []
+    next_preview = 0.0
     final_response = ""
     final_ok: Optional[bool] = None
     steps: List[Dict[str, Any]] = [{"label": "Started Antigravity inline engine", "state": "DONE"}]
@@ -444,6 +463,8 @@ def _run_worker(job_id: str, prompt: str, conversation_id: str, effort: str, tim
                     delta = su.get("text_delta") or ""
                     if delta:
                         text_chunks.append(delta)
+                    if delta and time.monotonic() >= next_preview:
+                        next_preview = time.monotonic() + PREVIEW_INTERVAL_SEC
                         preview = core.redact("".join(text_chunks).strip())
                         clean_prev, acts_prev = parse_and_validate_actions(preview)
                         _upd(
@@ -457,6 +478,10 @@ def _run_worker(job_id: str, prompt: str, conversation_id: str, effort: str, tim
                 conv_id = str(res.get("conversation_id") or conv_id)
                 final_response = str(res.get("response") or "".join(text_chunks)).strip()
                 final_ok = str(res.get("status", "SUCCESS")).upper() == "SUCCESS"
+    except Exception as exc:
+        final_ok = False
+        stderr_lines.append(f"Unexpected output from agy: {exc}")
+        _kill_proc_tree(proc)
     finally:
         timer.cancel()
         rc = proc.wait()
@@ -521,7 +546,11 @@ def start_investigation(
     if not clean_prompt:
         return {"ok": False, "error": "Prompt is required."}
     if len(clean_prompt) > MAX_PROMPT_CHARS:
-        clean_prompt = clean_prompt[:MAX_PROMPT_CHARS] + "\n...[truncated for inline analysis]"
+        clean_prompt = (
+            clean_prompt[: MAX_PROMPT_CHARS - PROMPT_TAIL_CHARS]
+            + "\n...[truncated for inline analysis]...\n"
+            + clean_prompt[-PROMPT_TAIL_CHARS:]
+        )
 
     eff = str(effort or "low").lower().strip()
     if eff not in ("low", "medium", "high"):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 antigravity_plugins_mcp.py — Universal Zero-Dependency MCP, REST, OpenAPI & SSE Server
-for Antigravity Plugins (14 cross-platform, self-hosted plugins).
+for Antigravity Plugins (13 cross-platform, self-hosted plugins).
 
 Pure Python 3.9+ stdlib (zero pip packages required). Works on macOS, Windows 11, and Linux:
   1. Stdio MCP Mode (default): Speaks MCP JSON-RPC 2.0 over stdin/stdout (proxies to
@@ -529,15 +529,11 @@ def _extract_env_vars(plugin_dir: Path) -> List[str]:
 
 
 def _load_gemini_config() -> Dict[str, Any]:
-    cfg_p = gemini_config_path()
+    """The host config.json for display; an unreadable file counts as empty. Never save this result."""
     try:
-        if cfg_p.is_file():
-            data = json.loads(cfg_p.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-    except Exception:
-        pass
-    return {}
+        return installer.load_gemini_config(gemini_config_path())
+    except ValueError:
+        return {}
 
 
 def _save_gemini_config(cfg: Dict[str, Any]) -> None:
@@ -1048,7 +1044,7 @@ def tool_plugins_validate(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
 
             if "node" in checks and node_bin and sfx in (".mjs", ".js"):
                 counts["node"] += 1
-                r = subprocess.run([node_bin, "--check", str(fp)], capture_output=True, text=True)
+                r = subprocess.run([node_bin, "--check", str(fp)], capture_output=True, text=True, timeout=30)
                 if r.returncode != 0:
                     errors.append(f"NODE_SYNTAX {full_rel}: {r.stderr.strip()}")
 
@@ -1085,6 +1081,10 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
     target_os = installer.detect_platform(plat_arg)
     custom_dir = args.get("target_dir")
     tdir = default_target_dir(custom_dir)
+    try:
+        installer.check_target_dir(tdir)
+    except ValueError as exc:
+        return False, {"ok": False, "error": "target_dir_in_repo", "detail": str(exc)}
     dry_run = bool(args.get("dry_run", False))
     prune_extras = bool(args.get("prune_extras", False))
     enable_req = bool(args.get("enable", True))
@@ -1100,7 +1100,10 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         selected = installer.select_plugins(target_os, None)
 
     bins = installer.resolve_bins(target_os, tdir, home_dir=effective_home())
-    gcfg = _load_gemini_config() if enable_plugins else {}
+    try:
+        gcfg = installer.load_gemini_config(gemini_config_path()) if enable_plugins else {}
+    except ValueError as exc:
+        return False, {"ok": False, "error": "config_unreadable", "detail": str(exc)}
     gcfg.setdefault("plugins", {})
 
     results: List[Dict[str, Any]] = []
@@ -1112,7 +1115,8 @@ def tool_plugins_install(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         dst = tdir / pname
         res = installer.install_plugin(pname, dst, target_os, bins, dry_run=dry_run, prune_extras=prune_extras)
         if enable_plugins:
-            gcfg["plugins"][pname] = {"enabled": True}
+            existing = gcfg["plugins"].get(pname)
+            gcfg["plugins"][pname] = {**(existing if isinstance(existing, dict) else {}), "enabled": True}
         results.append(
             {
                 "name": pname,
@@ -1150,6 +1154,10 @@ def tool_plugins_uninstall(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         return False, {"ok": False, "error": "missing_plugins", "hint": "Provide a non-empty list of plugin names to uninstall."}
     custom_dir = args.get("target_dir")
     tdir = default_target_dir(custom_dir)
+    try:
+        installer.check_target_dir(tdir)
+    except ValueError as exc:
+        return False, {"ok": False, "error": "target_dir_in_repo", "detail": str(exc)}
     # Catalog plugins, retired plugins and directories carrying an install manifest; anything else
     # (including path-like names) is refused before touching the filesystem.
     unknown = [p for p in explicit if not installer.removable_plugin(p, tdir)]
@@ -1157,6 +1165,14 @@ def tool_plugins_uninstall(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         return False, {"ok": False, "error": "unknown_plugins", "unknown": unknown, "retired": list(installer.RETIRED_PLUGINS)}
     dry_run = bool(args.get("dry_run", False))
 
+    edit_config = not custom_dir and not dry_run
+    try:
+        gcfg = installer.load_gemini_config(gemini_config_path()) if edit_config else {}
+    except ValueError as exc:
+        return False, {"ok": False, "error": "config_unreadable", "detail": str(exc)}
+
+    purge = bool(args.get("purge", False))
+    kept: Dict[str, List[str]] = {}
     removed: List[str] = []
     skipped: List[str] = []
     for pname in explicit:
@@ -1164,13 +1180,13 @@ def tool_plugins_uninstall(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         if not dst.exists():
             skipped.append(pname)
             continue
-        if not dry_run:
-            shutil.rmtree(dst)
+        left = installer.uninstall_plugin(dst, dry_run=dry_run, purge=purge)
+        if left:
+            kept[pname] = left
         removed.append(pname)
 
     config_updated = False
-    if not custom_dir and not dry_run and gemini_config_path().is_file():
-        gcfg = _load_gemini_config()
+    if gcfg:
         p_map = gcfg.get("plugins")
         if isinstance(p_map, dict):
             changed = False
@@ -1190,6 +1206,7 @@ def tool_plugins_uninstall(args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
         "removed_count": len(removed),
         "removed": removed,
         "skipped": skipped,
+        "kept_user_files": kept,
     }
     if not dry_run and removed:
         EVENT_BUS.publish("plugins_uninstalled", {"plugins": removed})
@@ -1408,7 +1425,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_list",
         "List Antigravity Plugins",
-        "List all 14 Antigravity plugins with platform compatibility, MCP server/tool/skill/agent/hook counts, and live install & sync status.",
+        "List all 13 Antigravity plugins with platform compatibility, MCP server/tool/skill/agent/hook counts, and live install & sync status.",
         {
             "platform": {"type": "string", "enum": ["all", "auto", "darwin", "windows", "linux"], "description": "Filter by target OS compatibility (default: all)."},
             "category": {"type": "string", "enum": ["portable", "macos", "windows"], "description": "Optional platform group filter."},
@@ -1419,7 +1436,7 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_search",
         "Search Plugins, Skills, Rules & Tools",
-        "Full-text ranked search across all 14 plugins' manifests, READMEs, skills, rules, subagents, MCP configs, and tool definitions.",
+        "Full-text ranked search across all 13 plugins' manifests, READMEs, skills, rules, subagents, MCP configs, and tool definitions.",
         {
             "query": {"type": "string", "description": "Search keywords or phrase (e.g., 'sonos', 'tailscale', 'ccpa', 'clipboard')."},
             "scope": {"type": "string", "enum": ["all", "readme", "skills", "rules", "mcp", "tools"], "description": "Restrict search scope (default: all)."},
@@ -1483,11 +1500,12 @@ TOOLS_SPEC: List[Dict[str, Any]] = [
     _tool_spec(
         "plugins_uninstall",
         "Uninstall & Disable Antigravity Plugins",
-        "Cleanly remove installed plugin directories and disable them in ~/.gemini/config/config.json (supports dry_run preview). Accepts catalog plugins, retired plugins and installer-created directories reported as orphans by plugins_status.",
+        "Remove installed plugins and disable them in ~/.gemini/config/config.json (supports dry_run preview). Files the user added or changed stay and are listed in kept_user_files. Accepts catalog plugins, retired plugins and installer-created directories reported as orphans by plugins_status.",
         {
             "plugins": {"type": "array", "items": {"type": "string"}, "description": "Required list of plugin names to uninstall (catalog, retired, or orphan names from plugins_status)."},
             "target_dir": {"type": "string", "description": "Optional custom installation directory."},
             "dry_run": {"type": "boolean", "description": "Preview removals without deleting files (default: false)."},
+            "purge": {"type": "boolean", "description": "Also delete files the user added or changed, such as databases and config.json (default: false; ask the user first)."},
         },
         required=["plugins"],
         read_only=False,
@@ -1564,7 +1582,7 @@ PROMPTS_SPEC: List[Dict[str, Any]] = [
         "name": "audit-plugin-hygiene",
         "description": "Audit JSON manifests, Python/Node syntax, portability, and zero-PII/secret hygiene across one or all plugins.",
         "arguments": [
-            {"name": "plugin", "description": "Optional single plugin name to audit (omit for all 14 plugins).", "required": False}
+            {"name": "plugin", "description": "Optional single plugin name to audit (omit for all 13 plugins).", "required": False}
         ],
     },
 ]
@@ -1649,7 +1667,7 @@ def render_prompt(name: str, arguments: Dict[str, Any]) -> Tuple[bool, Dict[str,
         }
     if name == "audit-plugin-hygiene":
         plugin = str(arguments.get("plugin", "")).strip()
-        scope_text = f"plugin '{plugin}'" if plugin else "all 14 plugins"
+        scope_text = f"plugin '{plugin}'" if plugin else "all 13 plugins"
         call_hint = f"plugins_validate(plugins=['{plugin}'])" if plugin else "plugins_validate()"
         return True, {
             "description": "Audit manifest validity, syntax, portability, and zero-PII hygiene.",
@@ -1675,7 +1693,7 @@ def build_agent_manifest(base_url: str) -> Dict[str, Any]:
     return {
         "name": SERVER_NAME,
         "version": SERVER_VERSION,
-        "description": "AI-native MCP, REST, OpenAPI 3.1, and SSE management server for the 14 cross-platform Antigravity Plugins.",
+        "description": "AI-native MCP, REST, OpenAPI 3.1, and SSE management server for the 13 cross-platform Antigravity Plugins.",
         "license": "MIT",
         "repository": "https://github.com/mischa-thisness/antigravity-plugins",
         "endpoints": {
@@ -1706,7 +1724,7 @@ def build_openapi_spec(base_url: str) -> Dict[str, Any]:
         "info": {
             "title": "Antigravity Plugins Management API",
             "version": SERVER_VERSION,
-            "description": "Self-hosted loopback MCP, REST v1, and SSE management server for the 14 cross-platform Google Antigravity plugins.",
+            "description": "Self-hosted loopback MCP, REST v1, and SSE management server for the 13 cross-platform Google Antigravity plugins.",
             "license": {"name": "MIT"},
         },
         "servers": [{"url": base_url}],
@@ -1729,7 +1747,7 @@ def build_openapi_spec(base_url: str) -> Dict[str, Any]:
             },
             "/api/v1/plugins": {
                 "get": {
-                    "summary": "List all 14 Antigravity plugins",
+                    "summary": "List all 13 Antigravity plugins",
                     "parameters": [
                         {"name": "platform", "in": "query", "schema": {"type": "string", "enum": ["all", "auto", "darwin", "windows", "linux"]}},
                         {"name": "category", "in": "query", "schema": {"type": "string", "enum": ["portable", "macos", "windows"]}},
@@ -1837,7 +1855,7 @@ def handle_rpc(req: Any) -> Optional[Dict[str, Any]]:
                 },
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Manage the 14 cross-platform Google Antigravity plugins. "
+                    "Manage the 13 cross-platform Google Antigravity plugins. "
                     "Use plugins_list / plugins_search / plugins_inspect to explore, plugins_status and "
                     "plugins_validate to audit, and plugins_install / plugins_uninstall / plugins_configure "
                     "(with dry_run previews and automatic secret protection) to manage installations."
@@ -2122,28 +2140,24 @@ class PluginsHTTPHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": "body_must_be_object"})
             return
 
-        if path == "/api/v1/install":
-            ok, data = tool_plugins_install(body)
-            self._send_json(200 if ok else 400, data)
-            return
-
-        if path == "/api/v1/uninstall":
-            ok, data = tool_plugins_uninstall(body)
-            self._send_json(200 if ok else 400, data)
-            return
-
-        if path == "/api/v1/configure":
-            ok, data = tool_plugins_configure(body)
-            self._send_json(200 if ok else 400, data)
-            return
-
-        if path.startswith("/api/v1/tool/"):
+        direct = {
+            "/api/v1/install": tool_plugins_install,
+            "/api/v1/uninstall": tool_plugins_uninstall,
+            "/api/v1/configure": tool_plugins_configure,
+        }
+        handler = direct.get(path)
+        if handler is None and path.startswith("/api/v1/tool/"):
             tname = urllib.parse.unquote(path[len("/api/v1/tool/"):])
             handler = TOOL_HANDLERS.get(tname)
             if not handler:
                 self._send_json(404, {"ok": False, "error": "unknown_tool", "tool": tname})
                 return
-            ok, data = handler(body)
+        if handler:
+            try:
+                ok, data = handler(body)
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": type(exc).__name__, "detail": str(exc)[:500]})
+                return
             self._send_json(200 if ok else 400, data)
             return
 
@@ -2205,6 +2219,17 @@ def serve_http(host: str, port: int) -> int:
 # Stdio Transport (with optional AGY_PLUGINS_URL HTTP proxy + local fallback)
 # ---------------------------------------------------------------------------
 
+def _proxy_unclear(raw_line: str, base_url: str) -> str:
+    try:
+        req_id = json.loads(raw_line).get("id")
+    except (ValueError, AttributeError):
+        req_id = None
+    if req_id is None:
+        return ""  # a notification gets no reply
+    msg = f"No answer from {base_url}. The request may already have been carried out; check plugins_status before trying again."
+    return json.dumps({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": msg}})
+
+
 def proxy_to_http_mcp(raw_line: str) -> Optional[Tuple[int, str]]:
     base_url = os.environ.get("AGY_PLUGINS_URL", "").strip().rstrip("/")
     if not base_url:
@@ -2227,8 +2252,13 @@ def proxy_to_http_mcp(raw_line: str) -> Optional[Tuple[int, str]]:
         if e.code in (400, 401, 403, 503):
             return e.code, body
         return None
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            return 504, _proxy_unclear(raw_line, base_url)
+        return None  # nobody took the request: answer it here
     except Exception:
-        return None
+        # The server may already have done the work (an install, say), so do not run it a second time here.
+        return 504, _proxy_unclear(raw_line, base_url)
 
 
 def serve_stdio() -> int:
@@ -2342,7 +2372,7 @@ def run_self_test() -> int:
 
             res_list = call_tool("plugins_list", {"platform": "all"})
             sc = res_list["structuredContent"]
-            check("Tool plugins_list (14 plugins)", not res_list["isError"] and sc["total_catalog_plugins"] == len(installer.ALL_PLUGINS), f"plugins={sc['total_catalog_plugins']}, tools={sc['totals']['tools']}")
+            check("Tool plugins_list (13 plugins)", not res_list["isError"] and sc["total_catalog_plugins"] == len(installer.ALL_PLUGINS), f"plugins={sc['total_catalog_plugins']}, tools={sc['totals']['tools']}")
 
             res_search = call_tool("plugins_search", {"query": "sonos"})
             check("Tool plugins_search ('sonos')", not res_search["isError"] and res_search["structuredContent"]["results"][0]["plugin"] == "sonos-bridge")

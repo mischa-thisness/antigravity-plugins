@@ -2,7 +2,6 @@
 """Build the playable Atlas demo: the eight real dashboards, each served made-up data by a stand-in host page."""
 from __future__ import annotations
 
-import ast
 import json
 import re
 import shutil
@@ -41,11 +40,14 @@ SAFE_JS_ARG = (
 JS_ARG_RE = re.compile(r"function jsArg\(s\) \{\n.*?\n\}", re.S)
 
 
-def _command_html(path: Path) -> str:
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "ATLAS_HTML":
-            return str(ast.literal_eval(node.value))
-    raise ValueError(f"ATLAS_HTML not found in {path}")
+def _command_html(scripts: Path) -> str:
+    sys.path.insert(0, str(scripts))
+    try:
+        import ui_bundle
+
+        return ui_bundle.get_atlas_html(scripts / "ui")
+    finally:
+        sys.path.remove(str(scripts))
 
 
 def _cortex_html(scripts: Path) -> str:
@@ -62,7 +64,7 @@ def dashboard_html(repo_root: Path, app_id: str) -> str:
     """Return a dashboard exactly as its MCP server would serve it."""
     plugins = repo_root / "plugins"
     if app_id == "command":
-        return _command_html(plugins / "command-deck/scripts/command_deck_mcp.py")
+        return _command_html(plugins / "command-deck/scripts")
     if app_id == "cortex":
         return _cortex_html(plugins / "cortex/scripts")
     pages = {
@@ -79,7 +81,7 @@ def dashboard_html(repo_root: Path, app_id: str) -> str:
 def demo_html(repo_root: Path, app_id: str) -> str:
     """The real page plus a no-network policy and the clock/storage shim."""
     page = dashboard_html(repo_root, app_id)
-    if "jsArg(" in page:
+    if app_id == "life":
         page, swapped = JS_ARG_RE.subn(lambda _m: SAFE_JS_ARG, page, count=1)
         if swapped != 1:
             raise ValueError(f"{app_id}: jsArg() changed shape; check that message text is still escaped before publishing")

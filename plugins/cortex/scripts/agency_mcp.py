@@ -14,23 +14,10 @@ from pathlib import Path
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cortex_engine import redact_secrets  # noqa: E402
 from private_files import private_file  # noqa: E402
 
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-01-26"}
-
-SECRET_RE = re.compile(
-    r"(?:ops_eyJ[A-Za-z0-9_-]{20,}|gho_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|"
-    r"ghu_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|ghr_[A-Za-z0-9]{20,}|"
-    r"fmu1-[A-Za-z0-9_-]{10,}|aas_et/[A-Za-z0-9_-]{10,}|tskey-[A-Za-z0-9_-]{10,}|"
-    r"BEGIN (?:[A-Z]+ )?PRIVATE KEY|"
-    r"sk-proj-[A-Za-z0-9_-]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{24,}|"
-    r"AIza[0-9A-Za-z_-]{20,}|tvly-[A-Za-z0-9_-]{15,})"
-)
-
-
-def redact_secrets(text: str) -> str:
-    return SECRET_RE.sub("[REDACTED]", text)
-
 
 def init_db(data_dir: Path) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -137,10 +124,18 @@ def _format_yaml_block(text: str, indent: str = "  ") -> str:
     return "\n".join(out_lines) if out_lines else indent
 
 
+def _redact_param(value):
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, dict):
+        return {k: _redact_param(v) for k, v in value.items()}
+    return [_redact_param(v) for v in value] if isinstance(value, list) else value
+
+
 def handle_tool(name: str, args: dict, conn: sqlite3.Connection) -> dict:
     if name == "routine_save":
         slug = slugify(args["slug"])
-        params_json = json.dumps(args.get("parameters") or [], ensure_ascii=False)
+        params_json = json.dumps(_redact_param(args.get("parameters") or []), ensure_ascii=False)
         conn.execute(
             """
             INSERT INTO routines(slug, title, description, parameters_json, steps_markdown, verification, schedule_hint, updated_at)
@@ -156,12 +151,12 @@ def handle_tool(name: str, args: dict, conn: sqlite3.Connection) -> dict:
             """,
             (
                 slug,
-                args["title"],
-                args["description"],
+                redact_secrets(args["title"]),
+                redact_secrets(args["description"]),
                 params_json,
-                args["steps_markdown"],
-                args.get("verification", ""),
-                args.get("schedule_hint", ""),
+                redact_secrets(args["steps_markdown"]),
+                redact_secrets(args.get("verification", "")),
+                redact_secrets(args.get("schedule_hint", "")),
             ),
         )
         conn.commit()
@@ -210,6 +205,9 @@ def handle_tool(name: str, args: dict, conn: sqlite3.Connection) -> dict:
             f"# {r['title']}\n\n{param_block}## Execution Steps\n{r['steps_markdown']}\n{ver_block}"
         )
         skill_path = skill_dir / "SKILL.md"
+        if skill_path.is_file() and skill_path.read_text(encoding="utf-8", errors="replace") != md:
+            # Not *.md, so the host does not load the backup as a second skill.
+            (skill_dir / "SKILL.md.bak").write_bytes(skill_path.read_bytes())
         skill_path.write_text(md, encoding="utf-8", newline="\n")
         return {"content": [{"type": "text", "text": json.dumps({"promoted_skill": str(skill_path), "slash_command": f"/{slug}"}, indent=2, ensure_ascii=False)}]}
 
@@ -249,7 +247,7 @@ def handle_tool(name: str, args: dict, conn: sqlite3.Connection) -> dict:
             tool_seq = []
             errors = []
             try:
-                all_lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                all_lines = p.read_text(encoding="utf-8", errors="replace").rstrip("\n").split("\n")
                 lines = [] if max_steps <= 0 else all_lines[-max_steps:]
             except Exception as exc:
                 lines = []

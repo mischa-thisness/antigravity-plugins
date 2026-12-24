@@ -18,10 +18,7 @@ import shlex
 import shutil
 import socket
 import sqlite3
-import ssl
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -266,9 +263,17 @@ def _clean_md_inline(text: str) -> str:
 
 
 def classify_doc_type(filename: str, title: str) -> str:
+    fn_low = (filename or "").lower()
     blob = f"{filename} {title}".lower()
     if any(k in blob for k in ("dossier", "forensic court", "debt forensics")):
         return "dossier"
+    if (
+        fn_low.startswith("council_")
+        or "_council_" in fn_low
+        or "/docs/council/" in fn_low.replace("\\", "/")
+        or any(k in blob for k in ("decision record", "executive council verdict", "executive council decision"))
+    ):
+        return "decision"
     if any(k in blob for k in ("catalog", "179_verified", "179 repos")):
         return "catalog"
     if any(k in blob for k in ("briefing", "executive_briefing")):
@@ -501,6 +506,17 @@ def upsert_artifact_row(conn: sqlite3.Connection, item: Dict[str, Any], force: b
     return "updated"
 
 
+def unique_mirror_path(conn: sqlite3.Connection, host: str, file_path: str, mirror_path: str) -> str:
+    """Give a report its own mirror file when another report already holds the same name on the same day."""
+    if not mirror_path or not conn.execute(
+        "SELECT 1 FROM artifacts WHERE host = ? AND mirror_path = ? COLLATE NOCASE AND file_path != ? LIMIT 1",
+        (host, mirror_path, file_path),
+    ).fetchone():
+        return mirror_path
+    stem, ext = os.path.splitext(mirror_path)
+    return f"{stem}--{hashlib.sha256(file_path.encode('utf-8', 'replace')).hexdigest()[:8]}{ext}"
+
+
 def scan_local_brain(
     cortex_dir: Path = CORTEX_DIR,
     brain_dir: Path = BRAIN_DIR,
@@ -534,6 +550,7 @@ def scan_local_brain(
                             (host_name, str(md_file)),
                         ).fetchone()
                         meta = parse_markdown_metadata(md_file, host=host_name, conversation_id=conv_id, source="brain")
+                        meta["mirror_path"] = unique_mirror_path(conn, host_name, meta["file_path"], meta["mirror_path"])
                         status = upsert_artifact_row(conn, meta, force=force)
                         if status == "inserted":
                             inserted += 1
@@ -550,7 +567,10 @@ def scan_local_brain(
                             # Remove old date-prefixed copy if renamed
                             if prev and prev["mirror_path"] and prev["mirror_path"] != meta["mirror_path"]:
                                 old_dest = mirror_dir / prev["mirror_path"]
-                                if old_dest.exists():
+                                still_used = conn.execute(
+                                    "SELECT 1 FROM artifacts WHERE mirror_path = ? COLLATE NOCASE LIMIT 1", (prev["mirror_path"],)
+                                ).fetchone()
+                                if old_dest.exists() and not still_used:
                                     try:
                                         old_dest.unlink()
                                     except Exception:
@@ -596,6 +616,7 @@ def scan_local_brain(
                 try:
                     raw_mp = str(row["mirror_path"] or "")
                     norm_mp = _normalize_mirror_rel_path(host_name, raw_mp, str(row["file_path"] or ""), str(row["updated_at"] or ""))
+                    norm_mp = unique_mirror_path(conn, host_name, str(row["file_path"] or ""), norm_mp)
                     if not norm_mp or norm_mp in seen_mpaths:
                         continue
                     dest = safe_mirror_target(mirror_dir, norm_mp)
@@ -735,6 +756,9 @@ def _http_call(
     payload: Optional[Dict[str, Any]] = None,
     timeout: float = 20.0,
 ) -> Dict[str, Any]:
+    import ssl  # here, not at the top: the hooks import this module and never make a request
+    import urllib.request
+
     url = peer_meta["url"].rstrip("/") + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     self_peer = ""
@@ -754,8 +778,13 @@ def _http_call(
     if data is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+    # No redirects: urllib would re-send the mesh token to the new host
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    with opener.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
@@ -819,6 +848,8 @@ def sync_mirrors_with_peers(
     local_scan = scan_local_brain(cortex_dir=cortex_dir, mirror_dir=mirror_dir, host=self_name)
     local_manifest = {m["mirror_path"]: m for m in local_scan.get("manifest", [])}
 
+    import cortex_sync
+    ts_online_map = {} if target_peer else cortex_sync._tailscale_peer_online_map()
     results = []
     for pname, meta in (cfg.get("peers") or {}).items():
         if pname == self_name:
@@ -826,6 +857,9 @@ def sync_mirrors_with_peers(
         if target_peer and pname.lower() != target_peer.lower():
             continue
         if not meta.get("cortex_dir") or not meta.get("plugins_dir"):
+            continue
+        if cortex_sync._is_peer_offline_in_tailscale(ts_online_map, meta):
+            results.append({"ok": False, "peer": pname, "sleeping": True, "error": "tailscale_offline"})
             continue
 
         is_win = (meta.get("os") or "").lower() == "windows"
@@ -930,7 +964,6 @@ def sync_mirrors_with_peers(
             # 4. Sync cortex.db (when requested) so both machines hold unified artifacts metadata, then refresh README.md on both
             db_sync: Dict[str, Any] = {}
             if sync_db:
-                import cortex_sync
                 db_sync = cortex_sync.sync_with_peer(pname, meta, token, cortex_dir=cortex_dir, timeout=timeout)
 
             write_mirror_index(cortex_dir=cortex_dir, mirror_dir=mirror_dir)

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -90,8 +91,10 @@ def load_bot_token(env: Optional[Mapping[str, str]] = None) -> str:
         return token
     path = Path(os.path.expanduser(str(env.get("TELEGRAM_BOT_TOKEN_FILE") or DEFAULT_TOKEN_FILE)))
     try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
+        raw = path.read_bytes()
+        # PowerShell's ">" writes UTF-16 and Notepad may add a byte-order mark.
+        return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig").strip()
+    except (OSError, UnicodeDecodeError):
         return ""
 
 
@@ -129,12 +132,15 @@ def tg_call(token: str, method: str, payload: dict) -> dict:
 
 
 def load_state() -> dict:
-    if STATE_FILE.exists():
-        try:
-            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {"offset": 0, "chat_conversations": {}}
+    """The saved state; anything missing or damaged falls back to its empty value."""
+    state: dict = {"offset": 0, "chat_conversations": {}}
+    try:
+        saved = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return state
+    if isinstance(saved, dict):
+        state.update({k: v for k, v in saved.items() if k not in state or isinstance(v, type(state[k]))})
+    return state
 
 
 def save_state(state: dict) -> None:
@@ -158,12 +164,41 @@ def _run_agentapi(argv: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(argv, **kwargs)
 
 
+def dispatch(state: dict, chat_id: str, uid: int, text: str) -> str:
+    """Hands one message to Antigravity and returns the reply for the chat, also when that failed."""
+    prompt = wrap_prompt(uid, text)
+    conv_id = state["chat_conversations"].get(chat_id)
+    argv = (
+        [AGENTAPI, "send-message", conv_id, prompt]
+        if conv_id
+        else [AGENTAPI, "new-conversation", "--title", f"Telegram: {text[:36]}", prompt]
+    )
+    try:
+        proc = _run_agentapi(argv)
+    except subprocess.TimeoutExpired:
+        return "Antigravity did not answer within 60 seconds. The message may still arrive; check before sending it again."
+    except OSError as exc:
+        return f"Not delivered: could not start agentapi ({exc.strerror or type(exc).__name__})."
+    out = (proc.stdout or "").strip()
+    if proc.returncode != 0:
+        return f"Not delivered: {(proc.stderr or '').strip() or out or f'agentapi exited with code {proc.returncode}'}"
+    if conv_id:
+        return f"Routed to active Antigravity conversation {conv_id}."
+    if out:
+        state["chat_conversations"][chat_id] = out.splitlines()[-1].strip()
+    return f"Launched Antigravity task ({out or 'dispatched'}). Open Remote Control or Antigravity App to inspect artifacts."
+
+
 def main() -> None:
     token = load_bot_token()
     if not token:
         sys.stderr.write(
             f"No bot token: write it to {DEFAULT_TOKEN_FILE} (or TELEGRAM_BOT_TOKEN_FILE) yourself, or set TELEGRAM_BOT_TOKEN.\n"
         )
+        sys.exit(1)
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        # Checked here because urllib puts a malformed URL, token included, into its error text.
+        sys.stderr.write("The bot token is malformed (expected digits, a colon, then letters, digits, _ or -).\n")
         sys.exit(1)
     try:
         allowed_ids = parse_allowed_ids(os.environ.get("TELEGRAM_ALLOWED_USER_IDS", ""))
@@ -189,17 +224,8 @@ def main() -> None:
                     tg_call(token, "sendMessage", {"chat_id": chat_id, "text": "Cleared thread. Next message starts a fresh Antigravity conversation."})
                     continue
 
-                conv_id = state["chat_conversations"].get(chat_id)
-                prompt = wrap_prompt(uid, text)
-                if conv_id:
-                    proc = _run_agentapi([AGENTAPI, "send-message", conv_id, prompt])
-                    reply = f"Routed to active Antigravity conversation {conv_id}." if proc.returncode == 0 else (proc.stderr or proc.stdout).strip()
-                else:
-                    proc = _run_agentapi([AGENTAPI, "new-conversation", "--title", f"Telegram: {text[:36]}", prompt])
-                    out = (proc.stdout or "").strip()
-                    if proc.returncode == 0 and out:
-                        state["chat_conversations"][chat_id] = out.splitlines()[-1].strip()
-                    reply = f"Launched Antigravity task ({out or 'dispatched'}). Open Remote Control or Antigravity App to inspect artifacts."
+                save_state(state)  # Before dispatch, so a restart during it does not run the message twice.
+                reply = dispatch(state, chat_id, uid, text)
                 save_state(state)
                 tg_call(token, "sendMessage", {"chat_id": chat_id, "text": reply[:4000]})
         except Exception as exc:

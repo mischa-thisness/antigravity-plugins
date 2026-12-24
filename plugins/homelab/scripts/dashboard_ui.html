@@ -4132,8 +4132,8 @@ function hydrateMesh(ms, fromToolResult = false) {
   if (state) {
     renderHeader();
     renderHero();
-    renderOverview();
-    renderServices();
+    // Both show mesh data, but are drawn again when opened (switchTab)
+    if (activeTab === "overview" || activeTab === "services") renderActiveTabView(activeTab);
   }
   scheduleMeshPoll();
   reportSize();
@@ -4165,7 +4165,7 @@ function renderHeader() {
     const shUp = Boolean(shState.online);
     const shSum = shState.summary || {};
     const shTail = shUp ? ` ${shSum.bulbs_on || 0}💡 ${shFmtW(shSum.total_watts || 0)}` : " OFF";
-    stripHtml += `<button class="node-chip ${shUp ? 'up' : 'down'}" onclick="switchTab('home')" title="Home Assistant: ${shUp ? `${shSum.bulbs_on}/${shSum.bulbs_total} bulbs, ${shSum.plugs_on}/${shSum.plugs_total} plugs, ${shSum.total_watts}W` : (shState.error || 'Offline')}">
+    stripHtml += `<button class="node-chip ${shUp ? 'up' : 'down'}" onclick="switchTab('home')" title="Home Assistant: ${shUp ? `${shSum.bulbs_on}/${shSum.bulbs_total} bulbs, ${shSum.plugs_on}/${shSum.plugs_total} plugs, ${shSum.total_watts}W` : esc(shState.error || 'Offline')}">
       <span class="dot ${shUp ? '' : 'err'}" style="width:7px;height:7px;"></span>HA${esc(shTail)}
     </button>`;
   }
@@ -4176,7 +4176,7 @@ function renderHeader() {
     const nsCls = !nsUp || (nss.ioc_hits_count > 0) ? "down" : (nss.mitmproxy_active ? "busy" : "up");
     const nsDot = !nsUp || (nss.ioc_hits_count > 0) ? "err" : (nss.mitmproxy_active ? "warn pulse" : "");
     const nsTail = nsUp ? (nss.mitmproxy_active ? " MITM" : ` ${nss.services_up || 0}/${nss.services_total || 8}`) : " OFF";
-    stripHtml += `<button class="node-chip ${nsCls}" onclick="switchTab('sensor')" title="Deep Analytics Sensor (${esc(nsState.ip || '')}): ${nsUp ? `${nss.services_up}/${nss.services_total} svcs, ${nss.rx_dropped || 0} SPAN drops, ${nss.pcap_gb || 0}GB PCAP` : (nsState.error || 'Offline')}">
+    stripHtml += `<button class="node-chip ${nsCls}" onclick="switchTab('sensor')" title="Deep Analytics Sensor (${esc(nsState.ip || '')}): ${nsUp ? `${nss.services_up}/${nss.services_total} svcs, ${nss.rx_dropped || 0} SPAN drops, ${nss.pcap_gb || 0}GB PCAP` : esc(nsState.error || 'Offline')}">
       <span class="dot ${nsDot}" style="width:7px;height:7px;"></span>SENSOR${esc(nsTail)}
     </button>`;
   }
@@ -4188,7 +4188,7 @@ function renderHeader() {
     const ufCls = !ufUp ? "down" : (ufWarn ? "busy" : "up");
     const ufDot = !ufUp ? "err" : (ufWarn ? "warn" : "");
     const ufTail = ufUp ? ` ${ufsm.ports_up || 0}/${ufsm.ports_total || 5}·${(ufsm.max_speed_mbps || 0) >= 2500 ? '2.5G' : '1G'}` : " OFF";
-    stripHtml += `<button class="node-chip ${ufCls}" onclick="switchTab('unifi')" title="${esc((ufState.switch && ufState.switch.name) || 'UniFi Switch')} (${esc((ufState.switch && ufState.switch.ip) || '')}): ${ufUp ? `${ufsm.ports_up}/${ufsm.ports_total} ports UP, ${ufsm.total_errors || 0} errors` : (ufState.error || 'Offline')}">
+    stripHtml += `<button class="node-chip ${ufCls}" onclick="switchTab('unifi')" title="${esc((ufState.switch && ufState.switch.name) || 'UniFi Switch')} (${esc((ufState.switch && ufState.switch.ip) || '')}): ${ufUp ? `${ufsm.ports_up}/${ufsm.ports_total} ports UP, ${ufsm.total_errors || 0} errors` : esc(ufState.error || 'Offline')}">
       <span class="dot ${ufDot}" style="width:7px;height:7px;"></span>UNIFI${esc(ufTail)}
     </button>`;
   }
@@ -6135,7 +6135,7 @@ function renderOverview() {
     const mAct = mp ? (mp.active || []).length : 0;
     const meshBadge = mp
       ? (isMeshMobilePeer(mp)
-        ? ` <span class="pill p-teal">EDGE${mp.telemetry?.battery_level != null ? ' ' + mp.telemetry.battery_level + '%' : ''}</span>`
+        ? ` <span class="pill p-teal">EDGE${mp.telemetry?.battery_level != null ? ' ' + esc(mp.telemetry.battery_level) + '%' : ''}</span>`
         : ` <span class="pill ${!mp.online ? 'p-err' : (mAct > 0 ? 'p-warn' : 'p-ok')}">${!mp.online ? 'MESH OFF' : (mAct > 0 ? mAct + ' RUN' : 'MESH UP')}</span>`)
       : '';
     return `<tr>
@@ -7051,8 +7051,8 @@ function meshCatPill(cat) {
 
 function meshStatusPill(status, rc) {
   if (status === "running" || status === "queued") return `<span class="pill p-warn">${esc(status.toUpperCase())}</span>`;
-  if (status === "ok") return `<span class="pill p-ok">OK${rc != null ? " rc=" + rc : ""}</span>`;
-  return `<span class="pill p-err">${esc((status || "err").toUpperCase())}${rc != null ? " rc=" + rc : ""}</span>`;
+  if (status === "ok") return `<span class="pill p-ok">OK${rc != null ? " rc=" + esc(rc) : ""}</span>`;
+  return `<span class="pill p-err">${esc((status || "err").toUpperCase())}${rc != null ? " rc=" + esc(rc) : ""}</span>`;
 }
 
 function meshDesktopPeers() {
@@ -7240,8 +7240,8 @@ function renderMeshPeerGrid() {
           <div class="mesh-peer-meta">
             <span>${esc(p.model || "Android")}</span>
             ${tel.wifi_ssid ? `<span>Wi-Fi: ${esc(tel.wifi_ssid)}</span>` : ""}
-            <span>1h: ${st.last_hour || 0}</span>
-            <span>24h: ${st.inbound_24h || 0}↑ / ${st.outbound_24h || 0}↓</span>
+            <span>1h: ${esc(st.last_hour || 0)}</span>
+            <span>24h: ${esc(st.inbound_24h || 0)}↑ / ${esc(st.outbound_24h || 0)}↓</span>
           </div>
           <div class="mesh-chip-row">${chips.join("")}</div>
         </div>
@@ -7268,10 +7268,10 @@ function renderMeshPeerGrid() {
         <div class="mesh-peer-meta">
           <span>v${esc(p.daemon_version || "?")}</span>
           <span>Up ${fmtUptime(p.uptime_seconds)}</span>
-          <span>1h: ${st.last_hour || 0}</span>
+          <span>1h: ${esc(st.last_hour || 0)}</span>
           <span>SSH: ${sshCnt}</span>
           ${p.lan_ip ? `<span class="mono">${esc(p.lan_ip)}</span>` : ""}
-          ${st.errors_24h ? `<span style="color:var(--pill-err-fg);">Err 24h: ${st.errors_24h}</span>` : ""}
+          ${st.errors_24h ? `<span style="color:var(--pill-err-fg);">Err 24h: ${esc(st.errors_24h)}</span>` : ""}
         </div>
       </div>
     `;
@@ -7399,7 +7399,7 @@ function renderMeshActivity() {
               <span class="pill">${esc((j.kind || "").toUpperCase())}</span>
               ${meshCatPill(j.category)}
               ${j.client ? `<span class="pill">${esc(j.client)}</span>` : ""}
-              ${j.pid ? `<span class="pill">PID ${j.pid}</span>` : ""}
+              ${j.pid ? `<span class="pill">PID ${esc(j.pid)}</span>` : ""}
               <span class="pill p-warn">${meshFmtDur(j.elapsed_ms)}</span>
             </div>
             <button class="btn-danger btn-sm" data-mesh-cancel-peer="${esc(j.target_peer)}" data-mesh-cancel-id="${esc(j.id)}">✕ Kill Job</button>
@@ -7510,7 +7510,7 @@ function renderMeshActivity() {
                 <span>ID: <code class="mono">${esc(ev.id)}</code></span>
                 ${det.cwd ? `<span>cwd: <code class="mono">${esc(det.cwd)}</code></span>` : ""}
                 ${det.shell ? `<span>shell: <code class="mono">${esc(det.shell)}</code></span>` : ""}
-                ${det.pid ? `<span>PID: ${det.pid}</span>` : ""}
+                ${det.pid ? `<span>PID: ${esc(det.pid)}</span>` : ""}
                 ${ev.source_ip ? `<span>IP: ${esc(ev.source_ip)}</span>` : ""}
               </div>
               <button class="btn-ghost btn-sm" data-mesh-copy="${esc(fullCmd)}">Copy Command</button>
@@ -7583,9 +7583,9 @@ function renderMeshSsh() {
           ${conns.map(c => `<div class="mesh-job-meta">Established from ${meshHostPill(c.peer || c.remote_ip)} (${esc(c.remote_ip)}:${esc(c.remote_port || "")})</div>`).join("")}
           ${sessions.map(s => `
             <div class="mesh-drawer">
-              <div><strong>sshd-session PID ${s.session_pid}</strong> ${s.started ? `<span class="pill">${meshFmtTime(s.started)}</span>` : ""}</div>
+              <div><strong>sshd-session PID ${esc(s.session_pid)}</strong> ${s.started ? `<span class="pill">${meshFmtTime(s.started)}</span>` : ""}</div>
               ${(s.children || []).length
-                ? s.children.map(ch => `<div class="mesh-term">PID ${ch.pid} (${esc(ch.name)}): ${esc(ch.cmdline || ch.name)}</div>`).join("")
+                ? s.children.map(ch => `<div class="mesh-term">PID ${esc(ch.pid)} (${esc(ch.name)}): ${esc(ch.cmdline || ch.name)}</div>`).join("")
                 : `<div class="mesh-job-meta">Idle interactive / multiplexed SSH channel (no active child command)</div>`}
             </div>
           `).join("")}
@@ -10052,13 +10052,13 @@ function renderSensorOverview() {
     <div class="ns-kpi">
       <div class="ns-kpi-k"><span>Beacons &amp; Threat IOCs</span><span class="pill ${s.ioc_hits_count > 0 ? 'p-err' : 'p-ok'}">${s.ioc_hits_count || 0} IOC hits</span></div>
       <div class="ns-kpi-v">${s.beacons_count || 0} <span style="font-size:11px;color:var(--muted);">beacons</span> · ${s.exfil_count || 0} <span style="font-size:11px;color:var(--muted);">exfil</span></div>
-      <div class="ns-kpi-sub"><span>${base.ioc_cidrs || 0} DROP CIDRs</span><span>·</span><span>${s.first_seen_domains_count || 0} new dom / ${s.first_seen_ja4s_count || 0} JA4+</span></div>
+      <div class="ns-kpi-sub"><span>${esc(base.ioc_cidrs || 0)} DROP CIDRs</span><span>·</span><span>${s.first_seen_domains_count || 0} new dom / ${s.first_seen_ja4s_count || 0} JA4+</span></div>
     </div>
     <div class="ns-kpi">
       <div class="ns-kpi-k"><span>LXC ${esc(ns.ctid ?? '')} Resources</span><span class="pill">${ns.rtt_ms ?? '—'}ms</span></div>
       <div class="ns-kpi-v">${res.mem_used_mb ?? 0} <span style="font-size:11px;color:var(--muted);">/ ${res.mem_total_mb ?? 0} MB</span></div>
       <div class="bar-track" style="margin:2px 0;"><div class="bar-fill" style="width:${Math.min(100, res.mem_pct || 0)}%;background:${(res.mem_pct || 0) > 85 ? 'var(--warn)' : 'var(--ok)'};"></div></div>
-      <div class="ns-kpi-sub"><span>Up ${fmtUptime(res.uptime_s)}</span><span>·</span><span>Load ${(res.loadavg || []).join(' ') || '—'}</span></div>
+      <div class="ns-kpi-sub"><span>Up ${fmtUptime(res.uptime_s)}</span><span>·</span><span>Load ${esc((res.loadavg || []).join(' ') || '—')}</span></div>
     </div>
     <div class="ns-kpi" style="cursor:pointer;" onclick="switchSensorSub('dossier')">
       <div class="ns-kpi-k"><span>${esc(px.peer_label || 'Mobile Edge')} Fusion</span><span class="pill p-teal">${Number(px.total_events || 0).toLocaleString()} ev</span></div>
@@ -10141,7 +10141,7 @@ function renderSensorOverview() {
     ? `Zeek Loss: ${Number(cl.percent_lost).toFixed(3)}%`
     : `${(zl.files || []).length} Zeek logs`;
   document.getElementById("nsZeekLogsList").innerHTML = `<div style="display:flex;gap:5px;flex-wrap:wrap;">` + (zl.files || []).map(f =>
-    `<span class="pill mono">${esc(f.name)} · ${f.size_kb} KB</span>`
+    `<span class="pill mono">${esc(f.name)} · ${esc(f.size_kb)} KB</span>`
   ).join("") + `</div>`;
 
   // Top Active Devices
@@ -10193,8 +10193,8 @@ function renderSensorThreats() {
       <td><span class="pill ${isDns ? 'p-violet' : 'p-cyan'}">${esc(String(b.kind || '').toUpperCase())}</span></td>
       <td><strong>${esc(b.device)}</strong></td>
       <td class="mono"><strong>${esc(tgt)}</strong></td>
-      <td class="mono">${b.count}</td>
-      <td class="mono">~${b.avg_interval_s}s</td>
+      <td class="mono">${esc(b.count)}</td>
+      <td class="mono">~${esc(b.avg_interval_s)}s</td>
       <td>
         <div class="ns-score-wrap">
           <div class="ns-score-bar"><div style="height:100%;width:${Math.round(sc * 100)}%;background:${col};"></div></div>
@@ -10223,7 +10223,7 @@ function renderSensorThreats() {
   }
   if (exfil.length) {
     iocHtml += `<div class="sec-lbl" style="margin:6px 0 4px 0;"><span>High-Upload Exfiltration Candidates (&gt;70% TX)</span></div>` +
-      exfil.map(e => `<div class="dest-row"><div class="dest-top"><span><strong>${esc(e.device)}</strong> → <span class="mono">${esc(e.dst_ip)}</span></span><span class="pill p-warn">${e.upload_pct}% UP · ${e.tx_mb}MB↑ / ${e.rx_mb}MB↓</span></div>
+      exfil.map(e => `<div class="dest-row"><div class="dest-top"><span><strong>${esc(e.device)}</strong> → <span class="mono">${esc(e.dst_ip)}</span></span><span class="pill p-warn">${esc(e.upload_pct)}% UP · ${esc(e.tx_mb)}MB↑ / ${esc(e.rx_mb)}MB↓</span></div>
       <div class="dest-sub"><span>Heavy asymmetric upload ratio</span><span><button class="btn-ghost btn-sm" data-bpf="host ${esc(e.dst_ip)}" onclick="openSensorPcapBpf(this.dataset.bpf)">⏱ PCAP</button></span></div></div>`).join("");
   }
   if (directIp.length) {

@@ -1,4 +1,4 @@
 # Bitflux Rules (`bitflux`)
-- **Tri-Ultra Pools (`U1`/`U2`/`U3`)**: `3×` AI Ultra 20X token pools, `3×` Colab CU pools (`7,500 CU/mo`, `250/day`, 90d rollover via `bitflux-colab --slot u1|u2|u3|auto`, `~/.config/bitflux/surplus_budget.json`), and `3×` `$100/mo` GCP pools. Check `cloud_credits` before high-burn GPUs (`G4` ~10.05, `A100` ~11.77, `H100` ~14.50 CU/hr) and log runs via `cloud_emit_event`.
-- **Hard `$1.00` GCP Cap** (`my-gcp-project` / `<your-billing-account>`): Use Colab CUs first. Never run paid GCP if verified free credits < `$10.00`; require approval before enabling billable GCP APIs.
-- **Teardown & Hygiene**: Stop idle/failed runs via `cloud_stop_session` (pass `slot`; preserve active `physproof` runs). Distinguish live Colab API from `~/.config/bitflux/credits.json`. Use `gcloud auth login --no-launch-browser` on Win; never expose tokens.
+- **Tri-Ultra + Claude (`U1`/`U2`/`U3`, `Claude`)**: `3×` Ultra 20X + Claude (`cloud_claude_status`/`cloud_configure_claude`, 5m OAuth TTL), `3×` Colab CU (`7,500/mo`, `250/d`, 90d rollover, `bitflux-colab --slot auto`, `surplus_budget.json`), `3×` `$100/mo` GCP. Check `cloud_credits` before GPUs (`G4` 10.05/`A100` 11.77/`H100` 14.50 CU/hr); log via `cloud_emit_event`.
+- **Hard `$1` GCP Cap** (`my-gcp-project`/`<your-billing-account>`): Use Colab first; block paid GCP if credits < `$10`; ask before billable APIs.
+- **Teardown & Hygiene**: Stop idle runs via `cloud_stop_session` (`slot`; spare `physproof`); never expose tokens.

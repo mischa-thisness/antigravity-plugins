@@ -547,7 +547,8 @@ class TestMcpStdioProtocol(unittest.TestCase):
                 timeout=20,
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            resps = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+            # Tool calls run on their own thread, so answers may arrive in any order.
+            resps = sorted((json.loads(line) for line in proc.stdout.splitlines() if line.strip()), key=lambda r: r["id"])
             self.assertEqual(len(resps), 4)
             self.assertEqual(resps[0]["result"]["serverInfo"]["name"], "homelab_netops")
             tools = {t["name"] for t in resps[1]["result"]["tools"]}

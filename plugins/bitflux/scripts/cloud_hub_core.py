@@ -19,6 +19,7 @@ import calendar
 import concurrent.futures
 import copy
 import datetime as dt
+import hashlib
 import json
 import os
 import platform
@@ -28,6 +29,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -46,7 +48,12 @@ try:
 except Exception:
     token_analytics = None  # type: ignore
 
-VERSION = "2.3.0"
+try:
+    import claude_telemetry as claude_mod
+except Exception:
+    claude_mod = None  # type: ignore
+
+VERSION = "2.4.0"
 
 HOME = Path.home()
 HUB_CONFIG_DIR = Path(
@@ -256,6 +263,11 @@ _LOG_GUARD_LAST_MONO: float = 0.0
 _COLAB_CLI_LOCK = threading.Lock()
 PEER_SLEEP_CIRCUIT_TTL_SEC = 60.0
 PEER_FAST_PROBE_TIMEOUT_SEC = 2.2
+SHARED_CACHE_DIR = HUB_CONFIG_DIR / "cache"
+# A peer answers each poll from a new process. It then reuses slow results this recent.
+ONE_SHOT_CACHE_TTL_SEC = 60.0
+BQ_ERROR_RETRY_SEC = 120.0
+_ONE_SHOT = False
 
 
 def _cache_get(key: str, ttl: float) -> Optional[Any]:
@@ -268,6 +280,73 @@ def _cache_get(key: str, ttl: float) -> Optional[Any]:
 def _cache_set(key: str, val: Any) -> Any:
     _CACHE[key] = (time.monotonic(), copy.deepcopy(val))
     return val
+
+
+def write_private_file(path: Path, data: bytes) -> None:
+    """Replace a file in one step, readable only by its owner from the moment it exists."""
+    real = Path(os.path.realpath(path))
+    real.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(real.parent), prefix=f".{real.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, real)
+                break
+            except PermissionError:  # Windows: another process has the file open for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _shared_cache_get(name: str, key: str, ttl: float) -> Optional[Any]:
+    """Read a result that another Bitflux process on this machine saved less than ttl seconds ago."""
+    try:
+        doc = json.loads((SHARED_CACHE_DIR / f"{name}.json").read_text(encoding="utf-8"))
+        if doc.get("key") == key and 0 <= time.time() - float(doc["saved_at"]) < ttl:
+            return doc["value"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def _shared_cache_set(name: str, key: str, value: Any) -> None:
+    try:
+        doc = {"key": key, "saved_at": time.time(), "value": value}
+        write_private_file(SHARED_CACHE_DIR / f"{name}.json", json.dumps(doc, ensure_ascii=False).encode("utf-8"))
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def _drop_bq_cache() -> None:
+    for key in [k for k in _CACHE if k.startswith("bq_billing_live")]:
+        _CACHE.pop(key, None)
+    for path in [*SHARED_CACHE_DIR.glob("bq_billing-*.json"), SHARED_CACHE_DIR / "gcloud_local.json"]:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would send the bearer token on to whatever address a redirect names."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _open_no_redirect(req: urllib.request.Request, timeout: float, context: Optional[ssl.SSLContext] = None) -> Any:
+    handlers: List[Any] = [_NoRedirect()]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
 
 
 def utc_now_iso() -> str:
@@ -422,30 +501,38 @@ def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any
     return out
 
 
-def load_credits_config() -> Dict[str, Any]:
-    cfg = copy.deepcopy(DEFAULT_CREDITS_CONFIG)
+def _read_credits_file() -> Tuple[Dict[str, Any], str]:
+    """Return the saved settings and, if a file exists that can't be read, why."""
+    src = CREDITS_FILE if CREDITS_FILE.exists() else _resolve_hub_file("credits.json")
+    if not src.exists():
+        return {}, ""
     try:
-        src = CREDITS_FILE if CREDITS_FILE.exists() else _resolve_hub_file("credits.json")
-        if src.exists():
-            raw = json.loads(src.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                cfg = _deep_merge(cfg, raw)
-    except Exception:
-        pass
-    return cfg
+        raw = json.loads(src.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        return {}, f"{src} can't be read ({redact(str(exc))[:120]}). Repair the file, or move it away to start again with default settings."
+    if not isinstance(raw, dict):
+        return {}, f"{src} doesn't hold settings. Repair the file, or move it away to start again with default settings."
+    return raw, ""
+
+
+def load_credits_config() -> Dict[str, Any]:
+    raw, _ = _read_credits_file()
+    return _deep_merge(DEFAULT_CREDITS_CONFIG, raw)
 
 
 def save_credits_config(patch: Dict[str, Any], sync_peer: bool = True) -> Dict[str, Any]:
-    HUB_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    current = load_credits_config()
-    updated = _deep_merge(current, patch)
+    raw, problem = _read_credits_file()
+    if problem:
+        # Saving now would replace every setting here and on the peers with the defaults
+        return {"ok": False, "error": problem, "path": str(CREDITS_FILE), "peer_synced": False, "peer_error": ""}
+    updated = _deep_merge(_deep_merge(DEFAULT_CREDITS_CONFIG, raw), patch)
     updated["updated_at"] = utc_now_iso()
     updated["updated_by"] = self_host()
-    CREDITS_FILE.write_text(json.dumps(updated, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_private_file(CREDITS_FILE, (json.dumps(updated, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     _CACHE.pop("local_snapshot", None)
     _CACHE.pop("combined_snapshot", None)
     _CACHE.pop("gcloud_local", None)
-    _CACHE.pop("bq_billing_live", None)
+    _drop_bq_cache()
 
     peer_synced = False
     peer_error = ""
@@ -459,6 +546,56 @@ def save_credits_config(patch: Dict[str, Any], sync_peer: bool = True) -> Dict[s
         "peer_synced": peer_synced,
         "peer_error": peer_error,
     }
+
+
+def save_claude_config(patch: Dict[str, Any], sync_peer: bool = True) -> Dict[str, Any]:
+    if claude_mod is None:
+        return {"ok": False, "error": "claude_telemetry_unavailable"}
+    res = claude_mod.save_claude_config(patch)
+    _CACHE.pop("local_snapshot", None)
+    _CACHE.pop("combined_snapshot", None)
+    peer_synced = False
+    peer_error = ""
+    if sync_peer and res.get("ok"):
+        peer_synced, peer_error = _sync_bitflux_json_to_peers("claude_config.json", res.get("config") or {}, "sync bitflux claude_config.json")
+    return {**res, "peer_synced": peer_synced, "peer_error": peer_error}
+
+
+def _sync_bitflux_json_to_peers(filename: str, cfg: Dict[str, Any], reason: str) -> Tuple[bool, str]:
+    peers, self_name, token = _load_mesh_peers()
+    if not peers or not token:
+        return False, "mesh_not_configured"
+    any_ok = False
+    errs: List[str] = []
+    payload_str = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
+    for pname, meta in peers.items():
+        if pname == self_name:
+            continue
+        if (meta.get("os") or "").lower() not in ("windows", "darwin", "macos", "linux"):
+            continue
+        reachable, why = _is_peer_reachable(pname, meta)
+        if not reachable:
+            errs.append(f"{pname}: {why}")
+            continue
+        target_path = _peer_bitflux_target_path(meta, filename)
+        try:
+            res = _mesh_http(
+                meta,
+                token,
+                "POST",
+                "/v1/file/write",
+                {"path": target_path, "content": payload_str},
+                timeout=8,
+                self_name=self_name,
+                reason=reason,
+            )
+            if res.get("ok"):
+                any_ok = True
+            else:
+                errs.append(f"{pname}: {res.get('error', 'write failed')}")
+        except Exception as exc:
+            errs.append(f"{pname}: {exc}")
+    return any_ok, "; ".join(errs)
 
 
 def _sync_credits_to_peers(cfg: Dict[str, Any]) -> Tuple[bool, str]:
@@ -545,6 +682,7 @@ def sync_tri_ultra_to_peer(
     if not targets:
         return {"ok": False, "error": f"Peer {peer_name!r} not found in peers.json", "peers": {}}
 
+    _, cfg_problem = _read_credits_file()
     cfg_text = json.dumps(load_credits_config(), indent=2, ensure_ascii=False) + "\n"
     active_slot_path = HUB_CONFIG_DIR / "active_slot.json"
     active_slot_text = active_slot_path.read_text(encoding="utf-8") if active_slot_path.is_file() else ""
@@ -573,6 +711,8 @@ def sync_tri_ultra_to_peer(
 
         # 1. Mirror credits.json
         try:
+            if cfg_problem:
+                raise ValueError(cfg_problem)
             cr_path = _peer_bitflux_target_path(meta, "credits.json")
             res = _mesh_http(
                 meta,
@@ -2085,6 +2225,8 @@ def _estimate_vm_usd_hr(machine_type: str, provisioning: str, accelerators: List
 def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if not force:
         cached = _cache_get("gcloud_local", 25.0)
+        if cached is None and _ONE_SHOT:
+            cached = _shared_cache_get("gcloud_local", VERSION, ONE_SHOT_CACHE_TTL_SEC)
         if cached is not None:
             return cached
 
@@ -2408,6 +2550,8 @@ def collect_gcloud_local(force: bool = False, credits_cfg: Optional[Dict[str, An
                 sub_cfg = {"gcloud": {"billing_project_id": sl.get("project_id") or "", "bigquery_billing": sbq}}
                 bq_by_slot[sk] = _collect_bigquery_billing(gcloud_bin, info, sub_cfg, force=force)
     info["bigquery_billing_by_slot"] = bq_by_slot
+    if _ONE_SHOT:
+        _shared_cache_set("gcloud_local", VERSION, info)
     return _cache_set("gcloud_local", info)
 
 
@@ -2434,8 +2578,11 @@ def _bq_http_json(
         headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     ctx = ssl.create_default_context()
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+    with _open_no_redirect(req, timeout=timeout, context=ctx) as resp:
+        res = json.loads(resp.read().decode("utf-8", errors="replace"))
+    if isinstance(res, dict) and res.get("jobComplete") is False:
+        raise TimeoutError("BigQuery is still working on the query. Bitflux will try again.")
+    return res
 
 
 def _get_gcloud_access_token(gcloud_bin: str, force: bool = False, account: str = "") -> Optional[str]:
@@ -2539,10 +2686,15 @@ def _collect_bigquery_billing(
     if not enabled:
         return base
 
-    bq_cache_key = f"bq_billing_live:{project_id or 'default'}"
+    bq_cache_key = f"bq_billing_live:{project_id or 'default'}:{dataset}:{table}:{lookback_months}:{bq_cfg.get('account') or ''}"
+    bq_cache_file = f"bq_billing-{hashlib.sha1(bq_cache_key.encode('utf-8')).hexdigest()[:12]}"
     if not force:
-        cached = _cache_get(bq_cache_key, float(refresh_min * 60))
-        if cached is not None:
+        ttl = float(refresh_min * 60)
+        cached = _cache_get(bq_cache_key, ttl)
+        if cached is None:
+            # Queries cost money, so all Bitflux processes on this machine share one answer
+            cached = _shared_cache_get(bq_cache_file, bq_cache_key, ttl)
+        if cached is not None and (cached.get("status") != "error" or time.time() - (_parse_iso_ts(cached.get("checked_at") or "") or 0.0) < BQ_ERROR_RETRY_SEC):
             return cached
 
     if not gcloud_bin or not gcloud_info.get("authenticated"):
@@ -2604,6 +2756,7 @@ def _collect_bigquery_billing(
                     "No BigQuery billing export dataset found yet. Enable Billing -> Billing export -> BigQuery export "
                     "in Cloud Console, then enter the dataset name."
                 )
+            _shared_cache_set(bq_cache_file, bq_cache_key, base)
             return _cache_set(bq_cache_key, base)
 
         for part in (project_id, dataset, table):
@@ -2745,6 +2898,7 @@ LIMIT 12
         base["status"] = "error"
         base["error"] = redact(str(exc))[:240]
 
+    _shared_cache_set(bq_cache_file, bq_cache_key, base)
     return _cache_set(bq_cache_key, base)
 
 
@@ -3616,8 +3770,19 @@ def _mesh_http(
         headers["Content-Type"] = "application/json; charset=utf-8"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     ctx = ssl.create_default_context() if url.startswith("https://") else None
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+    with _open_no_redirect(req, timeout=timeout, context=ctx) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def _collect_claude(force: bool) -> Dict[str, Any]:
+    if _ONE_SHOT and not force:
+        cached = _shared_cache_get("claude_local", VERSION, ONE_SHOT_CACHE_TTL_SEC)
+        if cached is not None:
+            return cached
+    info = claude_mod.collect_claude_local(force)
+    if _ONE_SHOT:
+        _shared_cache_set("claude_local", VERSION, info)
+    return info
 
 
 def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) -> Dict[str, Any]:
@@ -3630,11 +3795,12 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
     credits_cfg = load_credits_config()
     host = self_host()
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         f_procs = pool.submit(_detect_active_cloud_processes)
         f_gcloud = pool.submit(collect_gcloud_local, force, credits_cfg)
         f_colab = pool.submit(collect_colab_local, credits_cfg, force) if include_colab_api else None
         f_state = None if include_colab_api else pool.submit(_scan_colab_state_files, credits_cfg)
+        f_claude = pool.submit(_collect_claude, force) if claude_mod is not None else None
 
         active_procs = f_procs.result()
         gcloud_info = f_gcloud.result()
@@ -3643,6 +3809,10 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
             "endpoint_map": f_state.result() if f_state else {},
             "sessions": [],
         }
+        try:
+            claude_info = f_claude.result() if f_claude is not None else {}
+        except Exception as exc:
+            claude_info = {"ok": False, "error": redact(str(exc))[:180]}
 
     log_runs = _collect_log_runs_local(credits_cfg, active_procs)
     hist_runs, hist_events = _collect_colab_history_local(active_procs)
@@ -3655,6 +3825,7 @@ def collect_local_snapshot(force: bool = False, include_colab_api: bool = True) 
         "generated_at": utc_now_iso(),
         "colab": colab_info,
         "gcloud": gcloud_info,
+        "claude": claude_info,
         "active_processes": active_procs,
         "log_runs": log_runs,
         "history_runs": hist_runs,
@@ -3682,6 +3853,14 @@ def _peer_script_command(peer_meta: Dict[str, Any], extra_args: str) -> str:
         f'[ -f "$s" ] || s="{base_p}/colab-cloud-hub/scripts/cloud_hub_core.py"; '
         f'"{py}" "$s" {extra_args}'
     )
+
+
+def _peer_quote(peer_meta: Dict[str, Any], value: str) -> str:
+    """Quote one argument for the peer's shell, so that it stays plain text there."""
+    if (peer_meta.get("os") or "").lower() == "windows":
+        # PowerShell also ends a string at typographic single quotes
+        return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", value) + "'"
+    return "'" + value.replace("'", "'\"'\"'") + "'"
 
 
 def _is_peer_reachable(
@@ -3726,7 +3905,7 @@ def _fetch_peer_snapshot(
     reachable, why = _is_peer_reachable(peer_name, peer_meta, force=force)
     if not reachable:
         return {"ok": False, "host": peer_name, "sleeping": True, "error": why}
-    cmd = _peer_script_command(peer_meta, "--local-snapshot --skip-colab-api")
+    cmd = _peer_script_command(peer_meta, "--local-snapshot --skip-colab-api" + (" --fresh" if force else ""))
     try:
         res = _mesh_http(
             peer_meta,
@@ -3969,6 +4148,24 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
         except Exception as exc:
             analytics_payload = {"error": redact(str(exc))[:240], "accounts": [], "tokens": {}, "suggestions": []}
 
+    claude_payload: Dict[str, Any] = {}
+    if claude_mod is not None:
+        try:
+            peer_claudes = [
+                ps["claude"]
+                for ps in peer_snapshots.values()
+                if ps.get("ok") and isinstance(ps.get("claude"), dict)
+            ]
+            claude_payload = claude_mod.merge_claude_fleet(
+                local_snap.get("claude") or {},
+                peer_claudes,
+                credits_cfg=credits_cfg,
+                analytics_accounts=analytics_payload.get("accounts") or [],
+            )
+        except Exception as exc:
+            claude_payload = {"ok": False, "error": redact(str(exc))[:240]}
+
+    local_claude_rt = ((local_snap.get("claude") or {}).get("runtime")) or {}
     hosts_summary: List[Dict[str, Any]] = [
         {
             "host": self_name,
@@ -3978,11 +4175,14 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
             "colab_installed": bool((local_snap.get("colab") or {}).get("installed")),
             "gcloud_installed": bool((local_snap.get("gcloud") or {}).get("installed")),
             "gcloud_authenticated": bool((local_snap.get("gcloud") or {}).get("authenticated")),
+            "claude_desktop_installed": bool(local_claude_rt.get("desktop_installed")),
+            "claude_cli_installed": bool(local_claude_rt.get("cli_installed")),
             "active_processes": len(local_snap.get("active_processes") or []),
             "runs_count": len(local_snap.get("log_runs") or []) + len(local_snap.get("history_runs") or []),
         }
     ]
     for pname, ps in peer_snapshots.items():
+        p_claude_rt = ((ps.get("claude") or {}).get("runtime")) or {} if ps.get("ok") else {}
         hosts_summary.append({
             "host": pname,
             "os": ps.get("os") or ((peers.get(pname) or {}).get("os") or ""),
@@ -3991,6 +4191,8 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
             "colab_installed": bool((ps.get("colab") or {}).get("installed")) if ps.get("ok") else False,
             "gcloud_installed": bool((ps.get("gcloud") or {}).get("installed")) if ps.get("ok") else False,
             "gcloud_authenticated": bool((ps.get("gcloud") or {}).get("authenticated")) if ps.get("ok") else False,
+            "claude_desktop_installed": bool(p_claude_rt.get("desktop_installed")),
+            "claude_cli_installed": bool(p_claude_rt.get("cli_installed")),
             "active_processes": len(ps.get("active_processes") or []) if ps.get("ok") else 0,
             "runs_count": (len(ps.get("log_runs") or []) + len(ps.get("history_runs") or [])) if ps.get("ok") else 0,
             "error": ps.get("error") or "",
@@ -4006,6 +4208,7 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
         "watchdog": watchdog,
         "surplus_budget_path": str(surplus_path) if surplus_path else "",
         "analytics": analytics_payload,
+        "claude": claude_payload,
         "colab": colab_info,
         "gcloud": gcloud_info,
         "runs": merged_runs[:30],
@@ -4020,7 +4223,11 @@ def build_combined_snapshot(force: bool = False, include_peers: bool = True) -> 
 # Safe Interactive Controls: Log Tail Viewer & Stop Colab Session
 # ---------------------------------------------------------------------------
 
+_LOG_FORBIDDEN_RE = re.compile(r"token|secret|credential|\.ssh|id_ed25519|password", re.I)
+
+
 def _is_safe_log_path(path_str: str) -> bool:
+    """Check the look of a path. The machine that has the file also calls _resolve_log_path."""
     if not path_str:
         return False
     low = path_str.replace("\\", "/").lower()
@@ -4029,8 +4236,29 @@ def _is_safe_log_path(path_str: str) -> bool:
         marker in low
         for marker in ("/projects/", "/documents/", "/.config/colab-cli/", "/.config/bitflux/", "/.config/colab-cloud-hub/", "/claude/")
     )
-    forbidden = any(bad in low for bad in ("token", "secret", "credential", ".ssh", "id_ed25519", "password"))
-    return allowed_ext and allowed_dir and not forbidden
+    return allowed_ext and allowed_dir and not _LOG_FORBIDDEN_RE.search(low)
+
+
+def _resolve_log_path(path_str: str) -> Optional[Path]:
+    """Follow links and '..', and return the file only if it really is a log in a watched place."""
+    credits_cfg = load_credits_config()
+    try:
+        real = Path(os.path.realpath(path_str))
+        watched = {os.path.normcase(os.path.realpath(os.path.expanduser(str(p)))) for p in credits_cfg.get("watched_logs") or [] if p}
+        roots = [*_watched_project_roots(credits_cfg), HOME / "Claude", COLAB_CLI_DIR, HUB_CONFIG_DIR, LEGACY_HUB_CONFIG_DIR]
+        in_root = any(
+            os.path.normcase(str(real)).startswith(os.path.normcase(os.path.realpath(r)).rstrip("/\\") + os.sep) for r in roots
+        )
+        if not in_root and os.path.normcase(str(real)) not in watched:
+            return None
+        # The real name must pass too, and a second hard link can hide what a file really is
+        if not real.name.lower().endswith((".log", ".jsonl", ".txt", ".md")) or _LOG_FORBIDDEN_RE.search(str(real)):
+            return None
+        if real.is_file() and real.stat().st_nlink > 1:
+            return None
+        return real
+    except (OSError, ValueError):
+        return None
 
 
 def get_run_log(host: str, path_str: str, lines: int = 120) -> Dict[str, Any]:
@@ -4040,7 +4268,9 @@ def get_run_log(host: str, path_str: str, lines: int = 120) -> Dict[str, Any]:
 
     local_name = self_host()
     if not host or host.lower() == local_name.lower():
-        p = Path(path_str)
+        p = _resolve_log_path(path_str)
+        if p is None:
+            return {"ok": False, "error": "Log path is outside allowed project/colab log directories. To allow its folder, add it to watch_dirs."}
         if not p.is_file():
             return {"ok": False, "error": f"Log file not found: {path_str}"}
         raw = _read_tail_bytes(p, max_bytes=160_000)
@@ -4058,12 +4288,7 @@ def get_run_log(host: str, path_str: str, lines: int = 120) -> Dict[str, Any]:
     peers, self_name, token = _load_mesh_peers()
     if host not in peers or not token:
         return {"ok": False, "error": f"Peer '{host}' unavailable in Peer Mesh."}
-    is_win_target = (peers[host].get("os") or "").lower() == "windows"
-    if is_win_target:
-        cmd = _peer_script_command(peers[host], f'--read-log "{path_str}" --lines {lines}')
-    else:
-        safe_q = path_str.replace("'", "'\"'\"'")
-        cmd = _peer_script_command(peers[host], f"--read-log '{safe_q}' --lines {lines}")
+    cmd = _peer_script_command(peers[host], f"--read-log {_peer_quote(peers[host], path_str)} --lines {lines}")
     try:
         res = _mesh_http(
             peers[host],
@@ -4139,14 +4364,13 @@ def stop_colab_session(
     if target_host not in peers or not token:
         return {"ok": False, "error": f"Peer '{target_host}' unavailable in Peer Mesh."}
 
-    is_win_target = (peers[target_host].get("os") or "").lower() == "windows"
-    if is_win_target:
-        cfg_arg = f' --config-path "{config_path}"' if config_path else ""
-        cmd = _peer_script_command(peers[target_host], f'--stop-session "{session}"{cfg_arg}')
-    else:
-        cfg_q = config_path.replace("'", "'\"'\"'")
-        cfg_arg = f" --config-path '{cfg_q}'" if config_path else ""
-        cmd = _peer_script_command(peers[target_host], f"--stop-session '{session}'{cfg_arg}")
+    peer = peers[target_host]
+    stop_args = f"--stop-session {_peer_quote(peer, session)}"
+    if config_path:
+        stop_args += f" --config-path {_peer_quote(peer, config_path)}"
+    if (slot or "").strip():
+        stop_args += f" --slot {_peer_quote(peer, slot.strip().lower())}"
+    cmd = _peer_script_command(peer, stop_args)
 
     try:
         res = _mesh_http(
@@ -4179,8 +4403,10 @@ def _cli_main(argv: List[str]) -> int:
             pass
 
     if "--local-snapshot" in argv:
+        global _ONE_SHOT
+        _ONE_SHOT = True
         skip_colab = "--skip-colab-api" in argv
-        snap = collect_local_snapshot(force=True, include_colab_api=not skip_colab)
+        snap = collect_local_snapshot(force="--fresh" in argv, include_colab_api=not skip_colab)
         print(json.dumps(snap, ensure_ascii=False))
         return 0
 
@@ -4209,7 +4435,12 @@ def _cli_main(argv: List[str]) -> int:
             cidx = argv.index("--config-path")
             if cidx + 1 < len(argv):
                 cfg_path = argv[cidx + 1]
-        res = stop_colab_session(session, host=self_host(), config_path=cfg_path)
+        slot = ""
+        if "--slot" in argv:
+            sidx = argv.index("--slot")
+            if sidx + 1 < len(argv):
+                slot = argv[sidx + 1]
+        res = stop_colab_session(session, host=self_host(), config_path=cfg_path, slot=slot)
         print(json.dumps(res, ensure_ascii=False))
         return 0 if res.get("ok") else 1
 

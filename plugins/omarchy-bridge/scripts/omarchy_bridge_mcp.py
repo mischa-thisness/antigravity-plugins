@@ -7,7 +7,7 @@ Exposes 8 native Wayland / Hyprland / PipeWire tools (parity with windows-bridge
   1. omarchy_desktop_state  - Hyprland monitors, active window, workspaces, GPU, RAM, battery, disks, PipeWire
   2. omarchy_window_manage  - List, focus, move across monitors/workspaces, float, fullscreen, close windows
   3. omarchy_notify         - Non-activating Mako/Wayland notification + optional TTS
-  4. omarchy_clipboard      - wl-paste / wl-copy UTF-8 & PNG clipboard
+  4. omarchy_clipboard      - wl-paste / wl-copy UTF-8 clipboard
   5. omarchy_search_files   - fd -> rg -> plocate -> Python fallback (filename & content)
   6. omarchy_screenshot     - Headless grim PNG capture (all, monitor, active_window, region)
   7. omarchy_audio_guard    - WirePlumber Bluetooth A2DP lock, non-BT mic pin, sink switching, mute
@@ -52,7 +52,8 @@ def _run(cmd: List[str], input_bytes: Optional[bytes] = None, timeout: int = 15)
     try:
         proc = subprocess.run(
             cmd,
-            input=input_bytes,
+            # Without DEVNULL a child would read the MCP client's request stream.
+            **({"input": input_bytes} if input_bytes is not None else {"stdin": subprocess.DEVNULL}),
             capture_output=True,
             timeout=timeout,
         )
@@ -68,6 +69,19 @@ def _run(cmd: List[str], input_bytes: Optional[bytes] = None, timeout: int = 15)
 def _run_text(cmd: List[str], input_text: Optional[str] = None, timeout: int = 15) -> Tuple[int, str, str]:
     rc, out, err = _run(cmd, input_text.encode("utf-8") if input_text is not None else None, timeout=timeout)
     return rc, out.decode("utf-8", errors="replace").strip(), err.decode("utf-8", errors="replace").strip()
+
+
+def _wl_copy(data: bytes) -> Tuple[int, str]:
+    """wl-copy leaves a child that owns the clipboard and keeps stderr open, so a pipe there never ends."""
+    with tempfile.TemporaryFile() as err:
+        try:
+            rc = subprocess.run(["wl-copy"], input=data, stdout=subprocess.DEVNULL, stderr=err, timeout=5).returncode
+        except subprocess.TimeoutExpired:
+            return 124, "timeout after 5s"
+        except OSError as exc:
+            return 127, str(exc)
+        err.seek(0)
+        return rc, err.read().decode("utf-8", errors="replace").strip()
 
 
 def _hyprctl_json(subcmd: str) -> Any:
@@ -253,19 +267,23 @@ def _find_window(clients: List[Dict[str, Any]], address: str = "", cls: str = ""
     for c in clients:
         if address and c.get("address", "").lower() == address.lower():
             return c
+    if address:
+        return None
     for c in clients:
         if cls and cls.lower() in str(c.get("class", "")).lower():
             if not title or title.lower() in str(c.get("title", "")).lower():
                 return c
     for c in clients:
-        if title and title.lower() in str(c.get("title", "")).lower():
+        if title and not cls and title.lower() in str(c.get("title", "")).lower():
             return c
     return None
 
 
 def tool_window_manage(args: Dict[str, Any]) -> Dict[str, Any]:
     action = str(args.get("action") or "list").lower()
-    clients = _hyprctl_json("clients") or []
+    clients = _hyprctl_json("clients")
+    if not isinstance(clients, list):
+        return {"ok": False, "error": "Hyprland is not reachable (hyprctl gave no window list)."}
     if action == "list":
         return {
             "count": len(clients),
@@ -317,7 +335,9 @@ def tool_window_manage(args: Dict[str, Any]) -> Dict[str, Any]:
     else:
         return {"ok": False, "error": f"Unknown action: {action}"}
 
-    return {"ok": rc == 0, "action": action, "target": target.get("title"), "stdout": out, "stderr": err}
+    # hyprctl exits 0 even when Hyprland refuses; only the reply says so.
+    ok = rc == 0 and out.lower() in ("", "ok")
+    return {"ok": ok, "action": action, "target": target.get("title"), "stdout": out, "stderr": err}
 
 
 def tool_notify(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -331,7 +351,7 @@ def tool_notify(args: Dict[str, Any]) -> Dict[str, Any]:
     err = ""
     if shutil.which("notify-send"):
         rc, _, err = _run_text(
-            ["notify-send", "-a", "Antigravity", "-u", urgency, "-t", str(timeout_ms), title, message],
+            ["notify-send", "-a", "Antigravity", "-u", urgency, "-t", str(timeout_ms), "--", title, message],
             timeout=5,
         )
         sent = rc == 0
@@ -340,10 +360,10 @@ def tool_notify(args: Dict[str, Any]) -> Dict[str, Any]:
 
     spoken = False
     if speak and message:
-        for tts in (["espeak-ng", message], ["spd-say", message]):
+        for tts in (["espeak-ng", "--", message], ["spd-say", "--", message]):
             if shutil.which(tts[0]):
                 try:
-                    subprocess.Popen(tts, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.Popen(tts, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     spoken = True
                     break
                 except Exception:
@@ -356,13 +376,14 @@ def tool_clipboard(args: Dict[str, Any]) -> Dict[str, Any]:
     if action == "get":
         if not shutil.which("wl-paste"):
             return {"ok": False, "error": "wl-paste not installed"}
-        rc, out, err = _run_text(["wl-paste", "--no-newline"], timeout=5)
-        return {"ok": rc == 0, "text": out if rc == 0 else "", "error": err or None}
+        rc, raw, err = _run(["wl-paste", "--no-newline"], timeout=5)
+        text = raw.decode("utf-8", errors="replace")  # Unstripped: indentation is part of what was copied.
+        return {"ok": rc == 0, "text": text if rc == 0 else "", "error": err.decode("utf-8", errors="replace").strip() or None}
     if action == "set":
         if not shutil.which("wl-copy"):
             return {"ok": False, "error": "wl-copy not installed"}
         text = str(args.get("text") or "")
-        rc, _, err = _run_text(["wl-copy"], input_text=text, timeout=5)
+        rc, err = _wl_copy(text.encode("utf-8"))
         return {"ok": rc == 0, "bytes": len(text.encode("utf-8")), "error": err or None}
     return {"ok": False, "error": f"Unknown action: {action}"}
 
@@ -375,13 +396,15 @@ def tool_search_files(args: Dict[str, Any]) -> Dict[str, Any]:
     if not query:
         return {"ok": False, "error": "query is required"}
 
-    if mode == "content" and shutil.which("rg"):
-        rc, out, err = _run_text(["rg", "--no-heading", "--line-number", "--max-count", "5", "-m", str(limit), query, root], timeout=15)
+    if mode == "content":
+        if not shutil.which("rg"):
+            return {"ok": False, "error": "Content search needs ripgrep (rg), which is not installed."}
+        rc, out, err = _run_text(["rg", "--no-heading", "--line-number", "--max-count", "5", "-m", str(limit), "--", query, root], timeout=15)
         lines = out.splitlines()[:limit] if out else []
         return {"ok": rc in (0, 1), "engine": "rg", "count": len(lines), "matches": lines, "error": err if rc > 1 else None}
 
     if shutil.which("fd"):
-        rc, out, err = _run_text(["fd", "--max-results", str(limit), query, root], timeout=15)
+        rc, out, err = _run_text(["fd", "--max-results", str(limit), "--", query, root], timeout=15)
         lines = out.splitlines()[:limit] if out else []
         return {"ok": rc == 0, "engine": "fd", "count": len(lines), "matches": lines, "error": err or None}
 
@@ -402,7 +425,9 @@ def tool_screenshot(args: Dict[str, Any]) -> Dict[str, Any]:
     if not shutil.which("grim"):
         return {"ok": False, "error": "grim not installed"}
     mode = str(args.get("mode") or "all").lower()
-    out_path = str(args.get("output_path") or os.path.join(tempfile.gettempdir(), f"omarchy_shot_{int(time.time())}.png"))
+    out_path = os.path.abspath(
+        os.path.expanduser(str(args.get("output_path") or os.path.join(tempfile.gettempdir(), f"omarchy_shot_{int(time.time())}.png")))
+    )
     cmd = ["grim"]
     if mode == "monitor":
         mon = str(args.get("monitor") or "")
@@ -418,10 +443,13 @@ def tool_screenshot(args: Dict[str, Any]) -> Dict[str, Any]:
         sz = act.get("size")
         if isinstance(at, list) and isinstance(sz, list) and len(at) == 2 and len(sz) == 2:
             cmd.extend(["-g", f"{at[0]},{at[1]} {sz[0]}x{sz[1]}"])
+        else:
+            return {"ok": False, "error": "No active window to capture."}
     elif mode == "region":
         geom = str(args.get("geometry") or "")
-        if geom:
-            cmd.extend(["-g", geom])
+        if not geom:
+            return {"ok": False, "error": "geometry ('X,Y WxH') is required for mode='region'"}
+        cmd.extend(["-g", geom])
     cmd.append(out_path)
     rc, _, err = _run_text(cmd, timeout=10)
     if rc != 0:
@@ -460,15 +488,16 @@ def tool_audio_guard(args: Dict[str, Any]) -> Dict[str, Any]:
             if "Sources:" in line:
                 in_sources = True
                 continue
-            if in_sources and ("Filters:" in line or "Streams:" in line or "Video" in line or not line.strip()):
-                if "Sources:" not in line and not line.strip():
-                    in_sources = False
+            if in_sources and re.search(r"^\W*[A-Z]\w*:?\s*$", line):
+                break  # Next heading (Filters:, Streams:, Video). Sources further down are webcams.
             if in_sources:
                 m = re.search(r"(\d+)\.\s+(.+?)(?:\s+\[vol:|$)", line)
                 if m:
                     nid, name = m.group(1), m.group(2).strip()
-                    low = name.lower()
-                    if not any(b in low for b in ("bluez", "bluetooth", "airpods", "headset", "handsfree")):
+                    # A headset often shows only its model name, so ask PipeWire what it is.
+                    _, details, _ = _run_text(["wpctl", "inspect", nid], timeout=3)
+                    bluetooth = "bluez" in details.lower()
+                    if not bluetooth and not any(b in name.lower() for b in ("bluez", "bluetooth", "airpods", "headset", "handsfree")):
                         chosen_id, chosen_name = nid, name
                         break
         if not chosen_id:
@@ -667,6 +696,9 @@ def serve_stdio() -> None:
             _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}, use_cl)
             continue
 
+        if not isinstance(msg, dict):
+            _write_msg({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid JSON-RPC request"}}, use_cl)
+            continue
         method = msg.get("method")
         req_id = msg.get("id")
         if req_id is None:
