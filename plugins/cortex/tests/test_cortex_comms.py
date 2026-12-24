@@ -19,6 +19,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, List
+from unittest import mock
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -400,6 +401,21 @@ class TestCortexUnifiedComms(unittest.TestCase):
         os.environ["GMAIL_CLI_BIN"] = "disabled"
         os.environ.pop("LIFE_OS_DB", None)
         cortex_comms.reset_fastmail_cache()
+        if os.name == "nt":
+            self._run_fake_scripts_with_python()
+
+    def _run_fake_scripts_with_python(self) -> None:
+        """Windows ignores the #! line, so start the stand-in commands through this Python."""
+        real_run = subprocess.run
+
+        def run(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+            if isinstance(cmd, list) and str(cmd[0]).endswith(".py"):
+                cmd = [sys.executable, *cmd]
+            return real_run(cmd, *args, **kwargs)
+
+        patcher = mock.patch.object(subprocess, "run", run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self) -> None:
         os.environ.clear()
