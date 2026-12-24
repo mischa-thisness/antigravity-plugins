@@ -557,7 +557,7 @@ def resolve_project(
     for p in user_projects:
         for folder in p["folders"]:
             f_path = Path(folder)
-            if q_norm_path and str(f_path) == q_norm_path:
+            if q_norm_path and q_norm_path in (str(f_path), str(f_path.expanduser().resolve())):
                 return p, None
             if f_path.name.lower() == q_low:
                 matches.append(p)

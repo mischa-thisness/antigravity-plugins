@@ -538,6 +538,19 @@ def _discover_binding_hotkeys() -> dict[str, str]:
     return mapping
 
 
+def _is_program(p: Path) -> bool:
+    if p.is_symlink():
+        return True
+    if os.name != "nt":
+        return os.access(p, os.X_OK)
+    # Windows calls every file executable, so go by extension or a #! line.
+    exts = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").lower().split(";")
+    if p.suffix.lower() in exts:
+        return True
+    with open(p, "rb") as fh:
+        return fh.read(2) == b"#!"
+
+
 def collect_custom_binaries(home: Path | None = None, extra_dirs: list[Path] | None = None) -> list[dict[str, Any]]:
     home = home or Path.home()
     dirs = extra_dirs if extra_dirs is not None else [home / ".local" / "bin", Path("/usr/local/bin")]
@@ -557,7 +570,7 @@ def collect_custom_binaries(home: Path | None = None, extra_dirs: list[Path] | N
             try:
                 if p.is_dir() and not p.is_symlink():
                     continue
-                is_exec = os.access(p, os.X_OK) or p.is_symlink()
+                is_exec = _is_program(p)
                 if not is_exec:
                     continue
             except Exception:

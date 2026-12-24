@@ -2,6 +2,7 @@
 """Unit tests for Command v3.1 Horizon Engines (#4 Systemd Triage, #5 Omni Trace, #6 Hex Compile, #7 Chord/HW, #8 Harness)."""
 from __future__ import annotations
 
+import os
 import json
 import sqlite3
 import sys
@@ -31,7 +32,8 @@ class TestV31HorizonIntelligence(unittest.TestCase):
             res1 = systemd_triage.triage_failed_units(failed, cache_path=cpath, journal_fn=fake_journal)
             self.assertEqual(len(res1), 1)
             self.assertEqual(res1[0]["safeAction"], "reset_and_dryrun")
-            self.assertEqual(oct(cpath.stat().st_mode & 0o777), "0o600")
+            if os.name != "nt":  # Windows has no POSIX modes
+                self.assertEqual(oct(cpath.stat().st_mode & 0o777), "0o600")
             # Different timestamp/PID produces identical errorHash (zero loop storms)
             fake_journal2 = lambda _u: "Dec 23 09:15:44 host omni-notes[9999]: agy print_timeout DEADLINE_EXCEEDED after 121s"
             res2 = systemd_triage.triage_failed_units(failed, cache_path=cpath, journal_fn=fake_journal2)
@@ -134,7 +136,8 @@ class TestV31HorizonIntelligence(unittest.TestCase):
 
             # Enabling opt-in applies DPI & polling, and debounces immediate repeat
             chord_sequence_miner.save_hw_profile("hex_annotate", dpi=800, polling_rate=1000, auto_switch=True, path=hwp)
-            self.assertEqual(oct(hwp.stat().st_mode & 0o777), "0o600")
+            if os.name != "nt":  # Windows has no POSIX modes
+                self.assertEqual(oct(hwp.stat().st_mode & 0o777), "0o600")
             ap1 = chord_sequence_miner.apply_hw_profile_for_app(
                 "hex_annotate", path=hwp, debounce_path=debp, mouse_setter=lambda **kw: calls.append(kw) or {"ok": True}
             )

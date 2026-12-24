@@ -202,14 +202,17 @@ jobs:
 
           test_dirs = [Path("tests")] + sorted(p for p in Path("plugins").glob("*/tests") if p.is_dir())
           assert test_dirs, "Expected at least one plugin tests/ directory"
+          failed = []  # run every suite, so one failure does not hide the next
           for tdir in test_dirs:
-              print(f"=== Running unit tests: {tdir} ===")
+              print(f"=== Running unit tests: {tdir} ===", flush=True)
               r = subprocess.run(
                   [sys.executable, "-m", "unittest", "discover", "-s", str(tdir), "-p", "test_*.py", "-v"],
                   check=False,
               )
               if r.returncode != 0:
-                  sys.exit(r.returncode)
+                  failed.append(str(tdir))
+          if failed:
+              sys.exit("Failed: " + ", ".join(failed))
 
       - name: Run MCP Server Self-Test
         shell: python

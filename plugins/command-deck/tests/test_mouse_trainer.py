@@ -45,7 +45,8 @@ class TestWave3InputMouseTrainer(unittest.TestCase):
             )
             self.assertTrue(res["ok"])
             self.assertEqual(res["warning"], "")
-            self.assertEqual(stat.S_IMODE(fp.stat().st_mode), 0o600)
+            if os.name != "nt":  # Windows has no POSIX modes
+                self.assertEqual(stat.S_IMODE(fp.stat().st_mode), 0o600)
 
             res_warn = mp.update_mouse_binding(
                 "terminal",

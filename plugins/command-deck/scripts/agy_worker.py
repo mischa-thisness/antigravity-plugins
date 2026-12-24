@@ -39,6 +39,10 @@ try:
     import fcntl
 except ImportError:  # Windows fallback
     fcntl = None  # type: ignore[assignment]
+try:
+    import msvcrt  # Windows
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
 
 
 def _state_dir() -> Path:
@@ -203,7 +207,7 @@ def store_cached_result(
 
 
 class SingleFlightLock:
-    """Non-blocking global fcntl.flock mutex protecting host RAM across all Gemini workers."""
+    """Non-blocking global file mutex (flock, or msvcrt on Windows) protecting host RAM across all Gemini workers."""
 
     def __init__(self, lock_path: Optional[Path] = None) -> None:
         self.lock_path = lock_path or (_state_dir() / "agy-worker.lock")
@@ -211,13 +215,17 @@ class SingleFlightLock:
 
     def acquire(self) -> bool:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name == "nt" or fcntl is None:
+        if fcntl is None and msvcrt is None:
             return True
         fd = os.open(str(self.lock_path), os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            os.ftruncate(fd, 0)
-            os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                os.ftruncate(fd, 0)
+                os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+            else:
+                # Locks byte 0; Windows drops it when the process ends.
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
             self._fd = fd
             return True
         except BlockingIOError:
@@ -232,6 +240,9 @@ class SingleFlightLock:
             try:
                 if fcntl is not None:
                     fcntl.flock(self._fd, fcntl.LOCK_UN)
+                elif msvcrt is not None:
+                    os.lseek(self._fd, 0, os.SEEK_SET)
+                    msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
             except Exception:
                 pass
             try:

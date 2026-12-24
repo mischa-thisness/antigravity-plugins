@@ -118,7 +118,8 @@ class TestWave4OmniAndHexStudio(unittest.TestCase):
             r1 = dictation_audit.record_drill_attempt("/wrap", True, state_path=sp)
             self.assertTrue(r1["ok"])
             self.assertEqual(r1["card"]["streak"], 1)
-            self.assertEqual(oct(sp.stat().st_mode & 0o777), "0o600")
+            if os.name != "nt":  # Windows has no POSIX modes
+                self.assertEqual(oct(sp.stat().st_mode & 0o777), "0o600")
 
     def test_hex_quickjs_sandbox_and_57_plus_json_suite(self) -> None:
         if not dictation_audit.get_hex_config_ts_path().is_file() or not shutil.which("node"):
