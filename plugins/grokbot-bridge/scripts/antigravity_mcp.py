@@ -1627,6 +1627,9 @@ class BridgeHTTPServer(ThreadingHTTPServer):
             try:
                 request.settimeout(1)
                 request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                # Closing with unread data resets the connection, and the client may never see the 503.
+                request.settimeout(0.1)
+                request.recv(65536)
             except OSError:
                 pass
             self.shutdown_request(request)

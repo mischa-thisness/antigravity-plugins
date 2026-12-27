@@ -1389,7 +1389,7 @@ def scan_claude_local_usage(
 # Smart Advisor & Multi-Provider Subscription Portfolio
 # ---------------------------------------------------------------------------
 
-def _inferred_plan_meta(cfg: Dict[str, Any], quota: Dict[str, Any]) -> Dict[str, Any]:
+def _inferred_plan_meta(cfg: Dict[str, Any], quota: Dict[str, Any], today: Optional[dt.date] = None) -> Dict[str, Any]:
     tier = str(cfg.get("plan_tier") or "evaluating").lower()
     sub_type = str(quota.get("subscription_type") or "").lower()
     rate_tier = str(quota.get("rate_limit_tier") or "").lower()
@@ -1417,7 +1417,7 @@ def _inferred_plan_meta(cfg: Dict[str, Any], quota: Dict[str, Any]) -> Dict[str,
     next_renewal_date = ""
     days_until_renewal = None
     if bday is not None:
-        next_renewal_date, days_until_renewal = _next_monthly_date(int(bday))
+        next_renewal_date, days_until_renewal = _next_monthly_date(int(bday), today=today)
 
     status = str(cfg.get("subscription_status") or "evaluating").lower()
     if status == "evaluating" and effective_tier not in ("evaluating", "free") and (

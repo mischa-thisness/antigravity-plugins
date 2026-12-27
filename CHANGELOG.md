@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Audit fixes by plugin
 - **bitflux**
+  - The renewal calendar's test no longer depends on the day it runs.
   - Bitflux no longer repeats gcloud commands and paid BigQuery queries on every poll of another machine.
   - Bitflux keeps your settings if credits.json is damaged, and tells you, instead of replacing them with defaults.
   - Bitflux counts each Claude message once, so totals can be lower for resumed sessions.
@@ -113,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - The ledger and web cache are readable only by you, and old raw pages are cleared after 7 days.
 - **grokbot-bridge**
   - The bridge's web server limits connections and slow clients, and strangers can't lock out the real client.
+  - A client that is refused because the bridge is full now gets the 503 answer on macOS and Windows too, not a dropped connection.
   - Long background prompts reach the agent complete.
   - Background and deep-research jobs work on other machines.
   - An agent task or tool call is not run twice when its answer is lost.

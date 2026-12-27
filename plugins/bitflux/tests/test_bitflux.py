@@ -599,15 +599,17 @@ class TestBitfluxV2(unittest.TestCase):
             self.assertTrue(norm["extra_usage"]["is_enabled"])
 
             # Verify unified Tri-Ultra + Claude Subscription Portfolio & urgent renewal detection
+            today = dt.date(2026, 12, 21)
             plan = cl_tel._inferred_plan_meta(
                 {"plan_tier": "max_20x", "monthly_cost_usd": 200.0, "billing_day": 25, "subscription_status": "active"},
                 norm,
+                today=today,
             )
             port = cl_tel.build_subscription_portfolio(
                 plan,
                 credits_cfg=core.DEFAULT_CREDITS_CONFIG,
                 analytics_accounts=[],
-                today=dt.date(2026, 12, 21),
+                today=today,
             )
             by_id = {it["id"]: it for it in port["items"]}
             self.assertEqual(by_id["primary"]["next_renewal_date"], "2026-12-23")

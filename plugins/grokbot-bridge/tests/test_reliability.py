@@ -253,6 +253,23 @@ class HttpServerTests(BridgeDirCase):
             time.sleep(0.3)
             self.assertEqual(self.request("GET", "/health")[0], 200)
 
+    def test_refused_client_reads_the_503_and_not_a_reset(self) -> None:
+        real = self.srv.process_request
+
+        def late(request, client_address) -> None:
+            time.sleep(0.1)  # the whole request has arrived before the server refuses it
+            real(request, client_address)
+
+        slots = threading.BoundedSemaphore(1)
+        slots.acquire()
+        with mock.patch.object(self.srv, "_slots", slots), mock.patch.object(self.srv, "process_request", late):
+            with socket.create_connection(("127.0.0.1", self.srv.server_port), timeout=5) as s:
+                s.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
+                self.assertIn(b"503", s.recv(100))
+                time.sleep(0.3)
+                # recv() reports a reset on macOS and Windows, but not on Linux; this flag shows it everywhere.
+                self.assertEqual(s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR), 0)
+
     def test_silent_connection_is_dropped(self) -> None:
         with mock.patch.object(self.srv.RequestHandlerClass, "timeout", 0.3):
             with socket.create_connection(("127.0.0.1", self.srv.server_port), timeout=5) as s:
