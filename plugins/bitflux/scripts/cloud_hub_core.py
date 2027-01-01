@@ -3180,6 +3180,70 @@ def write_surplus_budget_file(
                 "days_until_next_grant": sr.get("days_until_next_grant"),
             }
 
+        # Zero-PII GCP prepaid/monthly & free-trial credit expiry radar (no emails/billing IDs/projects).
+        g_tr = treasury.get("gcloud") or {}
+        g_by_slot = g_tr.get("by_slot") or {}
+        g_pools: Dict[str, Any] = {}
+        g_total_rem = 0.0
+        for sk in ("primary", "secondary", "tertiary"):
+            gst = g_by_slot.get(sk)
+            if not gst:
+                continue
+            badge = str(gst.get("badge") or {"primary": "U1", "secondary": "U2", "tertiary": "U3"}[sk])
+            rem = float(gst.get("remaining_usd") or 0.0)
+            g_total_rem += max(0.0, rem)
+            g_pools[badge] = {
+                "badge": badge,
+                "remaining_usd": round(rem, 2),
+                "running_vms": int(gst.get("running_vms_count") or 0),
+                "live_vm_burn_usd_hr": float(gst.get("live_vm_burn_usd_hr") or 0.0),
+            }
+        if g_total_rem <= 0.0 and g_tr.get("remaining_usd") is not None:
+            g_total_rem = max(0.0, float(g_tr.get("remaining_usd") or 0.0))
+
+        today_d = dt.datetime.now(dt.timezone.utc).date()
+        exp90_usd = 0.0
+        soonest_gcp: Optional[Tuple[int, str, float, str]] = None
+        cv_credits = ((g_tr.get("console_verified") or {}).get("credits") or [])
+        for cred in cv_credits:
+            if not isinstance(cred, dict):
+                continue
+            rem_c = float(cred.get("remaining_usd") or 0.0)
+            exp_s = str(cred.get("expires_at") or "").strip()[:10]
+            if rem_c <= 0.0 or not exp_s:
+                continue
+            try:
+                exp_d = dt.date.fromisoformat(exp_s)
+            except ValueError:
+                continue
+            days_left = (exp_d - today_d).days
+            if days_left < 0:
+                continue
+            if days_left <= 90:
+                exp90_usd += rem_c
+            cname = str(cred.get("name") or "").strip().upper()
+            cbadge = "U2" if cname.startswith("U2") else ("U3" if cname.startswith("U3") else "U1")
+            cand = (days_left, exp_s, round(rem_c, 2), cbadge)
+            if soonest_gcp is None or cand[0] < soonest_gcp[0]:
+                soonest_gcp = cand
+
+        rec_spot = ""
+        if (g_pools.get("U2") or {}).get("remaining_usd", 0.0) >= 10.0:
+            rec_spot = "ultra-secondary"
+        elif (g_pools.get("U3") or {}).get("remaining_usd", 0.0) >= 10.0:
+            rec_spot = "ultra-tertiary"
+
+        gcp_clean: Dict[str, Any] = {
+            "total_remaining_usd": round(g_total_rem, 2),
+            "expiring_90d_usd": round(exp90_usd, 2),
+            "next_expiry_badge": soonest_gcp[3] if soonest_gcp else "",
+            "next_expiry_date": soonest_gcp[1] if soonest_gcp else "",
+            "days_until_next_expiry": soonest_gcp[0] if soonest_gcp else None,
+            "next_expiry_usd": soonest_gcp[2] if soonest_gcp else 0.0,
+            "recommended_spot_config": rec_spot,
+            "pools": g_pools,
+        }
+
         payload = {
             "schema_version": 1,
             "generated_at": utc_now_iso(),
@@ -3207,6 +3271,7 @@ def write_surplus_budget_file(
             "idle_pools_ready_for_parallel_gpu": idle_badges,
             "active_idle_gpu_alerts": len((watchdog or {}).get("alerts") or []),
             "pools": pools_clean,
+            "gcp_credits": gcp_clean,
         }
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")
