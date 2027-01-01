@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Audit fixes by plugin
 - **bitflux**
+  - Added the Cloud-Allowance-First compute directive in `plugins/bitflux/rules/AGENTS.md` (exhaust included Colab CU and prepaid/monthly GCP credits with zero overdraft before using local workstation CPU/GPU).
   - The renewal calendar's test no longer depends on the day it runs.
   - Bitflux no longer repeats gcloud commands and paid BigQuery queries on every poll of another machine.
   - Bitflux keeps your settings if credits.json is damaged, and tells you, instead of replacing them with defaults.
