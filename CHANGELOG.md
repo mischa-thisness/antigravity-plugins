@@ -150,6 +150,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - The IP lookup cache is readable only by you.
   - Faster handling of commands with a lot of output.
 - **life-os**
+  - The peer merge test no longer depends on the day it runs.
   - To-dos and agent runs that came from messages keep that mark across machines, follow-ups and continued runs.
   - Mail that arrived during a long Fastmail outage is now fetched.
   - Agent runs that reach the time limit save their result and show as paused.
