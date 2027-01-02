@@ -8,11 +8,18 @@ strictly honors CORTEX_NO_SYNC=1 / DEEP_RESEARCH_NO_SYNC=1, skips offline Tailsc
 peers in <5 ms without timeouts, preserves historical grades prospectively, heals
 cross-OS artifact paths without bumping updated_at (zero LWW ping-pong), and cleans up
 remote staging files in a finally block.
+
+Only dossiers that the other side lacks or has in an older version are sent, compressed, in numbered
+parts with a SHA-256 over the whole, so neither the size of the ledger nor the 5 MiB that a peer daemon
+accepts per file stops a sync. What has to run on the peer for that are short snippets sent along with
+the command: its own research_sync.py only ever sees --merge-file and --out, so peers that still run an
+older version can be synced too.
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -143,13 +150,39 @@ def _remote_py_cmd(is_win: bool, py_bin: str, script: str, args: List[str]) -> s
     return " ".join(parts)
 
 
-def _remote_cleanup_cmd(is_win: bool, py_bin: str, paths: List[str]) -> str:
-    code = "import pathlib,sys;[pathlib.Path(p).unlink(missing_ok=True) for p in sys.argv[1:]]"
+# Snippets for `python -c` on a peer. One line and no double quotes: Windows PowerShell drops those from arguments.
+# umask 63 is 0o077: a ledger copy is readable by its owner only.
+_LIST_VERSIONS = (
+    "import json,pathlib,sqlite3,sys;p=pathlib.Path(sys.argv[1]);"
+    "print(json.dumps(dict(sqlite3.connect(str(p),timeout=10).execute('SELECT id,updated_at FROM sessions')) if p.exists() else {}))"
+)
+_JOIN_PARTS = (
+    "import hashlib,os,pathlib,sys,zlib;os.umask(63);p=pathlib.Path(sys.argv[1]);"
+    "b=b''.join([p.with_name(p.name+'.part%d'%i).read_bytes() for i in range(int(sys.argv[2]))]);"
+    "hashlib.sha256(b).hexdigest()==sys.argv[3] or sys.exit('checksum of the joined parts does not match');"
+    "p.write_bytes(zlib.decompress(b))"
+)
+# Arguments: snapshot file, size of a part, then the ids of the wanted dossiers or '*' for all.
+# Prints the number of parts, their checksum and how many dossiers the peer has.
+_SPLIT_INTO_PARTS = (
+    "import base64,hashlib,json,os,pathlib,sys,zlib;os.umask(63);p=pathlib.Path(sys.argv[1]);n=int(sys.argv[2]);w=set(sys.argv[3:]);"
+    "d=json.loads(p.read_text(encoding='utf-8'));"
+    "d=json.loads(zlib.decompress(base64.b64decode(d['payload_b64']))) if 'payload_b64' in d else d;t=len(d['bundles']);"
+    "d['bundles']=[x for x in d['bundles'] if '*' in w or x['session']['id'] in w];"
+    "b=zlib.compress(json.dumps(d).encode());q=range(0,len(b),n);"
+    "[p.with_name(p.name+'.part%d'%i).write_bytes(b[o:o+n]) for i,o in enumerate(q)];"
+    "print(len(q),hashlib.sha256(b).hexdigest(),t)"
+)
+_REMOVE_WITH_PARTS = (
+    "import pathlib,sys;"
+    "[f.unlink(missing_ok=True) for p in map(pathlib.Path,sys.argv[1:]) for f in [p,*p.parent.glob(p.name+'.part*')]]"
+)
+
+
+def _remote_snippet_cmd(is_win: bool, py_bin: str, code: str, args: List[str]) -> str:
     if is_win:
-        parts = [f"& {_ps_quote(py_bin)}", "-c", _ps_quote(code)] + [_ps_quote(p) for p in paths]
-        return " ".join(parts)
-    parts = [shlex.quote(py_bin), "-c", shlex.quote(code)] + [shlex.quote(p) for p in paths]
-    return " ".join(parts)
+        return " ".join([f"& {_ps_quote(py_bin)}", "-c", _ps_quote(code)] + [_ps_quote(a) for a in args])
+    return " ".join([shlex.quote(py_bin), "-c", shlex.quote(code)] + [shlex.quote(a) for a in args])
 
 
 def _tailscale_peer_online_map() -> Dict[str, bool]:
@@ -225,12 +258,17 @@ def _is_peer_offline_in_tailscale(ts_map: Dict[str, bool], meta: Dict[str, Any])
     return False
 
 
+# A peer daemon holds a whole request in memory, so it refuses files above 5 MiB, for reading and for writing.
+# Parts stay far below that because each one also has to arrive within the timeout on a slow link.
+PEER_PART_BYTES = 1_000_000
+# A Windows command line ends at 32,767 characters. Whoever lacks more dossiers than this asks for all of them.
+MAX_NAMED_DOSSIERS = 200
 ZLIB_WIRE_THRESHOLD_BYTES = 3_500_000
 MAX_DECOMPRESSED_SNAPSHOT_BYTES = 512 * 1024 * 1024
 
 
 def _encode_wire_snapshot(snap: Dict[str, Any], *, force_zlib: bool = False) -> str:
-    """Serialize snapshot, wrapping in zlib+b64 envelope above 3.5 MiB to stay well under Peer Mesh's 5 MiB limit."""
+    """Serialize the --out snapshot. Above 3.5 MB as zlib+b64: peers on an older version read this file in one piece."""
     raw_str = json.dumps(snap, ensure_ascii=False)
     raw_bytes = raw_str.encode("utf-8")
     if force_zlib or len(raw_bytes) > ZLIB_WIRE_THRESHOLD_BYTES:
@@ -246,15 +284,19 @@ def _encode_wire_snapshot(snap: Dict[str, Any], *, force_zlib: bool = False) -> 
     return raw_str
 
 
+def _inflate(data: bytes) -> bytes:
+    decomp = zlib.decompressobj()
+    raw = decomp.decompress(data, MAX_DECOMPRESSED_SNAPSHOT_BYTES)
+    if decomp.unconsumed_tail:
+        raise ValueError("Compressed Deep Research snapshot exceeds the maximum allowed size")
+    return raw
+
+
 def _decode_wire_snapshot(text: str) -> Dict[str, Any]:
     """Decode either a plain Schema v2 JSON snapshot or a zlib+b64 wire envelope."""
     parsed = json.loads(text)
     if isinstance(parsed, dict) and parsed.get("_dr_sync_encoding") == "zlib+b64":
-        decomp = zlib.decompressobj()
-        raw_bytes = decomp.decompress(base64.b64decode(str(parsed.get("payload_b64") or "")), MAX_DECOMPRESSED_SNAPSHOT_BYTES)
-        if decomp.unconsumed_tail:
-            raise ValueError("Compressed Deep Research snapshot exceeds the maximum allowed size")
-        return json.loads(raw_bytes.decode("utf-8"))
+        return json.loads(_inflate(base64.b64decode(str(parsed.get("payload_b64") or ""))).decode("utf-8"))
     return parsed
 
 
@@ -263,6 +305,61 @@ def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
     tmp = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
     tmp.replace(path)
+
+
+def _run_snippet(peer_meta: Dict[str, Any], token: str, code: str, args: List[str], timeout: float) -> str:
+    is_win = (peer_meta.get("os") or "").lower() == "windows"
+    cmd = _remote_snippet_cmd(is_win, _remote_python_bin(peer_meta), code, args)
+    res = _http_call(peer_meta, token, "POST", "/v1/exec", {"command": cmd, "timeout": int(timeout)}, timeout=timeout + 5)
+    if not res.get("ok") or res.get("returncode", 1) != 0:
+        raise RuntimeError(str(res.get("stderr") or res.get("error") or res.get("stdout") or res).strip()[-400:])
+    return str(res.get("stdout") or "").lstrip("\ufeff")  # PowerShell can start its output with a byte order mark
+
+
+def _peer_versions(peer_meta: Dict[str, Any], token: str, remote_db: str, timeout: float) -> Dict[str, str]:
+    """`updated_at` of every dossier on the peer, {} when it has no ledger yet."""
+    lines = _run_snippet(peer_meta, token, _LIST_VERSIONS, [remote_db], timeout).strip().splitlines()
+    return {str(k): str(v or "") for k, v in json.loads(lines[-1] if lines else "null").items()}
+
+
+def _newer_than(mine: Dict[str, str], theirs: Dict[str, str]) -> List[str]:
+    """Ids a merge on the other side would take over: the same last-writer-wins rule as `_merge_peer_bundle`."""
+    return [sid for sid, updated in mine.items() if sid not in theirs or theirs[sid] < updated]
+
+
+def _upload_snapshot(peer_meta: Dict[str, Any], token: str, path: str, snap: Dict[str, Any], timeout: float) -> None:
+    """Put a snapshot at `path` on the peer. It appears there only after the checksum of all parts matched."""
+    data = zlib.compress(json.dumps(snap).encode("utf-8"))
+    parts = [data[i : i + PEER_PART_BYTES] for i in range(0, len(data), PEER_PART_BYTES)]
+    for i, part in enumerate(parts):
+        payload = {"path": f"{path}.part{i}", "base64": base64.b64encode(part).decode("ascii")}
+        res = _http_call(peer_meta, token, "POST", "/v1/file/write", payload, timeout=timeout)
+        if not res.get("ok"):
+            raise RuntimeError(f"part {i + 1} of {len(parts)}: {res}")
+    _run_snippet(peer_meta, token, _JOIN_PARTS, [path, str(len(parts)), hashlib.sha256(data).hexdigest()], timeout)
+
+
+def _download_snapshot(
+    peer_meta: Dict[str, Any], token: str, path: str, wanted: List[str], timeout: float
+) -> Tuple[Dict[str, Any], int]:
+    """Read the wanted dossiers of the snapshot at `path` on the peer, and how many dossiers it has in total."""
+    ids = wanted if len(wanted) <= MAX_NAMED_DOSSIERS else ["*"]
+    out = _run_snippet(peer_meta, token, _SPLIT_INTO_PARTS, [path, str(PEER_PART_BYTES), *ids], timeout).split()
+    if len(out) < 3 or not (out[-3].isdigit() and out[-1].isdigit()):
+        raise RuntimeError(f"peer did not report the parts of its snapshot: {' '.join(out)[-200:]!r}")
+    count, digest, total = int(out[-3]), out[-2], int(out[-1])
+    parts: List[bytes] = []
+    for i in range(count):
+        res = _http_call(
+            peer_meta, token, "POST", "/v1/file/read", {"path": f"{path}.part{i}", "base64": True}, timeout=timeout
+        )
+        if not res.get("ok"):
+            raise RuntimeError(f"part {i + 1} of {count}: {res}")
+        parts.append(base64.b64decode(res["base64"]))
+    data = b"".join(parts)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise RuntimeError("checksum of the joined parts does not match")
+    return json.loads(_inflate(data).decode("utf-8")), total
 
 
 def sync_with_peer(
@@ -293,19 +390,21 @@ def sync_with_peer(
         conn = research_db.connect_db(resolved_db)
         try:
             local_snap = research_db.export_sync_snapshot(conn, since_utc=since_utc)
+            mine = {str(r["id"]): str(r["updated_at"] or "") for r in conn.execute("SELECT id, updated_at FROM sessions")}
         finally:
             conn.close()
 
-        write_res = _http_call(
-            peer_meta,
-            token,
-            "POST",
-            "/v1/file/write",
-            {"path": in_path, "content": _encode_wire_snapshot(local_snap)},
-            timeout=timeout,
-        )
-        if not write_res.get("ok"):
-            raise RuntimeError(f"Failed staging ledger snapshot to {peer_name}: {write_res}")
+        try:
+            theirs = _peer_versions(peer_meta, token, remote_db, timeout)
+        except (RuntimeError, ValueError, AttributeError) as exc:
+            raise RuntimeError(f"Failed listing the dossiers of {peer_name}: {exc}") from exc
+        outgoing = set(_newer_than(mine, theirs))
+        local_snap["bundles"] = [b for b in local_snap["bundles"] if str(b["session"]["id"]) in outgoing]
+        local_snap["session_count"] = len(local_snap["bundles"])
+        try:
+            _upload_snapshot(peer_meta, token, in_path, local_snap, timeout)
+        except RuntimeError as exc:
+            raise RuntimeError(f"Failed staging ledger snapshot to {peer_name}: {exc}") from exc
 
         cmd = _remote_py_cmd(
             is_win,
@@ -334,14 +433,14 @@ def sync_with_peer(
 
         remote_stats: Dict[str, Any] = {}
         try:
-            remote_stats = json.loads((exec_res.get("stdout") or "").strip())
+            remote_stats = json.loads((exec_res.get("stdout") or "").lstrip("\ufeff").strip())
         except Exception:
             remote_stats = {"raw": (exec_res.get("stdout") or "").strip()[:300]}
 
-        read_res = _http_call(peer_meta, token, "POST", "/v1/file/read", {"path": out_path}, timeout=timeout)
-        if not read_res.get("ok"):
-            raise RuntimeError(f"Failed reading post-merge snapshot from {peer_name}: {read_res}")
-        remote_snap = _decode_wire_snapshot(read_res["content"])
+        try:
+            remote_snap, peer_total = _download_snapshot(peer_meta, token, out_path, _newer_than(theirs, mine), timeout)
+        except RuntimeError as exc:
+            raise RuntimeError(f"Failed reading post-merge snapshot from {peer_name}: {exc}") from exc
 
         conn = research_db.connect_db(resolved_db)
         try:
@@ -367,18 +466,11 @@ def sync_with_peer(
             "remote_merge": remote_stats,
             "local_merge": local_stats,
             "total_sessions": int(total_sessions),
+            "peer_total_sessions": peer_total,
         }
     finally:
         try:
-            clean_cmd = _remote_cleanup_cmd(is_win, py_bin, [in_path, out_path])
-            _http_call(
-                peer_meta,
-                token,
-                "POST",
-                "/v1/exec",
-                {"command": clean_cmd, "timeout": 10},
-                timeout=12.0,
-            )
+            _run_snippet(peer_meta, token, _REMOVE_WITH_PARTS, [in_path, out_path], 10.0)
         except Exception:
             pass
 

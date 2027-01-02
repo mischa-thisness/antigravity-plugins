@@ -6,11 +6,13 @@ Pure stdlib; the only sockets used are loopback servers started by the test itse
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib.util
 import json
 import math
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from socketserver import TCPServer
@@ -205,6 +208,33 @@ class TestLedgerAndPeerMerge(_TempCase):
             with self.assertRaises(ValueError):
                 research_sync._decode_wire_snapshot(wire)
 
+    def test_snippets_for_the_peer_split_join_and_clean_up(self) -> None:
+        def run(code, *args):
+            return subprocess.run([sys.executable, "-c", code, *map(str, args)], capture_output=True, text=True, timeout=30)
+
+        for code in (research_sync._LIST_VERSIONS, research_sync._SPLIT_INTO_PARTS, research_sync._JOIN_PARTS, research_sync._REMOVE_WITH_PARTS):
+            self.assertNotRegex(code, r'["\n]', "Windows PowerShell would pass it on changed")
+        rng = random.Random(1)
+        ids = [f"DR-{i}" for i in range(4)]
+        snap = {"bundles": [{"session": {"id": i, "title": f"\u00e9\u4e2d {rng.random()}"}} for i in ids], "claim_forecasts": [{"uid": "F"}]}
+        src, dst = self.tmp / ".s.json", self.tmp / ".d.json"
+        for force_zlib in (False, True):  # a peer writes either form
+            src.write_text(research_sync._encode_wire_snapshot(snap, force_zlib=force_zlib), encoding="utf-8")
+            count, digest, total = run(research_sync._SPLIT_INTO_PARTS, src, 11, "DR-1", "DR-3").stdout.split()
+            self.assertEqual(total, "4")
+            self.assertGreater(int(count), 10, "part 10 must not be sorted before part 2")
+            for i in range(int(count)):
+                (self.tmp / f".s.json.part{i}").rename(self.tmp / f".d.json.part{i}")
+            self.assertNotEqual(run(research_sync._JOIN_PARTS, dst, int(count) - 1, digest).returncode, 0)
+            self.assertFalse(dst.exists())
+            self.assertEqual(run(research_sync._JOIN_PARTS, dst, count, digest).returncode, 0)
+            got = json.loads(dst.read_text(encoding="utf-8"))
+            self.assertEqual(got, {"bundles": [snap["bundles"][1], snap["bundles"][3]], "claim_forecasts": [{"uid": "F"}]})
+            dst.unlink()
+        (self.tmp / "keep.json.part0").write_bytes(b"")
+        self.assertEqual(run(research_sync._REMOVE_WITH_PARTS, src, dst).returncode, 0)
+        self.assertEqual([f.name for f in self.tmp.iterdir()], ["keep.json.part0"])
+
     def test_resolving_a_forecast_needs_an_explicit_outcome(self) -> None:
         """Leaving the outcome out used to record the claim as true."""
         conn = self.open_db("mcp.db")
@@ -217,6 +247,199 @@ class TestLedgerAndPeerMerge(_TempCase):
                 pass
             row = conn.execute("SELECT resolution_state FROM claim_forecasts WHERE uid = ?", (fc["uid"],)).fetchone()
             self.assertEqual(row[0], "pending", tool)
+
+
+class _MeshPeer:
+    """A peer daemon on loopback: the same 5 MiB limit on file reads and writes, and a real shell behind /v1/exec."""
+
+    MAX_FILE_BYTES = 5 * 1024 * 1024
+
+    def __init__(self, root: Path):
+        self.ledger_dir = root / "peer-ledger"
+        self.ledger_dir.mkdir()
+        self.db = self.ledger_dir / "ledger.db"
+        self.commands = []
+        self.traffic = 0
+        self.corrupt = ""  # "upload" or "download": flip one byte of every part on that way
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                request = self.rfile.read(int(self.headers["Content-Length"]))
+                body = json.loads(request)
+                reply = {"/v1/file/write": outer._write, "/v1/file/read": outer._read, "/v1/exec": outer._exec}[self.path](body)
+                data = json.dumps(reply).encode("utf-8")
+                outer.traffic += len(request) + len(data)
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = TCPServer(("127.0.0.1", 0), Handler)
+        self.meta = {
+            "url": f"http://127.0.0.1:{self.httpd.server_address[1]}",
+            "os": "windows" if os.name == "nt" else "linux",
+            "python": sys.executable,
+            "deep_research_dir": str(self.ledger_dir),
+            "plugins_dir": str(PLUGIN_ROOT.parent),
+        }
+        self.thread = threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        self.thread.start()
+
+    def _write(self, body):
+        raw = base64.b64decode(body["base64"]) if body.get("base64") is not None else body["content"].encode("utf-8")
+        if len(raw) > self.MAX_FILE_BYTES:
+            return {"ok": False, "error": f"payload too large ({len(raw)} bytes > {self.MAX_FILE_BYTES} limit)"}
+        if self.corrupt == "upload":
+            raw = bytes([raw[0] ^ 1]) + raw[1:]
+        Path(body["path"]).write_bytes(raw)
+        return {"ok": True, "bytes": len(raw)}
+
+    def _read(self, body):
+        raw = Path(body["path"]).read_bytes()
+        if len(raw) > self.MAX_FILE_BYTES:
+            return {"ok": False, "error": f"file too large ({len(raw)} bytes > {self.MAX_FILE_BYTES} limit)"}
+        if self.corrupt == "download":
+            raw = bytes([raw[0] ^ 1]) + raw[1:]
+        if body.get("base64"):
+            return {"ok": True, "size": len(raw), "base64": base64.b64encode(raw).decode("ascii")}
+        return {"ok": True, "size": len(raw), "content": raw.decode("utf-8", errors="replace")}
+
+    def _exec(self, body):
+        self.commands.append(body["command"])
+        argv = ["/bin/sh", "-c", body["command"]]
+        if os.name == "nt":  # as the real daemon does it
+            script = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; " + body["command"]
+            encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+            argv = ["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+        p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        return {"ok": p.returncode == 0, "returncode": p.returncode, "stdout": "\ufeff" + p.stdout, "stderr": p.stderr}
+
+    def leftovers(self):
+        return sorted(f.name for f in self.ledger_dir.iterdir() if "research_sync" in f.name)
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join()
+
+
+class TestPeerSyncOverTheMesh(_TempCase):
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {"ANTIGRAVITY_MESH_DIR": str(self.tmp / "no-mesh")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.local_db = self.tmp / "local.db"
+        self.peer = _MeshPeer(self.tmp)
+        self.addCleanup(self.peer.close)
+
+    def _dossier(self, db: Path, sid: str, notes: str = "short") -> None:
+        conn = research_db.connect_db(db)
+        try:
+            research_db.upsert_session(
+                conn,
+                session_id=sid,
+                title=f"Title {sid} \u00e9\u4e2d",
+                question="Q?",
+                sources=[{"title": "S", "url": f"https://example.org/{sid}", "source_tier": "primary", "notes": notes}],
+                claims=[{"claim_text": f"Claim about {sid}", "source_urls": [f"https://example.org/{sid}"]}],
+            )
+        finally:
+            conn.close()
+
+    def _content(self, db: Path):
+        conn = research_db.connect_db(db)
+        try:
+            return {
+                (r["id"], r["title"], r["updated_at"], r["notes"])
+                for r in conn.execute("SELECT s.id, s.title, s.updated_at, x.notes FROM sessions s JOIN sources x ON x.session_id = s.id")
+            }
+        finally:
+            conn.close()
+
+    def _sync(self):
+        return research_sync.sync_with_peer("peer", self.peer.meta, "dummy", db_path=self.local_db)
+
+    def _fill_past_the_limit(self, db: Path, name: str) -> None:
+        rng = random.Random(name)
+        for i in range(3):
+            self._dossier(db, f"DR-{name}-{i}", notes=rng.getrandbits(8 * 1_800_000).to_bytes(1_800_000, "big").hex())
+        conn = research_db.connect_db(db)
+        try:
+            packed = zlib.compress(json.dumps(research_db.export_sync_snapshot(conn)).encode("utf-8"))
+        finally:
+            conn.close()
+        self.assertGreater(len(packed), _MeshPeer.MAX_FILE_BYTES, "must be too large for one file even when compressed")
+
+    def test_ledgers_larger_than_the_file_limit_sync_both_ways(self) -> None:
+        """A ledger that had grown past 5 MiB compressed could not be sent, so no peer was synced any more."""
+        self._fill_past_the_limit(self.local_db, "HERE")
+        self._fill_past_the_limit(self.peer.db, "THERE")
+        res = self._sync()
+        self.assertTrue(res["ok"], res)
+        self.assertEqual((res["remote_merge"]["imported"], res["local_merge"]["imported"]), (3, 3))
+        self.assertEqual((res["total_sessions"], res["peer_total_sessions"]), (6, 6))
+        self.assertEqual(len(self._content(self.local_db)), 6)
+        self.assertEqual(self._content(self.local_db), self._content(self.peer.db))
+        self.assertEqual(self.peer.leftovers(), [])
+
+        self.peer.traffic = 0
+        again = self._sync()
+        self.assertEqual((again["remote_merge"]["imported"], again["local_merge"]["imported"]), (0, 0))
+        self.assertEqual((again["total_sessions"], again["peer_total_sessions"]), (6, 6))
+        self.assertLess(self.peer.traffic, 20_000, "dossiers the other side has must not be sent again")
+
+    def test_newer_version_wins_on_either_side(self) -> None:
+        for db, here, there in ((self.local_db, "new", "old"), (self.peer.db, "old", "new")):
+            self._dossier(db, "DR-HERE", notes=here)
+            self._dossier(db, "DR-THERE", notes=there)
+            self._dossier(db, "DR-SAME", notes="same")
+            conn = research_db.connect_db(db)
+            for sid, notes in (("DR-HERE", here), ("DR-THERE", there), ("DR-SAME", "same")):
+                day = {"old": "01", "same": "02", "new": "03"}[notes]
+                conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (f"2026-12-{day} 00:00:00", sid))
+            conn.commit()
+            conn.close()
+        res = self._sync()
+        self.assertEqual((res["remote_merge"]["imported"], res["local_merge"]["imported"]), (1, 1))
+        self.assertEqual(self._content(self.local_db), self._content(self.peer.db))
+        self.assertEqual({(r[0], r[3]) for r in self._content(self.local_db)}, {("DR-HERE", "new"), ("DR-THERE", "new"), ("DR-SAME", "same")})
+
+    def test_lacking_more_dossiers_than_fit_in_a_command_line(self) -> None:
+        self._dossier(self.local_db, "DR-A")
+        for i in range(3):
+            self._dossier(self.peer.db, f"DR-P-{i}")
+        with mock.patch.object(research_sync, "MAX_NAMED_DOSSIERS", 2):
+            self.assertEqual(self._sync()["local_merge"]["imported"], 3)
+        self.assertNotIn("DR-P-", " ".join(self.peer.commands))
+        self.assertEqual(self._content(self.local_db), self._content(self.peer.db))
+
+    def test_peer_script_is_called_as_before(self) -> None:
+        """Peers update at different times. Only options that every installed version knows may be used."""
+        self._dossier(self.local_db, "DR-A")
+        self.assertTrue(self._sync()["ok"])
+        merges = [c for c in self.peer.commands if "research_sync.py" in c]
+        self.assertEqual(len(merges), 1)
+        self.assertEqual(set(re.findall(r"(?<=[\s'])--[a-z-]+", merges[0])), {"--db-path", "--merge-file", "--out"})
+
+    def test_damaged_transfer_changes_neither_ledger(self) -> None:
+        self._dossier(self.local_db, "DR-A")
+        self._dossier(self.peer.db, "DR-B")
+        before = self._content(self.local_db), self._content(self.peer.db)
+        self.peer.corrupt = "upload"
+        with self.assertRaisesRegex(RuntimeError, "checksum"):
+            self._sync()
+        self.assertEqual((self._content(self.local_db), self._content(self.peer.db)), before)
+        self.assertEqual(self.peer.leftovers(), [])
+        self.peer.corrupt = "download"
+        with self.assertRaisesRegex(RuntimeError, "checksum"):
+            self._sync()
+        self.assertEqual(self._content(self.local_db), before[0])
+        self.assertEqual(self.peer.leftovers(), [])
 
 
 class TestHostilePages(_TempCase):
