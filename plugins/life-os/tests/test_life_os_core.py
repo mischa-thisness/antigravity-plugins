@@ -219,7 +219,7 @@ class LifeOsCoreTests(unittest.TestCase):
                 act_v1.pop(v2_col, None)
             act_v1["owner"] = "mischa"
             act_v1["next_step"] = "Updated from legacy v1 peer"
-            act_v1["updated_at"] = "2027-01-02T00:00:00Z"
+            act_v1["updated_at"] = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
             v1_bundle = {"host": "legacy-v1-peer", "schema_version": 1, "action_items": [act_v1]}
             res = ls.merge_bundle(conn_a, v1_bundle, dd_a)

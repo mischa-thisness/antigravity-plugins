@@ -99,6 +99,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Council members are told to treat evidence as untrusted, and multi-line commands are shown as written.
   - The ledger is readable only by you.
 - **deep-research**
+  - Research ledgers of any size sync between machines again. Every sync sent the whole ledger as one file, which stopped working once it passed the 5 MiB a peer accepts per file. Now only dossiers the other side lacks or has in an older version are sent, in checked parts. Machines on an older version can still be synced.
   - Fixed a calibration check that could pass or fail at random on the same evidence, which also made CI fail now and then.
   - New dossiers can no longer reuse an existing dossier's id.
   - First sync of a large ledger is about 4 times faster, and one damaged dossier no longer stops the rest.
@@ -149,6 +150,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - The IP lookup cache is readable only by you.
   - Faster handling of commands with a lot of output.
 - **life-os**
+  - The peer merge test no longer depends on the day it runs.
   - To-dos and agent runs that came from messages keep that mark across machines, follow-ups and continued runs.
   - Mail that arrived during a long Fastmail outage is now fetched.
   - Agent runs that reach the time limit save their result and show as paused.
