@@ -224,7 +224,7 @@ class TestLedgerAndPeerMerge(_TempCase):
             self.assertEqual(total, "4")
             self.assertGreater(int(count), 10, "part 10 must not be sorted before part 2")
             for i in range(int(count)):
-                (self.tmp / f".s.json.part{i}").rename(self.tmp / f".d.json.part{i}")
+                (self.tmp / f".s.json.part{i}").replace(self.tmp / f".d.json.part{i}")
             self.assertNotEqual(run(research_sync._JOIN_PARTS, dst, int(count) - 1, digest).returncode, 0)
             self.assertFalse(dst.exists())
             self.assertEqual(run(research_sync._JOIN_PARTS, dst, count, digest).returncode, 0)
